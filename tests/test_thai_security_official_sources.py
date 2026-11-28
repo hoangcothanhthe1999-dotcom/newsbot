@@ -76,9 +76,30 @@ def test_thai_security_sources_do_not_auto_keep_unrelated_local_notices(bot, dom
 
 @pytest.mark.parametrize("domain", [source[0] for source in SOURCES])
 def test_thai_security_domain_spoofing_is_not_official_or_trusted(bot, domain):
-    for spoofed in (f"{domain}.attacker.com", f"attacker-{domain}"):
+    for spoofed in (f"{domain}.attacker.com", f"attacker-{domain}", f"fake{domain}"):
         story = item("Agency reports Cambodia border security deployment", spoofed)
         assert bot.item_tier(story) == 3
         assert bot.trusted(spoofed) is False
         assert bot.hard_official(story) is False
         # Content relevance may still pass fallback; the spoofed host must not gain official trust.
+
+
+@pytest.mark.parametrize("bad_domain", [None, 7])
+def test_malformed_domain_metadata_does_not_raise_or_gain_trust(bot, bad_domain):
+    story = item("Routine internal staff procedure announcement", "nsc.go.th")
+    story["domain"] = bad_domain
+    story["link"] = "not a valid URL"
+    assert bot.item_tier(story) == 3
+    assert bot.trusted(bad_domain) is False
+    assert bot.hard_official(story) is False
+    assert bot.fallback_ok(story) is False
+
+
+def test_missing_domain_metadata_is_safe(bot):
+    story = item("Routine internal staff procedure announcement", "dsi.go.th")
+    story.pop("domain")
+    story["link"] = None
+    assert bot.item_tier(story) == 3
+    assert bot.trusted("") is False
+    assert bot.hard_official(story) is False
+    assert bot.fallback_ok(story) is False
