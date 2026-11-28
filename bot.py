@@ -2508,6 +2508,10 @@ TOURISM_POLICY_EXCEPTIONS = (
     "national tourism policy", "tourism development master plan",
     "tourism infrastructure investment", "tourism investment policy",
 )
+TOURISM_DIPLOMACY_EXCEPTIONS = (
+    "ambassador", "bilateral talks", "bilateral meeting",
+    "memorandum of understanding", "mou", "foreign minister",
+)
 CULTURE_EVENT_TITLE_MARKERS = (
     "temple restoration", "restoration of beng mealea",
     "traditional wedding", "intangible cultural heritage",
@@ -2546,8 +2550,11 @@ def is_out_of_scope_cambo_content(it):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
         return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
-    return (any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
-            and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS))
+    return (
+        any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
+        and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        and not any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+    )
 
 
 def pre_decide(tag, it):

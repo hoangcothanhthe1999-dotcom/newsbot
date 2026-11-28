@@ -38,14 +38,15 @@ def test_tourism_roadshow_for_chinese_agents_is_out_of_scope():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
-def test_tourism_promotion_with_japan_is_not_kept_as_diplomacy_only():
+def test_substantive_japan_ambassador_meeting_remains_eligible_despite_tourism_topic():
     story = _story(
         "Cambodia, Japan to Promote Cambodia's Tourism Potential",
-        "The meeting focused on tourism promotion and visitor arrivals.",
+        "Minister of Tourism met Japan's ambassador and requested a memorandum of understanding "
+        "on tourism cooperation.",
         domain="akp.gov.kh",
         source="AKP",
     )
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_temple_restoration_story_is_out_of_scope():
