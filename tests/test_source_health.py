@@ -1,5 +1,6 @@
 """Regression tests for source health reporting; no live network or Telegram calls."""
 import importlib
+import json
 import os
 import sys
 from types import SimpleNamespace
@@ -145,7 +146,6 @@ def test_source_decision_record_contains_cache_and_cooldown_counts(bot, monkeypa
 
     bot.log_session_summary()
 
-    import json
     records = [json.loads(line) for line in decisions.read_text(encoding="utf-8").splitlines()]
     source_record = next(row for row in records if row["stage"] == "source_stats")
     assert source_record["cache_hit"] == 1
