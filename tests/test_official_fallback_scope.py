@@ -255,3 +255,27 @@ def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
 def test_thai_service_sources_are_in_cambodia_topic(bot, url):
     assert "src:" + url in bot.topic_feeds("campuchia")
 
+
+@pytest.mark.parametrize("domain", [
+    "rta.mi.th.attacker.com",
+    "attacker-rta.mi.th",
+    "fake.navy.mi.th.attacker.com",
+    "attacker-rtarf.mi.th",
+])
+def test_thai_military_domain_spoofing_is_not_official_or_trusted(bot, domain):
+    story = item(
+        "Royal Thai military announces procurement of new radar and fighter aircraft",
+        domain,
+    )
+    assert bot.item_tier(story) == 3
+    assert bot.hard_official(story) is False
+    assert bot.fallback_ok(story) is False
+
+
+@pytest.mark.parametrize("neighbor", ["Laos", "Malaysia", "Vietnam"])
+def test_thai_service_neighbor_border_story_is_dropped_without_cambodia_link(bot, neighbor):
+    story = item(
+        f"Royal Thai Navy conducts patrol exercise near {neighbor} border",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
