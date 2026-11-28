@@ -219,7 +219,9 @@ def test_thai_service_official_sites_are_tier_one_and_trusted(bot, domain):
 
 @pytest.mark.parametrize("domain,title", [
     ("navy.mi.th", "Royal Thai Navy announces procurement of new frigates and radar systems"),
+    ("navy.mi.th", "กองทัพเรือจัดซื้อเรือฟริเกตและระบบเรดาร์"),
     ("rtaf.mi.th", "Royal Thai Air Force conducts combat aircraft exercise near the border"),
+    ("welcome-page.rtaf.mi.th", "กองทัพอากาศทดสอบเครื่องบินขับไล่และระบบเรดาร์"),
     ("rtarf.mi.th", "Royal Thai Armed Forces deploy troops for border security operation"),
 ])
 def test_thai_service_military_topics_survive_ai_fallback(bot, domain, title):
