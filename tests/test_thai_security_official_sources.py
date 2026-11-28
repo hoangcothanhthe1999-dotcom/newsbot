@@ -1,0 +1,84 @@
+"""Regression tests for newly onboarded Thai security and law-enforcement sources."""
+import importlib
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+SOURCES = [
+    ("nsc.go.th", "https://www.nsc.go.th/"),
+    ("dsi.go.th", "https://www.dsi.go.th/en"),
+    ("amlo.go.th", "https://www.amlo.go.th/index.php/en/"),
+    ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
+    ("oncb.go.th", "https://www.oncb.go.th/information-news"),
+]
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    yield mod
+    sys.path.remove(ROOT)
+
+
+def item(title, domain):
+    return {
+        "id": "thai-security-source-case",
+        "title": title,
+        "desc": "",
+        "link": f"https://{domain}/story",
+        "source": "Official Thai agency",
+        "domain": domain,
+        "ts": 1_795_000_000,
+        "gnews": False,
+        "vn": False,
+        "lang": "en",
+        "official": False,
+    }
+
+
+@pytest.mark.parametrize(("domain", "url"), SOURCES)
+def test_thai_security_agencies_are_official_trusted_and_directly_polled(bot, domain, url):
+    story = item("Official agency reports Cambodia border security cooperation", domain)
+    assert bot.item_tier(story) == 1
+    assert bot.trusted(domain) is True
+    assert bot.hard_official(story) is False
+    assert any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+
+
+@pytest.mark.parametrize(("domain", "title"), [
+    ("nsc.go.th", "Thailand NSC discusses Cambodia-Thailand border security and cross-border crime"),
+    ("dsi.go.th", "DSI investigates Cambodian-linked transnational scam network"),
+    ("amlo.go.th", "AMLO freezes assets linked to Cambodian scam network and money laundering"),
+    ("royalthaipolice.go.th", "Royal Thai Police dismantles Cambodia-linked online scam network"),
+    ("oncb.go.th", "ONCB and Cambodian authorities coordinate on cross-border narcotics trafficking policy"),
+])
+def test_thai_security_sources_keep_cambodia_related_priority_stories_in_fallback(bot, domain, title):
+    assert bot.fallback_ok(item(title, domain)) is True
+
+
+@pytest.mark.parametrize("domain", [source[0] for source in SOURCES])
+def test_thai_security_sources_do_not_auto_keep_unrelated_local_notices(bot, domain):
+    story = item("Agency announces routine internal staff sports day and annual ceremony", domain)
+    assert bot.item_tier(story) == 1
+    assert bot.hard_official(story) is False
+    assert bot.fallback_ok(story) is False
+
+
+@pytest.mark.parametrize("domain", [source[0] for source in SOURCES])
+def test_thai_security_domain_spoofing_is_not_official_or_trusted(bot, domain):
+    for spoofed in (f"{domain}.attacker.com", f"attacker-{domain}"):
+        story = item("Agency reports Cambodia border security deployment", spoofed)
+        assert bot.item_tier(story) == 3
+        assert bot.trusted(spoofed) is False
+        assert bot.hard_official(story) is False
+        assert bot.fallback_ok(story) is False
