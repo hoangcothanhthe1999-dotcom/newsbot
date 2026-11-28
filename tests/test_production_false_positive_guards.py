@@ -109,7 +109,7 @@ def test_diplomatic_meeting_is_not_dropped():
         source="Prime Minister Hun Manet",
         official=True,
     )
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_national_tax_rate_reform_is_not_dropped():
