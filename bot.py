@@ -735,13 +735,28 @@ def ai_track(name, fn, prompt):
 def stat_src(key, items=None, err=None):
     """Ghi số bài đọc được / số lần lỗi của từng nguồn trong phiên (để in tổng kết cuối phiên)."""
     with state_lock:
-        d = SESSION_STATS["src"].setdefault(key, {"n": 0, "ok": 0, "fail": 0, "err": ""})
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d.setdefault("cache_hit", 0)
+        d.setdefault("cooldown_skip", 0)
         if err is None:
             d["ok"] += 1
             d["n"] = max(d["n"], len(items or []))
         else:
             d["fail"] += 1
             d["err"] = str(err)[:60]
+
+
+def stat_src_skip(key, kind, items=None):
+    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
+    if kind not in ("cache_hit", "cooldown_skip"):
+        raise ValueError("Loại bỏ qua nguồn không hợp lệ")
+    with state_lock:
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d[kind] = d.get(kind, 0) + 1
 
 
 def run_flags(runsum):
@@ -772,11 +787,14 @@ def log_run_ledger():
     Không in khóa, nội dung bài, prompt hay phản hồi AI; tiêu đề cắt 60 ký tự; URL không in."""
     try:
         S = SESSION_STATS
-        src_fail = sorted(k for k, d in S["src"].items() if d["ok"] == 0)
+        src_fail = sorted(k for k, d in S["src"].items() if d.get("fail", 0) > 0)
         runsum = {"sent": S["sent"], "ai_offtopic": S["ai_offtopic"], "ai_dup": S["ai_dup"], "stale": STALE_DROPPED["n"],
                   "trace": dict(sorted(TRACE_COUNTS.items(), key=lambda kv: -kv[1])[:30]), "src_total": len(S["src"]),
                   "src_fail": len(src_fail), "src_fail_names": src_fail[:15], "ledger_cut": len(LEDGER_BUF) >= LEDGER_MAX, "dec_n": len(DEC_BUF), "dec_cut": DEC_DROPPED["n"] > 0, "dec_dropped": DEC_DROPPED["n"], "dec_dropped_low": DEC_DROPPED["low"],
-                  "fetched": sum(d["n"] for d in S["src"].values()), "ai": S.get("ai", {}),
+                  "fetched": sum(d["n"] for d in S["src"].values()),
+                  "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
+                  "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "ai": S.get("ai", {}),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
         runsum["flags"] = run_flags(runsum)
@@ -803,14 +821,26 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        tag = "ĐỌC ĐƯỢC" if d["n"] > 0 else ("TRANG TRỐNG" if d["ok"] else "LỖI")
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d %s", tag, name[:40], d["n"], d["ok"], d["fail"], d["err"])
+        if d["n"] > 0:
+            tag = "ĐỌC ĐƯỢC"
+        elif d["fail"] > 0:
+            tag = "LỖI"
+        elif d["ok"] > 0:
+            tag = "TRANG TRỐNG"
+        elif d.get("cache_hit", 0) or d.get("cooldown_skip", 0):
+            tag = "BỎ QUA (cache/cooldown)"
+        else:
+            tag = "CHƯA CÓ DỮ LIỆU"
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+                 tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
+                 d.get("cooldown_skip", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             for k, d in S["src"].items():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
                                     "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
+                                    "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
     except Exception:
@@ -822,9 +852,12 @@ def fetch_source(home, name=""):
     key = "src:" + home
     h = health(key)
     if time.time() < h["skip_until"]:
-        return _feed_cache.get(key, {}).get("items", [])
+        cached_items = _feed_cache.get(key, {}).get("items", [])
+        stat_src_skip(key, "cooldown_skip", cached_items)
+        return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
+        stat_src_skip(key, "cache_hit", cache.get("items", []))
         return cache.get("items", [])
     res = resolve_source(home)
     try:
