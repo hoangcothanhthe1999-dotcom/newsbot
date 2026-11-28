@@ -2269,7 +2269,7 @@ def ai_relevant(pairs):
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Tin có lãnh đạo cấp cao hoặc Bộ trưởng => CÓ khi nội dung thực chất là quyết sách, chỉ đạo, tuyên bố chính sách, đàm phán/quan hệ ngoại giao, hoặc hoạt động chính trị, kinh tế, quốc phòng, an ninh thuộc phạm vi theo dõi. Chỉ có mặt, chủ trì hay phát biểu nghi lễ tại hoạt động du lịch, văn hóa, tôn giáo, thể thao, từ thiện, giao lưu xã hội hoặc sự kiện quảng bá KHÔNG đủ để giữ.\n"
+                "- Tin có lãnh đạo cấp cao hoặc Bộ trưởng => CÓ khi nội dung thực chất là quyết sách, chỉ đạo, tuyên bố chính sách, đàm phán/quan hệ ngoại giao, hoặc hoạt động chính trị, kinh tế, quốc phòng, an ninh thuộc phạm vi theo dõi. Chỉ có mặt, chủ trì hay phát biểu nghi lễ tại hoạt động du lịch, văn hóa, tôn giáo, thể thao, từ thiện, giao lưu xã hội hoặc sự kiện quảng bá KHÔNG đủ để giữ.\n"\n                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
                 "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
@@ -2510,6 +2510,14 @@ TOURISM_POLICY_EXCEPTIONS = (
 CULTURE_EVENT_TITLE_MARKERS = (
     "meditation event", "temple restoration", "restoration of beng mealea",
     "traditional wedding", "intangible cultural heritage",
+    "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
+)
+PROVINCIAL_COURTESY_EVENT_MARKERS = (
+    "agricultural products festival", "provincial administration to attend",
+)
+PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
+    "signed an agreement", "memorandum of understanding", "investment project",
+    "market access", "trade agreement", "policy decision",
 )
 ROUTINE_TAX_COMPLIANCE_MARKERS = (
     "monthly tax return", "monthly tax filing", "monthly tax payment",
@@ -2531,6 +2539,9 @@ def is_out_of_scope_cambo_content(it):
     if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS):
         return True
     if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS):
+        return True
+    if (all(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
+            and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
         return not any(w in text for w in TAX_POLICY_EXCEPTIONS)

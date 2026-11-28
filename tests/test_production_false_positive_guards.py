@@ -76,6 +76,26 @@ def test_routine_monthly_tax_notice_in_khmer_is_out_of_scope():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_khmer_wedding_unesco_nomination_is_out_of_scope():
+    story = _story(
+        "ក្រសួងវប្បធម៌ បានស្នើសុំចុះបញ្ជីអាពាហ៍ពិពាហ៍ខ្មែរ ទៅអង្គការ UNESCO",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "Governor of Preah Vihear led a delegation from the Preah Vihear Provincial Administration "
+        "to attend the Agricultural Products Festival in Pakse city, Champasak province, Laos.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
 def test_deterministic_exclusion_precedes_official_bypass(monkeypatch):
     story = _story(
         "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
