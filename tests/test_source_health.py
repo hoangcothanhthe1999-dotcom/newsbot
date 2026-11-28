@@ -112,8 +112,6 @@ def test_source_fresh_cache_hit_is_counted_separately(bot):
     assert stats["n"] == 0
 
 
-
-
 def test_cooldown_skip_does_not_count_as_source_failure(bot):
     key = "src:https://cooldown-only.example/"
     bot.stat_src_skip(key, "cooldown_skip")
