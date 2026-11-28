@@ -150,6 +150,8 @@ def test_source_decision_record_contains_cache_and_cooldown_counts(bot, monkeypa
     source_record = next(row for row in records if row["stage"] == "source_stats")
     assert source_record["cache_hit"] == 1
     assert source_record["cooldown_skip"] == 1
+    assert isinstance(source_record["cache_hit"], int)
+    assert isinstance(source_record["cooldown_skip"], int)
 
 def test_stat_src_skip_thread_safety(bot):
     from concurrent.futures import ThreadPoolExecutor
@@ -191,4 +193,50 @@ def test_mixed_source_states_remain_independent(bot):
     assert stats["fail"] == 1
     assert stats["cache_hit"] == 1
     assert stats["cooldown_skip"] == 1
+
+def test_stat_src_and_skip_concurrent_mixed_updates(bot):
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "src:https://mixed-parallel.example/"
+    workers = 8
+    increments = 50
+
+    def update_stats(_):
+        for _ in range(increments):
+            bot.stat_src(key, items=[{"id": "story"}])
+            bot.stat_src(key, err="temporary failure")
+            bot.stat_src_skip(key, "cache_hit")
+            bot.stat_src_skip(key, "cooldown_skip")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(update_stats, range(workers)))
+
+    stats = bot.SESSION_STATS["src"][key]
+    expected = workers * increments
+    assert stats["ok"] == expected
+    assert stats["fail"] == expected
+    assert stats["cache_hit"] == expected
+    assert stats["cooldown_skip"] == expected
+    assert stats["n"] == 1
+
+
+def test_source_skip_handles_partial_cache_records(bot):
+    cooldown_key = "src:https://partial-cooldown.example/"
+    bot.STATE["health"][cooldown_key] = {
+        "fail": 1,
+        "ok": 0,
+        "last_ok": 0,
+        "err": "temporary",
+        "skip_until": bot.time.time() + 300,
+        "since": bot.time.time(),
+        "alerted": False,
+    }
+    bot._feed_cache[cooldown_key] = {}
+    assert bot.fetch_source("https://partial-cooldown.example/") == []
+    assert bot.SESSION_STATS["src"][cooldown_key]["cooldown_skip"] == 1
+
+    cache_key = "src:https://partial-fresh.example/"
+    bot._feed_cache[cache_key] = {"at": bot.time.time()}
+    assert bot.fetch_source("https://partial-fresh.example/") == []
+    assert bot.SESSION_STATS["src"][cache_key]["cache_hit"] == 1
 
