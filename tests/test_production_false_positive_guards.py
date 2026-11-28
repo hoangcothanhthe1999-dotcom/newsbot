@@ -214,3 +214,45 @@ def test_out_of_scope_guards_do_not_change_other_topics():
         source="AKP",
     )
     assert bot.pre_decide("regional security", story) is None
+
+
+
+def test_thailand_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+    story = _story("Thailand police seize 874kg of ketamine in Bangkok")
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_birthday_greeting_is_dropped_even_when_description_has_border_keyword(monkeypatch):
+    story = _story(
+        "Happy birthday to Hun Manet",
+        desc="Cambodia-Thailand border security statement",
+    )
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_relevant_official_story_still_passes_without_ai_candidates(monkeypatch):
+    story = _story("Hun Manet meets Thai Prime Minister on border security")
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert len(kept) == 1
+    assert kept[0][0] == story
+    assert dropped == []
