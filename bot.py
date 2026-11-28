@@ -2269,7 +2269,7 @@ def ai_relevant(pairs):
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Tin có lãnh đạo cấp cao hoặc Bộ trưởng => CÓ khi nội dung thực chất là quyết sách, chỉ đạo, tuyên bố chính sách, đàm phán/quan hệ ngoại giao, hoặc hoạt động chính trị, kinh tế, quốc phòng, an ninh thuộc phạm vi theo dõi. Chỉ có mặt, chủ trì hay phát biểu nghi lễ tại hoạt động du lịch, văn hóa, tôn giáo, thể thao, từ thiện, giao lưu xã hội hoặc sự kiện quảng bá KHÔNG đủ để giữ.\n"
+                "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
                 "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
@@ -2509,7 +2509,7 @@ TOURISM_POLICY_EXCEPTIONS = (
     "tourism infrastructure investment", "tourism investment policy",
 )
 CULTURE_EVENT_TITLE_MARKERS = (
-    "meditation event", "temple restoration", "restoration of beng mealea",
+    "temple restoration", "restoration of beng mealea",
     "traditional wedding", "intangible cultural heritage",
     "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
 )

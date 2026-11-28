@@ -57,14 +57,14 @@ def test_temple_restoration_story_is_out_of_scope():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
-def test_meditation_event_is_out_of_scope_even_with_senior_leader():
+def test_senior_leader_meditation_event_remains_eligible_under_existing_scope():
     story = _story(
         "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
         domain="akp.gov.kh",
         source="AKP",
     )
     assert bot.hard_official(story) is True
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_routine_monthly_tax_notice_in_khmer_is_out_of_scope():
@@ -96,12 +96,13 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
-def test_deterministic_exclusion_precedes_official_bypass(monkeypatch):
+def test_routine_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
     story = _story(
-        "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
+        "Cambodian border police seize 874kg of ketamine in local operation",
         domain="pressocm.gov.kh",
         source="Press OCM",
     )
+    assert bot.hard_official(story) is True
     monkeypatch.setattr(
         bot, "ai_relevant",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
