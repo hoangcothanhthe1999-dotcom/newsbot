@@ -212,6 +212,7 @@ def test_thai_service_official_sites_are_tier_one_and_trusted(bot, domain):
         domain,
     )
     assert bot.item_tier(story) == 1
+    assert bot.hard_official(story) is False
     story["gnews"] = True
     assert bot.scope_ok(story, {"vn": True, "intl": True, "trusted": True}) is True
 
