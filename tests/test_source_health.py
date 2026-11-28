@@ -151,3 +151,44 @@ def test_source_decision_record_contains_cache_and_cooldown_counts(bot, monkeypa
     assert source_record["cache_hit"] == 1
     assert source_record["cooldown_skip"] == 1
 
+def test_stat_src_skip_thread_safety(bot):
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "src:https://parallel.example/"
+    workers = 12
+    increments = 100
+
+    def count_skips(_):
+        for _ in range(increments):
+            bot.stat_src_skip(key, "cache_hit")
+            bot.stat_src_skip(key, "cooldown_skip")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(count_skips, range(workers)))
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cache_hit"] == workers * increments
+    assert stats["cooldown_skip"] == workers * increments
+
+
+def test_stat_src_skip_rejects_invalid_kind_without_mutation(bot):
+    key = "src:https://invalid-kind.example/"
+    with pytest.raises(ValueError):
+        bot.stat_src_skip(key, "invalid_type")
+    assert key not in bot.SESSION_STATS["src"]
+
+
+def test_mixed_source_states_remain_independent(bot):
+    key = "src:https://mixed-states.example/"
+    bot.stat_src(key, items=[{"id": "ok-story"}])
+    bot.stat_src(key, err="temporary failure")
+    bot.stat_src_skip(key, "cache_hit")
+    bot.stat_src_skip(key, "cooldown_skip")
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["n"] == 1
+    assert stats["ok"] == 1
+    assert stats["fail"] == 1
+    assert stats["cache_hit"] == 1
+    assert stats["cooldown_skip"] == 1
+
