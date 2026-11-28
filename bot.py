@@ -2518,6 +2518,11 @@ CULTURE_EVENT_TITLE_MARKERS = (
     "traditional wedding", "intangible cultural heritage",
     "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
 )
+FOREIGN_ASSISTANCE_MARKERS = (
+    "china-funded", "lancang-mekong cooperation", "lmc special fund",
+    "foreign aid", "development assistance", "grant from",
+    "loan from", "funded by the government of",
+)
 PROVINCIAL_COURTESY_EVENT_MARKERS = (
     "agricultural products festival", "provincial administration to attend",
 )
@@ -2542,9 +2547,10 @@ def is_out_of_scope_cambo_content(it):
     """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
     title = str(it.get("title", "")).lower()
     text = _cambo_text(it)
-    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS):
+    foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
+    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
         return True
-    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS):
+    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
         return True
     if (all(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
             and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)):
@@ -2555,6 +2561,7 @@ def is_out_of_scope_cambo_content(it):
         any(w in text for w in TOURISM_PROMOTION_MARKERS)
         and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         and not any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        and not foreign_assistance
     )
 
 

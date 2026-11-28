@@ -49,13 +49,23 @@ def test_substantive_japan_ambassador_meeting_remains_eligible_despite_tourism_t
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
-def test_temple_restoration_story_is_out_of_scope():
+def test_temple_restoration_without_foreign_assistance_is_out_of_scope():
     story = _story(
-        "China-Funded Restoration of Beng Mealea Temple Enters Second Phase",
+        "Restoration of Beng Mealea Temple Enters Second Phase",
         domain="akp.gov.kh",
         source="AKP",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_china_funded_lmc_temple_restoration_remains_eligible_as_aid():
+    story = _story(
+        "China-Funded Restoration of Beng Mealea Temple Enters Second Phase",
+        "The project is funded by the Lancang-Mekong Cooperation Special Fund of China.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_senior_leader_meditation_event_remains_eligible_under_existing_scope():
