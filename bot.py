@@ -2563,7 +2563,7 @@ def is_out_of_scope_cambo_content(it):
         "ambassador" in text
         and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
     )
-    formal_mou = re.search(r"\\bmou\\b", text) is not None
+    formal_mou = re.search(r"\bmou\b", text) is not None
     tourism_diplomacy = (
         any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or ambassador_meeting

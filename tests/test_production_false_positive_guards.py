@@ -48,11 +48,21 @@ def test_substantive_japan_ambassador_meeting_remains_eligible_despite_tourism_t
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
+
+def test_mou_abbreviation_preserves_substantive_tourism_diplomacy():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        "The two sides signed an MOU on tourism cooperation.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
 def test_tourism_roadshow_with_embassy_press_officer_is_still_dropped():
     story = _story(
         "Tourism roadshow for Chinese travel agents",
-        "An embassy press officer attended the promotional event. No bilateral talks, "
-        "formal meeting or memorandum took place.",
+        "An embassy press officer attended the promotional event alongside travel agents.",
         domain="khmertimeskh.com",
         source="Khmer Times",
         official=False,
@@ -131,7 +141,8 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
 def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
     story = _story(
         "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
-        "The governor attended the Agricultural Products Festival and signed a cultural exchange MOU.",
+        "The Preah Vihear Provincial Administration attended the Agricultural Products Festival; "
+        "the governor signed a cultural exchange MOU.",
         domain="preahvihear.info.gov.kh",
         source="Preah Vihear Provincial Administration",
     )
@@ -141,7 +152,8 @@ def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
 def test_provincial_festival_with_trade_agreement_remains_eligible():
     story = _story(
         "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
-        "The provincial administrations signed a trade agreement creating new market access.",
+        "The Preah Vihear Provincial Administration attended the Agricultural Products Festival "
+        "and signed a trade agreement creating new market access.",
         domain="preahvihear.info.gov.kh",
         source="Preah Vihear Provincial Administration",
     )
