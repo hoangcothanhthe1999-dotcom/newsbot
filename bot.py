@@ -2524,7 +2524,7 @@ FOREIGN_ASSISTANCE_MARKERS = (
     "loan from", "funded by the government of",
 )
 PROVINCIAL_COURTESY_EVENT_MARKERS = (
-    "agricultural products festival", "provincial administration to attend",
+    "agricultural products festival", "provincial administration",
 )
 PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
     "investment agreement", "trade agreement", "security agreement",
