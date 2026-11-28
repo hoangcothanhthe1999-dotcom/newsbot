@@ -298,7 +298,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Quốc phòng Thái Lan", "url": "https://www.mod.go.th/"},
     {"name": "Lục quân Hoàng gia Thái Lan", "url": "https://rta.mi.th/"},
     {"name": "Hải quân Hoàng gia Thái Lan", "url": "https://www.navy.mi.th/"},
-    {"name": "Không quân Hoàng gia Thái Lan", "url": "https://www.rtaf.mi.th/"},
+    {"name": "Không quân Hoàng gia Thái Lan", "url": "https://welcome-page.rtaf.mi.th/"},
     {"name": "Bộ tư lệnh các lực lượng vũ trang Thái Lan", "url": "https://www.rtarf.mi.th/"},
     {"name": "Văn phòng Thủ tướng Thái Lan", "url": "https://www.thaigov.go.th/"},
     {"name": "Hội đồng Hiến pháp", "url": "https://ccc.gov.kh/"},
