@@ -198,3 +198,46 @@ def test_thai_military_fighter_procurement_is_kept(bot):
         "www.mod.go.th",
     )
     assert bot.fallback_ok(story) is True
+
+@pytest.mark.parametrize("domain", [
+    "rta.mi.th",
+    "navy.mi.th",
+    "rtaf.mi.th",
+    "rtarf.mi.th",
+])
+def test_thai_service_official_sites_are_tier_one_and_trusted(bot, domain):
+    story = item(
+        "Royal Thai military announces procurement of new radar and fighter aircraft",
+        domain,
+    )
+    assert bot.item_tier(story) == 1
+    story["gnews"] = True
+    assert bot.scope_ok(story, {"vn": True, "intl": True, "trusted": True}) is True
+
+
+@pytest.mark.parametrize("domain,title", [
+    ("navy.mi.th", "Royal Thai Navy announces procurement of new frigates and radar systems"),
+    ("rtaf.mi.th", "Royal Thai Air Force conducts combat aircraft exercise near the border"),
+    ("rtarf.mi.th", "Royal Thai Armed Forces deploy troops for border security operation"),
+])
+def test_thai_service_military_topics_survive_ai_fallback(bot, domain, title):
+    story = item(title, domain)
+    assert bot.fallback_ok(story) is True
+
+
+@pytest.mark.parametrize("domain,title", [
+    ("navy.mi.th", "Royal Thai Navy holds routine staff development workshop"),
+    ("rtaf.mi.th", "Royal Thai Air Force holds annual administrative training seminar"),
+])
+def test_thai_service_routine_administration_does_not_survive_ai_fallback(bot, domain, title):
+    story = item(title, domain)
+    assert bot.fallback_ok(story) is False
+
+
+def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
+    story = item(
+        "Royal Thai Navy conducts patrol exercise near Myanmar border",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
+
