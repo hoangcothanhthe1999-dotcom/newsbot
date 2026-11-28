@@ -296,3 +296,19 @@ def test_thai_air_force_internal_sports_and_cultural_day_is_dropped(bot):
         "rtaf.mi.th",
     )
     assert bot.fallback_ok(story) is False
+
+
+def test_thai_navy_myanmar_border_story_is_kept_when_cambodia_is_also_involved(bot):
+    story = item(
+        "Royal Thai Navy conducts military exercise near Myanmar border and reports Cambodia-Thailand maritime security coordination",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is True
+
+
+def test_thai_army_internal_cultural_day_is_dropped(bot):
+    story = item(
+        "Royal Thai Army organizes annual internal cultural day",
+        "rta.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
