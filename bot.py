@@ -2499,10 +2499,11 @@ OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
     "healthcare institutions", "public health policy",
 )
-TOURISM_PROMOTION_TITLE_MARKERS = (
+TOURISM_PROMOTION_MARKERS = (
     "tourism potential", "tourism roadshow", "tourism promotion",
-    "roadshow for", "travel trade representatives", "travel agents",
+    "travel trade representatives", "travel agents",
     "attract chinese visitors", "visit cambodia",
+    "ctb, siem reap airport host roadshow", "700 chinese agents",
 )
 TOURISM_POLICY_EXCEPTIONS = (
     "national tourism policy", "tourism development master plan",
@@ -2510,7 +2511,7 @@ TOURISM_POLICY_EXCEPTIONS = (
 )
 TOURISM_DIPLOMACY_EXCEPTIONS = (
     "ambassador", "bilateral talks", "bilateral meeting",
-    "memorandum of understanding", "mou", "foreign minister",
+    "memorandum of understanding", "foreign minister",
 )
 CULTURE_EVENT_TITLE_MARKERS = (
     "temple restoration", "restoration of beng mealea",
@@ -2551,7 +2552,7 @@ def is_out_of_scope_cambo_content(it):
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
         return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
     return (
-        any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
+        any(w in text for w in TOURISM_PROMOTION_MARKERS)
         and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         and not any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
     )
