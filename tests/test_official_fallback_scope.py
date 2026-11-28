@@ -243,6 +243,7 @@ def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
     )
     assert bot.fallback_ok(story) is False
 
+
 @pytest.mark.parametrize("url", [
     "https://rta.mi.th/",
     "https://www.navy.mi.th/",
