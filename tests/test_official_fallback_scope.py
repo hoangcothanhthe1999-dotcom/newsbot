@@ -199,6 +199,7 @@ def test_thai_military_fighter_procurement_is_kept(bot):
     )
     assert bot.fallback_ok(story) is True
 
+
 @pytest.mark.parametrize("domain", [
     "rta.mi.th",
     "navy.mi.th",
