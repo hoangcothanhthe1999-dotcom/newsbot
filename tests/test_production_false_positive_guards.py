@@ -1,0 +1,131 @@
+"""Regression tests from production false positives on 2026-11-28."""
+import bot
+
+
+def _story(title, desc="", domain="pressocm.gov.kh", source="Press OCM", official=True):
+    return {
+        "id": title[:32],
+        "title": title,
+        "desc": desc,
+        "domain": domain,
+        "source": source,
+        "official": official,
+        "ts": 1_795_000_000,
+        "link": f"https://{domain}/story",
+        "lang": "en",
+    }
+
+
+def test_sri_lanka_healthcare_models_are_out_of_scope():
+    story = _story(
+        "Arab-Asian MPs study Sri Lanka public healthcare models",
+        "A Cambodian parliamentary delegation visited healthcare institutions in Sri Lanka.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_tourism_roadshow_for_chinese_agents_is_out_of_scope():
+    story = _story(
+        "CTB, Siem Reap airport host roadshow for 700 Chinese agents",
+        "The Cambodia Tourism Board engaged travel trade representatives to attract visitors.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_tourism_promotion_with_japan_is_not_kept_as_diplomacy_only():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        "The meeting focused on tourism promotion and visitor arrivals.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_temple_restoration_story_is_out_of_scope():
+    story = _story(
+        "China-Funded Restoration of Beng Mealea Temple Enters Second Phase",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_meditation_event_is_out_of_scope_even_with_senior_leader():
+    story = _story(
+        "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_routine_monthly_tax_notice_in_khmer_is_out_of_scope():
+    story = _story(
+        "សេចក្តីជូនដំណឹង ស្តីពីការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែតុលា ឆ្នាំ២០២៦",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_deterministic_exclusion_precedes_official_bypass(monkeypatch):
+    story = _story(
+        "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_high_value_manufacturing_investment_is_not_dropped():
+    story = _story(
+        "Cambodia shifts investment focus to high-value manufacturing",
+        "Cambodia seeks more high-value manufacturing investment and technology transfer.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+def test_diplomatic_meeting_is_not_dropped():
+    story = _story(
+        "Hun Manet meets Myanmar President Min Aung Hlaing for bilateral talks",
+        domain="t.me",
+        source="Prime Minister Hun Manet",
+        official=True,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+def test_national_tax_rate_reform_is_not_dropped():
+    story = _story(
+        "Cambodia announces new tax rate reform for nationwide implementation",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+def test_out_of_scope_guards_do_not_change_other_topics():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide("regional security", story) is None

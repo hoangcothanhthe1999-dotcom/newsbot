@@ -2269,7 +2269,7 @@ def ai_relevant(pairs):
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
+                "- Tin có lãnh đạo cấp cao hoặc Bộ trưởng => CÓ khi nội dung thực chất là quyết sách, chỉ đạo, tuyên bố chính sách, đàm phán/quan hệ ngoại giao, hoặc hoạt động chính trị, kinh tế, quốc phòng, an ninh thuộc phạm vi theo dõi. Chỉ có mặt, chủ trì hay phát biểu nghi lễ tại hoạt động du lịch, văn hóa, tôn giáo, thể thao, từ thiện, giao lưu xã hội hoặc sự kiện quảng bá KHÔNG đủ để giữ.\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
                 "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
@@ -2494,11 +2494,59 @@ def is_routine_drug_enforcement(it):
     return not any(w in text for w in DRUG_CASE_EXCEPTIONS)
 
 
+OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
+    "public healthcare", "healthcare models", "healthcare delivery",
+    "healthcare institutions", "public health policy",
+)
+TOURISM_PROMOTION_TITLE_MARKERS = (
+    "tourism potential", "tourism roadshow", "tourism promotion",
+    "roadshow for", "travel trade representatives", "travel agents",
+    "attract chinese visitors", "visit cambodia",
+)
+TOURISM_POLICY_EXCEPTIONS = (
+    "national tourism policy", "tourism development master plan",
+    "tourism infrastructure investment", "tourism investment policy",
+)
+CULTURE_EVENT_TITLE_MARKERS = (
+    "meditation event", "temple restoration", "restoration of beng mealea",
+    "traditional wedding", "intangible cultural heritage",
+)
+ROUTINE_TAX_COMPLIANCE_MARKERS = (
+    "monthly tax return", "monthly tax filing", "monthly tax payment",
+    "tax return deadline", "deadline for monthly tax",
+    "បង់ពន្ធប្រចាំខែ", "ដាក់លិខិតប្រកាសពន្ធប្រចាំខែ",
+    "ការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែ",
+)
+TAX_POLICY_EXCEPTIONS = (
+    "new tax rate", "tax reform", "new tax law", "tax policy",
+    "tax exemption", "tax incentive", "tax code amendment",
+    "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
+)
+
+
+def is_out_of_scope_cambo_content(it):
+    """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
+    title = str(it.get("title", "")).lower()
+    text = _cambo_text(it)
+    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS):
+        return True
+    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS):
+        return True
+    if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
+        return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
+    if (any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
+            and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)):
+        return True
+    return False
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ (tin thể thao/giải trí rõ ràng), None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if tag != CAMBO_TAG:
         return None
+    if is_out_of_scope_cambo_content(it):
+        return False
     if is_greeting_only(it):
         return False
     if is_routine_drug_enforcement(it):
@@ -2624,22 +2672,24 @@ def drop_irrelevant(entries):
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
-    if not pairs:
-        return entries, []
-    ok, unknown = ai_relevant(pairs)
+    if pairs:
+        ok, unknown = ai_relevant(pairs)
+    else:
+        ok, unknown = set(), set()
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
+        # Deterministic exclusions must precede keyword and official-source bypasses.
+        pd = pre_decide(t, it)
+        if pd is not None:
+            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
-        pd = pre_decide(t, it)
-        if pd is not None:
-            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
