@@ -76,3 +76,37 @@ def test_telegram_channel_failure_is_counted(bot, monkeypatch):
     stats = bot.SESSION_STATS["src"]["tgch:" + username]
     assert stats["fail"] == 1
     assert stats["ok"] == 0
+
+def test_source_cooldown_skip_is_counted_separately(bot):
+    home = "https://cooldown.example/"
+    key = "src:" + home
+    cached = [{"id": "cached-story"}]
+    bot.STATE["health"][key] = {"fail": 1, "ok": 0, "last_ok": 0, "err": "temporary",
+                                "skip_until": bot.time.time() + 300, "since": bot.time.time(), "alerted": False}
+    bot._feed_cache[key] = {"items": cached, "at": bot.time.time() - 3600}
+
+    assert bot.fetch_source(home) == cached
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cooldown_skip"] == 1
+    assert stats["cache_hit"] == 0
+    assert stats["ok"] == 0
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
+
+def test_source_fresh_cache_hit_is_counted_separately(bot):
+    home = "https://cached.example/"
+    key = "src:" + home
+    cached = [{"id": "cached-story"}]
+    bot._feed_cache[key] = {"items": cached, "at": bot.time.time()}
+
+    assert bot.fetch_source(home) == cached
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cache_hit"] == 1
+    assert stats["cooldown_skip"] == 0
+    assert stats["ok"] == 0
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
