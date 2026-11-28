@@ -2577,6 +2577,25 @@ def is_out_of_scope_cambo_content(it):
     )
 
 
+def has_cambo_scope_override(it):
+    """Positive scope signals that must survive the generic junk-title gate."""
+    text = _cambo_text(it)
+    foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
+    ambassador_meeting = (
+        "ambassador" in text
+        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+    )
+    formal_mou = re.search(r"\\bmou\\b", text) is not None
+    return (
+        foreign_assistance
+        or ambassador_meeting
+        or formal_mou
+        or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+    )
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
@@ -2590,7 +2609,8 @@ def pre_decide(tag, it):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
-    if not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
+    if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
+            and not has_cambo_scope_override(it)):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
         return True
