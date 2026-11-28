@@ -121,3 +121,33 @@ def test_cooldown_skip_does_not_count_as_source_failure(bot):
 
     assert stats["fail"] == 0
     assert "many_sources_failed" not in bot.run_flags(runsum)
+
+def test_source_failure_remains_visible_after_cache_skip(bot):
+    key = "src:https://intermittent.example/"
+    bot.stat_src(key, err="temporary upstream error")
+    bot.stat_src_skip(key, "cache_hit")
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["fail"] == 1
+    assert stats["cache_hit"] == 1
+    assert stats["ok"] == 0
+
+
+def test_source_decision_record_contains_cache_and_cooldown_counts(bot, monkeypatch, tmp_path):
+    key = "src:https://decision.example/"
+    bot.stat_src_skip(key, "cache_hit")
+    bot.stat_src_skip(key, "cooldown_skip")
+    decisions = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(decisions))
+    monkeypatch.setattr(bot, "log_run_ledger", lambda: None)
+    monkeypatch.setattr(bot, "TRACE_COUNTS", {})
+    monkeypatch.setattr(bot, "STALE_DROPPED", {"n": 0})
+
+    bot.log_session_summary()
+
+    import json
+    records = [json.loads(line) for line in decisions.read_text(encoding="utf-8").splitlines()]
+    source_record = next(row for row in records if row["stage"] == "source_stats")
+    assert source_record["cache_hit"] == 1
+    assert source_record["cooldown_skip"] == 1
+
