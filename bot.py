@@ -2513,8 +2513,10 @@ THAI_MILITARY_FALLBACK_WORDS = (
     "fighter", "aircraft", "f-16", "f16", "gripen", "jas 39", "drone", "missile",
     "radar", "air defense", "air defence", "howitzer", "armored vehicle", "armoured vehicle",
     "troop", "troops", "deployment", "deploy", "border", "ceasefire",
-    "military exercise", "warship", "submarine",
+    "military exercise", "warship", "submarine", "frigate", "destroyer", "naval vessel",
     "อาวุธ", "รถถัง", "ชายแดน", "หยุดยิง", "ซ้อมรบ", "ฝึกซ้อม",
+    "เรือรบ", "เรือฟริเกต", "เรือดำน้ำ", "เครื่องบินขับไล่", "อากาศยาน", "เรดาร์",
+    "ขีปนาวุธ", "ระบบป้องกันภัยทางอากาศ", "อาวุธปล่อยนำวิถี", "ยุทโธปกรณ์",
 )
 
 
