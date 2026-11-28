@@ -2510,7 +2510,7 @@ TOURISM_POLICY_EXCEPTIONS = (
     "tourism infrastructure investment", "tourism investment policy",
 )
 TOURISM_DIPLOMACY_EXCEPTIONS = (
-    "ambassador", "bilateral talks", "bilateral meeting",
+    "bilateral talks", "bilateral meeting",
     "memorandum of understanding", "foreign minister",
 )
 CULTURE_EVENT_TITLE_MARKERS = (
@@ -2527,8 +2527,10 @@ PROVINCIAL_COURTESY_EVENT_MARKERS = (
     "agricultural products festival", "provincial administration to attend",
 )
 PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
-    "signed an agreement", "memorandum of understanding", "investment project",
-    "market access", "trade agreement", "policy decision",
+    "investment agreement", "trade agreement", "security agreement",
+    "border management agreement", "investment project", "market access",
+    "trade corridor", "industrial cooperation", "joint infrastructure",
+    "policy decision", "joint patrol",
 )
 ROUTINE_TAX_COMPLIANCE_MARKERS = (
     "monthly tax return", "monthly tax filing", "monthly tax payment",
@@ -2556,11 +2558,21 @@ def is_out_of_scope_cambo_content(it):
             and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
-        return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
+        return not any(w in title for w in TAX_POLICY_EXCEPTIONS)
+    ambassador_meeting = (
+        "ambassador" in text
+        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+    )
+    formal_mou = re.search(r"\\bmou\\b", text) is not None
+    tourism_diplomacy = (
+        any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or ambassador_meeting
+        or formal_mou
+    )
     return (
         any(w in text for w in TOURISM_PROMOTION_MARKERS)
         and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
-        and not any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        and not tourism_diplomacy
         and not foreign_assistance
     )
 

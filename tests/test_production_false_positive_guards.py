@@ -41,12 +41,23 @@ def test_tourism_roadshow_for_chinese_agents_is_out_of_scope():
 def test_substantive_japan_ambassador_meeting_remains_eligible_despite_tourism_topic():
     story = _story(
         "Cambodia, Japan to Promote Cambodia's Tourism Potential",
-        "Minister of Tourism met Japan's ambassador and requested a memorandum of understanding "
-        "on tourism cooperation.",
+        "Minister of Tourism met Japan's ambassador and requested an MOU on tourism cooperation.",
         domain="akp.gov.kh",
         source="AKP",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_tourism_roadshow_with_embassy_press_officer_is_still_dropped():
+    story = _story(
+        "Tourism roadshow for Chinese travel agents",
+        "An embassy press officer attended the promotional event. No bilateral talks, "
+        "formal meeting or memorandum took place.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
 def test_temple_restoration_without_foreign_assistance_is_out_of_scope():
@@ -87,6 +98,16 @@ def test_routine_monthly_tax_notice_in_khmer_is_out_of_scope():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_monthly_tax_notice_footer_tax_policy_phrase_does_not_override_drop():
+    story = _story(
+        "Monthly tax filing and payment notice for October 2026",
+        "Routine deadline reminder. Generic footer text: tax policy information.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
 def test_khmer_wedding_unesco_nomination_is_out_of_scope():
     story = _story(
         "ក្រសួងវប្បធម៌ បានស្នើសុំចុះបញ្ជីអាពាហ៍ពិពាហ៍ខ្មែរ ទៅអង្គការ UNESCO",
@@ -105,6 +126,26 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
         source="Preah Vihear Provincial Administration",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The governor attended the Agricultural Products Festival and signed a cultural exchange MOU.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_provincial_festival_with_trade_agreement_remains_eligible():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The provincial administrations signed a trade agreement creating new market access.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_routine_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
