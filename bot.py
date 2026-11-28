@@ -2534,14 +2534,12 @@ def is_out_of_scope_cambo_content(it):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
         return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
-    if (any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
-            and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)):
-        return True
-    return False
+    return (any(w in title for w in TOURISM_PROMOTION_TITLE_MARKERS)
+            and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS))
 
 
 def pre_decide(tag, it):
-    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ (tin thể thao/giải trí rõ ràng), None = hỏi AI.
+    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if tag != CAMBO_TAG:
         return None
