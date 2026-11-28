@@ -77,6 +77,7 @@ def test_telegram_channel_failure_is_counted(bot, monkeypatch):
     assert stats["fail"] == 1
     assert stats["ok"] == 0
 
+
 def test_source_cooldown_skip_is_counted_separately(bot):
     home = "https://cooldown.example/"
     key = "src:" + home
@@ -110,3 +111,15 @@ def test_source_fresh_cache_hit_is_counted_separately(bot):
     assert stats["fail"] == 0
     assert stats["n"] == 0
 
+
+
+
+def test_cooldown_skip_does_not_count_as_source_failure(bot):
+    key = "src:https://cooldown-only.example/"
+    bot.stat_src_skip(key, "cooldown_skip")
+
+    stats = bot.SESSION_STATS["src"][key]
+    runsum = {"src_total": 1, "src_fail": 0, "fetched": 0}
+
+    assert stats["fail"] == 0
+    assert "many_sources_failed" not in bot.run_flags(runsum)
