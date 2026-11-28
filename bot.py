@@ -748,7 +748,7 @@ def stat_src(key, items=None, err=None):
             d["err"] = str(err)[:60]
 
 
-def stat_src_skip(key, kind, items=None):
+def stat_src_skip(key, kind):
     """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
     if kind not in ("cache_hit", "cooldown_skip"):
         raise ValueError("Loại bỏ qua nguồn không hợp lệ")
@@ -853,11 +853,11 @@ def fetch_source(home, name=""):
     h = health(key)
     if time.time() < h["skip_until"]:
         cached_items = _feed_cache.get(key, {}).get("items", [])
-        stat_src_skip(key, "cooldown_skip", cached_items)
+        stat_src_skip(key, "cooldown_skip")
         return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
-        stat_src_skip(key, "cache_hit", cache.get("items", []))
+        stat_src_skip(key, "cache_hit")
         return cache.get("items", [])
     res = resolve_source(home)
     try:
