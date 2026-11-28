@@ -2585,7 +2585,7 @@ def has_cambo_scope_override(it):
         "ambassador" in text
         and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
     )
-    formal_mou = re.search(r"\\bmou\\b", text) is not None
+    formal_mou = re.search(r"\bmou\b", text) is not None
     return (
         foreign_assistance
         or ambassador_meeting
