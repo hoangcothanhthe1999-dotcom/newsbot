@@ -279,3 +279,20 @@ def test_thai_service_neighbor_border_story_is_dropped_without_cambodia_link(bot
         "navy.mi.th",
     )
     assert bot.fallback_ok(story) is False
+
+
+
+def test_thai_navy_maritime_patrol_aircraft_and_radar_procurement_is_kept(bot):
+    story = item(
+        "Royal Thai Navy procures new maritime patrol aircraft and defense radar systems",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is True
+
+
+def test_thai_air_force_internal_sports_and_cultural_day_is_dropped(bot):
+    story = item(
+        "Royal Thai Air Force organizes annual internal staff sports day and cultural celebration",
+        "rtaf.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
