@@ -203,7 +203,7 @@ def test_thai_military_fighter_procurement_is_kept(bot):
 @pytest.mark.parametrize("domain", [
     "rta.mi.th",
     "navy.mi.th",
-    "rtaf.mi.th",
+    "welcome-page.rtaf.mi.th",
     "rtarf.mi.th",
 ])
 def test_thai_service_official_sites_are_tier_one_and_trusted(bot, domain):
@@ -241,4 +241,13 @@ def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
         "navy.mi.th",
     )
     assert bot.fallback_ok(story) is False
+
+@pytest.mark.parametrize("url", [
+    "https://rta.mi.th/",
+    "https://www.navy.mi.th/",
+    "https://welcome-page.rtaf.mi.th/",
+    "https://www.rtarf.mi.th/",
+])
+def test_thai_service_sources_are_in_cambodia_topic(bot, url):
+    assert "src:" + url in bot.topic_feeds("campuchia")
 
