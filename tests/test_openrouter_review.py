@@ -55,6 +55,26 @@ def test_review_summary_error_accepts_complete_exact_template():
     assert review_summary_error(summary, "b" * 40) is None
 
 
+def test_review_summary_rejects_out_of_order_and_extra_lines():
+    sha = "c" * 40
+    summary = "\\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Đã kiểm tra.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    lines = summary.splitlines()
+    out_of_order = "\\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
+    assert review_summary_error(out_of_order, sha) == "required_sections_out_of_order"
+    assert review_summary_error(summary + "\\nExtra line", sha) == "unexpected_summary_lines"
+
+
 def test_reviewer_model_is_explicitly_free():
     assert DEFAULT_MODEL == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert DEFAULT_MODEL.endswith(":free")
