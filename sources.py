@@ -312,7 +312,8 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Chính phủ Thái Lan – vấn đề nổi bật (RSS)", "url": "https://thailand.go.th/issue-rss"},
     {"name": "PRD Thái Lan – Thái Lan–Campuchia/UNCLOS (RSS)", "url": "https://thailand.prd.go.th/en/content/category/xml/id/3243"},
     {"name": "Đại sứ quán Mỹ tại Campuchia", "url": "https://kh.usembassy.gov/"},
-    {"name": "ASEAN", "url": "https://asean.org/"},
+    # RSS tin chính thức; trang chủ không qua được bộ phân tích, còn feed được robots cho phép.
+    {"name": "ASEAN – News (RSS)", "url": "https://asean.org/category/news/feed/"},
     {"name": "ADB – tin Campuchia", "url": "https://www.adb.org/where-we-work/cambodia"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
 ]
