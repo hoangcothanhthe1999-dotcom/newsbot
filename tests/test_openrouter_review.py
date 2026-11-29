@@ -29,9 +29,11 @@ def test_reviewer_refuses_prs_that_modify_golden_or_state_files():
 
 def test_secret_scanner_detects_provider_keys_and_private_key_marker():
     openrouter_key = "sk-or-v1-" + ("A" * 32)
+    github_fine_grained_token = "github_pat_" + ("A" * 40)
     telegram_token = "123456:" + ("A" * 25)
     private_key_marker = "-----BEGIN " + "PRIVATE KEY-----"
     assert contains_secret(openrouter_key) is True
+    assert contains_secret(github_fine_grained_token) is True
     assert contains_secret(telegram_token) is True
     assert contains_secret(private_key_marker) is True
     assert contains_secret("ordinary source text without credentials") is False
