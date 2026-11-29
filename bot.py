@@ -914,11 +914,18 @@ def fetch_channel(username):
     """Kênh Telegram -> danh sách tin (mỗi bài đăng = 1 tin; dòng đầu làm tiêu đề)."""
     key = "tgch:" + username
     cache = _feed_cache.get(key, {})
-    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
-        return cache["items"]
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
     r = tg_reader.get_reader() if tg_reader else None
     if not r and not web_reader:
+        err = "Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+        mark_fail(key, err)
+        stat_src(key, err=err)
         return cache.get("items", [])
+    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
+        stat_src_skip(key, "cache_hit")
+        return cache["items"]
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
@@ -944,7 +951,8 @@ def fetch_channel(username):
 
 
 def channel_urls():
-    return ["tgch:" + c["u"] for c in STATE.get("channels", [])] if (tg_reader or web_reader) else []
+    # Luôn đưa kênh đã cấu hình vào phiên quét để lỗi thiếu bộ đọc được ghi nhận, không âm thầm bỏ qua.
+    return ["tgch:" + c["u"] for c in STATE.get("channels", [])]
 
 
 def official_urls():
@@ -1801,28 +1809,56 @@ def safe_get(url, hops=4, **kw):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-_robots = {}          # domain -> RobotFileParser | None
-_article_block = {}   # domain -> thời điểm được thử lại
+ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồn tại mỗi giờ
+ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
+_robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
+_article_block = {}           # domain -> thời điểm được thử lại
 
 
 def robots_allows(url):
-    """Tôn trọng robots.txt của từng báo khi đọc toàn văn bài viết."""
+    """Tôn trọng robots.txt khi đọc toàn văn; lỗi xác minh thì tạm dừng, không mặc định cho phép."""
     from urllib.robotparser import RobotFileParser
     p = urlparse(url)
-    dom = p.netloc
-    if dom not in _robots:
-        rp = RobotFileParser()
+    dom = p.netloc.lower()
+    if p.scheme not in ("http", "https") or not dom:
+        return False
+
+    now = time.time()
+    cached = _robots.get(dom)
+    if cached and now < cached[1]:
+        rp = cached[0]
+    else:
+        rp = False
+        ttl = ROBOTS_RETRY_TTL
         try:
             r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10)
-            if r.status_code == 200:
+            if 200 <= r.status_code < 300:
+                rp = RobotFileParser()
+                rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
+                ttl = ROBOTS_CACHE_TTL
+            elif r.status_code in (404, 410):
+                rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
+                ttl = ROBOTS_CACHE_TTL
             else:
-                rp = None  # không có robots.txt -> được phép
-        except Exception:
-            rp = None
-        _robots[dom] = rp
-    rp = _robots[dom]
-    return True if rp is None else rp.can_fetch(UA, url)
+                log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
+                         dom, r.status_code)
+        except Exception as e:
+            log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                     dom, type(e).__name__)
+        _robots[dom] = (rp, now + ttl)
+
+    if rp is None:
+        return True
+    if rp is False:
+        return False
+    try:
+        return rp.can_fetch(UA, url)
+    except Exception as e:
+        log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                 dom, type(e).__name__)
+        _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
+        return False
 
 
 def fetch_text(item):
@@ -1838,7 +1874,11 @@ def fetch_text(item):
         return ""
     try:
         if not robots_allows(url):
-            _article_block[dom] = time.time() + 24 * 3600
+            robots_entry = _robots.get(urlparse(url).netloc.lower())
+            # Chỉ chặn 24 giờ khi robots.txt đã đọc được và thực sự cấm URL.
+            # Lỗi mạng / HTTP tạm thời dùng ROBOTS_RETRY_TTL, không khóa toàn văn cả ngày.
+            if robots_entry and robots_entry[0] is not False:
+                _article_block[dom] = time.time() + 24 * 3600
             return ""
         import trafilatura
         with domain_slot(url):
@@ -2633,22 +2673,25 @@ def drop_irrelevant(entries):
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
-    if not pairs:
-        return entries, []
-    ok, unknown = ai_relevant(pairs)
+    if pairs:
+        ok, unknown = ai_relevant(pairs)
+    else:
+        ok, unknown = set(), set()
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
+        # Deterministic exclusions (greeting/routine drug enforcement) must
+        # take precedence over keyword and official-source bypasses.
+        pd = pre_decide(t, it)
+        if pd is not None:
+            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
-        pd = pre_decide(t, it)
-        if pd is not None:
-            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
@@ -3602,11 +3645,17 @@ def health_report():
         d = dict(_day_stats())
         bad, total = [], 0
         for k, h in STATE.get("health", {}).items():
-            if not k.startswith("src:"):
+            if not k.startswith(("src:", "px:", "tgch:")):
                 continue
             total += 1
             if h.get("fail", 0) >= 3:
-                bad.append(SRC_NAMES.get(k) or domain_of(k[4:]))
+                if k.startswith("src:"):
+                    label = SRC_NAMES.get(k) or domain_of(k[4:])
+                elif k.startswith("px:"):
+                    label = SRC_NAMES.get(k) or k[3:] or "proxy"
+                else:
+                    label = "@" + k[5:] if k[5:] else "Telegram"
+                bad.append(label)
         save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]
