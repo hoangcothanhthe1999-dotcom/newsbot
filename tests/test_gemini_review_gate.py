@@ -276,3 +276,40 @@ def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
     assert "ref: ${{ steps.base.outputs.sha }}" in workflow
     assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
     assert "github.event.pull_request.base.sha" not in workflow
+
+
+def test_summary_gate_requires_exact_sha_and_all_ordered_sections():
+    sha = "b" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary, sha) is None
+    assert review_summary_error(summary, "c" * 40) == "missing_or_mismatched_sha"
+    assert review_summary_error(summary.replace("Test đối kháng đề xuất: Không có.\\n", ""), sha) == "missing_or_duplicate_required_section"
+    assert review_summary_error(summary.replace("Phạm vi thay đổi: Đúng.\\n", ""), sha) == "missing_or_duplicate_required_section"
+
+
+def test_summary_gate_rejects_extra_lines_and_wrong_section_order():
+    sha = "d" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary + "\\nLời kết", sha) == "missing_exact_final_verdict"
+    lines = summary.splitlines()
+    lines[2], lines[3] = lines[3], lines[2]
+    assert review_summary_error("\\n".join(lines), sha) == "required_sections_out_of_order"
+
+
+def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "e" * 40)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", _valid_summary("f" * 40))
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "skipped")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "missing_or_mismatched_sha" in result
+    assert "KET_LUAN: PASS" not in result
