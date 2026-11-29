@@ -281,18 +281,20 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     assert "INCONCLUSIVE" in result
     assert "KET_LUAN: PASS" not in result
 
-def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
+def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "id: base" in workflow
-    assert 'BASE_REF: ${{ github.event.pull_request.base.ref }}' in workflow
-    assert 'python scripts/resolve_review_base.py --remote origin --branch "$BASE_REF" --github-output "$GITHUB_OUTPUT"' in workflow
-    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
-    assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
+    assert "pull_request_target:" in workflow
+    assert "ref: ${{ github.event.pull_request.base.ref }}" in workflow
+    assert 'run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in workflow
+    assert 'git fetch --no-tags origin "$PR_SHA"' in workflow
+    assert "path: .pr-head" in workflow
+    assert "persist-credentials: false" in workflow
+    assert 'python scripts/build_review_diff.py --base "$BASE_SHA" --head "$SHA" --output .gemini-review/pr.diff' in workflow
     assert "github.event.pull_request.base.sha" not in workflow
 
 
@@ -408,8 +410,9 @@ def test_workflow_runs_verdict_gate_from_trusted_base_checkout():
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "python .review-tools/scripts/gemini_review_gate.py" in workflow
-    assert "python scripts/gemini_review_gate.py" not in workflow
+    assert "pull_request_target:" in workflow
+    assert "python scripts/gemini_review_gate.py" in workflow
+    assert "python .review-tools/scripts/gemini_review_gate.py" not in workflow
 
 
 def test_workflow_runs_groq_from_trusted_base_before_openrouter():
@@ -422,7 +425,8 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     groq_pos = workflow.index("- name: Groq kiểm định dự phòng")
     openrouter_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
     assert groq_pos < openrouter_pos
-    assert ".review-tools/scripts/groq_review.py" in workflow
+    assert "python scripts/groq_review.py" in workflow
+    assert "PR_HEAD_ROOT: .pr-head" in workflow
     assert "trusted_groq_reviewer_not_available_in_base" in workflow
     assert ".groq-bootstrap" not in workflow
     assert "python scripts/groq_review.py" not in workflow
