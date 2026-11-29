@@ -235,14 +235,17 @@ def main() -> int:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         reason = "unknown"
+        error_type = "unknown"
+        error_code = "unknown"
         try:
             error_body = json.loads(exc.read(4096).decode("utf-8", "replace"))
             error = error_body.get("error", {})
-            message = (
-                str(error.get("message", "")).lower()
-                if isinstance(error, dict)
-                else ""
-            )
+            if isinstance(error, dict):
+                message = str(error.get("message", "")).lower()
+                error_type = str(error.get("type", "unknown"))
+                error_code = str(error.get("code", "unknown"))
+            else:
+                message = ""
             if "daily" in message and any(
                 term in message for term in ("quota", "limit")
             ):
@@ -257,7 +260,9 @@ def main() -> int:
                 reason = "provider_error"
         except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError):
             pass
-        return fail(f"http_{exc.code}_{reason}")
+        safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:16]
+        safe_code = re.sub(r"[^a-z0-9_-]", "_", error_code.lower())[:20]
+        return fail(f"http_{exc.code}_{reason}_{safe_type}_{safe_code}")
     except (urllib.error.URLError, TimeoutError):
         return fail("network_or_timeout")
     except (json.JSONDecodeError, UnicodeDecodeError):
