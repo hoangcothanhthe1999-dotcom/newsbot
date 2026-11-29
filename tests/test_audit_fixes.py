@@ -197,3 +197,45 @@ def test_health_report_includes_failed_telegram_channels(bot, monkeypatch):
 
     assert "Nguồn: 0/1 đọc được." in sent[0][1]
     assert "Đang hỏng: @news." in sent[0][1]
+
+
+def test_fetch_source_reports_rss_endpoint_failure_and_keeps_parent_cache(bot, monkeypatch):
+    home = "https://example.com/"
+    endpoint = "https://example.com/feed.xml"
+    cached = [{"id": "old", "title": "Cached item", "link": "https://example.com/old"}]
+    bot._feed_cache.clear()
+    bot._feed_cache["src:" + home] = {"items": cached, "at": 0}
+    bot.SESSION_STATS["src"].clear()
+    bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "resolve_source", lambda *a, **k: {"type": "rss", "url": endpoint})
+
+    def failed_feed(url):
+        bot.mark_fail(url, "HTTP 503")
+        return []
+
+    monkeypatch.setattr(bot, "fetch_feed", failed_feed)
+    out = bot.fetch_source(home)
+
+    assert out == cached
+    assert bot.health("src:" + home)["fail"] == 1
+    assert bot.SESSION_STATS["src"]["src:" + home]["fail"] == 1
+    assert bot.SESSION_STATS["src"]["src:" + home]["ok"] == 0
+
+
+def test_fetch_source_accepts_valid_empty_rss_feed(bot, monkeypatch):
+    home = "https://example.com/"
+    endpoint = "https://example.com/feed.xml"
+    bot._feed_cache.clear()
+    bot.SESSION_STATS["src"].clear()
+    bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "resolve_source", lambda *a, **k: {"type": "rss", "url": endpoint})
+
+    def valid_empty_feed(url):
+        bot.mark_ok(url)  # fetch_feed marks a valid RSS response (including zero entries) healthy
+        return []
+
+    monkeypatch.setattr(bot, "fetch_feed", valid_empty_feed)
+    assert bot.fetch_source(home) == []
+    assert bot.health("src:" + home)["fail"] == 0
+    assert bot.SESSION_STATS["src"]["src:" + home]["ok"] == 1
+    assert bot.SESSION_STATS["src"]["src:" + home]["fail"] == 0
