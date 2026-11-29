@@ -74,7 +74,7 @@ def test_send_success_marks_and_stores(monkeypatch, quiet):
 
 def test_overflow_failure_not_marked(monkeypatch, quiet):
     def send(cid, text, *a, **k):
-        return None if text.startswith("📚") else {"message_id": 1}
+        return None if "ITEM o2" in text else {"message_id": 1}
     _deliver_env(monkeypatch, send)
     monkeypatch.setattr(bot, "MAX_PER_CYCLE", 1)
     cs = {"_id": "1", "titles": [], "sent": {}}

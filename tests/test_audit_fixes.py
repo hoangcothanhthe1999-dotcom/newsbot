@@ -83,6 +83,34 @@ def test_owner_claim_still_works_locally(bot, monkeypatch):
     assert bot.STATE["owner"] == "333"
 
 
+
+def test_asean_news_rss_replaces_unparseable_homepage(bot):
+    url = "https://asean.org/category/news/feed/"
+    matching = [source for source in bot.OFFICIAL_SITES if "asean.org" in source.get("url", "")]
+    assert len(matching) == 1
+    assert matching[0]["url"] == url
+
+
+def test_foreign_official_asean_feed_requires_cambodia_and_topic_relevance(bot):
+    relevant = {
+        "id": "asean-cambodia-border",
+        "title": "ASEAN discusses Cambodia-Thailand border management and trade",
+        "desc": "The meeting reviewed border security and cross-border trade cooperation.",
+        "domain": "asean.org",
+        "source": "ASEAN Secretariat",
+        "official": False,
+    }
+    unrelated = {
+        "id": "asean-laos-event",
+        "title": "ASEAN Secretary-General meets Laos social welfare minister",
+        "desc": "The meeting discussed a domestic social welfare programme in Laos.",
+        "domain": "asean.org",
+        "source": "ASEAN Secretariat",
+        "official": False,
+    }
+    assert bot.item_tier(relevant) == 1
+    assert bot.fallback_ok(relevant) is True
+    assert bot.fallback_ok(unrelated) is False
 def test_health_report_includes_failed_proxy_sources(bot, monkeypatch):
     class FixedDateTime(dt.datetime):
         @classmethod
@@ -197,3 +225,31 @@ def test_health_report_includes_failed_telegram_channels(bot, monkeypatch):
 
     assert "Nguồn: 0/1 đọc được." in sent[0][1]
     assert "Đang hỏng: @news." in sent[0][1]
+
+
+def test_nation_thailand_direct_category_source_is_registered_without_official_bypass(bot):
+    url = "https://www.nationthailand.com/category/news"
+    assert any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+    story = {
+        "id": "nation-thailand-border-story",
+        "title": "Cambodia-Thailand border security talks resume",
+        "desc": "Officials discuss the border and ceasefire.",
+        "domain": "nationthailand.com",
+        "source": "The Nation Thailand",
+        "official": False,
+    }
+    assert bot.trusted("nationthailand.com") is True
+    assert bot.item_tier(story) == 3  # mainstream Thai media is not mislabeled as an official source
+    assert bot.fallback_ok(story) is True
+
+
+def test_nation_thailand_unrelated_local_story_does_not_pass_fallback(bot):
+    story = {
+        "id": "nation-thailand-local-story",
+        "title": "Thailand announces a routine local tourism event",
+        "desc": "Local travel promotion and festival schedule.",
+        "domain": "nationthailand.com",
+        "source": "The Nation Thailand",
+        "official": False,
+    }
+    assert bot.fallback_ok(story) is False
