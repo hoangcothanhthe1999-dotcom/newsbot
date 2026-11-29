@@ -12,7 +12,7 @@ from scripts.gemini_review_gate import (
 
 
 def _valid_summary(sha="a" * 40, verdict="PASS"):
-    return "\\n".join((
+    return "\n".join((
         f"SHA đã soát: {sha}",
         "Kiểm tra logic: Đã kiểm tra.",
         "Lỗi nghiêm trọng: 0",
@@ -23,14 +23,6 @@ def _valid_summary(sha="a" * 40, verdict="PASS"):
         f"KET_LUAN: {verdict}",
     ))
 
-from scripts.gemini_review_gate import (
-    fallback_routing_is_valid,
-    review_summary_error,
-    main,
-    parse_verdict,
-    select_summary,
-    should_run_openrouter_fallback,
-)
 
 
 def test_two_failed_gemini_steps_cannot_pass_from_stale_summary():
