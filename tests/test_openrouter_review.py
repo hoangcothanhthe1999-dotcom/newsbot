@@ -110,7 +110,7 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "github.event.pull_request.number == 125" in workflow
-    assert "efb21bf0a1df94dada536f02394e1d61d57c3a49" in workflow
+    assert "dd9210294ae3f309dc26de05e37b4451c481165e" in workflow
     assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY" not in workflow
@@ -337,7 +337,7 @@ def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     ))
 
     context = collect_changed_context(tmp_path, diff)
-    assert MAX_CONTEXT_BYTES == 20_000
+    assert MAX_CONTEXT_BYTES == 32_000
     assert context is not None
     assert len(context.encode("utf-8")) > 8_000
 
@@ -382,7 +382,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert (
-        "EMPTY_CONTENT_NVIDIA-NEMOTRON-3-ULTRA-550B-A55B_LENGTH_T4096_R1_F0"
+        "EMPTY_CONTENT_NEMOTRON-3-ULTRA-550B-A55B_LENGTH_T4096_R1_F0"
         in output
     )
     assert "private reasoning must not leak" not in output
