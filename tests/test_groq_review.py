@@ -54,8 +54,16 @@ def test_groq_summary_requires_exact_sha_all_sections_and_order():
     assert groq_review.review_summary_error(summary, sha) is None
     assert groq_review.review_summary_error(summary, "b" * 40) == "missing_or_mismatched_sha"
     assert groq_review.review_summary_error("KET_LUAN: PASS", sha) is not None
-    reversed_sections = "\n".join(reversed(summary.splitlines()))
-    assert groq_review.review_summary_error(reversed_sections, sha) is not None
+    lines = summary.splitlines()
+    reversed_sections = "\\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
+    assert (
+        groq_review.review_summary_error(reversed_sections, sha)
+        == "required_sections_out_of_order"
+    )
+    assert (
+        groq_review.review_summary_error(summary + "\\nExtra line", sha)
+        == "unexpected_summary_lines"
+    )
 
 
 def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
