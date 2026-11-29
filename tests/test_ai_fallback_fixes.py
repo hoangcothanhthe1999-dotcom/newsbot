@@ -102,3 +102,43 @@ def test_groq_400_no_pause(bot, monkeypatch):
     monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(400, text="bad"))
     assert bot._groq_call("p") is None
     assert bot._groq["off_until"] == 0.0
+
+
+def test_groq_sends_newsbot_user_agent(bot, monkeypatch):
+    sent = {}
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent["headers"] = headers
+        return FakeResp(200, {"choices": [{"message": {"content": "[1]"}}]})
+    monkeypatch.setattr(bot.requests, "post", fake_post)
+    assert bot._groq_call("p") == "[1]"
+    assert sent["headers"]["User-Agent"] == bot.UA
+
+
+@pytest.mark.parametrize("headers,expected", [
+    ({"retry-after": "90"}, 90.0),
+    ({"x-ratelimit-reset-requests": "1h2m3.5s"}, 3723.5),
+    ({"x-ratelimit-reset-tokens": "7m"}, 420.0),
+    ({"retry-after": "30", "x-ratelimit-reset-tokens": "1h"}, 3600.0),
+    ({}, 60.0),
+])
+def test_rate_limit_cooldown_respects_provider_reset_headers(bot, headers, expected):
+    assert bot._rate_limit_cooldown(headers) == expected
+
+
+def test_groq_429_uses_daily_quota_reset_header(bot, monkeypatch):
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(
+        429, text="rate limit", headers={"x-ratelimit-reset-requests": "12h"}))
+    now = bot.time.time()
+    assert bot._groq_call("p") is None
+    assert bot._groq["off_until"] >= now + 12 * 3600
+
+
+def test_openrouter_429_uses_retry_after_without_five_minute_cap(bot, monkeypatch):
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "fake-openrouter")
+    monkeypatch.setitem(bot._orr, "off_until", 0.0)
+    monkeypatch.setitem(bot._orr, "last", 0.0)
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(
+        429, text="rate limit", headers={"retry-after": "7200"}))
+    now = bot.time.time()
+    assert bot._openrouter_call("p") is None
+    assert bot._orr["off_until"] >= now + 7200
