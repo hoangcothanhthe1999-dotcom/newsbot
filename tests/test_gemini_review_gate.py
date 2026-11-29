@@ -473,11 +473,11 @@ def test_gemini_cli_settings_use_nested_read_only_allowlist():
     assert len(settings_blocks) == 2
     for settings in settings_blocks:
         assert settings["tools"]["core"] == [
-            "ReadFileTool",
-            "ReadManyFilesTool",
-            "GlobTool",
-            "GrepTool",
-            "LSTool",
+            "read_file",
+            "read_many_files",
+            "glob",
+            "grep_search",
+            "list_directory",
         ]
         assert settings["mcpServers"] == {}
         assert "coreTools" not in settings
@@ -485,3 +485,11 @@ def test_gemini_cli_settings_use_nested_read_only_allowlist():
             "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
             "WebSearchTool", "MemoryTool", "McpTool",
         }.intersection(settings["tools"]["core"])
+
+
+def test_pull_request_target_is_scoped_to_main():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    trigger = workflow.split("pull_request_target:", 1)[1].split("permissions:", 1)[0]
+    assert "branches: [main]" in trigger
+    for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):
+        assert path in trigger
