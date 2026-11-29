@@ -99,3 +99,20 @@ def test_failed_openrouter_step_cannot_pass_from_stale_summary():
     )
     assert summary == ""
     assert parse_verdict(summary) == "INCONCLUSIVE"
+
+
+def test_review_workflow_skips_gemini_retry_when_daily_quota_is_exhausted():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "GEMINI_ERROR: ${{ steps.gemini.outputs.error }}" in workflow
+    assert "TerminalQuotaError|daily quota|quota exceeded|HTTP 429" in workflow
+    assert "steps.gemini_quota.outputs.exhausted != 'true'" in workflow
+    assert "steps.gemini_quota.outputs.exhausted == 'true'" in workflow
+    assert (
+        "GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}"
+        in workflow
+    )
