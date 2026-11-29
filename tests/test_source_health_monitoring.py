@@ -49,13 +49,25 @@ def test_rss_with_zero_items_is_no_new_items_not_failed(bot):
     assert row["fail"] == 0
 
 
-@pytest.mark.parametrize("error", ["ReadTimeout: timed out", "HTTP 503 Service Unavailable"])
-def test_rss_timeout_and_http_error_are_failed(bot, error):
-    bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
-    bot.mark_fail("https://rss.example/feed.xml", error)
-    row = _row(bot, "rss:https://rss.example/feed.xml")
-    assert row["status"] == "failed"
-    assert row["err"] == error
+@pytest.mark.parametrize("failure", ["timeout", "http"])
+def test_rss_timeout_and_http_error_are_failed(bot, monkeypatch, failure):
+    from requests import Timeout
+
+    url = "https://rss.example/feed.xml"
+    if failure == "timeout":
+        monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_k: (_ for _ in ()).throw(Timeout("timed out")))
+    else:
+        response = SimpleNamespace(status_code=503, headers={"Retry-After": ""})
+        monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_k: response)
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+    monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(bot.random, "uniform", lambda *_a: 0.1)
+
+    assert bot._fetch_feed(url) == []
+    row = bot.health(url)
+    assert row["fail"] == 1
+    assert row["last_attempt"] > 0
+    assert "timed out" in row["err"] or "HTTP 503" in row["err"]
 
 
 def test_rss_parser_exception_is_recorded_without_network(bot, monkeypatch):
