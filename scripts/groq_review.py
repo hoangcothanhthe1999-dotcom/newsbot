@@ -231,7 +231,7 @@ def classify_http_error(status: int, body: bytes, reason_text: str = "") -> str:
     else:
         category = "provider_error"
 
-    safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:16]
+    safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:32]
     safe_code = re.sub(r"[^a-z0-9_-]", "_", error_code.lower())[:32]
     return f"http_{status}_{category}_{safe_type}_{safe_code}"
 
