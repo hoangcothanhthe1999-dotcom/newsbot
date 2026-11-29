@@ -48,13 +48,35 @@ def item(title, domain):
     }
 
 
-@pytest.mark.parametrize(("domain", "url"), SOURCES)
-def test_thai_security_agencies_are_trusted_for_search_only_not_directly_polled(bot, domain, url):
+DIRECT_SOURCES = [
+    ("amlo.go.th", "https://www.amlo.go.th/index.php/en/"),
+    ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
+    ("oncb.go.th", "https://www.oncb.go.th/information-news"),
+]
+SEARCH_ONLY_SOURCES = [
+    ("nsc.go.th", "https://www.nsc.go.th/"),
+    ("dsi.go.th", "https://www.dsi.go.th/en"),
+]
+
+
+@pytest.mark.parametrize(("domain", "url"), DIRECT_SOURCES)
+def test_verified_thai_security_sources_are_trusted_and_directly_polled(bot, domain, url):
+    story = item("Official agency reports Cambodia border security cooperation", domain)
+    assert bot.item_tier(story) == 1
+    assert bot.trusted(domain) is True
+    assert bot.hard_official(story) is False
+    assert any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+    assert "src:" + url in bot.topic_feeds("campuchia")
+
+
+@pytest.mark.parametrize(("domain", "url"), SEARCH_ONLY_SOURCES)
+def test_unverified_thai_security_sources_are_trusted_but_not_directly_polled(bot, domain, url):
     story = item("Official agency reports Cambodia border security cooperation", domain)
     assert bot.item_tier(story) == 1
     assert bot.trusted(domain) is True
     assert bot.hard_official(story) is False
     assert not any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+    assert "src:" + url not in bot.topic_feeds("campuchia")
 
 
 def test_nsc_is_trusted_for_search_results_but_not_directly_polled_until_verified(bot):
