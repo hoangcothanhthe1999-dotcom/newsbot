@@ -26,9 +26,7 @@ def valid_summary(sha: str) -> str:
 
 def prepare_context(tmp_path: Path, monkeypatch):
     sha = "a" * 40
-    trusted_tools = tmp_path / ".review-tools"
-    trusted_tools.mkdir()
-    (trusted_tools / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(
