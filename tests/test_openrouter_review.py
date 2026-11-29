@@ -57,7 +57,7 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "github.event.pull_request.number == 125" in workflow
-    assert "7801367008fd9541e28526209f682f724410cdd5" in workflow
+    assert "d3229fa301d2fd2de8a2198f4a9305ec9c601d3b" in workflow
     assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY" not in workflow
@@ -138,7 +138,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
         def read(self):
             return json.dumps(
                 {
-                    "model": "nvidia/nemotron-3-ultra:free",
+                    "model": "openai/gpt-oss-120b:free",
                     "choices": [{"message": {"content": summary}}],
                 }
             ).encode()
@@ -159,7 +159,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert captured["payload"]["model"] == "openrouter/free"
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert "nvidia/nemotron-3-ultra:free" in output
+    assert "openai/gpt-oss-120b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120
