@@ -936,10 +936,10 @@ def fetch_channel(username):
         mark_fail(key, err)
         stat_src(key, err=err)
         return cache.get("items", [])
-    mark_ok("tgreader:reader")
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
         stat_src_skip(key, "cache_hit")
         return cache["items"]
+    mark_ok("tgreader:reader")
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
@@ -1150,10 +1150,10 @@ def fetch_proxy(url):
         mark_fail(url, _redact(e))
         log.warning("Đọc hộ qua Apps Script lỗi: %s", _redact(e))
         return cache.get("items", [])
-    mark_ok(url, item_count=len(data))
     now = time.time()
     items = []
     data = [d for d in data if isinstance(d, dict)]   # phần tử lạ trong JSON web app: bỏ qua, không làm hỏng cả nguồn
+    mark_ok(url, item_count=len(data))
     src_errors = {}
     src_success = set()
     with state_lock:
@@ -3779,6 +3779,7 @@ def health_report():
         if legacy_bad:
             shown = ", ".join(legacy_bad[:8]) + (f" (+{len(legacy_bad) - 8} nguồn nữa)" if len(legacy_bad) > 8 else "")
             lines.append(f"Đang hỏng: {shown}.")
+        lines.append("Lưu ý: 'Nguồn' chỉ tính bản ghi health đã phát sinh (ngưỡng lỗi 3 lần); 'Giám sát nguồn' kiểm kê toàn bộ cấu hình.")
     if rows:
         lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
         for status in ("failed", "degraded", "not_configured", "not_polled"):
