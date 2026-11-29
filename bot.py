@@ -2596,6 +2596,20 @@ TAX_POLICY_BODY_EXCEPTIONS = (
 )
 
 
+def has_positive_marker(text, markers):
+    """Match substantive markers only when they are not negated in the same clause."""
+    clauses = re.split(r"[.!?;]+|\\bbut\\b|\\bhowever\\b|\\balthough\\b", text.lower())
+    for clause in clauses:
+        positions = [clause.find(marker) for marker in markers if marker in clause]
+        if not positions:
+            continue
+        prefix = clause[:min(positions)].replace("not only", "")
+        if re.search(r"\\b(?:no|not|without|none|neither|never|absence of|lack of)\\b", prefix):
+            continue
+        return True
+    return False
+
+
 def is_out_of_scope_cambo_content(it):
     """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
     title = str(it.get("title", "")).lower()
@@ -2608,7 +2622,7 @@ def is_out_of_scope_cambo_content(it):
     if (
         any(w in text for w in PROVINCIAL_COURTESY_ACTOR_MARKERS)
         and any(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
-        and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+        and not has_positive_marker(text, PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
         and not foreign_assistance
     ):
         return True
