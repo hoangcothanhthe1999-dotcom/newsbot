@@ -26,7 +26,9 @@ def valid_summary(sha: str) -> str:
 
 def prepare_context(tmp_path: Path, monkeypatch):
     sha = "a" * 40
-    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    trusted_tools = tmp_path / ".review-tools"
+    trusted_tools.mkdir()
+    (trusted_tools / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(
@@ -38,9 +40,10 @@ def prepare_context(tmp_path: Path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
+    (tmp_path / "reviewed.py").write_text("print('base version')\n", encoding="utf-8")
     pr_head = tmp_path / ".pr-head"
     pr_head.mkdir()
-    (pr_head / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
+    (pr_head / "reviewed.py").write_text("print('PR version')\n", encoding="utf-8")
     output = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GROQ_API_KEY", "test-only-gsk-dummy")
@@ -131,6 +134,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 22_000
+    assert groq_review.MAX_CONTEXT_BYTES == 8_000
     assert captured["timeout"] == 120
 
 
@@ -147,6 +151,15 @@ def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch
     result = output.read_text(encoding="utf-8")
     assert "HTTP_429" in result
     assert "test-only-gsk-dummy" not in result
+
+
+def test_groq_context_uses_pr_head_data_not_base_checkout(tmp_path, monkeypatch):
+    prepare_context(tmp_path, monkeypatch)
+    diff = (tmp_path / ".gemini-review" / "pr.diff").read_text(encoding="utf-8")
+    context = groq_review.collect_changed_context(tmp_path / ".pr-head", diff)
+    assert context is not None
+    assert "PR version" in context
+    assert "base version" not in context
 
 
 def test_groq_context_collection_rejects_symlink_escape(tmp_path):
