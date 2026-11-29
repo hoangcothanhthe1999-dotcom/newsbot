@@ -1708,7 +1708,7 @@ def lang_source_urls(langs):
 
 
 def custom_source_urls(c):
-    return ["src:" + s["url"] for s in c.get("sources", [])]
+    return ["src:" + s["url"] for s in c.get("sources", []) if not s.get("disabled")]
 
 
 def keyword_gnews_urls(kw, when="1d", intl=True, langs=()):
@@ -1868,6 +1868,8 @@ def chat_subs(c, fetched, now, max_age=None):
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw, collect_keyword(kw, fetched, now, "1d", max_age, langs)) for kw in c["keywords"]]
     for src in c.get("sources", []):
+        if src.get("disabled"):
+            continue
         if src.get("all"):   # nguồn riêng chọn "nhận mọi tin"
             items = [it for it in fetched.get("src:" + src["url"], []) if fresh(it, now, max_age)]
             subs.append(("s:" + src["url"], "📡 " + src.get("name", domain_of(src["url"])), items))
