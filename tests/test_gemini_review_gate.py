@@ -506,8 +506,8 @@ def test_comment_job_rechecks_head_sha_and_does_not_publish_raw_errors():
 
 def test_review_summary_rejects_secret_material_before_publication():
     sha = "a" * 40
-    summary = valid_summary(sha).replace(
-        "Kiểm tra logic: đã kiểm tra.",
+    summary = _valid_summary(sha).replace(
+        "Kiểm tra logic: Đã kiểm tra.",
         "Kiểm tra logic: phát hiện gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456.",
     )
-    assert gemini_review_gate.review_summary_error(summary, sha) == "secret_detected_in_summary"
+    assert review_summary_error(summary, sha) == "secret_detected_in_summary"
