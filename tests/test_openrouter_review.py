@@ -11,6 +11,7 @@ from scripts.openrouter_review import (
     contains_secret,
     has_forbidden_paths,
     is_truncated_diff,
+    review_summary_error,
     valid_review_summary,
 )
 
@@ -18,6 +19,40 @@ from scripts.openrouter_review import (
 def test_reviewer_context_limits_cover_pr125_review_payload():
     assert MAX_CONTEXT_BYTES >= 24_000
     assert MAX_TOTAL_BYTES >= 90_000
+
+
+def test_review_summary_error_reports_missing_final_verdict_without_content():
+    summary = "\n".join(
+        (
+            "SHA đã soát: " + "a" * 40,
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+        )
+    )
+    assert (
+        review_summary_error(summary, "a" * 40)
+        == "missing_exact_final_verdict"
+    )
+
+
+def test_review_summary_error_accepts_complete_exact_template():
+    summary = "\n".join(
+        (
+            "SHA đã soát: " + "b" * 40,
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    assert review_summary_error(summary, "b" * 40) is None
 
 
 def test_reviewer_model_is_explicitly_free():

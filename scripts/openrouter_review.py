@@ -99,7 +99,7 @@ def contains_secret(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)
 
 
-def valid_review_summary(summary: str, expected_sha: str) -> bool:
+def review_summary_error(summary: str, expected_sha: str) -> str | None:
     lines = [line.strip() for line in summary.splitlines() if line.strip()]
     valid_verdicts = {"KET_LUAN: PASS", "KET_LUAN: FAIL", "KET_LUAN: INCONCLUSIVE"}
     required_sections = (
@@ -110,12 +110,23 @@ def valid_review_summary(summary: str, expected_sha: str) -> bool:
         "Test hồi quy đủ sức",
         "Phạm vi thay đổi",
     )
-    return bool(
-        lines
-        and lines[0] == f"SHA đã soát: {expected_sha}"
-        and lines[-1] in valid_verdicts
-        and all(section in summary for section in required_sections)
-    )
+    if not lines:
+        return "empty_summary"
+    if lines[0] != f"SHA đã soát: {expected_sha}":
+        return "missing_or_mismatched_sha"
+    if lines[-1] not in valid_verdicts:
+        return "missing_exact_final_verdict"
+    missing = [section for section in required_sections if section not in summary]
+    if missing:
+        return "missing_required_sections_" + "_".join(
+            re.sub(r"[^a-z0-9]+", "_", section.lower()).strip("_")[:24]
+            for section in missing
+        )
+    return None
+
+
+def valid_review_summary(summary: str, expected_sha: str) -> bool:
+    return review_summary_error(summary, expected_sha) is None
 
 
 def collect_changed_context(repo_root: Path, diff: str) -> str | None:
@@ -230,7 +241,16 @@ def main() -> int:
         "Tuân thủ nguyên văn quy trình soát trong GEMINI.md được cung cấp bên dưới. Nếu thiếu ngữ cảnh, "
         "diff bị cắt, không đọc hết thay đổi hoặc không đủ bằng chứng, phải kết luận INCONCLUSIVE. "
         "Chỉ PASS khi không có lỗi nghiêm trọng và đã đọc hết diff. Dòng cuối cùng phải đúng một trong: "
-        "KET_LUAN: PASS, KET_LUAN: FAIL, KET_LUAN: INCONCLUSIVE."
+        "KET_LUAN: PASS, KET_LUAN: FAIL, KET_LUAN: INCONCLUSIVE. "
+        "Bắt buộc dùng đúng mẫu sau, không thêm lời mở đầu hoặc kết thúc, không đổi sang tiếng Anh.\n"
+        f"SHA đã soát: {sha_match.group(1)}\n"
+        "Kiểm tra logic: ...\n"
+        "Lỗi nghiêm trọng: ...\n"
+        "Lỗi thông thường: ...\n"
+        "Test đối kháng đề xuất: ...\n"
+        "Test hồi quy đủ sức: ...\n"
+        "Phạm vi thay đổi: ...\n"
+        "KET_LUAN: PASS hoặc FAIL hoặc INCONCLUSIVE."
     )
     user_prompt = (
         "=== QUY TẮC REVIEW TIN CẬY TỪ BASE ===\n" + policy
@@ -249,7 +269,7 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_completion_tokens": 4096,
+        "max_completion_tokens": 8192,
     }
     request = urllib.request.Request(
         API_URL,
@@ -337,8 +357,15 @@ def main() -> int:
         )
     if contains_secret(summary):
         return fail("possible_secret_in_model_output")
-    if not valid_review_summary(summary, sha_match.group(1)):
-        return fail("incomplete_or_invalid_review_summary")
+    summary_error = review_summary_error(summary, sha_match.group(1))
+    if summary_error:
+        usage = result.get("usage") or {}
+        finish_reason = str(choice.get("finish_reason", "unknown"))
+        completion_tokens = usage.get("completion_tokens", "unknown")
+        return fail(
+            f"incomplete_or_invalid_review_summary_{summary_error}_"
+            f"{finish_reason}_t{completion_tokens}"
+        )
 
     write_output("summary", summary.strip())
     write_output("model", model_used)
