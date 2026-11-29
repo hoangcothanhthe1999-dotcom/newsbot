@@ -196,6 +196,7 @@ jobs:
           FALLBACK_SUMMARY: ${{ steps.openrouter.outputs.summary }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}
           FALLBACK_ERRORS: ${{ steps.openrouter.outputs.error }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/gemini_review_gate.py
 
       - uses: actions/upload-artifact@v7
