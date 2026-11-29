@@ -216,8 +216,8 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_completion_tokens": 4096,
         "reasoning_effort": "none",
+        "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(
         API_URL,
@@ -271,6 +271,7 @@ def main() -> int:
     model_used = str(result.get("model") or DEFAULT_MODEL)
     if model_used != "openrouter/free" and not model_used.endswith(":free"):
         return fail("router_selected_non_free_model")
+    write_output("model", model_used)
 
     try:
         choice = result["choices"][0]

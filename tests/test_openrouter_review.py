@@ -13,8 +13,7 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_model_is_explicitly_free():
-    assert DEFAULT_MODEL == "google/gemma-4-26b-a4b-it:free"
-    assert DEFAULT_MODEL.endswith(":free")
+    assert DEFAULT_MODEL == "openrouter/free"
 
 
 def test_reviewer_refuses_prs_that_modify_golden_or_state_files():
