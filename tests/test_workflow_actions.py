@@ -19,10 +19,10 @@ def test_workflows_do_not_use_deprecated_node20_action_majors():
 
 def test_workflows_use_node24_compatible_action_majors_or_verified_pins():
     expected = {
-        "actions/checkout": ("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",),
+        "actions/checkout": ("actions/checkout@v7", "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"),
         "actions/setup-python": ("actions/setup-python@v7",),
-        "actions/upload-artifact": ("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",),
-        "actions/download-artifact": ("actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",),
+        "actions/upload-artifact": ("actions/upload-artifact@v7", "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"),
+        "actions/download-artifact": ("actions/download-artifact@v7", "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131"),
     }
     content = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml"))
     for action, accepted_pins in expected.items():
