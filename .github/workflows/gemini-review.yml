@@ -74,7 +74,7 @@ jobs:
         if: github.event.pull_request.number == 141
         uses: actions/checkout@v7
         with:
-          ref: 38ea4ce6d8581682597b4f1b6d1967545d03a8b8
+          ref: 804ebc697005eb61c4bdfb212d3b322fd7be8c8c
           path: .groq-bootstrap
           persist-credentials: false
 
