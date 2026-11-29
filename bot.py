@@ -3760,6 +3760,25 @@ def health_report():
     lines = [f"{now.strftime('%H:%M')} Tổng kết hôm nay: gửi {sent} tin; AI loại {off} lạc đề, {dup} trùng, {stale} quá tuổi.",
              f"Phiên chạy: {d['sessions']}; lúc chuyển phiên hở lâu nhất {d['max_gap']} phút.",
              f"AI: {AI['status']}."]
+    # Duy trì dòng tổng kết legacy cho các dashboard/test cũ; chi tiết mới bên dưới kiểm kê cả nguồn chưa polling.
+    legacy = [(key, health_data) for key, health_data in STATE.get("health", {}).items()
+              if key.startswith(("src:", "px:", "tgch:"))]
+    legacy_bad = []
+    for key, health_data in legacy:
+        if health_data.get("fail", 0) < 3:
+            continue
+        if key.startswith("src:"):
+            label = SRC_NAMES.get(key) or domain_of(key[4:])
+        elif key.startswith("px:"):
+            label = SRC_NAMES.get(key) or key[3:] or "proxy"
+        else:
+            label = "@" + key[5:] if key[5:] else "Telegram"
+        legacy_bad.append(label)
+    if legacy:
+        lines.append(f"Nguồn: {len(legacy) - len(legacy_bad)}/{len(legacy)} đọc được.")
+        if legacy_bad:
+            shown = ", ".join(legacy_bad[:8]) + (f" (+{len(legacy_bad) - 8} nguồn nữa)" if len(legacy_bad) > 8 else "")
+            lines.append(f"Đang hỏng: {shown}.")
     if rows:
         lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
         for status in ("failed", "degraded", "not_configured", "not_polled"):
