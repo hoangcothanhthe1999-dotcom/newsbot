@@ -150,6 +150,8 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
+    assert ".groq-bootstrap" not in workflow
+    assert "trusted_groq_reviewer_not_available_in_base" in workflow
     assert "- name: Groq kiểm định dự phòng" in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
     assert (
