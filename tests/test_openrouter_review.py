@@ -56,7 +56,10 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY" not in workflow
-    assert "steps.gemini.outcome == 'failure' && steps.gemini2.outcome == 'failure'" in workflow
+    assert (
+        "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
+        "|| steps.gemini_quota.outputs.exhausted == 'true')"
+    ) in workflow
 
 
 def test_openrouter_review_requires_sha_sections_and_final_verdict():
