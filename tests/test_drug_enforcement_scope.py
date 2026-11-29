@@ -131,5 +131,46 @@ def test_thai_drug_policy_exception_is_preserved(bot):
 
 def test_chinese_drug_policy_exception_is_preserved(bot):
     story = _item("Police seize ketamine in a routine operation")
-    story["desc"] = "禁毒政策和药物治疗"
+    story["desc"] = "禁毒政策和戒毒康复"
     assert not bot.is_routine_drug_enforcement(story)
+
+
+def test_medical_checkup_does_not_exempt_a_routine_drug_bust(bot):
+    story = _item("Police seize 20kg of ketamine in routine operation")
+    story["desc"] = "The suspect was taken to hospital for a medical checkup."
+    assert bot.is_routine_drug_enforcement(story)
+
+
+def test_new_legislation_on_narcotics_is_preserved(bot):
+    story = _item(
+        "Police seize ketamine as parliament passes new legislation on narcotics control"
+    )
+    assert not bot.is_routine_drug_enforcement(story)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "គោលនយោបាយរបស់អាជ្ញាធរត្រូវបានពិនិត្យឡើងវិញ",
+        "យុទ្ធសាស្ត្ររបស់អាជ្ញាធរត្រូវបានប្រកាស",
+    ],
+)
+def test_generic_khmer_policy_or_strategy_words_do_not_exempt_a_drug_bust(
+    bot, description
+):
+    story = _item("Police seize ketamine in a routine operation")
+    story["desc"] = description
+    assert bot.is_routine_drug_enforcement(story)
+
+
+@pytest.mark.parametrize("description", ["政府出台新法", "地方政府发布新规"])
+def test_generic_chinese_law_words_do_not_exempt_a_drug_bust(bot, description):
+    story = _item("Police seize ketamine in a routine operation")
+    story["desc"] = description
+    assert bot.is_routine_drug_enforcement(story)
+
+
+def test_generic_thai_new_law_phrase_does_not_exempt_a_drug_bust(bot):
+    story = _item("Police seize ketamine in a routine operation")
+    story["desc"] = "รัฐบาลประกาศกฎหมายใหม่"
+    assert bot.is_routine_drug_enforcement(story)
