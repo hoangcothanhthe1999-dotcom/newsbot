@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import urllib.error
 import urllib.request
@@ -62,17 +63,7 @@ def is_truncated_diff(diff: str) -> bool:
 
 
 def has_forbidden_paths(diff: str) -> bool:
-    for line in diff.splitlines():
-        raw_path = None
-        if line.startswith(("+++ b/", "--- a/")):
-            raw_path = line[6:].strip().strip('"')
-        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
-            fields = line.split(" ", 2)
-            if len(fields) < 3:
-                return True
-            raw_path = fields[2].strip().strip('"')
-        if not raw_path:
-            continue
+    def forbidden(raw_path: str) -> bool:
         path = PurePosixPath(raw_path)
         parts = {part.lower() for part in path.parts}
         name = path.name.lower()
@@ -88,13 +79,33 @@ def has_forbidden_paths(diff: str) -> bool:
             "credentials.json",
         }:
             return True
-        if (
-            name.startswith(".env")
-            or name.endswith((".secret", ".secrets"))
-        ):
+        return name.startswith(".env") or name.endswith((".secret", ".secrets"))
+
+    for line in diff.splitlines():
+        raw_paths: list[str] = []
+        if line.startswith("diff --git "):
+            try:
+                header_paths = shlex.split(line[len("diff --git "):])
+            except ValueError:
+                return True
+            if len(header_paths) != 2:
+                return True
+            for item in header_paths:
+                if item.startswith(("a/", "b/")):
+                    raw_paths.append(item[2:])
+                else:
+                    return True
+        elif line.startswith(("+++ b/", "--- a/")):
+            raw_paths.append(line[6:].strip().strip('"'))
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            fields = line.split(" ", 2)
+            if len(fields) < 3:
+                return True
+            raw_paths.append(fields[2].strip().strip('"'))
+
+        if any(forbidden(raw_path) for raw_path in raw_paths):
             return True
     return False
-
 
 def contains_secret(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)
@@ -151,7 +162,10 @@ def valid_review_summary(summary: str, expected_sha: str) -> bool:
 
 def collect_changed_context(repo_root: Path, diff: str) -> str | None:
     """Collect small local excerpts around changed hunks; the complete patch is in diff."""
-    if any(line == "GIT binary patch" for line in diff.splitlines()):
+    if any(
+        line == "GIT binary patch" or line.startswith("Binary files ")
+        for line in diff.splitlines()
+    ):
         return None
     ranges: dict[str, list[tuple[int, int]]] = {}
     current_path = ""
