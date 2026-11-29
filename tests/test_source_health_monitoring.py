@@ -1,12 +1,12 @@
 """Offline regression coverage for source health inventory and status semantics."""
+from contextlib import nullcontext
+
 import importlib
 import os
 import sys
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
