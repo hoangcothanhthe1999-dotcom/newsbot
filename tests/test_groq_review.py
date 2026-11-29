@@ -64,6 +64,7 @@ def test_groq_summary_requires_exact_sha_all_sections_and_order():
         groq_review.review_summary_error(summary.replace("\nKET_LUAN:", "\nExtra line\nKET_LUAN:"), sha)
         == "unexpected_summary_lines"
     )
+    assert groq_review.review_summary_error(summary.replace("\\nLỗi nghiêm trọng:", "\\n\\nLỗi nghiêm trọng:"), sha) == "unexpected_summary_lines"
 
 
 def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
@@ -176,3 +177,10 @@ def test_groq_classifies_model_permission_403_without_leaking_response():
         "http_403_permission_permissions_error_model_permission_blocked_project"
     )
     assert "blocked at the project level" not in code
+
+
+def test_groq_request_budget_respects_project_tpm_ceiling():
+    # Keep prompt + bounded completion safely below the project's 8K TPM ceiling.
+    assert groq_review.MAX_TOTAL_BYTES <= 28_000
+    assert groq_review.MAX_CONTEXT_BYTES <= 8_000
+    assert groq_review.MAX_COMPLETION_TOKENS <= 600
