@@ -413,5 +413,7 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     openrouter_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
     assert groq_pos < openrouter_pos
     assert ".review-tools/scripts/groq_review.py" in workflow
-    assert "cmp -s scripts/groq_review.py .groq-bootstrap/scripts/groq_review.py" in workflow
+    assert "trusted_groq_reviewer_not_available_in_base" in workflow
+    assert ".groq-bootstrap" not in workflow
+    assert "python scripts/groq_review.py" not in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
