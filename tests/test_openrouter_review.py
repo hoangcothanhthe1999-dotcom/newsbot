@@ -72,7 +72,7 @@ def test_review_summary_rejects_out_of_order_and_extra_lines():
     lines = summary.splitlines()
     out_of_order = "\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
     assert review_summary_error(out_of_order, sha) == "required_sections_out_of_order"
-    assert review_summary_error(summary + "\nExtra line", sha) == "unexpected_summary_lines"
+    assert review_summary_error(summary.replace("\nKET_LUAN:", "\nExtra line\nKET_LUAN:"), sha) == "unexpected_summary_lines"
 
 
 def test_reviewer_model_is_explicitly_free():
