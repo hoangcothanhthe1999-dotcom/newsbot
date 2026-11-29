@@ -1934,6 +1934,28 @@ _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
+def _rate_limit_cooldown(headers, default=60.0):
+    """Compute cooldown from Retry-After and reset headers."""
+    candidates = []
+    headers = headers or {}
+    retry_after = headers.get("Retry-After") or headers.get("retry-after")
+    if retry_after:
+        try:
+            candidates.append(float(retry_after))
+        except (TypeError, ValueError):
+            pass
+    for key in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
+        value = str(headers.get(key) or "").strip().lower()
+        if not value:
+            continue
+        parts = re.findall(r"(\d+(?:\.\d+)?)\s*(h|m|s)", value)
+        if parts and "".join(n + unit for n, unit in parts) == re.sub(r"\s+", "", value):
+            candidates.append(sum(float(n) * {"h": 3600, "m": 60, "s": 1}[unit]
+                                  for n, unit in parts))
+    valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
+    return max(valid) if valid else float(default)
+
+
 def _openrouter_call(prompt):
     """AI dự phòng thứ ba (OpenRouter, tương thích OpenAI). Chỉ chạy khi có OPENROUTER_API_KEY."""
     if not OPENROUTER_KEY or time.time() < _orr["off_until"]:
@@ -1960,11 +1982,9 @@ def _openrouter_call(prompt):
         ai_set(True, f"hoạt động tốt (OpenRouter dự phòng, {OPENROUTER_MODEL})")
         return out
     if r.status_code == 429:
-        try:
-            ra = float(r.headers.get("retry-after", "30"))
-        except ValueError:
-            ra = 30.0
-        _orr["off_until"] = time.time() + min(max(ra, 10), 300)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0)
+        _orr["off_until"] = time.time() + cooldown
+        log.warning("OpenRouter rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 402, 403):
         _orr["off_until"] = time.time() + 3600
         log.warning("Khóa OpenRouter bị từ chối (HTTP %s)", r.status_code)
@@ -2028,7 +2048,8 @@ def _groq_call(prompt):
             "messages": [{"role": "user", "content": prompt + "\n\nChỉ trả lời bằng JSON hợp lệ, không thêm chữ nào khác."}]}
     try:
         r = requests.post("https://api.groq.com/openai/v1/chat/completions",
-                          headers={"Authorization": "Bearer " + GROQ_KEY}, json=body, timeout=40)
+                          headers={"Authorization": "Bearer " + GROQ_KEY, "User-Agent": UA},
+                          json=body, timeout=40)
     except Exception as e:
         log.warning("Groq lỗi mạng: %s", e)
         return None
@@ -2042,11 +2063,9 @@ def _groq_call(prompt):
         ai_set(True, f"hoạt động tốt (Groq dự phòng, {GROQ_MODEL})")
         return out
     if r.status_code == 429:
-        try:
-            ra = float(r.headers.get("retry-after", "30"))
-        except ValueError:
-            ra = 30.0
-        _groq["off_until"] = time.time() + min(max(ra, 10), 300)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0)
+        _groq["off_until"] = time.time() + cooldown
+        log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _groq["off_until"] = time.time() + 3600
         log.warning("Khóa Groq bị từ chối (HTTP %s)", r.status_code)
