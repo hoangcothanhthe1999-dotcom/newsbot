@@ -1,0 +1,71 @@
+name: Temporary Groq audit for PR 125
+
+on:
+  push:
+    branches:
+      - audit/groq-review-125
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  groq-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR head under review
+        uses: actions/checkout@v7
+        with:
+          ref: 3dc64a6765ddb0f9a941b197032e2ce44ce4b09d
+          path: pr
+          persist-credentials: false
+
+      - name: Checkout trusted review policy from main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: pr/.review-tools
+          persist-credentials: false
+
+      - name: Prepare PR metadata and full diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pr/.gemini-review
+          {
+            echo 'PR: #125'
+            echo 'SHA: 3dc64a6765ddb0f9a941b197032e2ce44ce4b09d'
+            gh pr view 125 --repo hoangcothanhthe1999-dotcom/newsbot --json title,body --jq '"Title: " + .title + "\n\n" + .body'
+          } > pr/.gemini-review/pr_info.txt
+          gh pr diff 125 --repo hoangcothanhthe1999-dotcom/newsbot > pr/.gemini-review/pr.diff
+
+      - name: Run isolated Groq reviewer
+        id: groq
+        continue-on-error: true
+        working-directory: pr
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: openai/gpt-oss-120b
+        run: python scripts/groq_review.py
+
+      - name: Save sanitized audit result
+        if: always()
+        env:
+          SUMMARY: ${{ steps.groq.outputs.summary }}
+          ERROR: ${{ steps.groq.outputs.error }}
+        run: |
+          mkdir -p audit-result
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          Path('audit-result/summary.md').write_text(os.environ.get('SUMMARY', ''), encoding='utf-8')
+          Path('audit-result/error.txt').write_text(os.environ.get('ERROR', ''), encoding='utf-8')
+          PY
+
+      - name: Upload audit result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: groq-audit-125
+          path: audit-result
