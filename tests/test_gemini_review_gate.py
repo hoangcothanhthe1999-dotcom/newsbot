@@ -294,6 +294,8 @@ def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     assert 'git fetch --no-tags origin "$PR_SHA"' in workflow
     assert "path: .pr-head" in workflow
     assert "persist-credentials: false" in workflow
+    assert "persist-credentials: true" not in workflow
+    assert 'GH_TOKEN: ${{ github.token }}' in workflow
     assert 'python scripts/build_review_diff.py --base "$BASE_SHA" --head "$SHA" --output .gemini-review/pr.diff' in workflow
     assert "github.event.pull_request.base.sha" not in workflow
 
@@ -427,7 +429,7 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert groq_pos < openrouter_pos
     assert "python scripts/groq_review.py" in workflow
     assert "PR_HEAD_ROOT: .pr-head" in workflow
-    assert "trusted_groq_reviewer_not_available_in_base" in workflow
     assert ".groq-bootstrap" not in workflow
-    assert "python scripts/groq_review.py" not in workflow
+    assert "python scripts/groq_review.py" in workflow
+    assert "python .review-tools/scripts/groq_review.py" not in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
