@@ -3697,9 +3697,9 @@ def setup_profile():
             "Newsbot theo dõi Campuchia: chính trị và hoạt động lãnh đạo; ngoại giao; "
             "biên giới Campuchia–Thái Lan và Việt Nam–Campuchia; quốc phòng, an ninh; "
             "kinh tế, tài chính, thương mại; lừa đảo trực tuyến và tội phạm xuyên quốc gia; "
-            "vay vốn, viện trợ và quan hệ quốc tế.\\n\\n"
-            "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\\n\\n"
-            "/bat – bật bot\\n/tat – tắt bot"
+            "vay vốn, viện trợ và quan hệ quốc tế.\n\n"
+            "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\n\n"
+            "/bat – bật bot\n/tat – tắt bot"
         )[:512])
     except Exception as e:
         log.warning("Không đặt được tên/mô tả bot: %s", e)
