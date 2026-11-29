@@ -57,7 +57,7 @@ jobs:
           with Path(".newsbot-state/runtime-state/state.json").open(encoding="utf-8") as stream:
               state = json.load(stream)
           owner = state.get("owner")
-          if isinstance(owner, bool) or not isinstance(owner, (str, int)) or not re.fullmatch(r"-?[0-9]+", str(owner)):
+          if isinstance(owner, bool) or not isinstance(owner, (str, int)) or not re.fullmatch(r"[1-9][0-9]*", str(owner)):
               raise SystemExit("Private state owner is missing or invalid.")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"owner_id={owner}\n")

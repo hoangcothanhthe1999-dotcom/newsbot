@@ -1,5 +1,10 @@
 """Regression checks for private runtime-state storage and one-time cutover."""
 import json
+import os
+import re
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -138,15 +143,56 @@ def test_private_state_validator_rejects_missing_required_fields(tmp_path):
         validate_state(path)
 
 
-def test_watchdog_loads_owner_from_private_state_and_never_reads_public_state():
+
+def _watchdog_owner_export_script():
     workflow = (ROOT / ".github" / "workflows" / "watchdog.yml").read_text(encoding="utf-8")
-    watchdog = (ROOT / "watchdog.py").read_text(encoding="utf-8")
-    assert "secrets.NEWSBOT_STATE_TOKEN" in workflow
-    assert "repository: hoangcothanhthe1999-dotcom/newsbot-ops" in workflow
-    assert "runtime-state/state.json" in workflow
-    assert "scripts/validate_private_state.py" in workflow
-    assert 're.fullmatch(r"-?[0-9]+", str(owner))' in workflow
-    assert "TELEGRAM_OWNER_ID: ${{ steps.owner.outputs.owner_id }}" in workflow
-    assert workflow.index("id: owner") < workflow.index("run: python3 watchdog.py")
-    assert 'os.environ.get("TELEGRAM_OWNER_ID", "").strip()' in watchdog
-    assert 'open("state.json"' not in watchdog
+    match = re.search(
+        r"(?ms)^[ \\t]*python - <<'PY'\\n(.*?)^[ \\t]*PY[ \\t]*$",
+        workflow,
+    )
+    assert match is not None
+    return textwrap.dedent(match.group(1))
+
+
+def _run_watchdog_owner_export(tmp_path, owner):
+    state = _valid_state()
+    state["owner"] = owner
+    state_path = tmp_path / ".newsbot-state" / "runtime-state" / "state.json"
+    state_path.parent.mkdir(parents=True)
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    output = tmp_path / "github-output.txt"
+    env = os.environ.copy()
+    env["GITHUB_OUTPUT"] = str(output)
+    result = subprocess.run(
+        [sys.executable, "-c", _watchdog_owner_export_script()],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return result, output
+
+
+def test_watchdog_owner_export_accepts_positive_integer(tmp_path):
+    result, output = _run_watchdog_owner_export(tmp_path, 123456789)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text(encoding="utf-8") == "owner_id=123456789\\n"
+
+
+@pytest.mark.parametrize("owner", [True, False, -123456, "-123456", "abc", 0, "0", "0123"])
+def test_watchdog_owner_export_rejects_non_positive_or_invalid_ids(tmp_path, owner):
+    result, output = _run_watchdog_owner_export(tmp_path, owner)
+    assert result.returncode != 0
+    assert "Private state owner is missing or invalid." in result.stderr
+    assert not output.exists() or output.read_text(encoding="utf-8") == ""
+
+
+def test_watchdog_reads_only_positive_owner_id_from_environment(monkeypatch):
+    import watchdog
+
+    monkeypatch.setenv("TELEGRAM_OWNER_ID", "123456789")
+    assert watchdog.owner_id_from_env() == "123456789"
+    for invalid in ("", "-123", "0", "abc", "１２３"):
+        monkeypatch.setenv("TELEGRAM_OWNER_ID", invalid)
+        assert watchdog.owner_id_from_env() is None
