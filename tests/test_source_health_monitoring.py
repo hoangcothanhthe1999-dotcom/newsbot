@@ -6,15 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 class _NullContext:
     def __enter__(self):
         return self
 
     def __exit__(self, *_args):
         return False
-
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest.fixture()
@@ -85,7 +86,7 @@ def test_rss_parser_exception_is_recorded_without_network(bot, monkeypatch):
     response._content = b"<rss><channel><item></rss>"
     response.headers = {}
     monkeypatch.setattr(bot.HTTP, "get", lambda *a, **k: response)
-    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
     monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
     monkeypatch.setattr(bot.random, "uniform", lambda *_a: 0.1)
 
@@ -102,7 +103,7 @@ def test_proxy_parent_and_child_are_independently_healthy(bot, monkeypatch):
     bot.ALL_FEEDS = ["px:docho"]
     bot.PX_NEED = {"ADB": [], "ASEAN": []}
     monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
-    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
 
     class FakeResponse:
         def raise_for_status(self):
