@@ -16,7 +16,7 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_TOTAL_BYTES = 22_000
 MAX_DIFF_CHUNK_BYTES = 17_000
-MAX_COMPLETION_TOKENS = 1_024
+MAX_COMPLETION_TOKENS = 1_536
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
 )
@@ -424,6 +424,7 @@ def main() -> int:
         "diff được giao trong lượt này; nếu phần đó thiếu ngữ cảnh hoặc không đủ bằng chứng, phải kết luận "
         "INCONCLUSIVE. Chỉ PASS khi không có lỗi nghiêm trọng và đã đọc hết phần diff. Dòng cuối cùng "
         "phải đúng một trong: KET_LUAN: PASS, KET_LUAN: FAIL, KET_LUAN: INCONCLUSIVE. "
+        "Mỗi mục trong 6 mục bắt buộc phải có nội dung cụ thể, tuyệt đối không để trống; nếu không phát hiện vấn đề, ghi rõ Không phát hiện.\n"
         "Bắt buộc dùng đúng mẫu 8 dòng sau, không thêm lời mở đầu hoặc kết thúc, không đổi sang tiếng Anh.\n"
         f"SHA đã soát: {sha_match.group(1)}\n"
         "Kiểm tra logic: ...\n"
@@ -447,6 +448,18 @@ def main() -> int:
         summary, error = request_groq_review(
             api_key, system_prompt, user_prompt, sha_match.group(1)
         )
+        # Thử lại một lần khi sai định dạng; không retry quota, xác thực hoặc mạng.
+        if error and error.startswith("incomplete_or_invalid_review_summary_"):
+            repair_prompt = (
+                user_prompt
+                + "\n\nYÊU CẦU SỬA ĐỊNH DẠNG: Phản hồi trước đã bỏ sót hoặc để trống một mục bắt buộc."
+                + " Hãy soát lại đúng phần diff này và trả về đủ chính xác 8 dòng."
+                + " Cả 6 mục phải có nội dung cụ thể; nếu không có vấn đề, ghi rõ Không phát hiện."
+                + " Không bỏ mục, không thêm dòng; sao chép SHA chính xác."
+            )
+            summary, error = request_groq_review(
+                api_key, system_prompt, repair_prompt, sha_match.group(1)
+            )
         if error:
             return fail(error)
         if summary is None:
