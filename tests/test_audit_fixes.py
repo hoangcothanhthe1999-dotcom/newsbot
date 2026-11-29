@@ -1,4 +1,5 @@
 """Test offline cho các sửa lỗi audit bảo mật 22/11/2026 (không gọi mạng thật)."""
+import datetime as dt
 import importlib
 import os
 import sys
@@ -80,3 +81,119 @@ def test_owner_claim_still_works_locally(bot, monkeypatch):
     monkeypatch.setattr(bot, "ALLOWED_USERS", set())
     assert bot.allowed(333) is True
     assert bot.STATE["owner"] == "333"
+
+
+def test_health_report_includes_failed_proxy_sources(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"px:ADB": {"fail": 3}}
+
+    bot.health_report()
+
+    assert sent
+    assert "Nguồn: 0/1 đọc được." in sent[0][1]
+    assert "Đang hỏng: ADB." in sent[0][1]
+
+
+
+def test_health_report_counts_src_and_proxy_failures_separately(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {
+        "src:https://example.com/": {"fail": 3},
+        "px:bar": {"fail": 2},
+        "px:baz": {"fail": 3},
+    }
+    monkeypatch.setitem(bot.SRC_NAMES, "src:https://example.com/", "Example")
+
+    bot.health_report()
+
+    assert "Nguồn: 1/3 đọc được." in sent[0][1]
+    assert "Đang hỏng: Example, baz." in sent[0][1]
+
+
+def test_health_report_prefers_registered_name_for_proxy_source(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    monkeypatch.setitem(bot.SRC_NAMES, "px:custom_key", "Custom Proxy Name")
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"px:custom_key": {"fail": 3}}
+
+    bot.health_report()
+
+    assert "Đang hỏng: Custom Proxy Name." in sent[0][1]
+
+
+def test_health_report_uses_proxy_fallback_label_for_empty_proxy_key(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"px:": {"fail": 3}}
+
+    bot.health_report()
+
+    assert "Đang hỏng: proxy." in sent[0][1]
+
+
+
+def test_configured_telegram_channel_is_reported_when_no_reader_exists(bot, monkeypatch):
+    bot.STATE["channels"] = [{"u": "news"}]
+    bot.STATE["health"].clear()
+    bot.SESSION_STATS["src"].clear()
+    bot._feed_cache.clear()
+    monkeypatch.setattr(bot, "tg_reader", None)
+    monkeypatch.setattr(bot, "web_reader", None)
+
+    assert bot.channel_urls() == ["tgch:news"]
+    assert bot.fetch_channel("news") == []
+    assert bot.health("tgch:news")["fail"] == 1
+    assert bot.SESSION_STATS["src"]["tgch:news"]["fail"] == 1
+
+
+def test_health_report_includes_failed_telegram_channels(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"tgch:news": {"fail": 3}}
+
+    bot.health_report()
+
+    assert "Nguồn: 0/1 đọc được." in sent[0][1]
+    assert "Đang hỏng: @news." in sent[0][1]
