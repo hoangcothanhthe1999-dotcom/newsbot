@@ -141,14 +141,12 @@ def test_truncation_marker_is_only_recognized_at_end_of_diff():
 
 
 def test_review_workflow_rejects_oversized_diff_instead_of_reviewing_partial_content():
-    workflow = (
-        Path(__file__).resolve().parents[1]
-        / ".github"
-        / "workflows"
-        / "gemini-review.yml"
-    ).read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "gemini-review.yml").read_text(encoding="utf-8")
+    helper = (root / "scripts" / "build_review_diff.py").read_text(encoding="utf-8")
     assert "python scripts/build_review_diff.py" in workflow
-    assert "Diff vượt giới hạn review; từ chối review một phần." in workflow
+    assert "MAX_DIFF_BYTES = 400_000" in helper
+    assert "refusing partial review" in helper
     assert "head -c 400000 .gemini-review/full.diff" not in workflow
 
 
