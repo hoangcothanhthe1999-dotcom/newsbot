@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 from email.message import Message
 from pathlib import Path
@@ -127,12 +128,10 @@ def test_split_review_diff_splits_one_large_hunk_without_losing_lines():
 
     for chunk in chunks:
         hunk_header = next(line for line in chunk.splitlines() if line.startswith("@@"))
-        import re
-
-        match = re.match(r"^@@ -(\\d+),(\\d+) \\+(\\d+),(\\d+) @@", hunk_header)
+        match = re.match(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@", hunk_header)
         assert match is not None
         old_count, new_count = int(match.group(2)), int(match.group(4))
-        hunk_body = chunk.split(hunk_header + "\\n", 1)[1].splitlines()
+        hunk_body = chunk.split(hunk_header + "\n", 1)[1].splitlines()
         actual_old = sum(1 for line in hunk_body if line.startswith((" ", "-")))
         actual_new = sum(1 for line in hunk_body if line.startswith((" ", "+")))
         assert old_count == actual_old == 0
