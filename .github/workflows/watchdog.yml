@@ -59,7 +59,7 @@ jobs:
           if isinstance(owner, bool) or not isinstance(owner, (str, int)) or not str(owner).strip():
               raise SystemExit("Private state owner is missing or invalid.")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"owner_id={owner}\\n")
+              output.write(f"owner_id={owner}\n")
           PY
 
       - name: Kiểm tra bot có im quá 4 giờ không
