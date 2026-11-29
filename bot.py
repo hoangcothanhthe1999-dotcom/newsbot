@@ -3628,11 +3628,15 @@ def health_report():
         d = dict(_day_stats())
         bad, total = [], 0
         for k, h in STATE.get("health", {}).items():
-            if not k.startswith("src:"):
+            if not (k.startswith("src:") or k.startswith("px:")):
                 continue
             total += 1
             if h.get("fail", 0) >= 3:
-                bad.append(SRC_NAMES.get(k) or domain_of(k[4:]))
+                if k.startswith("src:"):
+                    label = SRC_NAMES.get(k) or domain_of(k[4:])
+                else:
+                    label = SRC_NAMES.get(k) or k[3:] or "proxy"
+                bad.append(label)
         save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]

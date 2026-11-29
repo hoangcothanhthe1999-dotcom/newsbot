@@ -1,4 +1,5 @@
 """Test offline cho các sửa lỗi audit bảo mật 22/11/2026 (không gọi mạng thật)."""
+import datetime as dt
 import importlib
 import os
 import sys
@@ -80,3 +81,23 @@ def test_owner_claim_still_works_locally(bot, monkeypatch):
     monkeypatch.setattr(bot, "ALLOWED_USERS", set())
     assert bot.allowed(333) is True
     assert bot.STATE["owner"] == "333"
+
+
+def test_health_report_includes_failed_proxy_sources(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"px:ADB": {"fail": 3}}
+
+    bot.health_report()
+
+    assert sent
+    assert "Nguồn: 0/1 đọc được." in sent[0][1]
+    assert "Đang hỏng: ADB." in sent[0][1]
