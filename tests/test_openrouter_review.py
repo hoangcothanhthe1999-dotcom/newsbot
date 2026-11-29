@@ -1,34 +1,50 @@
-"""Fail-closed and secret-safety tests for the Groq reviewer fallback."""
+"""Fail-closed and secret-safety tests for the OpenRouter free reviewer."""
 from pathlib import Path
 
-from scripts.groq_review import (
-    changed_paths,
+from scripts.openrouter_review import (
+    API_URL,
+    DEFAULT_MODEL,
+    DIFF_TRUNCATION_MARKER,
     contains_secret,
     has_forbidden_paths,
+    is_truncated_diff,
     valid_review_summary,
 )
 
 
-def test_changed_paths_excludes_golden_and_runtime_state():
-    diff = "+++ b/bot.py\n+++ b/golden/golden_set.jsonl\n+++ b/runtime-state/state.json\n+++ b/tests/test_groq_review.py"
-    assert changed_paths(diff) == ["bot.py", "tests/test_groq_review.py"]
+def test_reviewer_model_is_explicitly_free():
+    assert DEFAULT_MODEL == "recursive/flint-v1.0:free"
+    assert DEFAULT_MODEL.endswith(":free")
 
 
 def test_reviewer_refuses_prs_that_modify_golden_or_state_files():
     assert has_forbidden_paths("+++ b/golden/golden_holdout.jsonl") is True
+    assert has_forbidden_paths(
+        "--- a/golden/golden_set.jsonl\n+++ b/data/archive.jsonl"
+    ) is True
     assert has_forbidden_paths("+++ b/runtime-state/state.json") is True
+    assert has_forbidden_paths("+++ b/config/.env.local") is True
     assert has_forbidden_paths("+++ b/sources.py") is False
 
 
-def test_secret_scanner_detects_telegram_token_and_private_key_marker():
+def test_secret_scanner_detects_provider_keys_and_private_key_marker():
+    openrouter_key = "sk-or-v1-" + ("A" * 32)
     telegram_token = "123456:" + ("A" * 25)
     private_key_marker = "-----BEGIN " + "PRIVATE KEY-----"
+    assert contains_secret(openrouter_key) is True
     assert contains_secret(telegram_token) is True
     assert contains_secret(private_key_marker) is True
     assert contains_secret("ordinary source text without credentials") is False
 
 
-def test_workflow_uses_base_policy_and_only_runs_groq_after_gemini_failures():
+def test_truncation_marker_is_only_recognized_at_end_of_diff():
+    # The marker text may legitimately appear in the reviewer source being reviewed.
+    embedded = "code\nDIFF_TRUNCATION_MARKER = " + repr(DIFF_TRUNCATION_MARKER)
+    assert is_truncated_diff(embedded) is False
+    assert is_truncated_diff("complete diff\n" + DIFF_TRUNCATION_MARKER + "\n") is True
+
+
+def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
@@ -36,14 +52,14 @@ def test_workflow_uses_base_policy_and_only_runs_groq_after_gemini_failures():
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
     assert "ref: ${{ github.event.pull_request.base.sha }}" in workflow
-    assert "path: .review-tools" in workflow
-    assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
+    assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
+    assert ".review-tools/scripts/openrouter_review.py" in workflow
+    assert "python scripts/openrouter_review.py" not in workflow
+    assert "GROQ_API_KEY" not in workflow
     assert "steps.gemini.outcome == 'failure' && steps.gemini2.outcome == 'failure'" in workflow
-    assert "openai/gpt-oss-120b" in workflow
 
 
-
-def test_groq_review_requires_sha_sections_and_final_verdict():
+def test_openrouter_review_requires_sha_sections_and_final_verdict():
     sha = "a" * 40
     summary = "\n".join(
         (
@@ -62,8 +78,7 @@ def test_groq_review_requires_sha_sections_and_final_verdict():
     assert valid_review_summary("KET_LUAN: PASS", sha) is False
 
 
-
-def _prepare_groq_context(tmp_path, monkeypatch):
+def _prepare_openrouter_context(tmp_path, monkeypatch):
     import json
 
     sha = "a" * 40
@@ -73,23 +88,24 @@ def _prepare_groq_context(tmp_path, monkeypatch):
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(f"PR: #1\nSHA: {sha}\n", encoding="utf-8")
     (review_dir / "pr.diff").write_text(
-        "diff --git a/reviewed.py b/reviewed.py\n--- a/reviewed.py\n+++ b/reviewed.py\n@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
+        "diff --git a/reviewed.py b/reviewed.py\n--- a/reviewed.py\n+++ b/reviewed.py\n"
+        "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
     (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GROQ_API_KEY", "test-only-dummy-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only-dummy-key")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
     return sha, output_path, json
 
 
-def test_groq_main_sends_sanitized_context_and_writes_valid_summary(tmp_path, monkeypatch):
+def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, monkeypatch):
     import json
 
-    from scripts import groq_review
+    from scripts import openrouter_review
 
-    sha, output_path, _ = _prepare_groq_context(tmp_path, monkeypatch)
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
     summary = "\n".join(
         (
             f"SHA đã soát: {sha}",
@@ -118,53 +134,51 @@ def test_groq_main_sends_sanitized_context_and_writes_valid_summary(tmp_path, mo
         captured["url"] = request.full_url
         captured["payload"] = json.loads(request.data.decode())
         captured["timeout"] = timeout
+        captured["authorization"] = request.get_header("Authorization")
         return FakeResponse()
 
-    monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
-    assert groq_review.main() == 0
+    monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", fake_urlopen)
+    assert openrouter_review.main() == 0
     output = output_path.read_text(encoding="utf-8")
     assert "KET_LUAN: PASS" in output
     assert "test-only-dummy-key" not in output
-    assert captured["url"] == groq_review.API_URL
-    assert captured["payload"]["model"] == groq_review.DEFAULT_MODEL
-    assert captured["payload"]["reasoning_effort"] == "low"
-    assert captured["payload"]["max_completion_tokens"] == 700
+    assert captured["url"] == API_URL
+    assert captured["payload"]["model"] == DEFAULT_MODEL
+    assert captured["payload"]["model"].endswith(":free")
+    assert captured["payload"]["max_tokens"] == 1600
     assert captured["payload"]["messages"][0]["role"] == "system"
+    assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120
 
 
-def test_groq_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
+def test_openrouter_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
     import urllib.error
     from email.message import Message
 
-    from scripts import groq_review
+    from scripts import openrouter_review
 
-    _, output_path, _ = _prepare_groq_context(tmp_path, monkeypatch)
+    _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
 
     def rate_limited(request, timeout):
-        raise urllib.error.HTTPError(groq_review.API_URL, 429, "Too Many Requests", Message(), None)
+        raise urllib.error.HTTPError(API_URL, 429, "Too Many Requests", Message(), None)
 
-    monkeypatch.setattr(groq_review.urllib.request, "urlopen", rate_limited)
-    assert groq_review.main() == 1
+    monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", rate_limited)
+    assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert "HTTP_429" in output
     assert "test-only-dummy-key" not in output
 
 
+def test_openrouter_main_fails_closed_on_truncated_diff_without_api_call(tmp_path, monkeypatch):
+    from scripts import openrouter_review
 
-def test_context_collector_includes_only_local_hunk_excerpt(tmp_path):
-    from scripts.groq_review import collect_changed_context
+    _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    diff_path = tmp_path / ".gemini-review" / "pr.diff"
+    diff_path.write_text("complete prefix\n" + DIFF_TRUNCATION_MARKER + "\n", encoding="utf-8")
 
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "reviewed.py").write_text("line one\nline two changed\nline three\n", encoding="utf-8")
-    diff = (
-        "diff --git a/reviewed.py b/reviewed.py\n"
-        "--- a/reviewed.py\n+++ b/reviewed.py\n@@ -1,2 +1,2 @@\n"
-        " line one\n-line two\n+line two changed\n"
-    )
-    context = collect_changed_context(repo, diff)
-    assert context is not None
-    assert "CONTEXT: reviewed.py" in context
-    assert "line two changed" in context
-    assert len(context.encode("utf-8")) < 1500
+    def unexpected_call(request, timeout):
+        raise AssertionError("API must not be called for a truncated diff")
+
+    monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", unexpected_call)
+    assert openrouter_review.main() == 1
+    assert "DIFF_TRUNCATED_INCONCLUSIVE" in output_path.read_text(encoding="utf-8")

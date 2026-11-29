@@ -69,7 +69,7 @@ def test_verdict_marker_must_be_the_final_nonempty_line():
 
 
 
-def test_groq_fallback_is_used_only_after_both_gemini_steps_fail():
+def test_openrouter_fallback_is_used_only_after_both_gemini_steps_fail():
     summary = select_summary(
         "failure",
         "KET_LUAN: PASS",
@@ -81,7 +81,7 @@ def test_groq_fallback_is_used_only_after_both_gemini_steps_fail():
     assert parse_verdict(summary) == "PASS"
 
 
-def test_successful_gemini_review_takes_precedence_over_groq_fallback():
+def test_successful_gemini_review_takes_precedence_over_openrouter_fallback():
     summary = select_summary(
         "success",
         "Review complete\nKET_LUAN: INCONCLUSIVE",
@@ -93,7 +93,7 @@ def test_successful_gemini_review_takes_precedence_over_groq_fallback():
     assert parse_verdict(summary) == "INCONCLUSIVE"
 
 
-def test_failed_groq_step_cannot_pass_from_stale_summary():
+def test_failed_openrouter_step_cannot_pass_from_stale_summary():
     summary = select_summary(
         "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS"
     )

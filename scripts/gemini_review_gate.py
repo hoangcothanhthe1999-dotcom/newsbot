@@ -1,4 +1,4 @@
-"""Fail-closed verdict selection for the Gemini PR review workflow."""
+"""Fail-closed verdict selection for the AI PR review workflow."""
 import os
 
 
@@ -34,14 +34,14 @@ def parse_verdict(summary: str) -> str:
 def main() -> None:
     first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
-    third_outcome = os.environ.get("GROQ_OUTCOME", "")
+    third_outcome = os.environ.get("FALLBACK_OUTCOME", "")
     summary = select_summary(
         first_outcome,
         os.environ.get("GEMINI1_SUMMARY", ""),
         second_outcome,
         os.environ.get("GEMINI2_SUMMARY", ""),
         third_outcome,
-        os.environ.get("GROQ_SUMMARY", ""),
+        os.environ.get("FALLBACK_SUMMARY", ""),
     )
     verdict = parse_verdict(summary)
 
@@ -54,16 +54,16 @@ def main() -> None:
     else:
         with open(result_path, "w", encoding="utf-8") as result_file:
             result_file.write(
-                "Gemini/Groq không trả kết quả hợp lệ từ bước review nào. "
+                "Gemini/OpenRouter free không trả kết quả hợp lệ từ bước review nào. "
                 "Coi là INCONCLUSIVE: không merge.\n"
             )
 
     errors = os.environ.get("GEMINI_ERRORS", "")
-    groq_errors = os.environ.get("GROQ_ERRORS", "")
+    fallback_errors = os.environ.get("FALLBACK_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
-            f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}\n"
-            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}"
+            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\n"
+            f"Gemini errors: {errors[:1200]}\nOpenRouter errors: {fallback_errors[:800]}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
