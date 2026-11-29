@@ -2959,8 +2959,7 @@ NOTIFY_NAMES = {"all": "🔔 Chuông: mọi tin", "hot": "🔔 Chuông: chỉ ti
 
 
 def apply_cambodia_preset(cid):
-    """Chế độ Campuchia: chủ đề Campuchia (chính trị, quân sự, ngoại giao, kinh tế) + báo Khmer, Anh, Thái, Trung,
-    Việt; ưu tiên Khmer > Anh > Thái > Trung > Việt."""
+    """Bật bộ chủ đề Campuchia; ưu tiên Khmer > Anh > Thái > Trung > Việt, không dùng báo chí Việt Nam."""
     c = chat_state(cid)
     with state_lock:
         if "campuchia" in TOPICS and "campuchia" not in c["topics"]:
@@ -2970,17 +2969,33 @@ def apply_cambodia_preset(cid):
                 c["langs"].append(l)
         c["lang_order"] = ["km", "en", "th", "zh", "vi"]
         c["scope"].update(vn=True, intl=True)
-        c["paused"] = False
+        # Giữ nguyên trạng thái /tat; không tự bật lại bot khi bổ sung preset.
         save_state()
     WAKE.set()
-    return ("🇰🇭 <b>Đã bật Chế độ Campuchia</b>\n"
+    return ("🇰🇭 <b>Đã bật bộ chủ đề Campuchia</b>\n"
             "• Chủ đề: <b>chính trị – quân sự – ngoại giao – kinh tế Campuchia</b>\n"
-            "• Nguồn: 10+ báo tiếng Khmer (Fresh News, AKP, DAP, Kampuchea Thmey, Thmey Thmey, Koh Santepheap…), "
-            "báo Campuchia tiếng Anh (Khmer Times, Phnom Penh Post, Cambodianess…), báo Hoa ngữ (柬中时报, 柬华日报), "
-            "Google News tiếng Anh, Thái, Trung, Việt\n"
-            "• Ưu tiên: <b>Khmer > Anh > Thái > Trung > Việt</b>\n"
-            "• Tin tiếng nước ngoài được AI dịch tiêu đề + tóm tắt sang tiếng Việt\n\n"
-            "Vài phút nữa tin sẽ về. Gõ /nguon để xem từng báo Khmer có đang lấy tin được không.")
+            "• Nguồn ưu tiên: Khmer, Anh, Thái, Trung; nguồn Việt Nam chỉ dùng cơ quan chính thức, không dùng báo chí Việt Nam\n"
+            "• Ưu tiên ngôn ngữ: <b>Khmer > Anh > Thái > Trung > Việt</b>\n"
+            "• Telegram chỉ gửi tiêu đề và link gốc; tin biên giới có nhãn [Biên giới].\n\n"
+            "Dùng /bat để bật bot, /tat để tắt bot.")
+
+
+def ensure_cambodia_preset(cid=None):
+    """Bảo đảm chat chưa bị thu hồi luôn có bộ chủ đề Campuchia, kể cả khi đã có từ khóa riêng."""
+    required_langs = ("km", "th", "zh")
+    required_order = ["km", "en", "th", "zh", "vi"]
+    chat_ids = [str(cid)] if cid is not None else list(STATE["chats"])
+    for chat_id in chat_ids:
+        c = chat_state(chat_id)
+        if c.get("revoked"):
+            continue
+        preset_missing = (
+            "campuchia" not in c["topics"]
+            or any(lang not in c["langs"] for lang in required_langs)
+            or c.get("lang_order") != required_order
+        )
+        if preset_missing:
+            apply_cambodia_preset(chat_id)
 
 
 
@@ -3118,6 +3133,7 @@ def handle_message(msg):
         request_access(msg)
         return
     c = chat_state(cid)
+    ensure_cambodia_preset(cid)
     cmd = text.partition(" ")[0].split("@")[0].lower()
     if cmd in ("/start", "/help"):
         send(cid, HELP, MAIN_KB)
@@ -3759,11 +3775,9 @@ def main():
                 pass
         save_state()
     threading.Thread(target=prewarm, daemon=True).start()
-    # TỰ ĐỘNG: chat nào chưa theo dõi gì thì bật sẵn Chế độ Campuchia (không cần bấm chủ đề / gõ lệnh)
-    for cid in list(STATE["chats"]):
-        c0 = chat_state(cid)
-        if not c0.get("revoked") and not c0["topics"] and not c0["keywords"]:
-            apply_cambodia_preset(cid)
+    # TỰ ĐỘNG: bảo đảm bộ chủ đề Campuchia luôn được bật, kể cả khi chat đã có từ khóa riêng.
+    # Không ghi đè trạng thái tạm dừng /tat.
+    ensure_cambodia_preset()
     if not RUN_MINUTES:
         # báo bot đã chạy (tối đa 1 lần / 6 giờ cho đỡ phiền) + nhắc nếu đang tạm dừng / chưa theo dõi gì
         for cid in list(STATE["chats"]):
