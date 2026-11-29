@@ -1,12 +1,18 @@
 """Offline regression coverage for source health inventory and status semantics."""
-from contextlib import nullcontext
-
 import importlib
 import os
 import sys
 from types import SimpleNamespace
 
 import pytest
+
+class _NullContext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -59,7 +65,7 @@ def test_rss_timeout_and_http_error_are_failed(bot, monkeypatch, failure):
     else:
         response = SimpleNamespace(status_code=503, headers={"Retry-After": ""})
         monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_k: response)
-    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
     monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
     monkeypatch.setattr(bot.random, "uniform", lambda *_a: 0.1)
 
