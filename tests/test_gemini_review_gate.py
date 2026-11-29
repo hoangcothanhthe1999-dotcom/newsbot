@@ -295,7 +295,8 @@ def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     assert 'http.extraheader="AUTHORIZATION: basic $AUTH"' in workflow
     assert "path: .pr-head" in workflow
     assert "find .pr-head -type l -delete" in workflow
-    assert workflow.index("find .pr-head -type l -delete") < workflow.index("- name: Gemini kiểm định")
+    assert "rm -rf .pr-head/.gemini .pr-head/GEMINI.md" in workflow
+    assert workflow.index("rm -rf .pr-head/.gemini .pr-head/GEMINI.md") < workflow.index("- name: Gemini kiểm định")
     assert "persist-credentials: false" in workflow
     assert "persist-credentials: true" not in workflow
     assert 'GH_TOKEN: ${{ github.token }}' in workflow
