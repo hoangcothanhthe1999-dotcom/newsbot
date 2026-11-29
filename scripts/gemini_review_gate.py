@@ -1,5 +1,4 @@
-"""Fail-closed verdict selection for the AI PR review workflow."""
-
+# Fail-closed verdict selection for the AI PR review workflow.
 import os
 
 
