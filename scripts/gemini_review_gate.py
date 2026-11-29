@@ -178,7 +178,8 @@ def main() -> None:
         result_file.write(result_content)
 
     errors = os.environ.get("GEMINI_ERRORS", "")
-    fallback_errors = os.environ.get("FALLBACK_ERRORS", "")
+    groq_errors = os.environ.get("FALLBACK_ERRORS", "")
+    openrouter_errors = os.environ.get("OPENROUTER_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
             f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\n"
