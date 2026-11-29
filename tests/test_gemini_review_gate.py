@@ -1,7 +1,13 @@
 """Tests for fail-closed Gemini review verdict selection."""
 from pathlib import Path
 
-from scripts.gemini_review_gate import parse_verdict, select_summary
+from scripts.gemini_review_gate import (
+    fallback_routing_is_valid,
+    main,
+    parse_verdict,
+    select_summary,
+    should_run_openrouter_fallback,
+)
 
 
 def test_two_failed_gemini_steps_cannot_pass_from_stale_summary():
@@ -66,3 +72,193 @@ def test_review_artifact_is_unique_per_run_attempt():
 
 def test_verdict_marker_must_be_the_final_nonempty_line():
     assert parse_verdict("KET_LUAN: PASS\nAdditional text") == "INCONCLUSIVE"
+
+
+
+def test_openrouter_fallback_is_used_only_after_both_gemini_steps_fail():
+    summary = select_summary(
+        "failure",
+        "KET_LUAN: PASS",
+        "failure",
+        "KET_LUAN: PASS",
+        "success",
+        "SHA đã soát: " + ("a" * 40) + "\nReview complete\nKET_LUAN: PASS",
+    )
+    assert parse_verdict(summary) == "PASS"
+
+
+def test_successful_gemini_review_takes_precedence_over_openrouter_fallback():
+    summary = select_summary(
+        "success",
+        "Review complete\nKET_LUAN: INCONCLUSIVE",
+        "skipped",
+        "",
+        "success",
+        "Review complete\nKET_LUAN: PASS",
+    )
+    assert parse_verdict(summary) == "INCONCLUSIVE"
+
+
+def test_failed_openrouter_step_cannot_pass_from_stale_summary():
+    summary = select_summary(
+        "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS"
+    )
+    assert summary == ""
+    assert parse_verdict(summary) == "INCONCLUSIVE"
+
+
+def test_review_workflow_skips_gemini_retry_when_daily_quota_is_exhausted():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "GEMINI_ERROR: ${{ steps.gemini.outputs.error }}" in workflow
+    assert "TerminalQuotaError|daily quota|quota exceeded|HTTP 429" in workflow
+    assert "steps.gemini_quota.outputs.exhausted != 'true'" in workflow
+    assert "steps.gemini_quota.outputs.exhausted == 'true'" in workflow
+    assert (
+        "GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}"
+        in workflow
+    )
+    assert "GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}" in workflow
+    assert (
+        "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
+        "|| steps.gemini_quota.outputs.exhausted == 'true')"
+    ) in workflow
+
+
+def test_openrouter_fallback_routing_truth_table():
+    cases = (
+        ("success", "skipped", False, "skipped", True),
+        ("failure", "skipped", True, "success", True),
+        ("failure", "failure", False, "success", True),
+        ("failure", "success", False, "skipped", True),
+        ("failure", "skipped", True, "skipped", False),
+        ("failure", "failure", False, "skipped", False),
+        ("success", "skipped", False, "success", False),
+    )
+    for first, second, quota, fallback, expected in cases:
+        assert fallback_routing_is_valid(first, second, quota, fallback) is expected
+    assert should_run_openrouter_fallback("failure", "skipped", True)
+    assert should_run_openrouter_fallback("failure", "failure", False)
+    assert not should_run_openrouter_fallback("failure", "success", False)
+
+
+def test_gate_rejects_stale_gemini_pass_when_quota_fallback_was_skipped(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "KET_LUAN: PASS")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "skipped")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "fallback không khớp" in result
+
+
+def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_rejects_unexpected_fallback_after_gemini_success(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+def test_openrouter_fallback_decision_matrix():
+    cases = (
+        ("success", "skipped", False, False),
+        ("failure", "success", False, False),
+        ("failure", "failure", False, True),
+        ("failure", "skipped", True, True),
+        ("failure", "skipped", False, False),
+    )
+    for first, second, quota_exhausted, expected in cases:
+        assert (
+            should_run_openrouter_fallback(first, second, quota_exhausted)
+            is expected
+        )
+
+
+def test_fallback_routing_outcome_must_match_decision_matrix():
+    cases = (
+        ("success", "skipped", False, "skipped", True),
+        ("failure", "success", False, "skipped", True),
+        ("failure", "failure", False, "failure", True),
+        ("failure", "skipped", True, "failure", True),
+        ("failure", "skipped", True, "skipped", False),
+        ("failure", "failure", False, "skipped", False),
+        ("success", "skipped", False, "success", False),
+    )
+    for first, second, quota_exhausted, fallback, expected in cases:
+        assert (
+            fallback_routing_is_valid(first, second, quota_exhausted, fallback)
+            is expected
+        )
+
+
+def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, monkeypatch):
+    sha = "a" * 40
+    valid_summary = "\\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", valid_summary)
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", valid_summary)
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+
+    main()
+
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "INCONCLUSIVE" in result
+    assert "KET_LUAN: PASS" not in result
