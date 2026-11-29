@@ -35,7 +35,7 @@ def decide(now: datetime, last_activity: datetime | None) -> str | None:
     gap = n - ref
     if SILENT_AFTER <= gap < ALERT_UNTIL:
         hrs = gap.total_seconds() / 3600
-        when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \\
+        when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \
             else f"phiên gần nhất {last_activity.astimezone(VN):%H:%M}"
         return f"⚠️ Bot im khoảng {hrs:.1f} giờ trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
     return None
