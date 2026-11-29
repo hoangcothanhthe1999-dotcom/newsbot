@@ -256,3 +256,53 @@ def test_relevant_official_story_still_passes_without_ai_candidates(monkeypatch)
     assert len(kept) == 1
     assert kept[0][0] == story
     assert dropped == []
+
+def test_national_tax_reform_in_description_is_not_dropped():
+    story = _story(
+        "Monthly tax filing notice for October",
+        "The government announced a new tax rate reform for nationwide implementation.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_tax_policy_exception_in_description_survives_junk_title_gate():
+    story = _story(
+        "School monthly tax filing notice",
+        "The national tax reform introduces a new tax rate for all businesses.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.has_cambo_scope_override(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_governor_variant_without_administration_phrase_is_dropped():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "The governor attended the routine local event; no trade, security, or investment agreement was signed.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_foreign_funded_provincial_festival_remains_eligible_as_assistance():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "The event received a China-funded equipment grant from the LMC Special Fund.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_ambassador_met_at_end_of_text_preserves_substantive_tourism_diplomacy():
+    story = _story(
+        "Cambodia tourism minister and ambassador met",
+        "The meeting concerned a formal tourism cooperation agreement.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False

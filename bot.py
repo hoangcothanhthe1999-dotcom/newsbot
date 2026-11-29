@@ -2563,8 +2563,11 @@ FOREIGN_ASSISTANCE_MARKERS = (
     "foreign aid", "development assistance", "grant from",
     "loan from", "funded by the government of",
 )
+PROVINCIAL_COURTESY_ACTOR_MARKERS = (
+    "provincial administration", "provincial governor", "provincial delegation",
+)
 PROVINCIAL_COURTESY_EVENT_MARKERS = (
-    "agricultural products festival", "provincial administration",
+    "agricultural products festival",
 )
 PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
     "investment agreement", "trade agreement", "security agreement",
@@ -2594,14 +2597,21 @@ def is_out_of_scope_cambo_content(it):
         return True
     if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
         return True
-    if (all(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
-            and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)):
+    if (
+        any(w in text for w in PROVINCIAL_COURTESY_ACTOR_MARKERS)
+        and any(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
+        and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+        and not foreign_assistance
+    ):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
-        return not any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        return not any(w in text for w in TAX_POLICY_EXCEPTIONS)
     ambassador_meeting = (
         "ambassador" in text
-        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
     tourism_diplomacy = (
@@ -2623,13 +2633,17 @@ def has_cambo_scope_override(it):
     foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
     ambassador_meeting = (
         "ambassador" in text
-        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
     return (
         foreign_assistance
         or ambassador_meeting
         or formal_mou
+        or any(w in text for w in TAX_POLICY_EXCEPTIONS)
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
