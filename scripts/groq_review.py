@@ -202,6 +202,40 @@ def collect_changed_context(repo_root: Path, diff: str) -> str | None:
     return "\n".join(chunks)
 
 
+def classify_http_error(status: int, body: bytes, reason_text: str = "") -> str:
+    """Return a safe provider error code without logging response contents."""
+    error_type = "unknown"
+    error_code = "unknown"
+    message = reason_text.lower()
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        if isinstance(error, dict):
+            message += " " + str(error.get("message", "")).lower()
+            error_type = str(error.get("type", "unknown"))
+            error_code = str(error.get("code", "unknown"))
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        if body:
+            message += " " + body.decode("utf-8", "replace").lower()
+
+    if any(term in message for term in ("permission", "forbidden", "blocked")):
+        category = "permission"
+    elif "api key" in message or "unauthorized" in message or "authentication" in message:
+        category = "auth"
+    elif "daily" in message and any(term in message for term in ("quota", "limit")):
+        category = "daily_quota"
+    elif any(term in message for term in ("quota", "rate limit", "too many requests")):
+        category = "quota_or_rate_limit"
+    elif not message.strip():
+        category = "empty_error_body"
+    else:
+        category = "provider_error"
+
+    safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:16]
+    safe_code = re.sub(r"[^a-z0-9_-]", "_", error_code.lower())[:32]
+    return f"http_{status}_{category}_{safe_type}_{safe_code}"
+
+
 def main() -> int:
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key:
@@ -286,35 +320,8 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        reason = "unknown"
-        error_type = "unknown"
-        error_code = "unknown"
-        try:
-            error_body = json.loads(exc.read(4096).decode("utf-8", "replace"))
-            error = error_body.get("error", {})
-            if isinstance(error, dict):
-                message = str(error.get("message", "")).lower()
-                error_type = str(error.get("type", "unknown"))
-                error_code = str(error.get("code", "unknown"))
-            else:
-                message = ""
-            if "daily" in message and any(
-                term in message for term in ("quota", "limit")
-            ):
-                reason = "daily_quota"
-            elif any(
-                term in message for term in ("quota", "rate limit", "too many requests")
-            ):
-                reason = "quota_or_rate_limit"
-            elif "api key" in message or "unauthorized" in message:
-                reason = "auth"
-            else:
-                reason = "provider_error"
-        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError):
-            pass
-        safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:16]
-        safe_code = re.sub(r"[^a-z0-9_-]", "_", error_code.lower())[:20]
-        return fail(f"http_{exc.code}_{reason}_{safe_type}_{safe_code}")
+        body = exc.read(4096)
+        return fail(classify_http_error(exc.code, body, str(exc.reason)))
     except (urllib.error.URLError, TimeoutError):
         return fail("network_or_timeout")
     except (json.JSONDecodeError, UnicodeDecodeError):
