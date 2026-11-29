@@ -477,7 +477,9 @@ def is_vn(domain):
 
 
 def domain_in(domain, lst):
-    return any(domain == d or domain.endswith("." + d) for d in lst)
+    # Normalize untrusted/malformed metadata before suffix checks.
+    value = str(domain or "").strip().lower().rstrip(".")
+    return any(value == d or value.endswith("." + d) for d in lst)
 
 
 def item_tier(it):
