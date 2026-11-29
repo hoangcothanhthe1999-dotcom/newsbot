@@ -944,6 +944,7 @@ def fetch_channel(username):
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
     except Exception as e:
+        mark_fail("tgreader:reader", e)
         mark_fail(key, e)
         stat_src(key, err=e)
         log.warning("Lỗi đọc kênh @%s: %s", username, e)
@@ -1249,7 +1250,7 @@ def _fetch_feed(url):
         mark_fail(url, "RSS parsing error: " + str(e))
         log.warning("Lỗi phân tích RSS %s: %s", url[:90], e)
         return cache.get("items", [])
-    if not parsed.entries and not re.search(rb"<(rss|feed|rdf:RDF)[\\s>]", r.content[:3000]):
+    if not parsed.entries and not re.search(rb"<(rss|feed|rdf:RDF)[\s>]", r.content[:3000]):
         # trang trả về HTML (thường là trang chặn bot / captcha) thay vì RSS
         mark_fail(url, "Không phải RSS (có thể là trang chặn bot)")
         return cache.get("items", [])
