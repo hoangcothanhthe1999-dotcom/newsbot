@@ -1,5 +1,6 @@
 """Regression tests for source health reporting; no live network or Telegram calls."""
 import importlib
+import json
 import os
 import sys
 from types import SimpleNamespace
@@ -76,3 +77,166 @@ def test_telegram_channel_failure_is_counted(bot, monkeypatch):
     stats = bot.SESSION_STATS["src"]["tgch:" + username]
     assert stats["fail"] == 1
     assert stats["ok"] == 0
+
+
+def test_source_cooldown_skip_is_counted_separately(bot):
+    home = "https://cooldown.example/"
+    key = "src:" + home
+    cached = [{"id": "cached-story"}]
+    bot.STATE["health"][key] = {"fail": 1, "ok": 0, "last_ok": 0, "err": "temporary",
+                                "skip_until": bot.time.time() + 300, "since": bot.time.time(), "alerted": False}
+    bot._feed_cache[key] = {"items": cached, "at": bot.time.time() - 3600}
+
+    assert bot.fetch_source(home) == cached
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cooldown_skip"] == 1
+    assert stats["cache_hit"] == 0
+    assert stats["ok"] == 0
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
+
+def test_source_fresh_cache_hit_is_counted_separately(bot):
+    home = "https://cached.example/"
+    key = "src:" + home
+    cached = [{"id": "cached-story"}]
+    bot._feed_cache[key] = {"items": cached, "at": bot.time.time()}
+
+    assert bot.fetch_source(home) == cached
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cache_hit"] == 1
+    assert stats["cooldown_skip"] == 0
+    assert stats["ok"] == 0
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
+
+def test_cooldown_skip_does_not_count_as_source_failure(bot):
+    key = "src:https://cooldown-only.example/"
+    bot.stat_src_skip(key, "cooldown_skip")
+
+    stats = bot.SESSION_STATS["src"][key]
+    runsum = {"src_total": 1, "src_fail": 0, "fetched": 0}
+
+    assert stats["fail"] == 0
+    assert "many_sources_failed" not in bot.run_flags(runsum)
+
+def test_source_failure_remains_visible_after_cache_skip(bot):
+    key = "src:https://intermittent.example/"
+    bot.stat_src(key, err="temporary upstream error")
+    bot.stat_src_skip(key, "cache_hit")
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["fail"] == 1
+    assert stats["cache_hit"] == 1
+    assert stats["ok"] == 0
+
+
+def test_source_decision_record_contains_cache_and_cooldown_counts(bot, monkeypatch, tmp_path):
+    key = "src:https://decision.example/"
+    bot.stat_src_skip(key, "cache_hit")
+    bot.stat_src_skip(key, "cooldown_skip")
+    decisions = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(decisions))
+    monkeypatch.setattr(bot, "log_run_ledger", lambda: None)
+    monkeypatch.setattr(bot, "TRACE_COUNTS", {})
+    monkeypatch.setattr(bot, "STALE_DROPPED", {"n": 0})
+
+    bot.log_session_summary()
+
+    records = [json.loads(line) for line in decisions.read_text(encoding="utf-8").splitlines()]
+    source_record = next(row for row in records if row["stage"] == "source_stats")
+    assert source_record["cache_hit"] == 1
+    assert source_record["cooldown_skip"] == 1
+    assert isinstance(source_record["cache_hit"], int)
+    assert isinstance(source_record["cooldown_skip"], int)
+
+def test_stat_src_skip_thread_safety(bot):
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "src:https://parallel.example/"
+    workers = 12
+    increments = 100
+
+    def count_skips(_):
+        for _ in range(increments):
+            bot.stat_src_skip(key, "cache_hit")
+            bot.stat_src_skip(key, "cooldown_skip")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(count_skips, range(workers)))
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["cache_hit"] == workers * increments
+    assert stats["cooldown_skip"] == workers * increments
+
+
+def test_stat_src_skip_rejects_invalid_kind_without_mutation(bot):
+    key = "src:https://invalid-kind.example/"
+    with pytest.raises(ValueError):
+        bot.stat_src_skip(key, "invalid_type")
+    assert key not in bot.SESSION_STATS["src"]
+
+
+def test_mixed_source_states_remain_independent(bot):
+    key = "src:https://mixed-states.example/"
+    bot.stat_src(key, items=[{"id": "ok-story"}])
+    bot.stat_src(key, err="temporary failure")
+    bot.stat_src_skip(key, "cache_hit")
+    bot.stat_src_skip(key, "cooldown_skip")
+
+    stats = bot.SESSION_STATS["src"][key]
+    assert stats["n"] == 1
+    assert stats["ok"] == 1
+    assert stats["fail"] == 1
+    assert stats["cache_hit"] == 1
+    assert stats["cooldown_skip"] == 1
+
+def test_stat_src_and_skip_concurrent_mixed_updates(bot):
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "src:https://mixed-parallel.example/"
+    workers = 8
+    increments = 50
+
+    def update_stats(_):
+        for _ in range(increments):
+            bot.stat_src(key, items=[{"id": "story"}])
+            bot.stat_src(key, err="temporary failure")
+            bot.stat_src_skip(key, "cache_hit")
+            bot.stat_src_skip(key, "cooldown_skip")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(update_stats, range(workers)))
+
+    stats = bot.SESSION_STATS["src"][key]
+    expected = workers * increments
+    assert stats["ok"] == expected
+    assert stats["fail"] == expected
+    assert stats["cache_hit"] == expected
+    assert stats["cooldown_skip"] == expected
+    assert stats["n"] == 1
+
+
+def test_source_skip_handles_partial_cache_records(bot):
+    cooldown_key = "src:https://partial-cooldown.example/"
+    bot.STATE["health"][cooldown_key] = {
+        "fail": 1,
+        "ok": 0,
+        "last_ok": 0,
+        "err": "temporary",
+        "skip_until": bot.time.time() + 300,
+        "since": bot.time.time(),
+        "alerted": False,
+    }
+    bot._feed_cache[cooldown_key] = {}
+    assert bot.fetch_source("https://partial-cooldown.example/") == []
+    assert bot.SESSION_STATS["src"][cooldown_key]["cooldown_skip"] == 1
+
+    cache_key = "src:https://partial-fresh.example/"
+    bot._feed_cache[cache_key] = {"at": bot.time.time()}
+    assert bot.fetch_source("https://partial-fresh.example/") == []
+    assert bot.SESSION_STATS["src"][cache_key]["cache_hit"] == 1
+

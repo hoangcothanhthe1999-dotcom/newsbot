@@ -735,13 +735,28 @@ def ai_track(name, fn, prompt):
 def stat_src(key, items=None, err=None):
     """Ghi số bài đọc được / số lần lỗi của từng nguồn trong phiên (để in tổng kết cuối phiên)."""
     with state_lock:
-        d = SESSION_STATS["src"].setdefault(key, {"n": 0, "ok": 0, "fail": 0, "err": ""})
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d.setdefault("cache_hit", 0)
+        d.setdefault("cooldown_skip", 0)
         if err is None:
             d["ok"] += 1
             d["n"] = max(d["n"], len(items or []))
         else:
             d["fail"] += 1
             d["err"] = str(err)[:60]
+
+
+def stat_src_skip(key, kind):
+    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
+    if kind not in ("cache_hit", "cooldown_skip"):
+        raise ValueError("Loại bỏ qua nguồn không hợp lệ")
+    with state_lock:
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d[kind] = d.get(kind, 0) + 1
 
 
 def run_flags(runsum):
@@ -772,11 +787,14 @@ def log_run_ledger():
     Không in khóa, nội dung bài, prompt hay phản hồi AI; tiêu đề cắt 60 ký tự; URL không in."""
     try:
         S = SESSION_STATS
-        src_fail = sorted(k for k, d in S["src"].items() if d["ok"] == 0)
+        src_fail = sorted(k for k, d in S["src"].items() if d.get("fail", 0) > 0)
         runsum = {"sent": S["sent"], "ai_offtopic": S["ai_offtopic"], "ai_dup": S["ai_dup"], "stale": STALE_DROPPED["n"],
                   "trace": dict(sorted(TRACE_COUNTS.items(), key=lambda kv: -kv[1])[:30]), "src_total": len(S["src"]),
                   "src_fail": len(src_fail), "src_fail_names": src_fail[:15], "ledger_cut": len(LEDGER_BUF) >= LEDGER_MAX, "dec_n": len(DEC_BUF), "dec_cut": DEC_DROPPED["n"] > 0, "dec_dropped": DEC_DROPPED["n"], "dec_dropped_low": DEC_DROPPED["low"],
-                  "fetched": sum(d["n"] for d in S["src"].values()), "ai": S.get("ai", {}),
+                  "fetched": sum(d["n"] for d in S["src"].values()),
+                  "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
+                  "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "ai": S.get("ai", {}),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
         runsum["flags"] = run_flags(runsum)
@@ -803,14 +821,26 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        tag = "ĐỌC ĐƯỢC" if d["n"] > 0 else ("TRANG TRỐNG" if d["ok"] else "LỖI")
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d %s", tag, name[:40], d["n"], d["ok"], d["fail"], d["err"])
+        if d["n"] > 0:
+            tag = "ĐỌC ĐƯỢC"
+        elif d["fail"] > 0:
+            tag = "LỖI"
+        elif d["ok"] > 0:
+            tag = "TRANG TRỐNG"
+        elif d.get("cache_hit", 0) or d.get("cooldown_skip", 0):
+            tag = "BỎ QUA (cache/cooldown)"
+        else:
+            tag = "CHƯA CÓ DỮ LIỆU"
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+                 tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
+                 d.get("cooldown_skip", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             for k, d in S["src"].items():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
                                     "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
+                                    "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
     except Exception:
@@ -822,9 +852,12 @@ def fetch_source(home, name=""):
     key = "src:" + home
     h = health(key)
     if time.time() < h["skip_until"]:
-        return _feed_cache.get(key, {}).get("items", [])
+        cached_items = _feed_cache.get(key, {}).get("items", [])
+        stat_src_skip(key, "cooldown_skip")
+        return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
+        stat_src_skip(key, "cache_hit")
         return cache.get("items", [])
     res = resolve_source(home)
     try:
@@ -1768,28 +1801,56 @@ def safe_get(url, hops=4, **kw):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-_robots = {}          # domain -> RobotFileParser | None
-_article_block = {}   # domain -> thời điểm được thử lại
+ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồn tại mỗi giờ
+ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
+_robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
+_article_block = {}           # domain -> thời điểm được thử lại
 
 
 def robots_allows(url):
-    """Tôn trọng robots.txt của từng báo khi đọc toàn văn bài viết."""
+    """Tôn trọng robots.txt khi đọc toàn văn; lỗi xác minh thì tạm dừng, không mặc định cho phép."""
     from urllib.robotparser import RobotFileParser
     p = urlparse(url)
-    dom = p.netloc
-    if dom not in _robots:
-        rp = RobotFileParser()
+    dom = p.netloc.lower()
+    if p.scheme not in ("http", "https") or not dom:
+        return False
+
+    now = time.time()
+    cached = _robots.get(dom)
+    if cached and now < cached[1]:
+        rp = cached[0]
+    else:
+        rp = False
+        ttl = ROBOTS_RETRY_TTL
         try:
             r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10)
-            if r.status_code == 200:
+            if 200 <= r.status_code < 300:
+                rp = RobotFileParser()
+                rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
+                ttl = ROBOTS_CACHE_TTL
+            elif r.status_code in (404, 410):
+                rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
+                ttl = ROBOTS_CACHE_TTL
             else:
-                rp = None  # không có robots.txt -> được phép
-        except Exception:
-            rp = None
-        _robots[dom] = rp
-    rp = _robots[dom]
-    return True if rp is None else rp.can_fetch(UA, url)
+                log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
+                         dom, r.status_code)
+        except Exception as e:
+            log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                     dom, type(e).__name__)
+        _robots[dom] = (rp, now + ttl)
+
+    if rp is None:
+        return True
+    if rp is False:
+        return False
+    try:
+        return rp.can_fetch(UA, url)
+    except Exception as e:
+        log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                 dom, type(e).__name__)
+        _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
+        return False
 
 
 def fetch_text(item):
@@ -1805,7 +1866,11 @@ def fetch_text(item):
         return ""
     try:
         if not robots_allows(url):
-            _article_block[dom] = time.time() + 24 * 3600
+            robots_entry = _robots.get(urlparse(url).netloc.lower())
+            # Chỉ chặn 24 giờ khi robots.txt đã đọc được và thực sự cấm URL.
+            # Lỗi mạng / HTTP tạm thời dùng ROBOTS_RETRY_TTL, không khóa toàn văn cả ngày.
+            if robots_entry and robots_entry[0] is not False:
+                _article_block[dom] = time.time() + 24 * 3600
             return ""
         import trafilatura
         with domain_slot(url):
@@ -2404,11 +2469,31 @@ def is_greeting_only(it):
     return any(w in t for w in GREETING_TITLE_WORDS) and not any(w in t for w in GREETING_SAFE_WORDS)
 
 
-DRUG_ENFORCEMENT_WORDS = (
-    "drug bust", "drug seizure", "drug raid", "drug arrest",
-    "ketamine", "methamphetamine", "narcotics", "cocaine", "heroin",
-    "គ្រឿងញៀន", "ថ្នាំញៀន", "ยาเสพติด", "ยาไอซ์", "毒品",
+DRUG_ACTION_WORDS = (
+    # Require an action verb; noun phrases such as "drug bust policy" are not enforcement events.
+    "seize", "seizes", "seized", "seizing",
+    "confiscate", "confiscates", "confiscated", "confiscating",
+    "arrest", "arrests", "arrested", "arresting",
+    "detain", "detains", "detained", "detaining",
+    "raid", "raids", "raided", "raiding",
+    "intercept", "intercepts", "intercepted", "intercepting",
+    "nab", "nabs", "nabbed", "net", "nets", "netted",
+    "បង្ក្រាប", "ចាប់ខ្លួន", "រឹបអូស", "ឃាត់ខ្លួន",
+    "จับกุม", "ยึด", "ตรวจยึด", "ปราบปราม",
+    "查获", "缴获", "抓获", "逮捕",
 )
+DRUG_SUBSTANCE_WORDS = (
+    "drug", "drugs", "narcotics", "ketamine", "methamphetamine",
+    "cocaine", "heroin", "គ្រឿងញៀន", "ថ្នាំញៀន",
+    "ยาเสพติด", "ยาไอซ์", "毒品",
+)
+def _drug_term_present(text, term):
+    """Use word boundaries for English terms; retain substring matching for Khmer/Thai/Chinese."""
+    if term.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text) is not None
+    return term in text
+
+
 DRUG_CASE_EXCEPTIONS = (
     "transnational", "cross-border", "cross border", "international drug network",
     "transnational network", "cross-border network", "drug syndicate", "drug cartel",
@@ -2416,6 +2501,12 @@ DRUG_CASE_EXCEPTIONS = (
     "cambodia-vietnam", "border security", "border area", "border crossing",
     "protection racket", "official protection", "high-level corruption",
     "national campaign", "nationwide campaign", "national strategy", "national policy",
+    "policy", "strategy", "law", "legislation", "regulation", "regulations",
+    "rule", "rules", "procedure", "procedures", "guideline", "guidelines",
+    "protocol", "treatment", "rehabilitation", "addiction", "health", "medical",
+    "គោលនយោបាយ", "ច្បាប់", "បទប្បញ្ញត្តិ", "យុទ្ធសាស្ត្រ", "ការព្យាបាល",
+    "นโยบาย", "กฎหมาย", "กฎระเบียบ", "ยุทธศาสตร์", "การบำบัด", "ฟื้นฟู",
+    "政策", "法律", "法规", "战略", "治疗", "康复",
     "ឆ្លងដែន", "ព្រំដែន", "បណ្តាញឧក្រិដ្ឋកម្ម", "ពុករលួយ",
     "ข้ามชาติ", "ชายแดน", "เครือข่ายข้ามชาติ", "ทุจริต",
     "跨国", "跨境", "边境", "腐败",
@@ -2425,7 +2516,12 @@ DRUG_CASE_EXCEPTIONS = (
 def is_routine_drug_enforcement(it):
     """Loại tin bắt giữ/thu giữ ma túy theo vụ việc; không suy diễn từ số lượng hay chức vụ."""
     text = _cambo_text(it)
-    if not any(w in text for w in DRUG_ENFORCEMENT_WORDS):
+    # Require both an enforcement action and an explicit drug/substance marker.
+    # This prevents drug-policy or treatment articles from being dropped merely
+    # because they mention ketamine, narcotics, or another substance.
+    if not any(_drug_term_present(text, w) for w in DRUG_ACTION_WORDS):
+        return False
+    if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
     return not any(w in text for w in DRUG_CASE_EXCEPTIONS)
 
@@ -2448,16 +2544,100 @@ def pre_decide(tag, it):
     return None
 
 
+FALLBACK_CAMBODIA_MARKERS = (
+    "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
+    "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
+)
+FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
+    "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
+    "royal decree", "national strategy", "national plan", "foreign affairs",
+    "international relations", "sovereignty", "territorial integrity",
+)
+FALLBACK_ROUTINE_ADMIN_WORDS = (
+    "training", "workshop", "seminar", "capacity building", "capacity-building",
+    "staff development", "orientation", "tourism", "exhibition", "festival",
+    "cultural", "culture", "school", "student", "sports", "charity", "donation",
+    "birthday", "celebration", "goodwill", "courtesy call",
+)
+FALLBACK_PRIORITY_WORDS = (
+    "new policy", "policy change", "new law", "draft law", "legislation",
+    "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
+    "national plan", "national budget", "budget", "tax rate", "tariff",
+    "customs duty", "trade agreement", "free trade", "investment law",
+    "foreign investment", "sanction", "border", "military", "defense", "defence",
+    "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
+    "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
+    "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
+    "deputy prime minister", "hun manet", "hun sen", "កងទ័ព", "ព្រំដែន",
+    "រដ្ឋមន្ត្រី", "หยุดยิง", "ชายแดน", "制裁", "边境",
+)
+THAI_MILITARY_FALLBACK_WORDS = (
+    "defense procurement", "defence procurement", "defense equipment", "defence equipment",
+    "military equipment", "weapon", "weapons", "arms", "tank", "artillery",
+    "fighter", "aircraft", "f-16", "f16", "gripen", "jas 39", "drone", "missile",
+    "radar", "air defense", "air defence", "howitzer", "armored vehicle", "armoured vehicle",
+    "troop", "troops", "deployment", "deploy", "border", "ceasefire",
+    "military exercise", "warship", "submarine",
+    "อาวุธ", "รถถัง", "ชายแดน", "หยุดยิง", "ซ้อมรบ", "ฝึกซ้อม",
+)
+
+
 def fallback_ok(it):
-    """AI hết lượt: nguồn chuyên Campuchia (tầng 1-2) thì giữ; nguồn khác giữ khi có chữ thuộc 4 chủ đề."""
+    """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
     if is_routine_drug_enforcement(it):
         return False
-    if item_tier(it) <= 1:
-        return True
+
     text = _cambo_text(it)
-    if any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
+    title = str(it.get("title", "")).lower()
+    domain = str(it.get("domain", "")).lower()
+    source = str(it.get("source", "")).lower()
+    has_cambodia = any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
+    has_topic = any(w in text for w in FALLBACK_TOPIC_WORDS)
+    has_priority = any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
+
+    # Tin của quân đội Thái về vũ khí, lực lượng, triển khai và an ninh vẫn có giá trị khu vực
+    # ngay cả khi tiêu đề không nhắc Campuchia; không mở rộng quy tắc này sang mọi cơ quan Thái.
+    if domain_in(domain, ("mod.go.th", "rta.mi.th")):
+        # Explicitly unrelated neighboring borders are outside this feed unless Cambodia is involved.
+        if any(w in text for w in ("myanmar", "burma", "laos", "malaysia", "vietnam")) and not has_cambodia:
+            return False
+        # Generic mentions of the army/military are insufficient: routine staff
+        # training and ceremonial notices must not bypass the relevance gate.
+        has_military_signal = any(w in text for w in THAI_MILITARY_FALLBACK_WORDS)
+        if routine_admin and not has_military_signal:
+            return False
+        return has_military_signal
+
+    # Cơ quan nước ngoài/Thái Lan khác phải có liên hệ thực chất với Campuchia và đúng chủ đề.
+    if (domain_in(domain, FOREIGN_OFFICIAL_DOMAINS)
+            or domain_in(domain, THAI_GOV_SELF_DOMAINS)):
+        if routine_admin and not has_priority:
+            return False
+        return has_cambodia and has_topic
+
+    # Nhận diện nguồn chính thức Campuchia và các kênh chính thức mặc định của Campuchia.
+    cambodian_official_domain = domain_in(domain, ("gov.kh", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh"))
+    cambodian_official_channel = bool(it.get("official")) and any(
+        marker in source for marker in (
+            "campuchia", "cambodia", "hun manet", "hun sen", "mfaic", "mef",
+            "royal cambodian", "lục quân hoàng gia",
+        )
+    )
+    if cambodian_official_domain or cambodian_official_channel:
+        if routine_admin and not has_priority:
+            return False
+        return has_topic
+
+    # Nguồn tầng 1 khác không được tự động giữ chỉ vì có cờ official.
+    if item_tier(it) <= 1:
+        if routine_admin and not has_priority:
+            return False
+        return has_cambodia and has_topic
+
+    if any(w in title for w in JUNK_TITLE_WORDS) and not has_priority:
         return False
-    return any(w in text for w in THEME_WORDS) and any(w in text for w in _KH_WORDS)
+    return has_cambodia and has_topic
 
 
 def note_dropped(reason, it):
@@ -2476,22 +2656,25 @@ def drop_irrelevant(entries):
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
-    if not pairs:
-        return entries, []
-    ok, unknown = ai_relevant(pairs)
+    if pairs:
+        ok, unknown = ai_relevant(pairs)
+    else:
+        ok, unknown = set(), set()
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
+        # Deterministic exclusions (greeting/routine drug enforcement) must
+        # take precedence over keyword and official-source bypasses.
+        pd = pre_decide(t, it)
+        if pd is not None:
+            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
-        pd = pre_decide(t, it)
-        if pd is not None:
-            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
