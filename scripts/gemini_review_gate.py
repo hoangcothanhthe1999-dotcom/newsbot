@@ -1,11 +1,34 @@
 # Fail-closed verdict selection for the AI PR review workflow.
 import os
+import re
 
 VALID_VERDICTS = {
     "KET_LUAN: PASS",
     "KET_LUAN: FAIL",
     "KET_LUAN: INCONCLUSIVE",
 }
+SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"\bsk-or-v1-[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bsk[-_](?:live|test)[-_][A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b"),
+)
+
+
+def contains_secret(text: str) -> bool:
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+
+
 REQUIRED_SECTIONS = (
     "Kiểm tra logic",
     "Lỗi nghiêm trọng",
@@ -20,6 +43,9 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
     """Require the exact reviewed SHA and the complete, ordered reviewer template."""
     if len(expected_sha) != 40 or any(char not in "0123456789abcdef" for char in expected_sha):
         return "missing_or_invalid_expected_sha"
+
+    if contains_secret(summary):
+        return "secret_detected_in_summary"
 
     lines = [line.strip() for line in summary.splitlines() if line.strip()]
     if not lines:
