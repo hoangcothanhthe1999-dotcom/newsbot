@@ -149,7 +149,7 @@ def _prepare_openrouter_context(tmp_path, monkeypatch):
     (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only-dummy-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
     return sha, output_path, json
 
@@ -200,14 +200,14 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert openrouter_review.main() == 0
     output = output_path.read_text(encoding="utf-8")
     assert "KET_LUAN: PASS" in output
-    assert "test-only-dummy-key" not in output
+    assert "dummy" not in output
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert "reasoning" not in captured["payload"]
     assert captured["payload"]["max_completion_tokens"] == 4096
     assert "nvidia/nemotron-3-ultra-550b-a55b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
-    assert captured["authorization"] == "Bearer test-only-dummy-key"
+    assert captured["authorization"] == "Bearer dummy"
     assert captured["timeout"] == 120
 
 
@@ -278,7 +278,7 @@ def test_openrouter_main_fails_closed_on_http_429_without_leaking_key(tmp_path, 
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert "HTTP_429_DAILY_QUOTA" in output
-    assert "test-only-dummy-key" not in output
+    assert "dummy" not in output
 
 
 def test_openrouter_main_fails_closed_on_truncated_diff_without_api_call(tmp_path, monkeypatch):
@@ -467,7 +467,9 @@ def test_openrouter_main_rejects_router_response_from_non_free_model(tmp_path, m
     assert "UNAPPROVED_MODEL" in output_path.read_text(encoding="utf-8")
 
 
-def test_openrouter_main_fails_closed_when_model_identity_is_missing(tmp_path, monkeypatch):
+def test_openrouter_main_fails_closed_when_model_identity_is_missing(
+    tmp_path, monkeypatch
+):
     import json
 
     from scripts import openrouter_review
