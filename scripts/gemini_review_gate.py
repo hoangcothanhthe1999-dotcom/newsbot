@@ -136,7 +136,7 @@ def main() -> None:
     if validation_error:
         result_content = (
             "Kết quả review không hợp lệ: "
-            f"{validation_error}. Coi là INCONCLUSIVE: không merge.\\n"
+            f"{validation_error}. Coi là INCONCLUSIVE: không merge.\n"
         )
     else:
         result_content = summary
@@ -147,17 +147,17 @@ def main() -> None:
     fallback_errors = os.environ.get("FALLBACK_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
-            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\\n"
-            f"fallback routing valid={routing_valid}; quota_exhausted={quota_exhausted}\\n"
-            f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\\n"
-            f"Gemini errors: {errors[:1200]}\\nOpenRouter errors: {fallback_errors[:800]}"
+            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\n"
+            f"fallback routing valid={routing_valid}; quota_exhausted={quota_exhausted}\n"
+            f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\n"
+            f"Gemini errors: {errors[:1200]}\nOpenRouter errors: {fallback_errors[:800]}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
     if not output_path:
         raise RuntimeError("GITHUB_OUTPUT is not set")
     with open(output_path, "a", encoding="utf-8") as output:
-        output.write(f"verdict={verdict}\\n")
+        output.write(f"verdict={verdict}\n")
     print(f"Kết luận: {verdict}")
 
 
