@@ -87,31 +87,31 @@ def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
 
 def test_split_review_diff_preserves_every_hunk_and_respects_chunk_limit():
     diff = (
-        "diff --git a/a.py b/a.py\\n"
-        "index 1111111..2222222 100644\\n"
-        "--- a/a.py\\n+++ b/a.py\\n"
-        "@@ -1,2 +1,2 @@\\n old\\n-old_a\\n+new_a\\n"
-        "@@ -20,2 +20,2 @@\\n old\\n-old_b\\n+new_b\\n"
-        "diff --git a/b.py b/b.py\\n"
-        "index 3333333..4444444 100644\\n"
-        "--- a/b.py\\n+++ b/b.py\\n"
-        "@@ -3 +3 @@\\n-old_c\\n+new_c\\n"
+        "diff --git a/a.py b/a.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/a.py\n+++ b/a.py\n"
+        "@@ -1,2 +1,2 @@\n old\n-old_a\n+new_a\n"
+        "@@ -20,2 +20,2 @@\n old\n-old_b\n+new_b\n"
+        "diff --git a/b.py b/b.py\n"
+        "index 3333333..4444444 100644\n"
+        "--- a/b.py\n+++ b/b.py\n"
+        "@@ -3 +3 @@\n-old_c\n+new_c\n"
     )
     chunks = groq_review.split_review_diff(diff, max_bytes=180)
     assert chunks is not None
     assert len(chunks) >= 2
     assert all(len(chunk.encode("utf-8")) <= 180 for chunk in chunks)
-    joined = "\\n".join(chunks)
+    joined = "\n".join(chunks)
     for changed in ("+new_a", "+new_b", "+new_c"):
         assert changed in joined
 
 
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
-    binary = "diff --git a/a.bin b/a.bin\\nBinary files a/a.bin and b/a.bin differ\\n"
+    binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
     assert groq_review.split_review_diff(binary) is None
     oversized = (
-        "diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n"
-        "@@ -1 +1 @@\\n+" + ("x" * 100) + "\\n"
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+        "@@ -1 +1 @@\n+" + ("x" * 100) + "\n"
     )
     assert groq_review.split_review_diff(oversized, max_bytes=50) is None
 
