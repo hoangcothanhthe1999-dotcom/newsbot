@@ -2982,7 +2982,7 @@ def apply_cambodia_preset(cid):
     WAKE.set()
     return ("🇰🇭 <b>Đã bật bộ chủ đề Campuchia</b>\n"
             "• Chủ đề: <b>chính trị – quân sự – ngoại giao – kinh tế Campuchia</b>\n"
-            "• Nguồn ưu tiên: Khmer, Anh, Thái, Trung; nguồn Việt Nam chỉ dùng cơ quan chính thức, không dùng báo chí Việt Nam\n"
+            "• Nguồn ưu tiên: Khmer, Anh, Thái, Trung; không sử dụng báo chí Việt Nam\n"
             "• Ưu tiên ngôn ngữ: <b>Khmer > Anh > Thái > Trung > Việt</b>\n"
             "• Telegram chỉ gửi tiêu đề và link gốc; tin biên giới có nhãn [Biên giới].\n\n"
             "Dùng /bat để bật bot, /tat để tắt bot.")
