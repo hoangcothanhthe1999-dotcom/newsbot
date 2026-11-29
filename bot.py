@@ -2600,16 +2600,21 @@ TAX_POLICY_BODY_EXCEPTIONS = (
 def has_positive_marker(text, markers):
     """Match substantive markers only when they are not negated in the same clause."""
     clauses = re.split(r"[.!?;]+|\bbut\b|\bhowever\b|\balthough\b", text.lower())
+    prefix_negation = re.compile(r"\b(?:no|not|without|none|neither|never|absence of|lack of)\b")
+    suffix_negation = re.compile(
+        r"\b(?:is|are|was|were|has|have|had|did|does|do|will|would|can|could|should|may|might|must)\s+not\b"
+        r"|\b(?:isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|didn't|doesn't|don't|won't|wouldn't|can't|couldn't|shouldn't)\b"
+        r"|\bnever\b|\bnot\s+(?:signed|approved|agreed|adopted|concluded|established|implemented|secured|created)\b"
+    )
     for clause in clauses:
-        positions = [clause.find(marker) for marker in markers if marker in clause]
-        if not positions:
-            continue
-        prefix = clause[:min(positions)].replace("not only", "")
-        if re.search(r"\b(?:no|not|without|none|neither|never|absence of|lack of)\b", prefix):
-            continue
-        return True
+        for marker in markers:
+            for match in re.finditer(re.escape(marker), clause):
+                prefix = clause[:match.start()].replace("not only", "")
+                suffix = clause[match.end():match.end() + 80]
+                if prefix_negation.search(prefix) or suffix_negation.search(suffix):
+                    continue
+                return True
     return False
-
 
 def is_out_of_scope_cambo_content(it):
     """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
