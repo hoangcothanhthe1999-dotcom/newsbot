@@ -206,8 +206,8 @@ def main() -> int:
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key:
         return fail("missing_groq_api_key")
-    if not DEFAULT_MODEL.endswith(":free"):
-        return fail("configured_model_is_not_free")
+    if DEFAULT_MODEL != "openai/gpt-oss-120b":
+        return fail("unapproved_model_configuration")
 
     root = Path.cwd()
     policy_path = root / ".review-tools" / "GEMINI.md"
