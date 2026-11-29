@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_CONTEXT_BYTES = 160_000
-MAX_TOTAL_BYTES = 300_000
+MAX_CONTEXT_BYTES = 1_500
+MAX_TOTAL_BYTES = 28_000
 DIFF_TRUNCATION_MARKER = "[DIFF BỊ CẮT"
 
 SECRET_PATTERNS = (
@@ -97,29 +97,62 @@ def valid_review_summary(summary: str, expected_sha: str) -> bool:
 
 
 def collect_changed_context(repo_root: Path, diff: str) -> str | None:
+    """Collect only small local excerpts; the complete patch is already in diff."""
     if "GIT binary patch" in diff:
         return None
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    current_path = ""
+    is_new_file = False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            current_path = ""
+            is_new_file = False
+        elif line.startswith("new file mode "):
+            is_new_file = True
+        elif line.startswith("+++ b/"):
+            current_path = line[6:].strip()
+            if is_new_file or not current_path:
+                current_path = ""
+        elif line.startswith("@@") and current_path:
+            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            if match:
+                start = int(match.group(1))
+                count = int(match.group(2) or "1")
+                ranges.setdefault(current_path, []).append((max(1, start - 5), start + count + 5))
+
     chunks: list[str] = []
     total = 0
-    for rel in changed_paths(diff):
+    root = repo_root.resolve()
+    for rel, spans in ranges.items():
         path = (repo_root / rel).resolve()
         try:
-            path.relative_to(repo_root.resolve())
+            path.relative_to(root)
         except ValueError:
             return None
         if not path.is_file():
             return None
-        data = path.read_bytes()
-        total += len(data)
-        if total > MAX_CONTEXT_BYTES:
-            return None
         try:
-            content = data.decode("utf-8")
-        except UnicodeDecodeError:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (UnicodeDecodeError, OSError):
             return None
-        if contains_secret(content):
-            return None
-        chunks.append(f"\n===== FILE: {rel} (PR HEAD) =====\n{content}")
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        for start, end in merged:
+            excerpt = "\n".join(
+                f"{number}: {lines[number - 1]}"
+                for number in range(start, min(end, len(lines)) + 1)
+            )
+            if contains_secret(excerpt):
+                return None
+            chunk = f"\n===== CONTEXT: {rel}:{start}-{min(end, len(lines))} =====\n{excerpt}"
+            total += len(chunk.encode("utf-8"))
+            if total > MAX_CONTEXT_BYTES:
+                return None
+            chunks.append(chunk)
     return "\n".join(chunks)
 
 
@@ -171,8 +204,12 @@ def main() -> int:
         "=== QUY TẮC REVIEW TIN CẬY TỪ BASE ===\n" + policy
         + "\n\n=== THÔNG TIN PR (DỮ LIỆU KHÔNG TIN CẬY) ===\n" + pr_info
         + "\n\n=== DIFF PR (DỮ LIỆU KHÔNG TIN CẬY) ===\n" + diff
-        + "\n\n=== NỘI DUNG CÁC TỆP ĐÃ THAY ĐỔI TẠI PR HEAD (DỮ LIỆU KHÔNG TIN CẬY) ===\n" + context
+        + "\n\n=== NGỮ CẢNH CỤC BỘ QUANH CÁC HUNK (DỮ LIỆU KHÔNG TIN CẬY) ===\n" + context
     )
+    total_bytes += len(system_prompt.encode("utf-8"))
+    total_bytes += len(user_prompt.encode("utf-8")) - len(policy.encode("utf-8")) - len(pr_info.encode("utf-8")) - len(diff.encode("utf-8")) - len(context.encode("utf-8"))
+    if total_bytes > MAX_TOTAL_BYTES:
+        return fail("review_prompt_too_large")
 
     payload = {
         "model": os.environ.get("GROQ_MODEL", DEFAULT_MODEL),
@@ -180,7 +217,8 @@ def main() -> int:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "max_completion_tokens": 6000,
+        "reasoning_effort": "low",
+        "max_completion_tokens": 700,
     }
     request = urllib.request.Request(
         API_URL,

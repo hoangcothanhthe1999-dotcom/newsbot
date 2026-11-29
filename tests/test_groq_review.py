@@ -73,7 +73,7 @@ def _prepare_groq_context(tmp_path, monkeypatch):
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(f"PR: #1\nSHA: {sha}\n", encoding="utf-8")
     (review_dir / "pr.diff").write_text(
-        "diff --git a/reviewed.py b/reviewed.py\n+++ b/reviewed.py\n+print('safe')\n",
+        "diff --git a/reviewed.py b/reviewed.py\n--- a/reviewed.py\n+++ b/reviewed.py\n@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
     (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
@@ -127,6 +127,8 @@ def test_groq_main_sends_sanitized_context_and_writes_valid_summary(tmp_path, mo
     assert "test-only-dummy-key" not in output
     assert captured["url"] == groq_review.API_URL
     assert captured["payload"]["model"] == groq_review.DEFAULT_MODEL
+    assert captured["payload"]["reasoning_effort"] == "low"
+    assert captured["payload"]["max_completion_tokens"] == 700
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["timeout"] == 120
 
@@ -146,3 +148,21 @@ def test_groq_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkey
     output = output_path.read_text(encoding="utf-8")
     assert "HTTP_429" in output
     assert "test-only-dummy-key" not in output
+
+
+
+def test_context_collector_includes_only_local_hunk_excerpt(tmp_path):
+    from scripts.groq_review import collect_changed_context
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "reviewed.py").write_text("line one\nline two changed\nline three\n", encoding="utf-8")
+    diff = (
+        "diff --git a/reviewed.py b/reviewed.py\n"
+        "--- a/reviewed.py\n+++ b/reviewed.py\n@@ -1,2 +1,2 @@\n"
+        " line one\n-line two\n+line two changed\n"
+    )
+    context = collect_changed_context(repo, diff)
+    assert "CONTEXT: reviewed.py" in context
+    assert "line two changed" in context
+    assert len(context.encode("utf-8")) < 1500
