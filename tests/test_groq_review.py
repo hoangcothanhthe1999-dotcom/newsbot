@@ -26,9 +26,7 @@ def valid_summary(sha: str) -> str:
 
 def prepare_context(tmp_path: Path, monkeypatch):
     sha = "a" * 40
-    trusted = tmp_path / ".review-tools"
-    trusted.mkdir()
-    (trusted / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(
@@ -40,10 +38,13 @@ def prepare_context(tmp_path: Path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
-    (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
+    pr_head = tmp_path / ".pr-head"
+    pr_head.mkdir()
+    (pr_head / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GROQ_API_KEY", "test-only-gsk-dummy")
+    monkeypatch.setenv("PR_HEAD_ROOT", str(pr_head))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     return sha, output
 
