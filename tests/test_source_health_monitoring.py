@@ -327,7 +327,7 @@ def test_disabled_chat_subscription_does_not_disable_global_feed(bot):
     entry = bot.source_health_inventory()["src:" + url]
     # URL vẫn nằm trong ALL_FEEDS nên nguồn toàn cục vẫn được poll dù một chat tắt đăng ký riêng.
     assert entry["disabled"] is False
-    assert entry["status"] if "status" in entry else bot.source_health_status(entry) == "not_polled"
+    assert bot.source_health_status(entry) == "not_polled"
 
 
 def test_disabled_channel_is_not_polled(bot):
