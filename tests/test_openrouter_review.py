@@ -142,12 +142,10 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert "ref: ${{ steps.base.outputs.sha }}" in workflow
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in workflow
-    assert 'elif [ "${PR_NUMBER:-}" = "125" ]' in workflow
-    assert 'elif [ "$PR" = "125" ]' not in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
-    assert "github.event.pull_request.number == 125" in workflow
-    assert "6390cdadc48599b7e4c026ff246ba3be4b9daf5b" in workflow
-    assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
+    assert "trusted_openrouter_reviewer_not_available_in_base" in workflow
+    assert ".reviewer-bootstrap" not in workflow
+    assert "github.event.pull_request.number == 125" not in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
     assert ".groq-bootstrap" not in workflow
