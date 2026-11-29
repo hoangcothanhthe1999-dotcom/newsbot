@@ -174,3 +174,32 @@ def test_generic_thai_new_law_phrase_does_not_exempt_a_drug_bust(bot):
     story = _item("Police seize ketamine in a routine operation")
     story["desc"] = "รัฐบาลประกาศกฎหมายใหม่"
     assert bot.is_routine_drug_enforcement(story)
+
+
+
+def test_generic_public_health_or_health_policy_text_does_not_exempt_a_drug_bust(bot):
+    story = _item("Police seize 20kg of ketamine in routine operation")
+    story["desc"] = (
+        "Officials described the operation as a public health measure and a general health policy effort."
+    )
+    assert bot.is_routine_drug_enforcement(story)
+
+
+def test_new_policy_word_boundary_does_not_match_new_policymaker(bot):
+    story = _item("Police seize 20kg of ketamine in routine operation")
+    story["desc"] = "The ministry appointed a new policymaker after the operation."
+    assert bot.is_routine_drug_enforcement(story)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "prefixxគោលនយោបាយថ្មីស្តីពីការគ្រប់គ្រងគ្រឿងញៀនsuffixy",
+        "prefixxนโยบายยาเสพติดและการบำบัดยาเสพติดsuffixy",
+        "prefixx禁毒政策和戒毒康复suffixy",
+    ],
+)
+def test_embedded_non_english_policy_phrases_are_detected_without_spaces(bot, description):
+    story = _item("Police seize ketamine in a routine operation")
+    story["desc"] = description
+    assert not bot.is_routine_drug_enforcement(story)
