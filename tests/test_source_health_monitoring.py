@@ -83,7 +83,6 @@ def test_rss_parser_exception_is_recorded_without_network(bot, monkeypatch):
     response = Response()
     response.status_code = 200
     response._content = b"<rss><channel><item></rss>"
-    response.headers = {}
     monkeypatch.setattr(bot.HTTP, "get", lambda *a, **k: response)
     monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
     monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
