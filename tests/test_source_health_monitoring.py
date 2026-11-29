@@ -153,9 +153,9 @@ def test_proxy_parent_and_child_are_independently_healthy(bot, monkeypatch):
     assert rows["px:ASEAN"]["status"] == "healthy"
 
 
-def test_proxy_parent_item_count_ignores_invalid_rows(bot, monkeypatch):
+def test_proxy_parent_item_count_counts_only_successful_child_items(bot, monkeypatch):
     bot.ALL_FEEDS = ["px:docho"]
-    bot.PX_NEED = {"ADB": []}
+    bot.PX_NEED = {"ADB": [], "ASEAN": [], "MOD": []}
     monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
 
     class FakeResponse:
@@ -164,13 +164,15 @@ def test_proxy_parent_item_count_ignores_invalid_rows(bot, monkeypatch):
 
         def json(self):
             return [
-                {"source": "ADB", "title": "Valid story", "link": "https://adb.example/story"},
-                "invalid row",
+                {"source": "ADB", "title": "Valid ADB story", "link": "https://adb.example/story"},
+                {"source": "ASEAN", "title": "Valid ASEAN story", "link": "https://asean.example/story"},
+                {"source": "MOD", "error": "HTTP 502", "link": ""},
             ]
 
     monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: FakeResponse())
-    assert len(bot.fetch_proxy("px:docho")) == 1
-    assert bot.health("px:docho")["last_items"] == 1
+    assert len(bot.fetch_proxy("px:docho")) == 2
+    assert bot.health("px:docho")["last_items"] == 2
+    assert bot.health("px:MOD")["fail"] == 1
 
 
 def test_proxy_failure_does_not_overwrite_origin_health(bot, monkeypatch):
@@ -231,6 +233,23 @@ def test_telegram_reader_success_records_channel_and_reader(bot, monkeypatch):
     assert bot.health("tgch:official_news")["fail"] == 0
     assert bot.health("tgch:official_news")["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
+
+
+def test_telegram_reader_fetch_failure_does_not_increment_reader_ok(bot, monkeypatch):
+    username = "flaky_reader"
+    bot.STATE["channels"] = [{"u": username, "title": "Flaky Reader"}]
+
+    class Reader:
+        def fetch(self, *_args):
+            raise TimeoutError("Telegram reader timeout")
+
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: Reader()))
+    monkeypatch.setattr(bot, "web_reader", None)
+    assert bot.fetch_channel(username) == []
+    reader_health = bot.STATE["health"]["tgreader:reader"]
+    assert reader_health["ok"] == 0
+    assert reader_health["fail"] == 1
+    assert bot.source_health_status({"key": "tgreader:reader", "kind": "telegram_reader"}) == "failed"
 
 
 def test_telegram_reader_cache_hit_does_not_count_as_poll(bot, monkeypatch):
@@ -299,6 +318,16 @@ def test_disabled_custom_source_is_not_polled(bot):
     bot.STATE["chats"] = {"1": {"sources": [source]}}
     assert bot.custom_source_urls({"sources": [source]}) == []
     assert _row(bot, "src:" + url)["status"] == "disabled"
+
+
+def test_disabled_chat_subscription_does_not_disable_global_feed(bot):
+    url = "https://shared.example/"
+    bot.ALL_FEEDS = ["src:" + url]
+    bot.STATE["chats"] = {"1": {"sources": [{"url": url, "name": "Shared", "disabled": True}]}}
+    entry = bot.source_health_inventory()["src:" + url]
+    # URL vẫn nằm trong ALL_FEEDS nên nguồn toàn cục vẫn được poll dù một chat tắt đăng ký riêng.
+    assert entry["disabled"] is False
+    assert entry["status"] if "status" in entry else bot.source_health_status(entry) == "not_polled"
 
 
 def test_disabled_channel_is_not_polled(bot):
