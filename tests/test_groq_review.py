@@ -106,6 +106,39 @@ def test_split_review_diff_preserves_every_hunk_and_respects_chunk_limit():
         assert changed in joined
 
 
+def test_split_review_diff_splits_one_large_hunk_without_losing_lines():
+    body = [f"+added line {index:04d} " + ("x" * 70) + "\n" for index in range(240)]
+    diff = (
+        "diff --git a/large.py b/large.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/large.py\n+++ b/large.py\n"
+        "@@ -0,0 +1,240 @@\n"
+        + "".join(body)
+    )
+
+    chunks = groq_review.split_review_diff(diff, max_bytes=900)
+
+    assert chunks is not None
+    assert len(chunks) > 1
+    assert all(len(chunk.encode("utf-8")) <= 900 for chunk in chunks)
+    combined = "".join(chunks)
+    for line in body:
+        assert combined.count(line) == 1
+
+    for chunk in chunks:
+        hunk_header = next(line for line in chunk.splitlines() if line.startswith("@@"))
+        import re
+
+        match = re.match(r"^@@ -(\\d+),(\\d+) \\+(\\d+),(\\d+) @@", hunk_header)
+        assert match is not None
+        old_count, new_count = int(match.group(2)), int(match.group(4))
+        hunk_body = chunk.split(hunk_header + "\\n", 1)[1].splitlines()
+        actual_old = sum(1 for line in hunk_body if line.startswith((" ", "-")))
+        actual_new = sum(1 for line in hunk_body if line.startswith((" ", "+")))
+        assert old_count == actual_old == 0
+        assert new_count == actual_new
+
+
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
     binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
     assert groq_review.split_review_diff(binary) is None
