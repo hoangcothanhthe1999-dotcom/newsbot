@@ -55,7 +55,7 @@ jobs:
         if: github.event.pull_request.number == 125
         uses: actions/checkout@v7
         with:
-          ref: c3172e9ec729a59bac3d04daa42cd8720443f7ff
+          ref: 69192d31d49eae22c514bae42ca3836de8f3e07d
           path: .reviewer-bootstrap
           persist-credentials: false
 
