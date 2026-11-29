@@ -182,10 +182,10 @@ def main() -> None:
     openrouter_errors = os.environ.get("OPENROUTER_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
-            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\n"
-            f"fallback routing valid={routing_valid}; quota_exhausted={quota_exhausted}\n"
+            f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}; OpenRouter: {fourth_outcome}\n"
+            f"Groq routing valid={groq_routing_valid}; OpenRouter routing valid={openrouter_routing_valid}; quota_exhausted={quota_exhausted}\n"
             f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\n"
-            f"Gemini errors: {errors[:1200]}\nOpenRouter errors: {fallback_errors[:800]}"
+            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}\nOpenRouter errors: {openrouter_errors[:800]}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
