@@ -57,7 +57,7 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "github.event.pull_request.number == 125" in workflow
-    assert "f8c2c55baa520e3d8274533b6516560f03d226c5" in workflow
+    assert "c3172e9ec729a59bac3d04daa42cd8720443f7ff" in workflow
     assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY" not in workflow
