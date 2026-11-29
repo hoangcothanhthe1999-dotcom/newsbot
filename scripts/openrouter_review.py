@@ -10,8 +10,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Free router selects only free variants; reject any non-free model in the response.
-DEFAULT_MODEL = "openrouter/free"
+# Use a fixed, coding-capable free variant; reject any non-free model in the response.
+DEFAULT_MODEL = "mistralai/mistral-small-3.2-24b-instruct:free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
@@ -161,7 +161,7 @@ def main() -> int:
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         return fail("missing_openrouter_api_key")
-    if DEFAULT_MODEL != "openrouter/free" and not DEFAULT_MODEL.endswith(":free"):
+    if not DEFAULT_MODEL.endswith(":free"):
         return fail("configured_model_is_not_free")
 
     root = Path.cwd()
@@ -216,7 +216,6 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "reasoning": {"effort": "low", "max_tokens": 1024, "exclude": True},
         "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(
