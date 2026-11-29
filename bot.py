@@ -939,7 +939,6 @@ def fetch_channel(username):
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
         stat_src_skip(key, "cache_hit")
         return cache["items"]
-    mark_ok("tgreader:reader")
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
@@ -949,6 +948,7 @@ def fetch_channel(username):
         stat_src(key, err=e)
         log.warning("Lỗi đọc kênh @%s: %s", username, e)
         return cache.get("items", [])
+    mark_ok("tgreader:reader")
     items = []
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
@@ -996,6 +996,8 @@ def source_health_inventory():
             add("tgch:" + username, channel.get("title") or "@" + username,
                 "telegram", disabled=channel.get("disabled", False))
 
+    # Inventory là hợp của nguồn toàn cục và nguồn riêng từng chat. Nếu URL vẫn nằm trong ALL_FEEDS,
+    # tắt một đăng ký riêng của chat không được vô hiệu hóa endpoint toàn cục đang còn được poll.
     for chat in STATE.get("chats", {}).values():
         for source in chat.get("sources", []):
             url = str(source.get("url", "")).strip()
@@ -1153,7 +1155,6 @@ def fetch_proxy(url):
     now = time.time()
     items = []
     data = [d for d in data if isinstance(d, dict)]   # phần tử lạ trong JSON web app: bỏ qua, không làm hỏng cả nguồn
-    mark_ok(url, item_count=len(data))
     src_errors = {}
     src_success = set()
     with state_lock:
@@ -1192,10 +1193,13 @@ def fetch_proxy(url):
     for src, err in src_errors.items():
         mark_fail("px:" + src, err)
         stat_src("px:" + src, err=err)
+    successful_items = 0
     for src in src_success - src_errors.keys():
         child_items = [i for i in items if i["source"] == src]
+        successful_items += len(child_items)
         mark_ok("px:" + src, item_count=len(child_items))
         stat_src("px:" + src, items=child_items)
+    mark_ok(url, item_count=successful_items)
     _feed_cache[url] = {"items": items, "at": now}
     return items
 
