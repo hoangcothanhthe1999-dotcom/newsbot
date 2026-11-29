@@ -502,3 +502,12 @@ def test_comment_job_rechecks_head_sha_and_does_not_publish_raw_errors():
     assert "pulls/" in comment and "--jq '.head.sha'" in comment
     assert "result/err.txt" not in comment
     assert "Bỏ bình luận: kết quả review thuộc SHA cũ" in comment
+
+
+def test_review_summary_rejects_secret_material_before_publication():
+    sha = "a" * 40
+    summary = valid_summary(sha).replace(
+        "Kiểm tra logic: đã kiểm tra.",
+        "Kiểm tra logic: phát hiện gsk_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456.",
+    )
+    assert gemini_review_gate.review_summary_error(summary, sha) == "secret_detected_in_summary"
