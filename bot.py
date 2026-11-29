@@ -2589,6 +2589,9 @@ def is_out_of_scope_cambo_content(it):
     """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
     title = str(it.get("title", "")).lower()
     text = _cambo_text(it)
+    # High-value policy, aid and diplomatic signals override generic event/health exclusions.
+    if has_cambo_scope_override(it):
+        return False
     foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
     if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
         return True
@@ -2618,7 +2621,8 @@ def is_out_of_scope_cambo_content(it):
 
 
 def has_cambo_scope_override(it):
-    """Positive scope signals that must survive the generic junk-title gate."""
+    """Positive scope signals that must survive deterministic and junk-title exclusions."""
+    title = str(it.get("title", "")).lower()
     text = _cambo_text(it)
     foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
     ambassador_meeting = (
@@ -2633,6 +2637,7 @@ def has_cambo_scope_override(it):
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+        or any(w in title for w in TAX_POLICY_EXCEPTIONS)
     )
 
 

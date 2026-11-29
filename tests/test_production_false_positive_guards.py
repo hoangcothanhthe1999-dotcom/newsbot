@@ -118,6 +118,16 @@ def test_monthly_tax_notice_footer_tax_policy_phrase_does_not_override_drop():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_monthly_tax_filing_notice_with_new_rate_is_preserved():
+    story = _story(
+        "Monthly tax filing notice — new tax rate announced",
+        "The General Department of Taxation announces a revised national tax rate.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
 def test_khmer_wedding_unesco_nomination_is_out_of_scope():
     story = _story(
         "ក្រសួងវប្បធម៌ បានស្នើសុំចុះបញ្ជីអាពាហ៍ពិពាហ៍ខ្មែរ ទៅអង្គការ UNESCO",
@@ -138,7 +148,7 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
-def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
+def test_provincial_festival_with_cultural_exchange_mou_is_preserved():
     story = _story(
         "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
         "The Preah Vihear Provincial Administration attended the Agricultural Products Festival; "
@@ -146,7 +156,18 @@ def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
         domain="preahvihear.info.gov.kh",
         source="Preah Vihear Provincial Administration",
     )
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_festival_with_foreign_assistance_is_preserved():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The governor attended the Agricultural Products Festival; a China-funded equipment grant "
+        "supports the cross-border cooperation project.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_provincial_festival_with_trade_agreement_remains_eligible():
