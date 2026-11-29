@@ -39,6 +39,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       # Policy và công cụ reviewer phải lấy từ base, không tin phiên bản do PR sửa.
@@ -63,16 +64,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SHA: ${{ github.event.pull_request.head.sha }}
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
           mkdir -p .gemini-review
-          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" -H "Accept: application/vnd.github.v3.diff" > .gemini-review/full.diff
-          if [ "$(wc -c < .gemini-review/full.diff)" -gt 400000 ]; then
-            head -c 400000 .gemini-review/full.diff > .gemini-review/pr.diff
-            printf '\n[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]\n' >> .gemini-review/pr.diff
+          if [ -f .review-tools/scripts/build_review_diff.py ]; then
+            # Chạy bộ dựng diff từ base đáng tin cậy; không gửi snapshot state cho model.
+            python .review-tools/scripts/build_review_diff.py --base "$BASE_SHA" --head "$SHA" --output .gemini-review/pr.diff
           else
+            # Tương thích trong chính PR đầu tiên đưa helper vào base; mọi PR sau dùng helper tin cậy.
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" -H "Accept: application/vnd.github.v3.diff" > .gemini-review/full.diff
+            if [ "$(wc -c < .gemini-review/full.diff)" -gt 400000 ]; then
+              echo "::error::Diff vượt giới hạn review; từ chối review một phần."
+              exit 1
+            fi
             mv .gemini-review/full.diff .gemini-review/pr.diff
           fi
           { echo "PR: #${PR}"; echo "SHA: ${SHA}"; echo "TIÊU ĐỀ: ${TITLE}"; echo; echo "MÔ TẢ:"; echo "${BODY}"; } > .gemini-review/pr_info.txt
