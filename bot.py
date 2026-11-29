@@ -508,7 +508,7 @@ def blocked(domain):
 
 
 def trusted(domain):
-    return any(domain == t or domain.endswith("." + t) for t in TRUSTED_DOMAINS)
+    return domain_in(domain, TRUSTED_DOMAINS)
 
 
 SOURCE_NAMES = {
