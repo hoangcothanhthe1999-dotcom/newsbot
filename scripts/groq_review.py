@@ -187,6 +187,9 @@ def request_groq_review(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            # Cloudflare blocks urllib's default Python-urllib User-Agent (HTTP 403).
+            # This stable client UA is accepted by Groq's edge and avoids false permission errors.
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
         },
         method="POST",
     )
