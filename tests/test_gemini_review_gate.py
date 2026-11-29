@@ -1,7 +1,6 @@
 """Tests for fail-closed Gemini review verdict selection."""
 from pathlib import Path
 
-
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
     main,
