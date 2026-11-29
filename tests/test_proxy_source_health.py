@@ -18,6 +18,9 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    # bot is imported before STATE_FILE is redirected; reload state from the empty
+    # temporary path so tests never inherit production health counters from state.json.
+    mod.STATE = mod.load_state()
     monkeypatch.setattr(mod, "save_state", lambda: None)
     mod.SESSION_STATS["src"].clear()
     yield mod
