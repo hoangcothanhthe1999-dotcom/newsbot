@@ -2310,6 +2310,7 @@ def ai_relevant(pairs):
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
                 "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
+                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
                 "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
@@ -2534,18 +2535,125 @@ def is_routine_drug_enforcement(it):
     return not any(w in text for w in DRUG_CASE_EXCEPTIONS)
 
 
+OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
+    "public healthcare", "healthcare models", "healthcare delivery",
+    "healthcare institutions", "public health policy",
+)
+TOURISM_PROMOTION_MARKERS = (
+    "tourism potential", "tourism roadshow", "tourism promotion",
+    "travel trade representatives", "travel agents",
+    "attract chinese visitors", "visit cambodia",
+    "ctb, siem reap airport host roadshow", "700 chinese agents",
+)
+TOURISM_POLICY_EXCEPTIONS = (
+    "national tourism policy", "tourism development master plan",
+    "tourism infrastructure investment", "tourism investment policy",
+)
+TOURISM_DIPLOMACY_EXCEPTIONS = (
+    "bilateral talks", "bilateral meeting",
+    "memorandum of understanding", "foreign minister",
+)
+CULTURE_EVENT_TITLE_MARKERS = (
+    "temple restoration", "restoration of beng mealea",
+    "traditional wedding", "intangible cultural heritage",
+    "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
+)
+FOREIGN_ASSISTANCE_MARKERS = (
+    "china-funded", "lancang-mekong cooperation", "lmc special fund",
+    "foreign aid", "development assistance", "grant from",
+    "loan from", "funded by the government of",
+)
+PROVINCIAL_COURTESY_EVENT_MARKERS = (
+    "agricultural products festival", "provincial administration",
+)
+PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
+    "investment agreement", "trade agreement", "security agreement",
+    "border management agreement", "investment project", "market access",
+    "trade corridor", "industrial cooperation", "joint infrastructure",
+    "policy decision", "joint patrol",
+)
+ROUTINE_TAX_COMPLIANCE_MARKERS = (
+    "monthly tax return", "monthly tax filing", "monthly tax payment",
+    "tax return deadline", "deadline for monthly tax",
+    "បង់ពន្ធប្រចាំខែ", "ដាក់លិខិតប្រកាសពន្ធប្រចាំខែ",
+    "ការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែ",
+)
+TAX_POLICY_EXCEPTIONS = (
+    "new tax rate", "tax reform", "new tax law", "tax policy",
+    "tax exemption", "tax incentive", "tax code amendment",
+    "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
+)
+
+
+def is_out_of_scope_cambo_content(it):
+    """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
+    title = str(it.get("title", "")).lower()
+    text = _cambo_text(it)
+    foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
+    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
+        return True
+    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
+        return True
+    if (all(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
+            and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+            and not foreign_assistance):
+        return True
+    if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
+        return not any(w in title for w in TAX_POLICY_EXCEPTIONS)
+    ambassador_meeting = (
+        "ambassador" in text
+        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+    )
+    formal_mou = re.search(r"\bmou\b", text) is not None
+    tourism_diplomacy = (
+        any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or ambassador_meeting
+        or formal_mou
+    )
+    return (
+        any(w in text for w in TOURISM_PROMOTION_MARKERS)
+        and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        and not tourism_diplomacy
+        and not foreign_assistance
+    )
+
+
+def has_cambo_scope_override(it):
+    """Positive scope signals that must survive the generic junk-title gate."""
+    text = _cambo_text(it)
+    title = str(it.get("title", "")).lower()
+    foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
+    ambassador_meeting = (
+        "ambassador" in text
+        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+    )
+    formal_mou = re.search(r"\bmou\b", text) is not None
+    return (
+        foreign_assistance
+        or ambassador_meeting
+        or formal_mou
+        or any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+    )
+
+
 def pre_decide(tag, it):
-    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ (tin thể thao/giải trí rõ ràng), None = hỏi AI.
+    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if tag != CAMBO_TAG:
         return None
+    if is_out_of_scope_cambo_content(it):
+        return False
     if is_greeting_only(it):
         return False
     if is_routine_drug_enforcement(it):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
-    if not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
+    if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
+            and not has_cambo_scope_override(it)):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
         return True
