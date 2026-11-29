@@ -278,7 +278,7 @@ def main() -> int:
         return fail("unapproved_model_configuration")
 
     root = Path.cwd()
-    policy_path = root / ".review-tools" / "GEMINI.md"
+    policy_path = root / "GEMINI.md"
     info_path = root / ".gemini-review" / "pr_info.txt"
     diff_path = root / ".gemini-review" / "pr.diff"
     if not policy_path.is_file() or not info_path.is_file() or not diff_path.is_file():
