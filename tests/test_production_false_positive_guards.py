@@ -329,4 +329,21 @@ def test_monthly_tax_notice_with_generic_footer_tax_policy_phrase_stays_dropped(
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
+def test_provincial_governor_variant_without_administration_marker_is_dropped():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "The governor attended the routine local event; no trade, security, or investment agreement was signed.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
+
+def test_ambassador_met_at_end_of_text_preserves_substantive_tourism_diplomacy():
+    story = _story(
+        "Cambodia tourism minister and ambassador met",
+        "The meeting concerned a formal tourism cooperation agreement.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
