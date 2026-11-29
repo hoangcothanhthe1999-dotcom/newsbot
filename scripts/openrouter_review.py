@@ -217,6 +217,7 @@ def main() -> int:
         ],
         "temperature": 0.1,
         "max_completion_tokens": 4096,
+        "reasoning_effort": "none",
     }
     request = urllib.request.Request(
         API_URL,
@@ -295,9 +296,10 @@ def main() -> int:
             bool(message.get("reasoning") or message.get("reasoning_details"))
         )
         refusal_present = int(bool(message.get("refusal")))
+        safe_model = re.sub(r"[^a-z0-9_-]", "_", model_used.lower())[:48]
         return fail(
-            f"empty_model_content_finish_{finish_reason}_tokens_{completion_tokens}"
-            f"_reasoning_{reasoning_present}_refusal_{refusal_present}"
+            f"empty_model_content_model_{safe_model}_finish_{finish_reason}_"
+            f"tokens_{completion_tokens}_reasoning_{reasoning_present}_refusal_{refusal_present}"
         )
     if contains_secret(summary):
         return fail("possible_secret_in_model_output")

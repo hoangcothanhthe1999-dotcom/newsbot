@@ -159,7 +159,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert captured["payload"]["model"] == "openrouter/free"
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert "reasoning_effort" not in captured["payload"]
+    assert captured["payload"]["reasoning_effort"] == "none"
     assert "nvidia/nemotron-3-ultra:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
@@ -254,6 +254,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
 
     _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
     result = {
+        "model": "google/gemma-4-26b-a4b-it:free",
         "choices": [
             {
                 "finish_reason": "length",
@@ -284,7 +285,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert (
-        "EMPTY_MODEL_CONTENT_FINISH_LENGTH_TOKENS_4096_REASONING_1_REFUSAL_0"
+        "EMPTY_MODEL_CONTENT_MODEL_GOOGLE_GEMMA_4_26B_A4B_IT_FREE_FINISH_LENGTH_TOKENS_4096_REASONING_1_REFUSAL_0"
         in output
     )
     assert "private reasoning must not leak" not in output
