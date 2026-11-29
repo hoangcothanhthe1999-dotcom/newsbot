@@ -157,7 +157,6 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert "test-only-dummy-key" not in output
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
-    assert captured["payload"]["model"] == "openrouter/free"
     assert captured["payload"]["max_completion_tokens"] == 4096
     assert "openai/gpt-oss-120b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
