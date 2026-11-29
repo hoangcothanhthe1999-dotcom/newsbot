@@ -3628,7 +3628,7 @@ def health_report():
         d = dict(_day_stats())
         bad, total = [], 0
         for k, h in STATE.get("health", {}).items():
-            if not (k.startswith("src:") or k.startswith("px:")):
+            if not k.startswith(("src:", "px:")):
                 continue
             total += 1
             if h.get("fail", 0) >= 3:
