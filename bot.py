@@ -1934,8 +1934,34 @@ _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
-def _rate_limit_cooldown(headers, default=60.0):
-    """Compute cooldown from Retry-After and reset headers."""
+def _is_daily_quota_error(body):
+    """Recognize provider messages that explicitly describe a daily quota."""
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", "replace")
+    if isinstance(body, dict):
+        payload = body
+    else:
+        raw = str(body or "")
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            payload = {}
+    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+    message = " ".join((
+        str(error.get("message", "")) if isinstance(error, dict) else "",
+        str(error.get("type", "")) if isinstance(error, dict) else "",
+        str(error.get("code", "")) if isinstance(error, dict) else "",
+        str(body or "") if not payload else "",
+    )).lower()
+    return any(term in message for term in (
+        "daily quota", "daily limit", "per day quota", "per-day quota",
+        "quota per day", "requests per day", "tokens per day",
+        "limit for the day", "day's quota", "daily usage limit",
+    ))
+
+
+def _rate_limit_cooldown(headers, default=60.0, body=None):
+    """Compute cooldown from provider reset headers; fail closed for daily quotas."""
     candidates = []
     headers = headers or {}
     retry_after = headers.get("Retry-After") or headers.get("retry-after")
@@ -1953,12 +1979,19 @@ def _rate_limit_cooldown(headers, default=60.0):
             candidates.append(sum(float(n) * {"h": 3600, "m": 60, "s": 1}[unit]
                                   for n, unit in parts))
     valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
-    return max(valid) if valid else float(default)
+    if valid:
+        return max(valid)
+    if _is_daily_quota_error(body):
+        return 86400.0
+    return float(default)
 
 
 def _openrouter_call(prompt):
-    """AI dự phòng thứ ba (OpenRouter, tương thích OpenAI). Chỉ chạy khi có OPENROUTER_API_KEY."""
+    """AI dự phòng thứ ba (OpenRouter, tương thích OpenAI); chỉ cho phép model miễn phí."""
     if not OPENROUTER_KEY or time.time() < _orr["off_until"]:
+        return None
+    if not OPENROUTER_MODEL.endswith(":free"):
+        log.error("OpenRouter bị chặn: model cấu hình không có hậu tố :free")
         return None
     wait = _orr["last"] + 3.0 - time.time()
     if wait > 0:
@@ -1982,7 +2015,7 @@ def _openrouter_call(prompt):
         ai_set(True, f"hoạt động tốt (OpenRouter dự phòng, {OPENROUTER_MODEL})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=60.0)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
         _orr["off_until"] = time.time() + cooldown
         log.warning("OpenRouter rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 402, 403):
@@ -2026,7 +2059,9 @@ def _cf_call(prompt):
         ai_set(True, f"hoạt động tốt (Cloudflare Workers AI dự phòng, {CF_MODEL})")
         return out
     if r.status_code == 429:
-        _cf["off_until"] = time.time() + 120
+        cooldown = _rate_limit_cooldown(r.headers, default=120.0, body=r.text)
+        _cf["off_until"] = time.time() + cooldown
+        log.warning("Cloudflare Workers AI rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _cf["off_until"] = time.time() + 3600
         log.warning("Khóa Cloudflare Workers AI bị từ chối (HTTP %s)", r.status_code)
@@ -2063,7 +2098,7 @@ def _groq_call(prompt):
         ai_set(True, f"hoạt động tốt (Groq dự phòng, {GROQ_MODEL})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=60.0)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
         _groq["off_until"] = time.time() + cooldown
         log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
@@ -2094,7 +2129,7 @@ def gemini(prompt):
             _ai_last[0] = time.time()
             out = ai_track("gemini", _gemini_call, prompt)
             if not out and (GROQ_KEY or OPENROUTER_KEY or CF_KEY):
-                _gem_cool[0] = time.time() + 300    # Gemini đang hết lượt: 5 phút tới đi thẳng Groq
+                _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
         # Rỗng cũng coi là thất bại (trước 24/11: chuỗi rỗng chặn các tầng sau)
         if not out and GROQ_KEY:
             out = ai_track("groq", _groq_call, prompt)
@@ -2155,6 +2190,7 @@ def _gemini_call(prompt):
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
+    daily_quota = False
     while True:
         models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"]:
@@ -2188,6 +2224,12 @@ def _gemini_call(prompt):
                     return None
             if r.status_code in (429, 500, 503):
                 ai_set(False, f"hết lượt miễn phí / quá tải tạm thời (HTTP {r.status_code})")
+                if r.status_code == 429 and _is_daily_quota_error(r.text):
+                    cooldown = _rate_limit_cooldown({}, default=300.0, body=r.text)
+                    _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
+                    daily_quota = True
+                    log.warning("Gemini daily quota exhausted; cooldown %.0f seconds", cooldown)
+                    break
                 if deadline - time.time() > 6:
                     time.sleep(5)
                 continue
@@ -2210,7 +2252,7 @@ def _gemini_call(prompt):
                                                      or r.status_code != 400):
                 key_errors += 1
             break  # 400/403 -> thử model khác
-        if len(tried) >= 6:
+        if daily_quota or len(tried) >= 6:
             break
     if key_errors:
         # key sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian, tin vẫn gửi (không có tóm tắt AI)

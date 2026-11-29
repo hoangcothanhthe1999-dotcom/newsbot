@@ -142,3 +142,76 @@ def test_openrouter_429_uses_retry_after_without_five_minute_cap(bot, monkeypatc
     now = bot.time.time()
     assert bot._openrouter_call("p") is None
     assert bot._orr["off_until"] >= now + 7200
+
+def test_daily_quota_body_uses_long_cooldown(bot):
+    assert bot._rate_limit_cooldown({}, default=60.0, body="Daily quota exceeded") == 86400.0
+
+
+def test_groq_429_daily_quota_body_without_headers(bot, monkeypatch):
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(429, text="Daily quota exceeded"))
+    now = bot.time.time()
+    assert bot._groq_call("p") is None
+    assert bot._groq["off_until"] >= now + 86400
+
+
+def test_cloudflare_429_daily_quota_body_without_headers(bot, monkeypatch):
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(429, text="Daily quota exceeded"))
+    now = bot.time.time()
+    assert bot._cf_call("p") is None
+    assert bot._cf["off_until"] >= now + 86400
+
+
+def test_openrouter_blocks_non_free_environment_override(bot, monkeypatch):
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "fake-openrouter")
+    monkeypatch.setattr(bot, "OPENROUTER_MODEL", "provider/paid-model")
+    called = []
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: called.append(True))
+    assert bot._openrouter_call("p") is None
+    assert called == []
+
+
+def test_gemini_daily_quota_stops_model_rotation(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a", "gemini-test-b"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+    calls = []
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (calls.append(a[0]) or FakeResp(429, text="Daily quota exceeded")))
+    bot._gem_cool[0] = 0.0
+    now = bot.time.time()
+    assert bot._gemini_call("p") is None
+    assert len(calls) == 1
+    assert bot._gem_cool[0] >= now + 86400
+
+def test_runtime_fallback_chain_reaches_cloudflare_and_total_failure(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "fake-openrouter")
+    monkeypatch.setattr(bot, "CF_KEY", "fake-cf")
+    monkeypatch.setattr(bot, "ai_track", lambda name, fn, prompt: fn(prompt))
+    calls = []
+    def fail(name):
+        def call(prompt):
+            calls.append(name)
+        return call
+    monkeypatch.setattr(bot, "_gemini_call", fail("gemini"))
+    monkeypatch.setattr(bot, "_groq_call", fail("groq"))
+    monkeypatch.setattr(bot, "_openrouter_call", fail("openrouter"))
+    monkeypatch.setattr(bot, "_cf_call", lambda prompt: (calls.append("cloudflare") or "cf-result"))
+    bot._gem_cool[0] = 0.0
+    bot._groq.update(off_until=0.0, last=0.0)
+    bot._orr.update(off_until=0.0, last=0.0)
+    bot._cf.update(off_until=0.0, last=0.0)
+    assert bot.gemini("p") == "cf-result"
+    assert calls == ["gemini", "groq", "openrouter", "cloudflare"]
+    monkeypatch.setattr(bot, "_cf_call", fail("cloudflare"))
+    bot._gem_cool[0] = 0.0
+    assert bot.gemini("p") is None
+    assert calls[-4:] == ["gemini", "groq", "openrouter", "cloudflare"]
+
+def test_gemini_wrapper_preserves_daily_quota_when_groq_succeeds(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "ai_track", lambda name, fn, prompt: fn(prompt))
+    monkeypatch.setattr(bot, "_gemini_call", lambda prompt: (bot._gem_cool.__setitem__(0, bot.time.time() + 86400) or None))
+    monkeypatch.setattr(bot, "_groq_call", lambda prompt: "groq-result")
+    bot._gem_cool[0] = 0.0
+    assert bot.gemini("p") == "groq-result"
+    assert bot._gem_cool[0] > bot.time.time() + 80000
