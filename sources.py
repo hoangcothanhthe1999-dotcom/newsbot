@@ -311,7 +311,6 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Chính phủ Thái Lan – thông tin hữu ích (RSS)", "url": "https://thailand.go.th/useful-rss"},
     {"name": "Chính phủ Thái Lan – vấn đề nổi bật (RSS)", "url": "https://thailand.go.th/issue-rss"},
     {"name": "PRD Thái Lan – Thái Lan–Campuchia/UNCLOS (RSS)", "url": "https://thailand.prd.go.th/en/content/category/xml/id/3243"},
-    {"name": "Hội đồng An ninh Quốc gia Thái Lan (NSC)", "url": "https://www.nsc.go.th/"},
     {"name": "Cục Điều tra Đặc biệt Thái Lan (DSI)", "url": "https://www.dsi.go.th/en"},
     {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/en/"},
     {"name": "Cảnh sát Hoàng gia Thái Lan", "url": "https://royalthaipolice.go.th/th/main"},

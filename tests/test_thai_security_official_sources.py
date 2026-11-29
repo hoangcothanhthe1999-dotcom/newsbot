@@ -14,17 +14,19 @@ SOURCES = [
     ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
     ("oncb.go.th", "https://www.oncb.go.th/information-news"),
 ]
+DIRECT_SOURCES = [source for source in SOURCES if source[0] != "nsc.go.th"]
 
 
 @pytest.fixture()
 def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
-    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    # Set STATE_FILE before import so tests never read the committed runtime state.
     monkeypatch.setattr(mod, "save_state", lambda: None)
     yield mod
     sys.path.remove(ROOT)
@@ -46,13 +48,21 @@ def item(title, domain):
     }
 
 
-@pytest.mark.parametrize(("domain", "url"), SOURCES)
+@pytest.mark.parametrize(("domain", "url"), DIRECT_SOURCES)
 def test_thai_security_agencies_are_official_trusted_and_directly_polled(bot, domain, url):
     story = item("Official agency reports Cambodia border security cooperation", domain)
     assert bot.item_tier(story) == 1
     assert bot.trusted(domain) is True
     assert bot.hard_official(story) is False
     assert any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+
+
+def test_nsc_is_trusted_for_search_results_but_not_directly_polled_until_verified(bot):
+    story = item("Thailand NSC discusses Cambodia-Thailand border security and cross-border crime", "nsc.go.th")
+    assert bot.item_tier(story) == 1
+    assert bot.trusted("nsc.go.th") is True
+    assert bot.fallback_ok(story) is True
+    assert not any(source.get("url") == "https://www.nsc.go.th/" for source in bot.OFFICIAL_SITES)
 
 
 @pytest.mark.parametrize(("domain", "title"), [
