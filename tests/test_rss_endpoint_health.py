@@ -77,7 +77,9 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
 
     class NotModifiedResponse:
         status_code = 304
-        headers = {}
+
+        def __init__(self):
+            self.headers = {}
 
     calls = {}
 
