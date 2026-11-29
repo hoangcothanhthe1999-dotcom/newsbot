@@ -13,7 +13,7 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_model_is_explicitly_free():
-    assert DEFAULT_MODEL == "recursive/flint-v1.0:free"
+    assert DEFAULT_MODEL == "google/gemma-4-26b-a4b-it:free"
     assert DEFAULT_MODEL.endswith(":free")
 
 
@@ -153,7 +153,8 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert captured["payload"]["model"].endswith(":free")
-    assert captured["payload"]["max_tokens"] == 1600
+    assert captured["payload"]["max_completion_tokens"] == 4096
+    assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120
@@ -229,3 +230,91 @@ def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     assert MAX_CONTEXT_BYTES == 20_000
     assert context is not None
     assert len(context.encode("utf-8")) > 8_000
+
+
+def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from scripts import openrouter_review
+
+    _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    result = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {
+                    "content": "",
+                    "reasoning": "private reasoning must not leak",
+                },
+            }
+        ],
+        "usage": {"completion_tokens": 4096},
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(result).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 1
+    output = output_path.read_text(encoding="utf-8")
+    assert (
+        "EMPTY_MODEL_CONTENT_FINISH_LENGTH_TOKENS_4096_REASONING_1_REFUSAL_0"
+        in output
+    )
+    assert "private reasoning must not leak" not in output
+
+
+def test_openrouter_main_extracts_text_blocks_from_content_list(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    result = {
+        "choices": [
+            {"message": {"content": [{"type": "text", "text": summary}]}}
+        ]
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(result).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 0
+    assert "KET_LUAN: PASS" in output_path.read_text(encoding="utf-8")

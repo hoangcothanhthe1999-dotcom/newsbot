@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Explicit :free model variant. Never allow a workflow variable to select a paid model.
-DEFAULT_MODEL = "recursive/flint-v1.0:free"
+DEFAULT_MODEL = "google/gemma-4-26b-a4b-it:free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
@@ -216,7 +216,8 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_tokens": 1600,
+        "reasoning_effort": "low",
+        "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(
         API_URL,
@@ -240,11 +241,33 @@ def main() -> int:
         return fail("invalid_api_response")
 
     try:
-        summary = result["choices"][0]["message"]["content"]
+        choice = result["choices"][0]
+        message = choice["message"]
+        raw_content = message.get("content")
     except (KeyError, IndexError, TypeError):
         return fail("missing_model_content")
-    if not isinstance(summary, str) or not summary.strip():
-        return fail("empty_model_content")
+    if isinstance(raw_content, str):
+        summary = raw_content
+    elif isinstance(raw_content, list):
+        summary = "\n".join(
+            part["text"]
+            for part in raw_content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    else:
+        summary = ""
+    if not summary.strip():
+        usage = result.get("usage") or {}
+        finish_reason = choice.get("finish_reason", "unknown")
+        completion_tokens = usage.get("completion_tokens", "unknown")
+        reasoning_present = int(
+            bool(message.get("reasoning") or message.get("reasoning_details"))
+        )
+        refusal_present = int(bool(message.get("refusal")))
+        return fail(
+            f"empty_model_content_finish_{finish_reason}_tokens_{completion_tokens}"
+            f"_reasoning_{reasoning_present}_refusal_{refusal_present}"
+        )
     if contains_secret(summary):
         return fail("possible_secret_in_model_output")
     if not valid_review_summary(summary, sha_match.group(1)):
