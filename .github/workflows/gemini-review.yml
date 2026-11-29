@@ -177,7 +177,6 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_ROOT: .pr-head
         run: python scripts/groq_review.py
 
       # OpenRouter là tầng dự phòng cuối sau khi Groq thất bại.
