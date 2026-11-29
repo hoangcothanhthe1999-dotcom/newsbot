@@ -235,6 +235,37 @@ def test_telegram_reader_success_records_channel_and_reader(bot, monkeypatch):
     assert bot.health("tgreader:reader")["fail"] == 0
 
 
+def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, monkeypatch):
+    username = "public_fallback"
+    bot.STATE["channels"] = [{"u": username, "title": "Public Fallback"}]
+
+    def broken_reader():
+        raise RuntimeError("Telethon session unavailable")
+
+    def web_fetch(channel, limit):
+        assert channel == username
+        assert limit == 25
+        return [{
+            "text": "Fallback headline\\nDetails",
+            "id": 23,
+            "channel": "Public Fallback",
+            "ts": 1_800_000_100,
+            "photo": False,
+        }]
+
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=broken_reader))
+    monkeypatch.setattr(bot, "web_reader", SimpleNamespace(fetch=web_fetch))
+
+    items = bot.fetch_channel(username)
+
+    assert len(items) == 1
+    assert items[0]["title"] == "Fallback headline"
+    assert bot.health("tgch:" + username)["fail"] == 0
+    assert bot.health("tgch:" + username)["last_items"] == 1
+    assert bot.health("tgreader:reader")["fail"] == 0
+    assert bot.health("tgreader:reader")["ok"] == 1
+
+
 def test_telegram_reader_fetch_failure_does_not_increment_reader_ok(bot, monkeypatch):
     username = "flaky_reader"
     bot.STATE["channels"] = [{"u": username, "title": "Flaky Reader"}]
