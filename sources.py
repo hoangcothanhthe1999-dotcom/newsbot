@@ -296,10 +296,10 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Lao động", "url": "https://www.mlvt.gov.kh/"},
     {"name": "Bộ Ngoại giao Thái Lan", "url": "https://www.mfa.go.th/en/page/news"},
     {"name": "Bộ Quốc phòng Thái Lan", "url": "https://www.mod.go.th/"},
-    {"name": "Lục quân Hoàng gia Thái Lan", "url": "https://rta.mi.th/"},
+    # Chỉ Hải quân được theo dõi trực tiếp: robots cho phép và bộ trích xuất lấy được danh sách bài.
+    # Lục quân timeout; Không quân lỗi xác minh TLS; Bộ tư lệnh dùng SPA không có link bài trong HTML tĩnh.
+    # Ba domain còn lại vẫn được tin cậy trong kết quả Google News qua OFFICIAL_DOMAINS/THAI_MILITARY_DOMAINS.
     {"name": "Hải quân Hoàng gia Thái Lan", "url": "https://www.navy.mi.th/"},
-    {"name": "Không quân Hoàng gia Thái Lan", "url": "https://welcome-page.rtaf.mi.th/"},
-    {"name": "Bộ tư lệnh các lực lượng vũ trang Thái Lan", "url": "https://www.rtarf.mi.th/"},
     {"name": "Văn phòng Thủ tướng Thái Lan", "url": "https://www.thaigov.go.th/"},
     {"name": "Hội đồng Hiến pháp", "url": "https://ccc.gov.kh/"},
     {"name": "Cơ quan Chống tham nhũng (ACU)", "url": "https://acu.gov.kh/"},
