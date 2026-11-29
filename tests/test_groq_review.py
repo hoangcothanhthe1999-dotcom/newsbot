@@ -130,6 +130,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 22_000
+    assert groq_review.MAX_CONTEXT_BYTES == 4_000
     assert captured["timeout"] == 120
 
 
@@ -209,3 +210,19 @@ def test_groq_classifies_model_permission_403_without_leaking_response():
         "http_403_permission_permissions_error_model_permission_blocked_project"
     )
     assert "blocked at the project level" not in code
+
+
+def test_groq_context_collection_uses_small_hunk_window(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    source = repo / "reviewed.py"
+    source.write_text("\\n".join(f"line {n}" for n in range(1, 31)) + "\\n", encoding="utf-8")
+    diff = (
+        "diff --git a/reviewed.py b/reviewed.py\\n"
+        "--- a/reviewed.py\\n+++ b/reviewed.py\\n@@ -15 +15 @@\\n"
+        "-old\\n+new\\n"
+    )
+    context = groq_review.collect_changed_context(repo, diff)
+    assert context is not None
+    assert "13: line 13" in context and "18: line 18" in context
+    assert "12: line 12" not in context and "19: line 19" not in context
