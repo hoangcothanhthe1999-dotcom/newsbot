@@ -105,6 +105,7 @@ jobs:
           # CLI từ chối chạy ở thư mục chưa tin cậy. Runner dùng một lần; công cụ vẫn bị giới hạn chỉ-đọc ở coreTools.
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
+          gemini_cli_version: '0.71.1'
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           # Mô hình mặc định bị 503 quá tải (log 25/11); đổi được bằng biến repo GEMINI_MODEL mà không sửa mã.
           gemini_model: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
@@ -149,6 +150,7 @@ jobs:
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
+          gemini_cli_version: '0.71.1'
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           # Thử lại bằng mô hình dự phòng (biến repo GEMINI_MODEL_FALLBACK) để né mô hình đang 503; mặc định gemini-3.5-flash-lite (hạn mức riêng).
           gemini_model: ${{ vars.GEMINI_MODEL_FALLBACK || 'gemini-3.5-flash-lite' }}
