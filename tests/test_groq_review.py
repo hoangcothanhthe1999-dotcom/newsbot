@@ -38,14 +38,9 @@ def prepare_context(tmp_path: Path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
-    (tmp_path / "reviewed.py").write_text("print('base version')\n", encoding="utf-8")
-    pr_head = tmp_path / ".pr-head"
-    pr_head.mkdir()
-    (pr_head / "reviewed.py").write_text("print('PR version')\n", encoding="utf-8")
     output = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GROQ_API_KEY", "test-only-gsk-dummy")
-    monkeypatch.setenv("PR_HEAD_ROOT", str(pr_head))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     return sha, output
 
@@ -90,6 +85,47 @@ def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
     )
 
 
+def test_split_review_diff_preserves_every_hunk_and_respects_chunk_limit():
+    diff = (
+        "diff --git a/a.py b/a.py\\n"
+        "index 1111111..2222222 100644\\n"
+        "--- a/a.py\\n+++ b/a.py\\n"
+        "@@ -1,2 +1,2 @@\\n old\\n-old_a\\n+new_a\\n"
+        "@@ -20,2 +20,2 @@\\n old\\n-old_b\\n+new_b\\n"
+        "diff --git a/b.py b/b.py\\n"
+        "index 3333333..4444444 100644\\n"
+        "--- a/b.py\\n+++ b/b.py\\n"
+        "@@ -3 +3 @@\\n-old_c\\n+new_c\\n"
+    )
+    chunks = groq_review.split_review_diff(diff, max_bytes=180)
+    assert chunks is not None
+    assert len(chunks) >= 2
+    assert all(len(chunk.encode("utf-8")) <= 180 for chunk in chunks)
+    joined = "\\n".join(chunks)
+    for changed in ("+new_a", "+new_b", "+new_c"):
+        assert changed in joined
+
+
+def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
+    binary = "diff --git a/a.bin b/a.bin\\nBinary files a/a.bin and b/a.bin differ\\n"
+    assert groq_review.split_review_diff(binary) is None
+    oversized = (
+        "diff --git a/a.py b/a.py\\n--- a/a.py\\n+++ b/a.py\\n"
+        "@@ -1 +1 @@\\n+" + ("x" * 100) + "\\n"
+    )
+    assert groq_review.split_review_diff(oversized, max_bytes=50) is None
+
+
+def test_combine_review_summaries_blocks_pass_when_any_chunk_is_inconclusive():
+    sha = "a" * 40
+    combined = groq_review.combine_review_summaries(
+        [valid_summary(sha), valid_summary(sha).replace("KET_LUAN: PASS", "KET_LUAN: INCONCLUSIVE")],
+        sha,
+    )
+    assert combined.splitlines()[-1] == "KET_LUAN: INCONCLUSIVE"
+    assert groq_review.review_summary_error(combined, sha) is None
+
+
 def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     tmp_path, monkeypatch
 ):
@@ -132,7 +168,6 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 22_000
-    assert groq_review.MAX_CONTEXT_BYTES == 8_000
     assert captured["timeout"] == 120
 
 
@@ -151,39 +186,6 @@ def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch
     assert "test-only-gsk-dummy" not in result
 
 
-def test_groq_context_uses_pr_head_data_not_base_checkout(tmp_path, monkeypatch):
-    prepare_context(tmp_path, monkeypatch)
-    diff = (tmp_path / ".gemini-review" / "pr.diff").read_text(encoding="utf-8")
-    context = groq_review.collect_changed_context(tmp_path / ".pr-head", diff)
-    assert context is not None
-    assert "PR version" in context
-    assert "base version" not in context
-
-
-def test_groq_context_collection_rejects_symlink_escape(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    outside = tmp_path / "outside.py"
-    outside.write_text("private data", encoding="utf-8")
-    (repo / "link.py").symlink_to(outside)
-    diff = (
-        "diff --git a/link.py b/link.py\n"
-        "--- a/link.py\n+++ b/link.py\n@@ -1 +1 @@\n"
-        "-old\n+new\n"
-    )
-    assert groq_review.collect_changed_context(repo, diff) is None
-
-
-
-
-def test_groq_context_collection_rejects_binary_diff(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    diff = (
-        "diff --git a/image.bin b/image.bin\n"
-        "Binary files a/image.bin and b/image.bin differ\n"
-    )
-    assert groq_review.collect_changed_context(repo, diff) is None
 
 
 def test_groq_fails_closed_on_non_object_api_response(tmp_path, monkeypatch):
