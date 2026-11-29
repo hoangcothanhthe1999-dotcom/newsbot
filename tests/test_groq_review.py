@@ -216,11 +216,11 @@ def test_groq_context_collection_uses_small_hunk_window(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     source = repo / "reviewed.py"
-    source.write_text("\\n".join(f"line {n}" for n in range(1, 31)) + "\\n", encoding="utf-8")
+    source.write_text("\n".join(f"line {n}" for n in range(1, 31)) + "\n", encoding="utf-8")
     diff = (
-        "diff --git a/reviewed.py b/reviewed.py\\n"
-        "--- a/reviewed.py\\n+++ b/reviewed.py\\n@@ -15 +15 @@\\n"
-        "-old\\n+new\\n"
+        "diff --git a/reviewed.py b/reviewed.py\n"
+        "--- a/reviewed.py\n+++ b/reviewed.py\n@@ -15 +15 @@\n"
+        "-old\n+new\n"
     )
     context = groq_review.collect_changed_context(repo, diff)
     assert context is not None
