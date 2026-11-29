@@ -495,3 +495,31 @@ def test_resolve_source_discovers_valid_empty_rss_child(bot, monkeypatch):
     assert resolved["url"] in [row["health_key"] for row in bot.source_health_inventory().values()] or (
         "rss:" + feed_url in bot.source_health_inventory()
     )
+
+def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, monkeypatch):
+    username = "web_only_channel"
+    bot.STATE["channels"] = [{"u": username, "title": "Web Only"}]
+
+    def web_fetch(channel, limit):
+        assert channel == username
+        assert limit == 25
+        return [{
+            "text": "Public web headline",
+            "id": 24,
+            "channel": "Web Only",
+            "ts": 1_800_000_200,
+            "photo": False,
+        }]
+
+    monkeypatch.setattr(bot, "tg_reader", None)
+    monkeypatch.setattr(bot, "web_reader", SimpleNamespace(fetch=web_fetch))
+
+    items = bot.fetch_channel(username)
+
+    assert len(items) == 1
+    assert items[0]["title"] == "Public web headline"
+    assert bot.health("tgch:" + username)["fail"] == 0
+    assert bot.health("tgch:" + username)["last_items"] == 1
+    assert bot.health("tgreader:reader")["fail"] == 0
+    assert bot.health("tgreader:reader")["ok"] == 1
+
