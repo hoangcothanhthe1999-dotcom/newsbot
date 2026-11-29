@@ -735,13 +735,28 @@ def ai_track(name, fn, prompt):
 def stat_src(key, items=None, err=None):
     """Ghi số bài đọc được / số lần lỗi của từng nguồn trong phiên (để in tổng kết cuối phiên)."""
     with state_lock:
-        d = SESSION_STATS["src"].setdefault(key, {"n": 0, "ok": 0, "fail": 0, "err": ""})
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d.setdefault("cache_hit", 0)
+        d.setdefault("cooldown_skip", 0)
         if err is None:
             d["ok"] += 1
             d["n"] = max(d["n"], len(items or []))
         else:
             d["fail"] += 1
             d["err"] = str(err)[:60]
+
+
+def stat_src_skip(key, kind):
+    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
+    if kind not in ("cache_hit", "cooldown_skip"):
+        raise ValueError("Loại bỏ qua nguồn không hợp lệ")
+    with state_lock:
+        d = SESSION_STATS["src"].setdefault(
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+        )
+        d[kind] = d.get(kind, 0) + 1
 
 
 def run_flags(runsum):
@@ -772,11 +787,14 @@ def log_run_ledger():
     Không in khóa, nội dung bài, prompt hay phản hồi AI; tiêu đề cắt 60 ký tự; URL không in."""
     try:
         S = SESSION_STATS
-        src_fail = sorted(k for k, d in S["src"].items() if d["ok"] == 0)
+        src_fail = sorted(k for k, d in S["src"].items() if d.get("fail", 0) > 0)
         runsum = {"sent": S["sent"], "ai_offtopic": S["ai_offtopic"], "ai_dup": S["ai_dup"], "stale": STALE_DROPPED["n"],
                   "trace": dict(sorted(TRACE_COUNTS.items(), key=lambda kv: -kv[1])[:30]), "src_total": len(S["src"]),
                   "src_fail": len(src_fail), "src_fail_names": src_fail[:15], "ledger_cut": len(LEDGER_BUF) >= LEDGER_MAX, "dec_n": len(DEC_BUF), "dec_cut": DEC_DROPPED["n"] > 0, "dec_dropped": DEC_DROPPED["n"], "dec_dropped_low": DEC_DROPPED["low"],
-                  "fetched": sum(d["n"] for d in S["src"].values()), "ai": S.get("ai", {}),
+                  "fetched": sum(d["n"] for d in S["src"].values()),
+                  "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
+                  "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "ai": S.get("ai", {}),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
         runsum["flags"] = run_flags(runsum)
@@ -803,14 +821,26 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        tag = "ĐỌC ĐƯỢC" if d["n"] > 0 else ("TRANG TRỐNG" if d["ok"] else "LỖI")
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d %s", tag, name[:40], d["n"], d["ok"], d["fail"], d["err"])
+        if d["n"] > 0:
+            tag = "ĐỌC ĐƯỢC"
+        elif d["fail"] > 0:
+            tag = "LỖI"
+        elif d["ok"] > 0:
+            tag = "TRANG TRỐNG"
+        elif d.get("cache_hit", 0) or d.get("cooldown_skip", 0):
+            tag = "BỎ QUA (cache/cooldown)"
+        else:
+            tag = "CHƯA CÓ DỮ LIỆU"
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+                 tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
+                 d.get("cooldown_skip", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             for k, d in S["src"].items():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
                                     "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
+                                    "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
     except Exception:
@@ -822,9 +852,12 @@ def fetch_source(home, name=""):
     key = "src:" + home
     h = health(key)
     if time.time() < h["skip_until"]:
-        return _feed_cache.get(key, {}).get("items", [])
+        cached_items = _feed_cache.get(key, {}).get("items", [])
+        stat_src_skip(key, "cooldown_skip")
+        return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
+        stat_src_skip(key, "cache_hit")
         return cache.get("items", [])
     res = resolve_source(home)
     try:
@@ -881,11 +914,18 @@ def fetch_channel(username):
     """Kênh Telegram -> danh sách tin (mỗi bài đăng = 1 tin; dòng đầu làm tiêu đề)."""
     key = "tgch:" + username
     cache = _feed_cache.get(key, {})
-    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
-        return cache["items"]
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
     r = tg_reader.get_reader() if tg_reader else None
     if not r and not web_reader:
+        err = "Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+        mark_fail(key, err)
+        stat_src(key, err=err)
         return cache.get("items", [])
+    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
+        stat_src_skip(key, "cache_hit")
+        return cache["items"]
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
@@ -911,7 +951,8 @@ def fetch_channel(username):
 
 
 def channel_urls():
-    return ["tgch:" + c["u"] for c in STATE.get("channels", [])] if (tg_reader or web_reader) else []
+    # Luôn đưa kênh đã cấu hình vào phiên quét để lỗi thiếu bộ đọc được ghi nhận, không âm thầm bỏ qua.
+    return ["tgch:" + c["u"] for c in STATE.get("channels", [])]
 
 
 def official_urls():
@@ -1768,28 +1809,56 @@ def safe_get(url, hops=4, **kw):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-_robots = {}          # domain -> RobotFileParser | None
-_article_block = {}   # domain -> thời điểm được thử lại
+ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồn tại mỗi giờ
+ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
+_robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
+_article_block = {}           # domain -> thời điểm được thử lại
 
 
 def robots_allows(url):
-    """Tôn trọng robots.txt của từng báo khi đọc toàn văn bài viết."""
+    """Tôn trọng robots.txt khi đọc toàn văn; lỗi xác minh thì tạm dừng, không mặc định cho phép."""
     from urllib.robotparser import RobotFileParser
     p = urlparse(url)
-    dom = p.netloc
-    if dom not in _robots:
-        rp = RobotFileParser()
+    dom = p.netloc.lower()
+    if p.scheme not in ("http", "https") or not dom:
+        return False
+
+    now = time.time()
+    cached = _robots.get(dom)
+    if cached and now < cached[1]:
+        rp = cached[0]
+    else:
+        rp = False
+        ttl = ROBOTS_RETRY_TTL
         try:
             r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10)
-            if r.status_code == 200:
+            if 200 <= r.status_code < 300:
+                rp = RobotFileParser()
+                rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
+                ttl = ROBOTS_CACHE_TTL
+            elif r.status_code in (404, 410):
+                rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
+                ttl = ROBOTS_CACHE_TTL
             else:
-                rp = None  # không có robots.txt -> được phép
-        except Exception:
-            rp = None
-        _robots[dom] = rp
-    rp = _robots[dom]
-    return True if rp is None else rp.can_fetch(UA, url)
+                log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
+                         dom, r.status_code)
+        except Exception as e:
+            log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                     dom, type(e).__name__)
+        _robots[dom] = (rp, now + ttl)
+
+    if rp is None:
+        return True
+    if rp is False:
+        return False
+    try:
+        return rp.can_fetch(UA, url)
+    except Exception as e:
+        log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                 dom, type(e).__name__)
+        _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
+        return False
 
 
 def fetch_text(item):
@@ -1805,7 +1874,11 @@ def fetch_text(item):
         return ""
     try:
         if not robots_allows(url):
-            _article_block[dom] = time.time() + 24 * 3600
+            robots_entry = _robots.get(urlparse(url).netloc.lower())
+            # Chỉ chặn 24 giờ khi robots.txt đã đọc được và thực sự cấm URL.
+            # Lỗi mạng / HTTP tạm thời dùng ROBOTS_RETRY_TTL, không khóa toàn văn cả ngày.
+            if robots_entry and robots_entry[0] is not False:
+                _article_block[dom] = time.time() + 24 * 3600
             return ""
         import trafilatura
         with domain_slot(url):
@@ -2594,22 +2667,25 @@ def drop_irrelevant(entries):
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
-    if not pairs:
-        return entries, []
-    ok, unknown = ai_relevant(pairs)
+    if pairs:
+        ok, unknown = ai_relevant(pairs)
+    else:
+        ok, unknown = set(), set()
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
+        # Deterministic exclusions (greeting/routine drug enforcement) must
+        # take precedence over keyword and official-source bypasses.
+        pd = pre_decide(t, it)
+        if pd is not None:
+            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
-        pd = pre_decide(t, it)
-        if pd is not None:
-            return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
@@ -2807,24 +2883,29 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Tin nhắn đơn giản như người bạn nhắn: '5h30 (3p trước) Báo Fresh News đăng tin: ...' + link bài gốc."""
+    """Telegram chỉ hiển thị tiêu đề và link gốc; tin biên giới có nhãn."""
     e = html.escape
     info = item_info(it)
-    title = (info.get("title_vi") or it["title"]).strip().rstrip(".")
-    when = ""
-    if it.get("ts"):
-        dt = datetime.fromtimestamp(it["ts"], VN_TZ)
-        when = f"{dt.hour}h{dt.minute:02d} ({short_ago(it['ts'])}) "
-    src = it["source"]
-    official = item_tier(it) == 1 or is_statement(it)
-    who = src if official else ("Báo " + src if not src.lower().startswith(("báo", "bao")) else src)
-    kind = "đăng thông cáo" if is_statement(it) else "đăng tin"
+    title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f'{mark}{e(when)}{e(who)} {kind}: {e(title)}.\n{e(link)}'
+    return f"{mark}{e(title)}\n{e(link)}"
 
 
-
+def format_item_batch(entries, limit=3600):
+    """Gộp nhiều tin nhưng mỗi mục chỉ gồm tiêu đề và link gốc."""
+    chunks, current = [], ""
+    for it, tags in entries:
+        item_text = fmt_item(it, tags, False)
+        separator = "\n\n" if current else ""
+        if current and len(current) + len(separator) + len(item_text) > limit:
+            chunks.append(current)
+            current = ""
+            separator = ""
+        current += separator + item_text
+    if current:
+        chunks.append(current)
+    return chunks
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -2870,15 +2951,11 @@ def should_ring(c, it):
 
 
 
-HELP = ("Mình tự gửi tin Campuchia cho bạn từ 6h đến 16h hằng ngày, không cần bấm gì.\n"
-        "Gõ /tat để tắt, /bat để mở lại.")
+HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
+        "Gõ /bat để bật, /tat để tắt.")
 
 MAIN_KB = {"remove_keyboard": True}
-BUTTONS = {"📰 Tin mới nhất": "/moi", "🔥 Tin nóng hôm nay": "/nong", "📋 Chủ đề": "/menu",
-           "🔎 Từ khoá": "/tukhoa", "⭐ Đã lưu": "/daluu", "⚙️ Cài đặt": "/caidat", "📊 Xuất Excel": "/excel", "⏸ Tắt bot": "/tat", "▶️ Mở bot": "/bat",
-           # nút của bản cũ (bàn phím cũ có thể còn trên máy)
-           "🔎 Thêm từ khoá": "/tukhoa", "📊 Đang theo dõi": "/list", "❓ Hướng dẫn": "/help"}
-
+BUTTONS = {}
 
 
 
@@ -3054,13 +3131,13 @@ def handle_message(msg):
         return
     c = chat_state(cid)
     cmd = text.partition(" ")[0].split("@")[0].lower()
-    if cmd in ("/start", "/help"):
+    if cmd == "/start":
         send(cid, HELP, MAIN_KB)
         if c["paused"]:
             send(cid, "Bot đang tắt nên chưa gửi tin. Gõ /bat để mở lại.")
-    elif cmd in ("/pause", "/resume", "/tat", "/bat"):
+    elif cmd in ("/tat", "/bat"):
         with state_lock:
-            c["paused"] = cmd in ("/pause", "/tat")
+            c["paused"] = cmd == "/tat"
             save_state()
         send(cid, "Đã tắt bot. Gõ /bat để mở lại." if c["paused"] else "Đã mở bot, có tin mình gửi ngay.")
         WAKE.set()
@@ -3342,20 +3419,9 @@ def deliver(cid, cs, c, entries, now):
     overflow = [e for e in overflow if not is_night_item(e[0])]
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
-        lines = [f"🌙 <b>TIN ĐÊM QUA</b> (16h hôm trước – 06h): {len(night)} tin"]
-        for it, _ in night:
-            title = _summary_cache.get(it["id"], {}).get("title_vi") or it["title"]
-            hhmm = datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%H:%M")
-            lines.append(f'🌙 {hhmm} <a href="{html.escape(it["link"], quote=True)}">{html.escape(title)}</a> '
-                         f'<i>({html.escape(it["source"])})</i>')
-        chunk, night_ok = "", True
-        for ln in lines:
-            if len(chunk) + len(ln) > 3900:
-                night_ok = bool(send(cid, chunk, silent=True)) and night_ok
-                chunk = ""
-            chunk += ln + "\n"
-        if chunk:
-            night_ok = bool(send(cid, chunk, silent=True)) and night_ok
+        night_ok = True
+        for part in format_item_batch(night):
+            night_ok = bool(send(cid, part, silent=True)) and night_ok
         for pos, (it, tags) in enumerate(night, 1):
             trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags), pos=pos, of=len(night),
@@ -3366,19 +3432,9 @@ def deliver(cid, cs, c, entries, now):
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
     if overflow:
-        lines = [f"📚 <b>{len(overflow)} tin khác</b> (gộp để tránh làm phiền):"]
-        for it, _ in overflow:
-            title = _summary_cache.get(it["id"], {}).get("title_vi") or it["title"]
-            lines.append(f'• <a href="{html.escape(it["link"], quote=True)}">{html.escape(title)}</a> '
-                         f'<i>({html.escape(it["source"])})</i>')
-        chunk, over_ok = "", True
-        for ln in lines:
-            if len(chunk) + len(ln) > 3900:
-                over_ok = bool(send(cid, chunk, silent=True)) and over_ok
-                chunk = ""
-            chunk += ln + "\n"
-        if chunk:
-            over_ok = bool(send(cid, chunk, silent=True)) and over_ok
+        over_ok = True
+        for part in format_item_batch(overflow):
+            over_ok = bool(send(cid, part, silent=True)) and over_ok
         for it, tags in overflow:
             trace("send", "sent" if over_ok else "error", "sent_overflow_list" if over_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags))
@@ -3563,11 +3619,17 @@ def health_report():
         d = dict(_day_stats())
         bad, total = [], 0
         for k, h in STATE.get("health", {}).items():
-            if not k.startswith("src:"):
+            if not k.startswith(("src:", "px:", "tgch:")):
                 continue
             total += 1
             if h.get("fail", 0) >= 3:
-                bad.append(SRC_NAMES.get(k) or domain_of(k[4:]))
+                if k.startswith("src:"):
+                    label = SRC_NAMES.get(k) or domain_of(k[4:])
+                elif k.startswith("px:"):
+                    label = SRC_NAMES.get(k) or k[3:] or "proxy"
+                else:
+                    label = "@" + k[5:] if k[5:] else "Telegram"
+                bad.append(label)
         save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]
@@ -3632,12 +3694,16 @@ def setup_profile():
         if cur != BOT_NAME:
             tg("setMyName", name=BOT_NAME[:64])
         tg("setMyShortDescription", short_description=(
-            "Hoang – radar săn tin nóng: quét liên tục báo chính thống trong & ngoài nước, AI tóm tắt, "
-            "lọc trùng, lọc lạc đề.")[:120])
+            "Tin Campuchia: chính trị, ngoại giao, quốc phòng, kinh tế, biên giới; chỉ gửi tiêu đề và link gốc."
+        )[:120])
         tg("setMyDescription", description=(
-            "🔴 Hoang – Săn tin nóng\n\n• Theo dõi chủ đề hoặc từ khoá bất kỳ\n• Quét báo chính thống VN & quốc tế "
-            "mỗi phút\n• AI tóm tắt, dịch tin nước ngoài, chấm điểm tin nóng\n• Lọc tin trùng & lạc đề\n"
-            "\nBấm BẮT ĐẦU là tin tự về.")[:512])
+            "Newsbot theo dõi Campuchia: chính trị và hoạt động lãnh đạo; ngoại giao; "
+            "biên giới Campuchia–Thái Lan và Việt Nam–Campuchia; quốc phòng, an ninh; "
+            "kinh tế, tài chính, thương mại; lừa đảo trực tuyến và tội phạm xuyên quốc gia; "
+            "vay vốn, viện trợ và quan hệ quốc tế.\n\n"
+            "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\n\n"
+            "/bat – bật bot\n/tat – tắt bot"
+        )[:512])
     except Exception as e:
         log.warning("Không đặt được tên/mô tả bot: %s", e)
 

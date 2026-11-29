@@ -1,0 +1,166 @@
+name: One-time NewsBot state cutover
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "state.json"
+
+permissions:
+  contents: read
+
+# Separate group so external bot dispatches cannot cancel the one-time migration.
+# The bot workflow independently fails closed until the marker is committed.
+concurrency:
+  group: newsbot-state-cutover
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout current public commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout exact public state snapshot before cutover
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.before }}
+          path: .public-state-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout private state repository
+        uses: actions/checkout@v7
+        with:
+          repository: hoangcothanhthe1999-dotcom/newsbot-ops
+          ref: main
+          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          path: .newsbot-state
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate source and current private state
+        env:
+          PUBLIC_SOURCE_SHA: ${{ github.event.before }}
+          PUBLIC_CURRENT_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$PUBLIC_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$PUBLIC_CURRENT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Push event has no valid pre-cutover/current commit SHA."
+            exit 1
+          fi
+          if git cat-file -e "$PUBLIC_CURRENT_SHA:state.json" 2>/dev/null; then
+            echo "::error::Current public commit still tracks state.json; refusing cutover."
+            exit 1
+          fi
+          SOURCE_STATE=".public-state-source/state.json"
+          PRIVATE_STATE=".newsbot-state/runtime-state/state.json"
+          if [ ! -s "$SOURCE_STATE" ]; then
+            echo "::error::The pre-cutover public commit has no state.json."
+            exit 1
+          fi
+          if [ ! -s "$PRIVATE_STATE" ]; then
+            echo "::error::Private state is missing; refusing to create a blank state."
+            exit 1
+          fi
+          python scripts/validate_private_state.py --state "$SOURCE_STATE"
+          python scripts/validate_private_state.py --state "$PRIVATE_STATE"
+
+      - name: Back up private state and apply one-time cutover snapshot
+        env:
+          PUBLIC_SOURCE_SHA: ${{ github.event.before }}
+          BACKUP_BRANCH: backup/pre-cutover-${{ github.run_id }}-${{ github.run_attempt }}
+          STATE_SOURCE: .public-state-source/state.json
+          STATE_TARGET: .newsbot-state/runtime-state/state.json
+          MARKER_TARGET: .newsbot-state/runtime-state/migration-v1.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -e "$MARKER_TARGET" ]; then
+            python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          marker = json.loads(Path(os.environ["MARKER_TARGET"]).read_text(encoding="utf-8"))
+          if marker.get("version") != 1 or marker.get("source_public_commit") != os.environ["PUBLIC_SOURCE_SHA"]:
+              raise SystemExit("A different state cutover is already recorded; refusing overwrite.")
+          if not re.fullmatch(r"[0-9a-f]{64}", str(marker.get("source_state_sha256", ""))):
+              raise SystemExit("Existing state cutover marker has an invalid checksum.")
+          if not str(marker.get("backup_branch", "")).startswith("backup/pre-cutover-"):
+              raise SystemExit("Existing state cutover marker has no verified backup branch.")
+          PY
+            python scripts/validate_private_state.py --state "$STATE_TARGET"
+            echo "The same cutover marker already exists; migration is idempotently complete."
+            exit 0
+          fi
+
+          # Preserve the existing private snapshot before replacing it.
+          git -C .newsbot-state branch "$BACKUP_BRANCH" HEAD
+          git -C .newsbot-state push origin "$BACKUP_BRANCH"
+
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          source = Path(os.environ["STATE_SOURCE"])
+          target = Path(os.environ["STATE_TARGET"])
+          marker_path = Path(os.environ["MARKER_TARGET"])
+          data = source.read_bytes()
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_bytes(data)
+          marker = {
+              "version": 1,
+              "source_public_commit": os.environ["PUBLIC_SOURCE_SHA"],
+              "source_state_sha256": hashlib.sha256(data).hexdigest(),
+              "migration_run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "backup_branch": os.environ["BACKUP_BRANCH"],
+          }
+          marker_path.write_text(
+              json.dumps(marker, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          python scripts/validate_private_state.py --state "$STATE_TARGET"
+          git -C .newsbot-state config user.name "newsbot-state-migration"
+          git -C .newsbot-state config user.email "newsbot@users.noreply.github.com"
+          git -C .newsbot-state add -- runtime-state/state.json runtime-state/migration-v1.json
+          git -C .newsbot-state commit -m "one-time NewsBot state cutover [skip ci]"
+
+          for i in 1 2 3 4 5; do
+            if git -C .newsbot-state pull --rebase origin main; then
+              if git -C .newsbot-state push origin HEAD:main; then
+                git -C .newsbot-state fetch origin main
+                local_marker="$(git -C .newsbot-state rev-parse HEAD:runtime-state/migration-v1.json)"
+                remote_marker="$(git -C .newsbot-state rev-parse origin/main:runtime-state/migration-v1.json)"
+                if [ "$local_marker" != "$remote_marker" ]; then
+                  echo "::error::Private cutover marker verification failed."
+                  exit 1
+                fi
+                echo "Private state cutover committed and verified; state contents were not logged."
+                exit 0
+              fi
+              echo "::warning::Private state push failed on attempt $i."
+            elif [ -d .newsbot-state/.git/rebase-merge ] || [ -d .newsbot-state/.git/rebase-apply ]; then
+              git -C .newsbot-state rebase --abort || true
+              echo "::error::Private state changed concurrently; rebase conflict aborted safely."
+              exit 1
+            else
+              echo "::warning::Could not rebase private state on attempt $i."
+            fi
+            sleep $((i * 5))
+          done
+          echo "::error::Private state cutover could not be pushed after retries."
+          exit 1
