@@ -272,8 +272,7 @@ def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
     ).read_text(encoding="utf-8")
     assert "id: base" in workflow
     assert 'BASE_REF: ${{ github.event.pull_request.base.ref }}' in workflow
-    assert 'git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/newsbot-review-base"' in workflow
-    assert 'git rev-parse refs/remotes/origin/newsbot-review-base' in workflow
+    assert 'python scripts/resolve_review_base.py --remote origin --branch "$BASE_REF" --github-output "$GITHUB_OUTPUT"' in workflow
     assert "ref: ${{ steps.base.outputs.sha }}" in workflow
     assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
     assert "github.event.pull_request.base.sha" not in workflow
