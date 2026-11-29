@@ -34,8 +34,8 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, entries, 0.0)
     assert len(sent) == 2
     lst = sent[0]
-    assert lst.startswith("🌙") and "2 tin" in lst
-    assert lst.count("🌙 ") == 3 and lst.index("night1") < lst.index("night2")
+    assert lst == "ITEM night1\n\nITEM night2"
+    assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst
     assert sent[1] == "ITEM day1"
 
