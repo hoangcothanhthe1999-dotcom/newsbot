@@ -352,7 +352,7 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
     monkeypatch.setattr(bot, "_owner_target", lambda: "111")
-    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: (sent.append((cid, text)) or {"message_id": 1}))
     bot.ALL_FEEDS = ["src:https://failed.example/", "src:https://unpolled.example/"]
     bot.PX_NEED = {}
     bot.STATE["health"] = {"src:https://failed.example/": {"fail": 3}}
@@ -368,6 +368,74 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     assert "Giám sát nguồn: 0/2 hoạt động" in report
     assert "bản ghi health đã phát sinh" in report
 
+
+def test_health_report_retries_after_telegram_send_failure(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda *_a, **_k: None)
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    assert bot.STATE["hr_day"] == ""
+    monkeypatch.setattr(bot, "send", lambda *_a, **_k: {"message_id": 2})
+    bot.health_report()
+    assert bot.STATE["hr_day"] == "2026-11-29"
+
+
+@pytest.mark.parametrize("sources", [
+    [
+        {"url": "https://shared.example/", "name": "Shared", "disabled": True},
+        {"url": "https://shared.example/", "name": "Shared", "disabled": False},
+    ],
+    [
+        {"url": "https://shared.example/", "name": "Shared", "disabled": False},
+        {"url": "https://shared.example/", "name": "Shared", "disabled": True},
+    ],
+])
+def test_shared_custom_source_is_enabled_if_any_subscription_is_enabled(bot, sources):
+    bot.ALL_FEEDS = []
+    bot.STATE["chats"] = {"1": {"sources": sources}}
+    row = _row(bot, "src:https://shared.example/")
+    assert row["status"] == "not_polled"
+    assert row["disabled"] is False
+
+
+def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda _cid, message, *a, **k: (sent.append(message) or {"message_id": 3}))
+    bot.ALL_FEEDS = ["src:https://failed.example/"]
+    bot.PX_NEED = {}
+    bot.STATE["health"] = {
+        "src:https://failed.example/": {
+            "fail": 1, "ok": 0,
+            "last_attempt": bot.datetime(2026, 11, 29, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
+            "last_ok": 0, "last_items": None,
+            "err": "HTTP 403 https://failed.example/?api_key=must-not-leak",
+        }
+    }
+    bot.STATE["channels"] = []
+    bot.STATE["chats"] = {}
+    bot.STATE["resolved"] = {}
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    report = sent[0]
+    assert "failed: failed.example (HTTP 403; poll 29/11 16:45)." in report
+    assert "must-not-leak" not in report
 
 
 
