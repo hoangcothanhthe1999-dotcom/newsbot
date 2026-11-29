@@ -76,8 +76,8 @@ def failed_runs_alert(now: datetime, runs: list[dict]) -> str | None:
             lines.append(f"#{r.get('run_number', '?')} lúc {t.astimezone(VN):%H:%M}: {r.get('html_url', '')}")
     if not lines:
         return None
-    return ("❌ Run bot lỗi (xem log; nếu lỗi ở bước lưu state thì run kế tiếp có thể gửi trùng tin):\\n"
-            + "\\n".join(lines))
+    return ("❌ Run bot lỗi (xem log; nếu lỗi ở bước lưu state thì run kế tiếp có thể gửi trùng tin):\n"
+            + "\n".join(lines))
 
 
 def _get(url: str, token: str) -> dict:
@@ -93,7 +93,7 @@ def main() -> int:
     last = last_activity_from_runs(data.get("workflow_runs", []))
     now = datetime.now(timezone.utc)
     parts = [m for m in (decide(now, last), failed_runs_alert(now, data.get("workflow_runs", []))) if m]
-    msg = "\\n\\n".join(parts)
+    msg = "\n\n".join(parts)
     if not msg:
         print("Bot bình thường (hoặc ngoài giờ/ngoài cửa sổ báo): không gửi gì.")
         return 0
