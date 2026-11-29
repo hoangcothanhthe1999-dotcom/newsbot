@@ -1,6 +1,8 @@
 """Tests for fail-closed Gemini review verdict selection."""
 from pathlib import Path
-\n\ndef _valid_summary(sha="a" * 40, verdict="PASS"):
+
+
+def _valid_summary(sha="a" * 40, verdict="PASS"):
     return "\\n".join((
         f"SHA đã soát: {sha}",
         "Kiểm tra logic: Đã kiểm tra.",
