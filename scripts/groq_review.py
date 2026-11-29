@@ -278,7 +278,7 @@ def main() -> int:
         return fail("unapproved_model_configuration")
 
     root = Path.cwd()
-    policy_path = root / ".review-tools" / "GEMINI.md"
+    policy_path = root / "GEMINI.md"
     info_path = root / ".gemini-review" / "pr_info.txt"
     diff_path = root / ".gemini-review" / "pr.diff"
     if not policy_path.is_file() or not info_path.is_file() or not diff_path.is_file():
@@ -297,7 +297,8 @@ def main() -> int:
     if not sha_match:
         return fail("missing_expected_sha")
 
-    context = collect_changed_context(root, diff)
+    context_root = Path(os.environ.get("PR_HEAD_ROOT", str(root)))
+    context = collect_changed_context(context_root, diff)
     if context is None:
         return fail("changed_context_too_large_or_sensitive")
 
