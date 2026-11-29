@@ -80,3 +80,33 @@ def test_owner_claim_still_works_locally(bot, monkeypatch):
     monkeypatch.setattr(bot, "ALLOWED_USERS", set())
     assert bot.allowed(333) is True
     assert bot.STATE["owner"] == "333"
+
+
+
+def test_asean_news_rss_replaces_unparseable_homepage(bot):
+    url = "https://asean.org/category/news/feed/"
+    matching = [source for source in bot.OFFICIAL_SITES if "asean.org" in source.get("url", "")]
+    assert len(matching) == 1
+    assert matching[0]["url"] == url
+
+
+def test_foreign_official_asean_feed_requires_cambodia_and_topic_relevance(bot):
+    relevant = {
+        "id": "asean-cambodia-border",
+        "title": "ASEAN discusses Cambodia-Thailand border management and trade",
+        "desc": "The meeting reviewed border security and cross-border trade cooperation.",
+        "domain": "asean.org",
+        "source": "ASEAN Secretariat",
+        "official": False,
+    }
+    unrelated = {
+        "id": "asean-laos-event",
+        "title": "ASEAN Secretary-General meets Laos social welfare minister",
+        "desc": "The meeting discussed a domestic social welfare programme in Laos.",
+        "domain": "asean.org",
+        "source": "ASEAN Secretariat",
+        "official": False,
+    }
+    assert bot.item_tier(relevant) == 1
+    assert bot.fallback_ok(relevant) is True
+    assert bot.fallback_ok(unrelated) is False
