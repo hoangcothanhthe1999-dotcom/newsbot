@@ -314,7 +314,8 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     # The Nation Thailand: trang danh mục News có 15+ liên kết bài, robots.txt cho phép /category/news.
     {"name": "The Nation Thailand – News", "url": "https://www.nationthailand.com/category/news"},
     {"name": "Đại sứ quán Mỹ tại Campuchia", "url": "https://kh.usembassy.gov/"},
-    {"name": "ASEAN", "url": "https://asean.org/"},
+    # RSS tin chính thức; trang chủ không qua được bộ phân tích, còn feed được robots cho phép.
+    {"name": "ASEAN – News (RSS)", "url": "https://asean.org/category/news/feed/"},
     {"name": "ADB – tin Campuchia", "url": "https://www.adb.org/where-we-work/cambodia"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
 ]
