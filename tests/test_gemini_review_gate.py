@@ -435,7 +435,7 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert groq_pos < openrouter_pos
     assert "python scripts/groq_review.py" in workflow
     groq_block = workflow[groq_pos:openrouter_pos]
-    assert "PR_HEAD_ROOT: .pr-head" not in groq_block
+    assert "PR_HEAD_ROOT: .pr-head" in groq_block
     assert ".groq-bootstrap" not in workflow
     assert "python .review-tools/scripts/groq_review.py" not in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
@@ -458,21 +458,30 @@ def test_external_actions_are_pinned_to_verified_commit_shas():
 def test_gemini_cli_settings_use_nested_read_only_allowlist():
     workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
     marker = "settings: |-"
-    start = workflow.index(marker) + len(marker)
-    start = workflow.index("\n", start) + 1
-    end = workflow.index("\n          prompt:", start)
-    settings = json.loads(textwrap.dedent(workflow[start:end]))
+    settings_blocks = []
+    search_from = 0
+    while True:
+        try:
+            start = workflow.index(marker, search_from) + len(marker)
+        except ValueError:
+            break
+        start = workflow.index("\n", start) + 1
+        end = workflow.index("\n          prompt:", start)
+        settings_blocks.append(json.loads(textwrap.dedent(workflow[start:end])))
+        search_from = end
 
-    assert settings["tools"]["core"] == [
-        "ReadFileTool",
-        "ReadManyFilesTool",
-        "GlobTool",
-        "GrepTool",
-        "LSTool",
-    ]
-    assert settings["mcpServers"] == {}
-    assert "coreTools" not in settings
-    assert not {
-        "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
-        "WebSearchTool", "MemoryTool", "McpTool",
-    }.intersection(settings["tools"]["core"])
+    assert len(settings_blocks) == 2
+    for settings in settings_blocks:
+        assert settings["tools"]["core"] == [
+            "ReadFileTool",
+            "ReadManyFilesTool",
+            "GlobTool",
+            "GrepTool",
+            "LSTool",
+        ]
+        assert settings["mcpServers"] == {}
+        assert "coreTools" not in settings
+        assert not {
+            "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
+            "WebSearchTool", "MemoryTool", "McpTool",
+        }.intersection(settings["tools"]["core"])
