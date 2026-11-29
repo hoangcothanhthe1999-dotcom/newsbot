@@ -161,20 +161,27 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
 
 
 def test_openrouter_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
+    import json
     import urllib.error
     from email.message import Message
+    from io import BytesIO
 
     from scripts import openrouter_review
 
     _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    body = json.dumps(
+        {"error": {"code": 429, "message": "Free model daily quota limit exceeded"}}
+    ).encode("utf-8")
 
     def rate_limited(request, timeout):
-        raise urllib.error.HTTPError(API_URL, 429, "Too Many Requests", Message(), None)
+        raise urllib.error.HTTPError(
+            API_URL, 429, "Too Many Requests", Message(), BytesIO(body)
+        )
 
     monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", rate_limited)
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
-    assert "HTTP_429" in output
+    assert "HTTP_429_DAILY_QUOTA" in output
     assert "test-only-dummy-key" not in output
 
 

@@ -234,7 +234,30 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return fail(f"http_{exc.code}")
+        reason = "unknown"
+        try:
+            error_body = json.loads(exc.read(4096).decode("utf-8", "replace"))
+            error = error_body.get("error", {})
+            message = (
+                str(error.get("message", "")).lower()
+                if isinstance(error, dict)
+                else ""
+            )
+            if "daily" in message and any(
+                term in message for term in ("quota", "limit")
+            ):
+                reason = "daily_quota"
+            elif any(
+                term in message for term in ("quota", "rate limit", "too many requests")
+            ):
+                reason = "quota_or_rate_limit"
+            elif "api key" in message or "unauthorized" in message:
+                reason = "auth"
+            else:
+                reason = "provider_error"
+        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError):
+            pass
+        return fail(f"http_{exc.code}_{reason}")
     except (urllib.error.URLError, TimeoutError):
         return fail("network_or_timeout")
     except (json.JSONDecodeError, UnicodeDecodeError):
