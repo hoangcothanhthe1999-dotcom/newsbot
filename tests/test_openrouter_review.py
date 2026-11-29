@@ -13,7 +13,7 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_model_is_explicitly_free():
-    assert DEFAULT_MODEL == "mistralai/mistral-small-3.2-24b-instruct:free"
+    assert DEFAULT_MODEL == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert DEFAULT_MODEL.endswith(":free")
 
 
@@ -138,7 +138,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
         def read(self):
             return json.dumps(
                 {
-                    "model": "mistralai/mistral-small-3.2-24b-instruct:free",
+                    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
                     "choices": [{"message": {"content": summary}}],
                 }
             ).encode()
@@ -156,10 +156,10 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert "KET_LUAN: PASS" in output
     assert "test-only-dummy-key" not in output
     assert captured["url"] == API_URL
-    assert captured["payload"]["model"] == "mistralai/mistral-small-3.2-24b-instruct:free"
+    assert captured["payload"]["model"] == DEFAULT_MODEL
     assert "reasoning" not in captured["payload"]
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert "mistralai/mistral-small-3.2-24b-instruct:free" in output
+    assert "nvidia/nemotron-3-ultra-550b-a55b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120

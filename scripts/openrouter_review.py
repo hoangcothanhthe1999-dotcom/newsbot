@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Use a fixed, coding-capable free variant; reject any non-free model in the response.
-DEFAULT_MODEL = "mistralai/mistral-small-3.2-24b-instruct:free"
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
