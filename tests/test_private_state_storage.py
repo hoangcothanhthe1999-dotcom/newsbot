@@ -136,3 +136,16 @@ def test_private_state_validator_rejects_missing_required_fields(tmp_path):
     path.write_text(json.dumps(state), encoding="utf-8")
     with pytest.raises(StateValidationError, match="items"):
         validate_state(path)
+
+
+def test_watchdog_loads_owner_from_private_state_and_never_reads_public_state():
+    workflow = (ROOT / ".github" / "workflows" / "watchdog.yml").read_text(encoding="utf-8")
+    watchdog = (ROOT / "watchdog.py").read_text(encoding="utf-8")
+    assert "secrets.NEWSBOT_STATE_TOKEN" in workflow
+    assert "repository: hoangcothanhthe1999-dotcom/newsbot-ops" in workflow
+    assert "runtime-state/state.json" in workflow
+    assert "scripts/validate_private_state.py" in workflow
+    assert "TELEGRAM_OWNER_ID: ${{ steps.owner.outputs.owner_id }}" in workflow
+    assert workflow.index("id: owner") < workflow.index("run: python3 watchdog.py")
+    assert 'os.environ.get("TELEGRAM_OWNER_ID", "").strip()' in watchdog
+    assert 'open("state.json"' not in watchdog
