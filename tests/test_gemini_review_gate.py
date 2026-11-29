@@ -3,9 +3,9 @@ from pathlib import Path
 
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
+    main,
     openrouter_routing_is_valid,
     openrouter_should_run,
-    main,
     parse_verdict,
     review_summary_error,
     select_summary,
