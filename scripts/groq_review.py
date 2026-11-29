@@ -1,6 +1,7 @@
 """Fail-closed Groq reviewer for NewsBot pull requests."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -194,7 +195,21 @@ def request_groq_review(
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return None, classify_http_error(exc.code, exc.read(4096), str(exc.reason))
+        body = exc.read(4096)
+        headers = exc.headers or {}
+        diagnostic = {
+            "status": exc.code,
+            "content_type": str(headers.get("Content-Type", "unknown"))[:80],
+            "server": str(headers.get("Server", "unknown"))[:80],
+            "via": str(headers.get("Via", "none"))[:80],
+            "groq_request_id": str(headers.get("x-groq-request-id", "none"))[:100],
+            "cf_ray": str(headers.get("cf-ray", "none"))[:100],
+            "body_bytes_sampled": len(body),
+            "body_sha256": hashlib.sha256(body).hexdigest()[:16],
+            "body_is_json": body.lstrip().startswith((b"{", b"[")),
+        }
+        print("Groq HTTP diagnostic (no body or credentials): " + json.dumps(diagnostic, sort_keys=True))
+        return None, classify_http_error(exc.code, body, str(exc.reason))
     except (urllib.error.URLError, TimeoutError):
         return None, "network_or_timeout"
     except (json.JSONDecodeError, UnicodeDecodeError):
