@@ -148,7 +148,7 @@ def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_d
         "diff --git a/mixed.py b/mixed.py\\n"
         "index 1111111..2222222 100644\\n"
         "--- a/mixed.py\\n+++ b/mixed.py\\n"
-        "@@ -10,360 +20,240 @@ def mixed():\\n"
+        "@@ -10,240 +20,240 @@ def mixed():\\n"
         + "".join(body)
     )
 
