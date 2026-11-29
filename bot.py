@@ -3782,13 +3782,13 @@ def health_report():
                     detail = row["label"]
                     if status in ("failed", "degraded"):
                         raw_error = str(row.get("err") or "").lower()
-                        if re.search(r"\bhttp\s*429\\b|\\b429\\b", raw_error):
+                        if re.search(r"\bhttp\s*429\b|\b429\b", raw_error):
                             error = "HTTP 429"
-                        elif re.search(r"\bhttp\s*403\\b|\\b403\\b", raw_error):
+                        elif re.search(r"\bhttp\s*403\b|\b403\b", raw_error):
                             error = "HTTP 403"
-                        elif re.search(r"\bhttp\s*404\\b|\\b404\\b", raw_error):
+                        elif re.search(r"\bhttp\s*404\b|\b404\b", raw_error):
                             error = "HTTP 404"
-                        elif re.search(r"\bhttp\s*5\d\d\\b", raw_error):
+                        elif re.search(r"\bhttp\s*5\d\d\b", raw_error):
                             error = "HTTP 5xx"
                         elif "timeout" in raw_error or "timed out" in raw_error:
                             error = "timeout"
