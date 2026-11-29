@@ -47,10 +47,9 @@ jobs:
         id: base
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+        shell: bash
         run: |
-          git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/newsbot-review-base"
-          base_sha="$(git rev-parse refs/remotes/origin/newsbot-review-base)"
-          echo "sha=$base_sha" >> "$GITHUB_OUTPUT"
+          python scripts/resolve_review_base.py --remote origin --branch "$BASE_REF" --github-output "$GITHUB_OUTPUT"
 
       # Policy và công cụ reviewer lấy từ đúng commit base đã pin ở bước trên.
       - name: Tải quy tắc review tin cậy từ base
