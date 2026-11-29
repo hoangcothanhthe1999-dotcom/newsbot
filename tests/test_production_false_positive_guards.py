@@ -376,3 +376,12 @@ def test_provincial_leader_and_authority_variants_are_excluded_for_courtesy_fest
             source="Provincial Administration",
         )
         assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+def test_negated_agreement_after_marker_does_not_rescue_courtesy_event():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "The governor attended the routine local event; the trade agreement was not signed.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
