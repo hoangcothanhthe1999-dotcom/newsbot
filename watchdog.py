@@ -87,6 +87,14 @@ def _get(url: str, token: str) -> dict:
         return json.load(resp)
 
 
+def owner_id_from_env() -> str | None:
+    """Return a positive ASCII Telegram user ID; reject group/channel IDs."""
+    owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
+    if not owner or not owner.isascii() or not owner.isdigit() or int(owner) <= 0:
+        return None
+    return owner
+
+
 def main() -> int:
     repo, gh_token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
     data = _get(f"https://api.github.com/repos/{repo}/actions/workflows/newsbot.yml/runs?per_page=20", gh_token)
@@ -98,8 +106,7 @@ def main() -> int:
         print("Bot bình thường (hoặc ngoài giờ/ngoài cửa sổ báo): không gửi gì.")
         return 0
     tg = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    with open("state.json", encoding="utf-8") as f:
-        owner = json.load(f).get("owner")
+    owner = owner_id_from_env()
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1
