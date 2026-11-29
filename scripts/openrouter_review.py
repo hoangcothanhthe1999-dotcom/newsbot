@@ -10,8 +10,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-# OpenRouter's free router selects only free variants; reject any non-free model in the response.
-DEFAULT_MODEL = "openrouter/free"
+# Use the explicit free variant; reject any non-free model in the response.
+DEFAULT_MODEL = "openai/gpt-oss-120b:free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
@@ -216,7 +216,6 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "reasoning_effort": "none",
         "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(

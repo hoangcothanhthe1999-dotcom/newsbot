@@ -13,7 +13,8 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_model_is_explicitly_free():
-    assert DEFAULT_MODEL == "openrouter/free"
+    assert DEFAULT_MODEL == "openai/gpt-oss-120b:free"
+    assert DEFAULT_MODEL.endswith(":free")
 
 
 def test_reviewer_refuses_prs_that_modify_golden_or_state_files():
@@ -158,7 +159,6 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert captured["payload"]["model"] == "openrouter/free"
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert captured["payload"]["reasoning_effort"] == "none"
     assert "nvidia/nemotron-3-ultra:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
