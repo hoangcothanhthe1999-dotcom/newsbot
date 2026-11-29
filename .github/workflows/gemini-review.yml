@@ -92,7 +92,7 @@ jobs:
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           # Thử lại bằng mô hình dự phòng (biến repo GEMINI_MODEL_FALLBACK) để né mô hình đang 503; mặc định gemini-3.5-flash-lite (hạn mức riêng).
-          gemini_model: ${{ vars.GEMINI_MODEL_FALLBACK || 'gemini-3.5-flash-lite' }}
+          gemini_model: ${{ vars.GEMINI_MODEL_FALLBACK || 'gemini-2.5-flash' }}
           settings: |-
             {
               "coreTools": ["ReadFileTool", "ReadManyFilesTool", "GlobTool", "GrepTool", "LSTool"]
