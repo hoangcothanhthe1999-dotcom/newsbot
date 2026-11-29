@@ -307,3 +307,26 @@ def test_monthly_tax_notice_body_policy_phrase_without_foreign_assistance_stays_
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
+
+def test_monthly_tax_notice_with_national_tax_reform_only_in_description_is_preserved():
+    story = _story(
+        "Cambodia monthly tax filing notice",
+        "The General Department of Taxation announces a national tax reform and a new tax rate.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+    assert bot.has_cambo_scope_override(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_monthly_tax_notice_with_generic_footer_tax_policy_phrase_stays_dropped():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "Routine deadline reminder. Footer: tax policy information and tax exemption guidance.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+

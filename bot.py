@@ -2583,6 +2583,14 @@ TAX_POLICY_EXCEPTIONS = (
     "tax exemption", "tax incentive", "tax code amendment",
     "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
 )
+TAX_POLICY_BODY_EXCEPTIONS = (
+    # Strong substantive policy signals; generic footer phrases such as "tax policy"
+    # and "tax exemption" are deliberately excluded.
+    "new tax rate", "tax reform", "new tax law", "tax rate increase",
+    "tax rate reduction", "national tax reform", "tax code amendment",
+    "nationwide tax rate", "revised national tax rate",
+    "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ",
+)
 
 
 def is_out_of_scope_cambo_content(it):
@@ -2602,8 +2610,9 @@ def is_out_of_scope_cambo_content(it):
         title_has_policy = any(w in title for w in TAX_POLICY_EXCEPTIONS)
         # A tax notice is only rescued by body-level policy language when it is
         # tied to identifiable foreign assistance; generic footer text is not enough.
+        body_tax_policy = any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
         funded_tax_policy = foreign_assistance and any(w in text for w in TAX_POLICY_EXCEPTIONS)
-        return not (title_has_policy or funded_tax_policy)
+        return not (title_has_policy or body_tax_policy or funded_tax_policy)
     ambassador_meeting = (
         "ambassador" in text
         and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
@@ -2637,6 +2646,7 @@ def has_cambo_scope_override(it):
         or ambassador_meeting
         or formal_mou
         or any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
