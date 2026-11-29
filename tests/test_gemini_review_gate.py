@@ -3,6 +3,8 @@ from pathlib import Path
 
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
+    openrouter_routing_is_valid,
+    openrouter_should_run,
     main,
     parse_verdict,
     review_summary_error,
@@ -329,3 +331,87 @@ def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
     result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
     assert "missing_or_mismatched_sha" in result
     assert "KET_LUAN: PASS" not in result
+
+
+
+def test_openrouter_runs_only_after_groq_fails():
+    assert openrouter_should_run("failure", "failure", False, "failure")
+    assert not openrouter_should_run("failure", "failure", False, "success")
+    assert not openrouter_should_run("success", "skipped", False, "skipped")
+
+
+def test_openrouter_routing_must_match_groq_outcome():
+    cases = (
+        ("failure", "failure", False, "failure", "success", True),
+        ("failure", "failure", False, "success", "skipped", True),
+        ("failure", "failure", False, "failure", "skipped", False),
+        ("failure", "failure", False, "success", "success", False),
+        ("success", "skipped", False, "skipped", "skipped", True),
+    )
+    for first, second, quota, groq, openrouter, expected in cases:
+        assert openrouter_routing_is_valid(
+            first, second, quota, groq, openrouter
+        ) is expected
+
+
+def test_gate_accepts_openrouter_only_after_groq_fails(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+
+def test_workflow_runs_groq_from_trusted_base_before_openrouter():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    groq_pos = workflow.index("- name: Groq kiểm định dự phòng")
+    openrouter_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
+    assert groq_pos < openrouter_pos
+    assert ".review-tools/scripts/groq_review.py" in workflow
+    assert "cmp -s scripts/groq_review.py .groq-bootstrap/scripts/groq_review.py" in workflow
+    assert "if: steps.groq.outcome == 'failure'" in workflow
