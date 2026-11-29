@@ -1,6 +1,15 @@
 """Tests for fail-closed Gemini review verdict selection."""
 from pathlib import Path
 
+from scripts.gemini_review_gate import (
+    fallback_routing_is_valid,
+    main,
+    parse_verdict,
+    review_summary_error,
+    select_summary,
+    should_run_openrouter_fallback,
+)
+
 
 def _valid_summary(sha="a" * 40, verdict="PASS"):
     return "\\n".join((
