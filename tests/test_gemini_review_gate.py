@@ -291,7 +291,8 @@ def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     assert "pull_request_target:" in workflow
     assert "ref: ${{ github.event.pull_request.base.ref }}" in workflow
     assert 'run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in workflow
-    assert 'git fetch --no-tags origin "$PR_SHA"' in workflow
+    assert 'fetch --no-tags origin "$PR_SHA"' in workflow
+    assert 'http.extraheader="AUTHORIZATION: basic $AUTH"' in workflow
     assert "path: .pr-head" in workflow
     assert "persist-credentials: false" in workflow
     assert "persist-credentials: true" not in workflow
@@ -430,6 +431,5 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert "python scripts/groq_review.py" in workflow
     assert "PR_HEAD_ROOT: .pr-head" in workflow
     assert ".groq-bootstrap" not in workflow
-    assert "python scripts/groq_review.py" in workflow
     assert "python .review-tools/scripts/groq_review.py" not in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
