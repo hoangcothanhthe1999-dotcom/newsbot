@@ -170,7 +170,7 @@ def test_ai_relevant_missing_ok_is_unknown(monkeypatch, quiet):
 def test_fetch_proxy_ignores_non_dict(monkeypatch, quiet, tmp_path):
     monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/X/exec")
     monkeypatch.setattr(bot, "_proxy_fetch", lambda u: FakeResp(200, ["rác", {"source": "MFAIC", "title": "Cambodia statement", "link": "https://mfaic.gov.kh/a"}]))
-    monkeypatch.setattr(bot, "mark_ok", lambda u: None)
+    monkeypatch.setattr(bot, "mark_ok", lambda u, **_kwargs: None)
     monkeypatch.setattr(bot, "stat_src", lambda *a, **k: None)
     bot._feed_cache.pop("px:test", None)
     bot.STATE["health"].pop("px:test", None)
