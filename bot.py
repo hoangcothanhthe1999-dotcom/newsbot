@@ -3201,7 +3201,7 @@ def check_alerts():
         if len(labels) > len(shown):
             lst += f"\n• … và {len(labels) - len(shown)} nguồn nữa"
         send(target, "⚠️ <b>Một số nguồn đang chặn hoặc lỗi hơn 3 giờ:</b>\n" + lst +
-             "\n\nVới nguồn có truy vấn Google News dự phòng, bot vẫn lấy tin qua đó; các nguồn còn lại có thể thiếu tin. Gõ /nguon để xem chi tiết.")
+             "\n\nVới nguồn có truy vấn Google News dự phòng, bot vẫn lấy tin qua đó; các nguồn còn lại có thể thiếu tin. Hệ thống sẽ tiếp tục tự kiểm tra và phục hồi.")
 
 
 # ------------------------------------------------------------ vòng quét --
