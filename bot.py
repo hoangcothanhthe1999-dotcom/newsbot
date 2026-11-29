@@ -2563,8 +2563,10 @@ FOREIGN_ASSISTANCE_MARKERS = (
     "foreign aid", "development assistance", "grant from",
     "loan from", "funded by the government of",
 )
-PROVINCIAL_COURTESY_EVENT_MARKERS = (
-    "agricultural products festival", "provincial administration",
+PROVINCIAL_COURTESY_EVENT_MARKERS = ("agricultural products festival",)
+PROVINCIAL_AUTHORITY_MARKERS = (
+    "provincial administration", "provincial governor", "provincial leader",
+    "provincial chief", "provincial authorities",
 )
 PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
     "investment agreement", "trade agreement", "security agreement",
@@ -2583,6 +2585,11 @@ TAX_POLICY_EXCEPTIONS = (
     "tax exemption", "tax incentive", "tax code amendment",
     "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
 )
+TAX_POLICY_BODY_EXCEPTIONS = (
+    "new tax rate", "tax reform", "new tax law", "tax rate increase",
+    "tax rate reduction", "national tax reform", "tax code amendment",
+    "tax exemption", "tax incentive", "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ",
+)
 
 
 def is_out_of_scope_cambo_content(it):
@@ -2597,14 +2604,23 @@ def is_out_of_scope_cambo_content(it):
         return True
     if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
         return True
-    if (all(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
-            and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)):
+    if (
+        any(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
+        and any(w in text for w in PROVINCIAL_AUTHORITY_MARKERS)
+        and not any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+    ):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
-        return not any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        return not (
+            any(w in title for w in TAX_POLICY_EXCEPTIONS)
+            or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
+        )
     ambassador_meeting = (
         "ambassador" in text
-        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
     tourism_diplomacy = (
@@ -2627,7 +2643,10 @@ def has_cambo_scope_override(it):
     foreign_assistance = any(w in text for w in FOREIGN_ASSISTANCE_MARKERS)
     ambassador_meeting = (
         "ambassador" in text
-        and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
     return (
@@ -2638,6 +2657,7 @@ def has_cambo_scope_override(it):
         or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
         or any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
     )
 
 

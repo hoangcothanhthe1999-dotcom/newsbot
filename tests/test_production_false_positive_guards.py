@@ -277,3 +277,46 @@ def test_relevant_official_story_still_passes_without_ai_candidates(monkeypatch)
     assert len(kept) == 1
     assert kept[0][0] == story
     assert dropped == []
+
+
+
+def test_tax_policy_exception_in_description_survives_routine_tax_filter():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "The government announced a new tax rate for next year.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_festival_with_governor_wording_is_deterministically_excluded():
+    story = _story(
+        "Provincial governor attends Agricultural Products Festival",
+        "The provincial governor attended the event and greeted local participants.",
+        domain="preahvihear.info.gov.kh",
+        source="Governor's Office of Preah Vihear",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is True
+
+
+@pytest.mark.parametrize("met_text", ["met.", "met,"])
+def test_ambassador_meeting_with_punctuation_after_met_is_preserved(met_text):
+    story = _story(
+        "Cambodia tourism promotion campaign",
+        f"The Cambodian ambassador {met_text} with Thai officials to discuss cross-border tourism policy.",
+        domain="mfaic.gov.kh",
+        source="Ministry of Foreign Affairs and International Cooperation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+
+def test_tax_reform_in_description_survives_routine_tax_filter():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "Authorities launched a national tax reform.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
