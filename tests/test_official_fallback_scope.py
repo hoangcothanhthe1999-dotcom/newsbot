@@ -247,13 +247,19 @@ def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
 
 
 @pytest.mark.parametrize("url", [
-    "https://rta.mi.th/",
     "https://www.navy.mi.th/",
+])
+def test_verified_thai_service_source_is_in_cambodia_topic(bot, url):
+    assert "src:" + url in bot.topic_feeds("campuchia")
+
+
+@pytest.mark.parametrize("url", [
+    "https://rta.mi.th/",
     "https://welcome-page.rtaf.mi.th/",
     "https://www.rtarf.mi.th/",
 ])
-def test_thai_service_sources_are_in_cambodia_topic(bot, url):
-    assert "src:" + url in bot.topic_feeds("campuchia")
+def test_unverified_thai_service_sites_are_search_only_not_directly_polled(bot, url):
+    assert "src:" + url not in bot.topic_feeds("campuchia")
 
 
 @pytest.mark.parametrize("domain", [
