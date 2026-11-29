@@ -129,7 +129,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["model"] == "openai/gpt-oss-120b"
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
-    assert groq_review.MAX_TOTAL_BYTES == 16_000
+    assert groq_review.MAX_TOTAL_BYTES == 22_000
     assert captured["timeout"] == 120
 
 

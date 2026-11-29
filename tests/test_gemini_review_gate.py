@@ -400,8 +400,6 @@ def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
     main()
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
-
-
 def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     workflow = (
         Path(__file__).resolve().parents[1]
@@ -417,3 +415,4 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert ".groq-bootstrap" not in workflow
     assert "python scripts/groq_review.py" not in workflow
     assert "if: steps.groq.outcome == 'failure'" in workflow
+

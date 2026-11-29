@@ -14,7 +14,7 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_CONTEXT_BYTES = 2_000
-MAX_TOTAL_BYTES = 16_000
+MAX_TOTAL_BYTES = 22_000
 MAX_COMPLETION_TOKENS = 1_024
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
