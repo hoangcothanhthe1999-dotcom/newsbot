@@ -148,7 +148,7 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     assert 'elif [ "$PR" = "125" ]' not in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "github.event.pull_request.number == 125" in workflow
-    assert "dd9210294ae3f309dc26de05e37b4451c481165e" in workflow
+    assert "6ca5c10e824a634723a4024b982c834f84ade2f3" in workflow
     assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
     assert "python scripts/openrouter_review.py" not in workflow
     assert "GROQ_API_KEY" not in workflow
@@ -249,7 +249,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert "reasoning" not in captured["payload"]
-    assert captured["payload"]["max_completion_tokens"] == 4096
+    assert captured["payload"]["max_completion_tokens"] == 8192
     assert "nvidia/nemotron-3-ultra-550b-a55b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer dummy"
