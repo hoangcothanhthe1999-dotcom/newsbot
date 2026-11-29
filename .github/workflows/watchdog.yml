@@ -21,8 +21,49 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: main
+          persist-credentials: false
+
+      - name: Kiểm tra secret truy cập kho state
+        env:
+          NEWSBOT_STATE_TOKEN: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$NEWSBOT_STATE_TOKEN" ]; then
+            echo "::error::Thiếu Actions secret NEWSBOT_STATE_TOKEN; không thể lấy owner cho watchdog."
+            exit 1
+          fi
+
+      - name: Checkout kho state riêng tư (chỉ đọc)
+        uses: actions/checkout@v7
+        with:
+          repository: hoangcothanhthe1999-dotcom/newsbot-ops
+          ref: main
+          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          path: .newsbot-state
+          persist-credentials: false
+
+      - name: Kiểm tra state và lấy owner ID
+        id: owner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/validate_private_state.py --state .newsbot-state/runtime-state/state.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          with Path(".newsbot-state/runtime-state/state.json").open(encoding="utf-8") as stream:
+              state = json.load(stream)
+          owner = state.get("owner")
+          if isinstance(owner, bool) or not isinstance(owner, (str, int)) or not str(owner).strip():
+              raise SystemExit("Private state owner is missing or invalid.")
+          with open("$GITHUB_OUTPUT", "a", encoding="utf-8") as output:
+              output.write(f"owner_id={owner}\\n")
+          PY
+
       - name: Kiểm tra bot có im quá 4 giờ không
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ steps.owner.outputs.owner_id }}
         run: python3 watchdog.py
