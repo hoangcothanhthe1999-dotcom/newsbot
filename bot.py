@@ -914,11 +914,18 @@ def fetch_channel(username):
     """Kênh Telegram -> danh sách tin (mỗi bài đăng = 1 tin; dòng đầu làm tiêu đề)."""
     key = "tgch:" + username
     cache = _feed_cache.get(key, {})
-    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
-        return cache["items"]
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
     r = tg_reader.get_reader() if tg_reader else None
     if not r and not web_reader:
+        err = "Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+        mark_fail(key, err)
+        stat_src(key, err=err)
         return cache.get("items", [])
+    if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
+        stat_src_skip(key, "cache_hit")
+        return cache["items"]
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
@@ -944,7 +951,8 @@ def fetch_channel(username):
 
 
 def channel_urls():
-    return ["tgch:" + c["u"] for c in STATE.get("channels", [])] if (tg_reader or web_reader) else []
+    # Luôn đưa kênh đã cấu hình vào phiên quét để lỗi thiếu bộ đọc được ghi nhận, không âm thầm bỏ qua.
+    return ["tgch:" + c["u"] for c in STATE.get("channels", [])]
 
 
 def official_urls():
@@ -3644,11 +3652,17 @@ def health_report():
         d = dict(_day_stats())
         bad, total = [], 0
         for k, h in STATE.get("health", {}).items():
-            if not k.startswith("src:"):
+            if not k.startswith(("src:", "px:", "tgch:")):
                 continue
             total += 1
             if h.get("fail", 0) >= 3:
-                bad.append(SRC_NAMES.get(k) or domain_of(k[4:]))
+                if k.startswith("src:"):
+                    label = SRC_NAMES.get(k) or domain_of(k[4:])
+                elif k.startswith("px:"):
+                    label = SRC_NAMES.get(k) or k[3:] or "proxy"
+                else:
+                    label = "@" + k[5:] if k[5:] else "Telegram"
+                bad.append(label)
         save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]
