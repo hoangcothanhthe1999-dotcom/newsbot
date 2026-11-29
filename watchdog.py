@@ -35,7 +35,7 @@ def decide(now: datetime, last_activity: datetime | None) -> str | None:
     gap = n - ref
     if SILENT_AFTER <= gap < ALERT_UNTIL:
         hrs = gap.total_seconds() / 3600
-        when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \
+        when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \\
             else f"phiên gần nhất {last_activity.astimezone(VN):%H:%M}"
         return f"⚠️ Bot im khoảng {hrs:.1f} giờ trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
     return None
@@ -76,8 +76,8 @@ def failed_runs_alert(now: datetime, runs: list[dict]) -> str | None:
             lines.append(f"#{r.get('run_number', '?')} lúc {t.astimezone(VN):%H:%M}: {r.get('html_url', '')}")
     if not lines:
         return None
-    return ("❌ Run bot lỗi (xem log; nếu lỗi ở bước lưu state thì run kế tiếp có thể gửi trùng tin):\n"
-            + "\n".join(lines))
+    return ("❌ Run bot lỗi (xem log; nếu lỗi ở bước lưu state thì run kế tiếp có thể gửi trùng tin):\\n"
+            + "\\n".join(lines))
 
 
 def _get(url: str, token: str) -> dict:
@@ -93,13 +93,12 @@ def main() -> int:
     last = last_activity_from_runs(data.get("workflow_runs", []))
     now = datetime.now(timezone.utc)
     parts = [m for m in (decide(now, last), failed_runs_alert(now, data.get("workflow_runs", []))) if m]
-    msg = "\n\n".join(parts)
+    msg = "\\n\\n".join(parts)
     if not msg:
         print("Bot bình thường (hoặc ngoài giờ/ngoài cửa sổ báo): không gửi gì.")
         return 0
     tg = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    with open("state.json", encoding="utf-8") as f:
-        owner = json.load(f).get("owner")
+    owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1
