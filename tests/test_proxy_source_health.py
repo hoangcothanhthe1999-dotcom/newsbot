@@ -12,12 +12,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 @pytest.fixture()
 def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
-    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    # Set STATE_FILE before import so bot never reads the committed runtime state.
     monkeypatch.setattr(mod, "save_state", lambda: None)
     mod.SESSION_STATS["src"].clear()
     yield mod
