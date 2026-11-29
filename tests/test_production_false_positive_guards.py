@@ -347,3 +347,22 @@ def test_ambassador_met_at_end_of_text_preserves_substantive_tourism_diplomacy()
         source="AKP",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+def test_negated_provincial_agreement_does_not_rescue_courtesy_event():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "The governor attended the routine local event; no trade, security, or investment agreement was signed.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_positive_market_access_after_negated_agreement_is_preserved():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "No trade agreement was signed, but a new market access corridor was approved.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
