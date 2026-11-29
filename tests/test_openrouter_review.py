@@ -230,7 +230,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
             return json.dumps(
                 {
                     "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
-                    "choices": [{"message": {"content": summary}}],
+                    "choices": [{"finish_reason": "stop", "message": {"content": summary}}],
                 }
             ).encode()
 
@@ -447,7 +447,10 @@ def test_openrouter_main_extracts_text_blocks_from_content_list(tmp_path, monkey
     result = {
         "model": DEFAULT_MODEL,
         "choices": [
-            {"message": {"content": [{"type": "text", "text": summary}]}}
+            {
+                "finish_reason": "stop",
+                "message": {"content": [{"type": "text", "text": summary}]},
+            }
         ],
     }
 
@@ -468,6 +471,53 @@ def test_openrouter_main_extracts_text_blocks_from_content_list(tmp_path, monkey
     )
     assert openrouter_review.main() == 0
     assert "KET_LUAN: PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_openrouter_main_rejects_non_stop_finish_reason_even_with_valid_summary(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    result = {
+        "model": DEFAULT_MODEL,
+        "choices": [{"finish_reason": "length", "message": {"content": summary}}],
+        "usage": {"completion_tokens": 8192},
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(result).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 1
+    output = output_path.read_text(encoding="utf-8")
+    assert "MODEL_OUTPUT_NOT_COMPLETE_LENGTH" in output
+    assert "KET_LUAN: PASS" not in output
 
 
 def test_openrouter_main_rejects_router_response_from_non_free_model(tmp_path, monkeypatch):
