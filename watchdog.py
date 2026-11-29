@@ -98,8 +98,7 @@ def main() -> int:
         print("Bot bình thường (hoặc ngoài giờ/ngoài cửa sổ báo): không gửi gì.")
         return 0
     tg = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    with open("state.json", encoding="utf-8") as f:
-        owner = json.load(f).get("owner")
+    owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1
