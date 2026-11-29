@@ -4,10 +4,27 @@ from pathlib import Path
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
     main,
+    openrouter_routing_is_valid,
+    openrouter_should_run,
     parse_verdict,
+    review_summary_error,
     select_summary,
     should_run_openrouter_fallback,
 )
+
+
+def _valid_summary(sha="a" * 40, verdict="PASS"):
+    return "\n".join((
+        f"SHA đã soát: {sha}",
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Lỗi nghiêm trọng: 0",
+        "Lỗi thông thường: 0",
+        "Test đối kháng đề xuất: Không có.",
+        "Test hồi quy đủ sức: Đã xem xét.",
+        "Phạm vi thay đổi: Đúng.",
+        f"KET_LUAN: {verdict}",
+    ))
+
 
 
 def test_two_failed_gemini_steps_cannot_pass_from_stale_summary():
@@ -164,18 +181,19 @@ def test_gate_rejects_stale_gemini_pass_when_quota_fallback_was_skipped(
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
     result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
-    assert "fallback không khớp" in result
+    assert "fallback_routing_mismatch" in result
 
 
 def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "a" * 40)
     monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
     monkeypatch.setenv("GEMINI1_SUMMARY", "")
     monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
     monkeypatch.setenv("GEMINI2_SUMMARY", "")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
     monkeypatch.setenv("FALLBACK_OUTCOME", "success")
-    monkeypatch.setenv("FALLBACK_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary())
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
@@ -234,7 +252,7 @@ def test_fallback_routing_outcome_must_match_decision_matrix():
 
 def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, monkeypatch):
     sha = "a" * 40
-    valid_summary = "\\n".join(
+    valid_summary = "\n".join(
         (
             f"SHA đã soát: {sha}",
             "Kiểm tra logic: Không phát hiện lỗi.",
@@ -276,3 +294,109 @@ def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
     assert "ref: ${{ steps.base.outputs.sha }}" in workflow
     assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
     assert "github.event.pull_request.base.sha" not in workflow
+
+
+def test_summary_gate_requires_exact_sha_and_all_ordered_sections():
+    sha = "b" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary, sha) is None
+    assert review_summary_error(summary, "c" * 40) == "missing_or_mismatched_sha"
+    assert review_summary_error(summary.replace("Test đối kháng đề xuất: Không có.\n", ""), sha) == "missing_or_duplicate_required_section"
+    assert review_summary_error(summary.replace("Phạm vi thay đổi: Đúng.\n", ""), sha) == "missing_or_duplicate_required_section"
+
+
+def test_summary_gate_rejects_extra_lines_and_wrong_section_order():
+    sha = "d" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary + "\nLời kết", sha) == "missing_exact_final_verdict"
+    lines = summary.splitlines()
+    lines[2], lines[3] = lines[3], lines[2]
+    assert review_summary_error("\n".join(lines), sha) == "required_sections_out_of_order"
+
+
+def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "e" * 40)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", _valid_summary("f" * 40))
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "skipped")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "missing_or_mismatched_sha" in result
+    assert "KET_LUAN: PASS" not in result
+
+
+
+def test_openrouter_runs_only_after_groq_fails():
+    assert openrouter_should_run("failure", "failure", False, "failure")
+    assert not openrouter_should_run("failure", "failure", False, "success")
+    assert not openrouter_should_run("success", "skipped", False, "skipped")
+
+
+def test_openrouter_routing_must_match_groq_outcome():
+    cases = (
+        ("failure", "failure", False, "failure", "success", True),
+        ("failure", "failure", False, "success", "skipped", True),
+        ("failure", "failure", False, "failure", "skipped", False),
+        ("failure", "failure", False, "success", "success", False),
+        ("success", "skipped", False, "skipped", "skipped", True),
+    )
+    for first, second, quota, groq, openrouter, expected in cases:
+        assert openrouter_routing_is_valid(
+            first, second, quota, groq, openrouter
+        ) is expected
+
+
+def test_gate_accepts_openrouter_only_after_groq_fails(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
