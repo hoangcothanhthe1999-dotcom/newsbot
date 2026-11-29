@@ -42,11 +42,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Policy và công cụ reviewer phải lấy từ base, không tin phiên bản do PR sửa.
+      # Dùng đúng base branch tip hiện tại, không dùng base.sha cũ từ payload PR.
+      - name: Lấy SHA mới nhất của nhánh đích
+        id: base
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/newsbot-review-base"
+          base_sha="$(git rev-parse refs/remotes/origin/newsbot-review-base)"
+          echo "sha=$base_sha" >> "$GITHUB_OUTPUT"
+
+      # Policy và công cụ reviewer lấy từ đúng commit base đã pin ở bước trên.
       - name: Tải quy tắc review tin cậy từ base
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.base.outputs.sha }}
           path: .review-tools
           persist-credentials: false
 
@@ -64,7 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           SHA: ${{ github.event.pull_request.head.sha }}
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}

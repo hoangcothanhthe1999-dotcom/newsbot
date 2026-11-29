@@ -139,7 +139,7 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "ref: ${{ github.event.pull_request.base.sha }}" in workflow
+    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in workflow
     assert 'elif [ "${PR_NUMBER:-}" = "125" ]' in workflow
