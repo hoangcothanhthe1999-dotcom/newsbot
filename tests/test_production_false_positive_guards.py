@@ -3,3 +3,318 @@ import pytest
 
 import bot
 
+
+def _story(title, desc="", domain="pressocm.gov.kh", source="Press OCM", official=True):
+    return {
+        "id": title[:32],
+        "title": title,
+        "desc": desc,
+        "domain": domain,
+        "source": source,
+        "official": official,
+        "ts": 1_795_000_000,
+        "link": f"https://{domain}/story",
+        "lang": "en",
+    }
+
+
+def test_sri_lanka_healthcare_models_are_out_of_scope():
+    story = _story(
+        "Arab-Asian MPs study Sri Lanka public healthcare models",
+        "A Cambodian parliamentary delegation visited healthcare institutions in Sri Lanka.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_tourism_roadshow_for_chinese_agents_is_out_of_scope():
+    story = _story(
+        "CTB, Siem Reap airport host roadshow for 700 Chinese agents",
+        "The Cambodia Tourism Board engaged travel trade representatives to attract visitors.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_substantive_japan_ambassador_meeting_remains_eligible_despite_tourism_topic():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        "Minister of Tourism met Japan's ambassador and requested an MOU on tourism cooperation.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mou_abbreviation_preserves_substantive_tourism_diplomacy():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        "The two sides signed an MOU on tourism cooperation.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_tourism_roadshow_with_embassy_press_officer_is_still_dropped():
+    story = _story(
+        "Tourism roadshow for Chinese travel agents",
+        "An embassy press officer attended the promotional event alongside travel agents.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_temple_restoration_without_foreign_assistance_is_out_of_scope():
+    story = _story(
+        "Restoration of Beng Mealea Temple Enters Second Phase",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_china_funded_lmc_temple_restoration_remains_eligible_as_aid():
+    story = _story(
+        "China-Funded Restoration of Beng Mealea Temple Enters Second Phase",
+        "The project is funded by the Lancang-Mekong Cooperation Special Fund of China.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_senior_leader_meditation_event_remains_eligible_under_existing_scope():
+    story = _story(
+        "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_routine_monthly_tax_notice_in_khmer_is_out_of_scope():
+    story = _story(
+        "សេចក្តីជូនដំណឹង ស្តីពីការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែតុលា ឆ្នាំ២០២៦",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_monthly_tax_notice_footer_tax_policy_phrase_does_not_override_drop():
+    story = _story(
+        "Monthly tax filing and payment notice for October 2026",
+        "Routine deadline reminder. Generic footer text: tax policy information.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_monthly_tax_filing_notice_with_new_rate_is_preserved():
+    story = _story(
+        "Monthly tax filing notice — new tax rate announced",
+        "The General Department of Taxation announces a revised national tax rate.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_khmer_wedding_unesco_nomination_is_out_of_scope():
+    story = _story(
+        "ក្រសួងវប្បធម៌ បានស្នើសុំចុះបញ្ជីអាពាហ៍ពិពាហ៍ខ្មែរ ទៅអង្គការ UNESCO",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "Governor of Preah Vihear led a delegation from the Preah Vihear Provincial Administration "
+        "to attend the Agricultural Products Festival in Pakse city, Champasak province, Laos.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_provincial_festival_with_cultural_exchange_mou_is_preserved():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The Preah Vihear Provincial Administration attended the Agricultural Products Festival; "
+        "the governor signed a cultural exchange MOU.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_festival_with_foreign_assistance_is_preserved():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The governor attended the Agricultural Products Festival; a China-funded equipment grant "
+        "supports the cross-border cooperation project.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_festival_with_trade_agreement_remains_eligible():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The Preah Vihear Provincial Administration attended the Agricultural Products Festival "
+        "and signed a trade agreement creating new market access.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_routine_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+    story = _story(
+        "Cambodian border police seize 874kg of ketamine in local operation",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    assert bot.hard_official(story) is True
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_high_value_manufacturing_investment_is_not_dropped():
+    story = _story(
+        "Cambodia shifts investment focus to high-value manufacturing",
+        "Cambodia seeks more high-value manufacturing investment and technology transfer.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+def test_diplomatic_meeting_is_not_dropped():
+    story = _story(
+        "Hun Manet meets Myanmar President Min Aung Hlaing for bilateral talks",
+        domain="t.me",
+        source="Prime Minister Hun Manet",
+        official=True,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_national_tax_rate_reform_is_not_dropped():
+    story = _story(
+        "Cambodia announces new tax rate reform for nationwide implementation",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+def test_out_of_scope_guards_do_not_change_other_topics():
+    story = _story(
+        "Cambodia, Japan to Promote Cambodia's Tourism Potential",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide("regional security", story) is None
+
+
+def test_thailand_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+    story = _story("Thailand police seize 874kg of ketamine in Bangkok")
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_birthday_greeting_is_dropped_even_when_description_has_border_keyword(monkeypatch):
+    story = _story(
+        "Happy birthday to Hun Manet",
+        desc="Cambodia-Thailand border security statement",
+    )
+    assert bot.hard_official(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert kept == []
+    assert dropped == [story]
+
+
+def test_relevant_official_story_still_passes_without_ai_candidates(monkeypatch):
+    story = _story("Hun Manet meets Thai Prime Minister on border security")
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
+    )
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    assert len(kept) == 1
+    assert kept[0][0] == story
+    assert dropped == []
+
+
+def test_tax_policy_exception_in_description_survives_routine_tax_filter():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "The government announced a new tax rate for next year.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_provincial_festival_with_governor_wording_is_deterministically_excluded():
+    story = _story(
+        "Provincial governor attends Agricultural Products Festival",
+        "The provincial governor attended the event and greeted local participants.",
+        domain="preahvihear.info.gov.kh",
+        source="Governor's Office of Preah Vihear",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is True
+
+
+@pytest.mark.parametrize("met_text", ["met.", "met,"])
+def test_ambassador_meeting_with_punctuation_after_met_is_preserved(met_text):
+    story = _story(
+        "Cambodia tourism promotion campaign",
+        f"The Cambodian ambassador {met_text} with Thai officials to discuss cross-border tourism policy.",
+        domain="mfaic.gov.kh",
+        source="Ministry of Foreign Affairs and International Cooperation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_tax_reform_in_description_survives_routine_tax_filter():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "Authorities launched a national tax reform.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
