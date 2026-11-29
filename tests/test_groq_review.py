@@ -224,5 +224,5 @@ def test_groq_context_collection_uses_small_hunk_window(tmp_path):
     )
     context = groq_review.collect_changed_context(repo, diff)
     assert context is not None
-    assert "13: line 13" in context and "18: line 18" in context
-    assert "12: line 12" not in context and "19: line 19" not in context
+    assert all(f"{n}: line {n}" in context for n in (13, 14, 16, 17))
+    assert all(f"{n}: line {n}" not in context for n in (12, 15, 18, 19))
