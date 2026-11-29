@@ -1,7 +1,6 @@
 """Fail-closed verdict selection for the AI PR review workflow."""
 
-import re
-from os import environ, makedirs
+import os
 
 
 VALID_VERDICTS = {
@@ -21,7 +20,7 @@ REQUIRED_SECTIONS = (
 
 def review_summary_error(summary: str, expected_sha: str) -> str | None:
     """Require the exact reviewed SHA and the complete, ordered reviewer template."""
-    if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
+    if len(expected_sha) != 40 or any(char not in "0123456789abcdef" for char in expected_sha):
         return "missing_or_invalid_expected_sha"
 
     lines = [line.strip() for line in summary.splitlines() if line.strip()]
@@ -97,7 +96,7 @@ def parse_verdict(summary: str) -> str:
 
 
 def main() -> None:
-    first_outcome = environ.get("GEMINI1_OUTCOME", "")
+    first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
     third_outcome = os.environ.get("FALLBACK_OUTCOME", "")
     quota_exhausted = (
@@ -132,7 +131,7 @@ def main() -> None:
     )
 
     result_dir = ".gemini-review"
-    makedirs(result_dir, exist_ok=True)
+    os.makedirs(result_dir, exist_ok=True)
     result_path = os.path.join(result_dir, "result.md")
     if validation_error:
         result_content = (
