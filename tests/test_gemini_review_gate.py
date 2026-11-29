@@ -179,7 +179,7 @@ def test_gate_rejects_stale_gemini_pass_when_quota_fallback_was_skipped(
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
     result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
-    assert "fallback không khớp" in result
+    assert "fallback_routing_mismatch" in result
 
 
 def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypatch):
