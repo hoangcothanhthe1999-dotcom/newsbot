@@ -13,6 +13,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    monkeypatch.delenv("LINK_PREVIEW", raising=False)
     sys.path.insert(0, ROOT)
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
@@ -116,3 +117,18 @@ def test_profile_exposes_only_bat_and_tat_and_project_description(bot, monkeypat
     assert "tiêu đề và link gốc" in short_description
     assert "tiêu đề và link gốc" in description
     assert "AI tóm tắt" not in description
+
+
+
+def test_send_disables_link_preview_by_default(bot, monkeypatch):
+    calls = []
+
+    def fake_tg(method, **params):
+        calls.append((method, params))
+        return {"message_id": 1}
+
+    monkeypatch.setattr(bot, "tg", fake_tg)
+    bot.send(123, "A headline\nhttps://example.com/original")
+
+    assert calls[0][0] == "sendMessage"
+    assert calls[0][1]["link_preview_options"] == {"is_disabled": True}
