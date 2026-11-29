@@ -366,3 +366,13 @@ def test_positive_market_access_after_negated_agreement_is_preserved():
         source="Preah Vihear Provincial Administration",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+def test_provincial_leader_and_authority_variants_are_excluded_for_courtesy_festivals():
+    for actor in ("Provincial leader", "Provincial chief", "Provincial authorities"):
+        story = _story(
+            f"{actor} attends agricultural products festival",
+            "The official attended a routine local event without substantive agreements.",
+            domain="preahvihear.info.gov.kh",
+            source="Provincial Administration",
+        )
+        assert bot.pre_decide(bot.CAMBO_TAG, story) is False
