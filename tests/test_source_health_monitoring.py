@@ -246,7 +246,7 @@ def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, mo
         assert channel == username
         assert limit == 25
         return [{
-            "text": "Fallback headline\\nDetails",
+            "text": "Fallback headline\nDetails",
             "id": 23,
             "channel": "Public Fallback",
             "ts": 1_800_000_100,
