@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_CONTEXT_BYTES = 2_000
+MAX_CONTEXT_BYTES = 8_000
 MAX_TOTAL_BYTES = 22_000
 MAX_COMPLETION_TOKENS = 1_024
 DIFF_TRUNCATION_MARKER = (
@@ -278,7 +278,7 @@ def main() -> int:
         return fail("unapproved_model_configuration")
 
     root = Path.cwd()
-    policy_path = root / "GEMINI.md"
+    policy_path = root / ".review-tools" / "GEMINI.md"
     info_path = root / ".gemini-review" / "pr_info.txt"
     diff_path = root / ".gemini-review" / "pr.diff"
     if not policy_path.is_file() or not info_path.is_file() or not diff_path.is_file():
