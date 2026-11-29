@@ -80,3 +80,32 @@ def test_owner_claim_still_works_locally(bot, monkeypatch):
     monkeypatch.setattr(bot, "ALLOWED_USERS", set())
     assert bot.allowed(333) is True
     assert bot.STATE["owner"] == "333"
+
+
+
+def test_nation_thailand_direct_category_source_is_registered_without_official_bypass(bot):
+    url = "https://www.nationthailand.com/category/news"
+    assert any(source.get("url") == url for source in bot.OFFICIAL_SITES)
+    story = {
+        "id": "nation-thailand-border-story",
+        "title": "Cambodia-Thailand border security talks resume",
+        "desc": "Officials discuss the border and ceasefire.",
+        "domain": "nationthailand.com",
+        "source": "The Nation Thailand",
+        "official": False,
+    }
+    assert bot.trusted("nationthailand.com") is True
+    assert bot.item_tier(story) == 3  # mainstream Thai media is not mislabeled as an official source
+    assert bot.fallback_ok(story) is True
+
+
+def test_nation_thailand_unrelated_local_story_does_not_pass_fallback(bot):
+    story = {
+        "id": "nation-thailand-local-story",
+        "title": "Thailand announces a routine local tourism event",
+        "desc": "Local travel promotion and festival schedule.",
+        "domain": "nationthailand.com",
+        "source": "The Nation Thailand",
+        "official": False,
+    }
+    assert bot.fallback_ok(story) is False
