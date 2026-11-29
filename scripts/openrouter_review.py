@@ -355,6 +355,9 @@ def main() -> int:
             f"empty_content_{safe_model}_{finish_reason}_t{completion_tokens}"
             f"_r{reasoning_present}_f{refusal_present}"
         )
+    finish_reason = str(choice.get("finish_reason", "unknown"))
+    if finish_reason != "stop":
+        return fail(f"model_output_not_complete_{finish_reason}")
     if contains_secret(summary):
         return fail("possible_secret_in_model_output")
     summary_error = review_summary_error(summary, sha_match.group(1))
