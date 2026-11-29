@@ -982,8 +982,13 @@ def source_health_inventory():
     inventory = {}
 
     def add(key, label, kind, health_key=None, disabled=False):
-        inventory.setdefault(key, {"key": key, "label": label or key, "kind": kind,
-                                   "health_key": health_key or key, "disabled": bool(disabled)})
+        entry = inventory.get(key)
+        if entry is None:
+            inventory[key] = {"key": key, "label": label or key, "kind": kind,
+                              "health_key": health_key or key, "disabled": bool(disabled)}
+        else:
+            # Một endpoint dùng chung chỉ bị xem là tắt nếu TẤT CẢ đăng ký của nó đều tắt.
+            entry["disabled"] = entry["disabled"] and bool(disabled)
 
     for url in ALL_FEEDS:
         if url.startswith("src:"):
@@ -3734,9 +3739,7 @@ def health_report():
     if not target:
         return
     with state_lock:
-        STATE["hr_day"] = tag
         d = dict(_day_stats())
-        save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]
     off = d["off"] + S["ai_offtopic"]
@@ -3774,11 +3777,49 @@ def health_report():
         for status in ("failed", "degraded", "not_configured", "not_polled"):
             selected = [row for row in rows if row["status"] == status]
             if selected:
-                shown = ", ".join(row["label"] for row in selected[:5])
+                details = []
+                for row in selected[:5]:
+                    detail = row["label"]
+                    if status in ("failed", "degraded"):
+                        raw_error = str(row.get("err") or "").lower()
+                        if re.search(r"\\bhttp\\s*429\\b|\\b429\\b", raw_error):
+                            error = "HTTP 429"
+                        elif re.search(r"\\bhttp\\s*403\\b|\\b403\\b", raw_error):
+                            error = "HTTP 403"
+                        elif re.search(r"\\bhttp\\s*404\\b|\\b404\\b", raw_error):
+                            error = "HTTP 404"
+                        elif re.search(r"\\bhttp\\s*5\\d\\d\\b", raw_error):
+                            error = "HTTP 5xx"
+                        elif "timeout" in raw_error or "timed out" in raw_error:
+                            error = "timeout"
+                        elif "robot" in raw_error:
+                            error = "robots chặn"
+                        elif "captcha" in raw_error:
+                            error = "CAPTCHA"
+                        elif "parse" in raw_error or "xml" in raw_error or "rss parsing" in raw_error:
+                            error = "lỗi phân tích RSS"
+                        elif "connection" in raw_error or "connect" in raw_error:
+                            error = "lỗi kết nối"
+                        else:
+                            error = "lỗi fetch"
+                        detail += f" ({error}"
+                        if row.get("last_attempt"):
+                            try:
+                                polled = datetime.fromtimestamp(row["last_attempt"], VN_TZ).strftime("%d/%m %H:%M")
+                                detail += f"; poll {polled}"
+                            except (OverflowError, OSError, TypeError, ValueError):
+                                pass
+                        detail += ")"
+                    details.append(detail)
+                shown = ", ".join(details)
                 if len(selected) > 5:
                     shown += f" (+{len(selected) - 5} nữa)"
                 lines.append(f"{status}: {shown}.")
-    send(target, "\n".join(lines), silent=True)
+    result = send(target, "\n".join(lines), silent=True)
+    if result is not None:
+        with state_lock:
+            STATE["hr_day"] = tag
+            save_state()
 
 
 def error_alert():
