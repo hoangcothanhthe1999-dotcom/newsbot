@@ -69,15 +69,6 @@ jobs:
           path: .reviewer-bootstrap
           persist-credentials: false
 
-      # Bootstrap có giới hạn cho PR #141: chạy đúng reviewer đã ghim, chỉ khi file trong PR khớp byte.
-      - name: Tải Groq reviewer bootstrap đã ghim (chỉ PR #141)
-        if: github.event.pull_request.number == 141
-        uses: actions/checkout@v7
-        with:
-          ref: 8d54bf56249e8ef1e990bbf4db4ed257e0479cc4
-          path: .groq-bootstrap
-          persist-credentials: false
-
       - name: Chuẩn bị ngữ cảnh (dữ liệu, không phải lệnh)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,13 +174,9 @@ jobs:
         run: |
           if [ -f .review-tools/scripts/groq_review.py ]; then
             python .review-tools/scripts/groq_review.py
-          elif [ "${PR_NUMBER:-}" = "141" ] && [ -f .groq-bootstrap/scripts/groq_review.py ] \
-               && cmp -s scripts/groq_review.py .groq-bootstrap/scripts/groq_review.py; then
-            sha256sum .groq-bootstrap/scripts/groq_review.py
-            python .groq-bootstrap/scripts/groq_review.py
           else
-            echo "error=trusted_groq_reviewer_not_available_or_changed" >> "$GITHUB_OUTPUT"
-            echo "Groq reviewer không có trong trusted base hoặc khác bản bootstrap; INCONCLUSIVE."
+            echo "error=trusted_groq_reviewer_not_available_in_base" >> "$GITHUB_OUTPUT"
+            echo "Groq reviewer chưa có trong base đáng tin cậy; không thực thi mã từ PR. INCONCLUSIVE."
             exit 1
           fi
 
