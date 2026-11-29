@@ -2598,13 +2598,13 @@ TAX_POLICY_BODY_EXCEPTIONS = (
 
 def has_positive_marker(text, markers):
     """Match substantive markers only when they are not negated in the same clause."""
-    clauses = re.split(r"[.!?;]+|\\bbut\\b|\\bhowever\\b|\\balthough\\b", text.lower())
+    clauses = re.split(r"[.!?;]+|\bbut\b|\bhowever\b|\balthough\b", text.lower())
     for clause in clauses:
         positions = [clause.find(marker) for marker in markers if marker in clause]
         if not positions:
             continue
         prefix = clause[:min(positions)].replace("not only", "")
-        if re.search(r"\\b(?:no|not|without|none|neither|never|absence of|lack of)\\b", prefix):
+        if re.search(r"\b(?:no|not|without|none|neither|never|absence of|lack of)\b", prefix):
             continue
         return True
     return False
