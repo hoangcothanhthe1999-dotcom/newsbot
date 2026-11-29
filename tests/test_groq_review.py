@@ -171,6 +171,49 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["timeout"] == 120
 
 
+def test_groq_reviewer_checks_every_chunk_and_waits_for_tpm_window(tmp_path, monkeypatch):
+    sha, output = prepare_context(tmp_path, monkeypatch)
+    requests = []
+    waits = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "model": groq_review.DEFAULT_MODEL,
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {"content": valid_summary(sha)},
+                        }
+                    ],
+                }
+            ).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data.decode()))
+        return FakeResponse()
+
+    monkeypatch.setattr(groq_review, "split_review_diff", lambda diff: ["chunk one", "chunk two"])
+    monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(groq_review.time, "sleep", lambda seconds: waits.append(seconds))
+
+    assert groq_review.main() == 0
+    assert len(requests) == 2
+    assert "PHẦN DIFF 1/2" in requests[0]["messages"][1]["content"]
+    assert "PHẦN DIFF 2/2" in requests[1]["messages"][1]["content"]
+    assert waits == [65]
+    result = output.read_text(encoding="utf-8")
+    assert "Phần 1:" in result and "Phần 2:" in result
+    assert result.rstrip().endswith("KET_LUAN: PASS")
+
+
 def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
     _, output = prepare_context(tmp_path, monkeypatch)
 
