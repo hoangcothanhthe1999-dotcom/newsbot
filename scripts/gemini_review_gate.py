@@ -1,5 +1,52 @@
 """Fail-closed verdict selection for the AI PR review workflow."""
 import os
+import re
+
+
+VALID_VERDICTS = {
+    "KET_LUAN: PASS",
+    "KET_LUAN: FAIL",
+    "KET_LUAN: INCONCLUSIVE",
+}
+REQUIRED_SECTIONS = (
+    "Kiểm tra logic",
+    "Lỗi nghiêm trọng",
+    "Lỗi thông thường",
+    "Test đối kháng đề xuất",
+    "Test hồi quy đủ sức",
+    "Phạm vi thay đổi",
+)
+
+
+def review_summary_error(summary: str, expected_sha: str) -> str | None:
+    """Require the exact reviewed SHA and the complete, ordered reviewer template."""
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
+        return "missing_or_invalid_expected_sha"
+
+    lines = [line.strip() for line in summary.splitlines() if line.strip()]
+    if not lines:
+        return "empty_summary"
+    if lines[0] != f"SHA đã soát: {expected_sha}":
+        return "missing_or_mismatched_sha"
+    if lines[-1] not in VALID_VERDICTS:
+        return "missing_exact_final_verdict"
+
+    section_positions = []
+    for section in REQUIRED_SECTIONS:
+        prefix = section + ":"
+        matches = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        if len(matches) != 1:
+            return "missing_or_duplicate_required_section"
+        position = matches[0]
+        if not lines[position][len(prefix):].strip():
+            return "empty_required_section"
+        section_positions.append(position)
+
+    if section_positions != sorted(section_positions):
+        return "required_sections_out_of_order"
+    if len(lines) != len(REQUIRED_SECTIONS) + 2:
+        return "unexpected_summary_lines"
+    return None
 
 
 def select_summary(
@@ -43,11 +90,7 @@ def fallback_routing_is_valid(
 
 def parse_verdict(summary: str) -> str:
     lines = [line.strip() for line in summary.splitlines() if line.strip()]
-    if not lines or lines[-1] not in {
-        "KET_LUAN: PASS",
-        "KET_LUAN: FAIL",
-        "KET_LUAN: INCONCLUSIVE",
-    }:
+    if not lines or lines[-1] not in VALID_VERDICTS:
         return "INCONCLUSIVE"
     return lines[-1].split(": ", 1)[1]
 
@@ -59,6 +102,7 @@ def main() -> None:
     quota_exhausted = (
         os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true"
     )
+    expected_sha = os.environ.get("EXPECTED_SHA", "").strip().lower()
     routing_valid = fallback_routing_is_valid(
         first_outcome, second_outcome, quota_exhausted, third_outcome
     )
@@ -74,23 +118,28 @@ def main() -> None:
         if routing_valid
         else ""
     )
-    verdict = parse_verdict(summary)
+
+    validation_error = (
+        review_summary_error(summary, expected_sha)
+        if routing_valid
+        else "fallback_routing_mismatch"
+    )
+    verdict = (
+        parse_verdict(summary)
+        if validation_error is None
+        else "INCONCLUSIVE"
+    )
 
     result_dir = ".gemini-review"
     os.makedirs(result_dir, exist_ok=True)
     result_path = os.path.join(result_dir, "result.md")
-    if not routing_valid:
+    if validation_error:
         result_content = (
-            "Điều kiện chạy OpenRouter fallback không khớp trạng thái Gemini. "
-            "Coi là INCONCLUSIVE: không merge.\n"
+            "Kết quả review không hợp lệ: "
+            f"{validation_error}. Coi là INCONCLUSIVE: không merge.\\n"
         )
-    elif summary.strip():
-        result_content = summary
     else:
-        result_content = (
-            "Gemini/OpenRouter free không trả kết quả hợp lệ từ bước review nào. "
-            "Coi là INCONCLUSIVE: không merge.\n"
-        )
+        result_content = summary
     with open(result_path, "w", encoding="utf-8") as result_file:
         result_file.write(result_content)
 
@@ -98,16 +147,17 @@ def main() -> None:
     fallback_errors = os.environ.get("FALLBACK_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
-            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\n"
-            f"fallback routing valid={routing_valid}; quota_exhausted={quota_exhausted}\n"
-            f"Gemini errors: {errors[:1200]}\nOpenRouter errors: {fallback_errors[:800]}"
+            f"bước Gemini: {first_outcome}/{second_outcome}; OpenRouter free: {third_outcome}\\n"
+            f"fallback routing valid={routing_valid}; quota_exhausted={quota_exhausted}\\n"
+            f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\\n"
+            f"Gemini errors: {errors[:1200]}\\nOpenRouter errors: {fallback_errors[:800]}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
     if not output_path:
         raise RuntimeError("GITHUB_OUTPUT is not set")
     with open(output_path, "a", encoding="utf-8") as output:
-        output.write(f"verdict={verdict}\n")
+        output.write(f"verdict={verdict}\\n")
     print(f"Kết luận: {verdict}")
 
 
