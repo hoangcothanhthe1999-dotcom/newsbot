@@ -51,7 +51,7 @@ def test_review_diff_excludes_state_patch_and_adds_only_deletion_metadata(monkey
     monkeypatch.setattr(review_diff, "_run_git", lambda *args: next(outputs))
     result = review_diff.build_review_diff("a" * 40, "b" * 40)
     assert "bot.py" in result
-    assert "runtime state file was deleted" in result
+    assert "state.json was deleted" in result
     assert "state.json" in result
     assert "private-state-secret-value" not in result
     assert "--- a/state.json" not in result
