@@ -617,7 +617,8 @@ def resolve_source(url, force=False):
                         fr = HTTP.get(t, timeout=12)
                     if fr.status_code == 200 and looks_like_feed(fr.content):
                         f = feedparser.parse(fr.content)
-                        if f.entries:
+                        # RSS hợp lệ có thể đang rỗng; chỉ bỏ qua khi parser báo lỗi và không có entry.
+                        if f.entries or not getattr(f, "bozo", False):
                             res.update(type="rss", url=t)
                             break
                 except Exception:
