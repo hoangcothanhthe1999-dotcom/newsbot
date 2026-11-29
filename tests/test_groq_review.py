@@ -128,6 +128,8 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["url"] == groq_review.API_URL
     assert captured["payload"]["model"] == "openai/gpt-oss-120b"
     assert captured["payload"]["reasoning_effort"] == "low"
+    assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
+    assert groq_review.MAX_TOTAL_BYTES == 16_000
     assert captured["timeout"] == 120
 
 
@@ -159,6 +161,37 @@ def test_groq_context_collection_rejects_symlink_escape(tmp_path):
     )
     assert groq_review.collect_changed_context(repo, diff) is None
 
+
+
+
+def test_groq_context_collection_rejects_binary_diff(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    diff = (
+        "diff --git a/image.bin b/image.bin\n"
+        "Binary files a/image.bin and b/image.bin differ\n"
+    )
+    assert groq_review.collect_changed_context(repo, diff) is None
+
+
+def test_groq_fails_closed_on_non_object_api_response(tmp_path, monkeypatch):
+    _, output = prepare_context(tmp_path, monkeypatch)
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"[]"
+
+    monkeypatch.setattr(
+        groq_review.urllib.request, "urlopen", lambda request, timeout: FakeResponse()
+    )
+    assert groq_review.main() == 1
+    assert "INVALID_API_RESPONSE_SHAPE" in output.read_text(encoding="utf-8")
 
 
 def test_groq_classifies_model_permission_403_without_leaking_response():
