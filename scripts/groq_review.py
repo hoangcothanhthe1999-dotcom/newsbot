@@ -101,8 +101,12 @@ def contains_secret(text: str) -> bool:
 
 
 def review_summary_error(summary: str, expected_sha: str) -> str | None:
-    lines = [line.strip() for line in summary.splitlines() if line.strip()]
-    valid_verdicts = {"KET_LUAN: PASS", "KET_LUAN: FAIL", "KET_LUAN: INCONCLUSIVE"}
+    """Require the exact SHA and the complete, ordered eight-line template."""
+    valid_verdicts = {
+        "KET_LUAN: PASS",
+        "KET_LUAN: FAIL",
+        "KET_LUAN: INCONCLUSIVE",
+    }
     required_sections = (
         "Kiểm tra logic",
         "Lỗi nghiêm trọng",
@@ -111,20 +115,35 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
         "Test hồi quy đủ sức",
         "Phạm vi thay đổi",
     )
+    if len(expected_sha) != 40 or any(
+        char not in "0123456789abcdef" for char in expected_sha
+    ):
+        return "missing_or_invalid_expected_sha"
+
+    lines = [line.strip() for line in summary.splitlines() if line.strip()]
     if not lines:
         return "empty_summary"
     if lines[0] != f"SHA đã soát: {expected_sha}":
         return "missing_or_mismatched_sha"
     if lines[-1] not in valid_verdicts:
         return "missing_exact_final_verdict"
-    missing = [section for section in required_sections if section not in summary]
-    if missing:
-        return "missing_required_sections_" + "_".join(
-            re.sub(r"[^a-z0-9]+", "_", section.lower()).strip("_")[:24]
-            for section in missing
-        )
-    return None
 
+    section_positions = []
+    for section in required_sections:
+        prefix = section + ":"
+        matches = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+        if len(matches) != 1:
+            return "missing_or_duplicate_required_section"
+        position = matches[0]
+        if not lines[position][len(prefix):].strip():
+            return "empty_required_section"
+        section_positions.append(position)
+
+    if section_positions != sorted(section_positions):
+        return "required_sections_out_of_order"
+    if len(lines) != len(required_sections) + 2:
+        return "unexpected_summary_lines"
+    return None
 
 def valid_review_summary(summary: str, expected_sha: str) -> bool:
     return review_summary_error(summary, expected_sha) is None
