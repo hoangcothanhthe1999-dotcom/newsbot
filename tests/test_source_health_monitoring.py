@@ -1,0 +1,213 @@
+"""Offline regression coverage for source health inventory and status semantics."""
+import importlib
+import os
+import sys
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    mod.STATE["health"].clear()
+    mod.STATE["channels"] = []
+    mod.STATE["chats"] = {}
+    mod.STATE["resolved"] = {}
+    mod._feed_cache.clear()
+    mod.SESSION_STATS["src"].clear()
+    yield mod
+    sys.path.remove(ROOT)
+
+
+def _row(bot, key):
+    return next(row for row in bot.source_health_snapshot() if row["key"] == key)
+
+
+def test_rss_with_new_items_is_healthy(bot):
+    bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
+    bot.mark_ok("https://rss.example/feed.xml", item_count=3)
+    assert _row(bot, "rss:https://rss.example/feed.xml")["status"] == "healthy"
+
+
+def test_rss_with_zero_items_is_no_new_items_not_failed(bot):
+    bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
+    bot.mark_ok("https://rss.example/feed.xml", item_count=0)
+    row = _row(bot, "rss:https://rss.example/feed.xml")
+    assert row["status"] == "no_new_items"
+    assert row["fail"] == 0
+
+
+@pytest.mark.parametrize("error", ["ReadTimeout: timed out", "HTTP 503 Service Unavailable"])
+def test_rss_timeout_and_http_error_are_failed(bot, error):
+    bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
+    bot.mark_fail("https://rss.example/feed.xml", error)
+    row = _row(bot, "rss:https://rss.example/feed.xml")
+    assert row["status"] == "failed"
+    assert row["err"] == error
+
+
+def test_rss_parser_exception_is_recorded_without_network(bot, monkeypatch):
+    from requests import Response
+
+    url = "https://rss.example/feed.xml"
+    response = Response()
+    response.status_code = 200
+    response._content = b"<rss><channel><item></rss>"
+    response.headers = {}
+    monkeypatch.setattr(bot.HTTP, "get", lambda *a, **k: response)
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+    monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(bot.random, "uniform", lambda *_a: 0.1)
+
+    def broken_parse(_content):
+        raise ValueError("malformed XML")
+
+    monkeypatch.setattr(bot.feedparser, "parse", broken_parse)
+    assert bot._fetch_feed(url) == []
+    assert bot.health(url)["fail"] == 1
+    assert "RSS parsing error" in bot.health(url)["err"]
+
+
+def test_proxy_parent_and_child_are_independently_healthy(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [
+                {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/a"},
+                {"source": "ASEAN", "title": "Regional update", "link": "https://asean.example/b"},
+            ]
+
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: FakeResponse())
+    assert len(bot.fetch_proxy("px:docho")) == 2
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["px:docho"]["status"] == "healthy"
+    assert rows["px:ADB"]["status"] == "healthy"
+    assert rows["px:ASEAN"]["status"] == "healthy"
+
+
+def test_proxy_failure_does_not_overwrite_origin_health(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    bot.mark_ok("https://origin.example/feed.xml", item_count=2)
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: (_ for _ in ()).throw(TimeoutError("proxy timeout")))
+
+    assert bot.fetch_proxy("px:docho") == []
+    assert bot.health("px:docho")["fail"] == 1
+    assert bot.health("https://origin.example/feed.xml")["fail"] == 0
+    assert bot.health("https://origin.example/feed.xml")["last_items"] == 2
+
+
+def test_proxy_child_failure_degrades_parent_without_hiding_child(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    bot.mark_ok("px:docho", item_count=2)
+    bot.mark_fail("px:ADB", "HTTP 502")
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["px:docho"]["status"] == "degraded"
+    assert rows["px:ADB"]["status"] == "failed"
+    assert rows["px:ASEAN"]["status"] == "not_polled"
+
+
+def test_telegram_channels_are_listed_without_reader(bot, monkeypatch):
+    bot.STATE["channels"] = [{"u": "official_news", "title": "Official News"}]
+    monkeypatch.setattr(bot, "tg_reader", None)
+    monkeypatch.setattr(bot, "web_reader", None)
+    assert bot.channel_urls() == ["tgch:official_news"]
+    assert bot.fetch_channel("official_news") == []
+    assert bot.health("tgch:official_news")["fail"] == 1
+    assert bot.health("tgreader:reader")["fail"] == 1
+
+
+def test_telegram_reader_success_records_channel_and_reader(bot, monkeypatch):
+    bot.STATE["channels"] = [{"u": "official_news", "title": "Official News"}]
+
+    class Reader:
+        def fetch(self, username, limit):
+            assert username == "official_news"
+            assert limit == 25
+            return [{
+                "text": "Border statement\nDetails",
+                "id": 17,
+                "channel": "official_news",
+                "ts": 1_800_000_000,
+                "photo": None,
+            }]
+
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: Reader()))
+    monkeypatch.setattr(bot, "web_reader", None)
+    items = bot.fetch_channel("official_news")
+    assert len(items) == 1
+    assert items[0]["title"] == "Border statement"
+    assert bot.health("tgch:official_news")["fail"] == 0
+    assert bot.health("tgch:official_news")["last_items"] == 1
+    assert bot.health("tgreader:reader")["fail"] == 0
+
+
+def test_configured_telegram_channel_not_polled_is_visible(bot):
+    bot.STATE["channels"] = [{"u": "unpolled", "title": "Unpolled Channel"}]
+    row = _row(bot, "tgch:unpolled")
+    assert row["status"] == "not_polled"
+
+
+def test_one_source_success_does_not_hide_another_failure(bot):
+    bot.ALL_FEEDS = ["src:https://good.example/", "src:https://bad.example/"]
+    bot.mark_ok("src:https://good.example/", item_count=4)
+    bot.mark_fail("src:https://bad.example/", "HTTP 500")
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["src:https://good.example/"]["status"] == "healthy"
+    assert rows["src:https://bad.example/"]["status"] == "failed"
+
+
+def test_resolved_rss_endpoints_are_reported_independently(bot):
+    bot.ALL_FEEDS = ["src:https://publisher.example/"]
+    bot.STATE["resolved"] = {
+        "https://publisher.example/": {"type": "rss", "url": "https://publisher.example/feed.xml"},
+        "https://other.example/": {"type": "rss", "url": "https://other.example/rss"},
+    }
+    bot.mark_ok("https://publisher.example/feed.xml", item_count=5)
+    bot.mark_fail("https://other.example/rss", "HTTP 403")
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["rss:https://publisher.example/feed.xml"]["status"] == "healthy"
+    assert rows["rss:https://other.example/rss"]["status"] == "failed"
+    assert rows["src:https://publisher.example/"]["status"] == "not_polled"
+
+
+def test_proxy_missing_configuration_is_not_configured(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "")
+    assert _row(bot, "px:docho")["status"] == "not_configured"
+
+
+def test_disabled_channel_is_not_polled(bot):
+    bot.STATE["channels"] = [{"u": "disabled_news", "title": "Disabled", "disabled": True}]
+    row = _row(bot, "tgch:disabled_news")
+    assert row["status"] == "disabled"
+    assert "tgch:disabled_news" not in bot.channel_urls()
+
+
+def test_recent_success_then_failure_is_degraded_not_hidden(bot):
+    bot.ALL_FEEDS = ["src:https://flaky.example/"]
+    bot.mark_ok("src:https://flaky.example/", item_count=1)
+    bot.mark_fail("src:https://flaky.example/", "temporary timeout")
+    assert _row(bot, "src:https://flaky.example/")["status"] == "degraded"
