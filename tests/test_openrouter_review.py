@@ -5,12 +5,19 @@ from scripts.openrouter_review import (
     API_URL,
     DEFAULT_MODEL,
     DIFF_TRUNCATION_MARKER,
+    MAX_CONTEXT_BYTES,
+    MAX_TOTAL_BYTES,
     collect_changed_context,
     contains_secret,
     has_forbidden_paths,
     is_truncated_diff,
     valid_review_summary,
 )
+
+
+def test_reviewer_context_limits_cover_pr125_review_payload():
+    assert MAX_CONTEXT_BYTES >= 24_000
+    assert MAX_TOTAL_BYTES >= 90_000
 
 
 def test_reviewer_model_is_explicitly_free():
@@ -344,7 +351,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
 
     _, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
     result = {
-        "model": "google/gemma-4-26b-a4b-it:free",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
         "choices": [
             {
                 "finish_reason": "length",
