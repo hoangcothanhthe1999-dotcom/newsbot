@@ -37,7 +37,7 @@ def test_bootstrap_adds_cambodia_topics_even_when_keyword_exists_and_preserves_p
     assert chat["topics"][0] == "campuchia"
     assert chat["keywords"] == [keyword]
     assert chat["paused"] is True
-    assert {"km", "th", "zh"}.issubset(set(chat["langs"]))
+    assert {"km", "en", "th", "zh"}.issubset(set(chat["langs"]))
     assert chat["lang_order"] == ["km", "en", "th", "zh", "vi"]
 
 
@@ -55,7 +55,7 @@ def test_bootstrap_repairs_incomplete_cambodia_language_preset_without_unpausing
     bot.ensure_cambodia_preset()
 
     chat = bot.STATE["chats"]["private-chat"]
-    assert {"km", "th", "zh"}.issubset(set(chat["langs"]))
+    assert {"km", "en", "th", "zh"}.issubset(set(chat["langs"]))
     assert chat["lang_order"] == ["km", "en", "th", "zh", "vi"]
     assert chat["paused"] is True
 

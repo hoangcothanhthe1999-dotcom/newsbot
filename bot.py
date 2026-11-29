@@ -2972,7 +2972,7 @@ def apply_cambodia_preset(cid):
     with state_lock:
         if "campuchia" in TOPICS and "campuchia" not in c["topics"]:
             c["topics"].insert(0, "campuchia")
-        for l in ("km", "th", "zh"):
+        for l in ("km", "en", "th", "zh"):
             if l not in c["langs"]:
                 c["langs"].append(l)
         c["lang_order"] = ["km", "en", "th", "zh", "vi"]
@@ -2990,7 +2990,7 @@ def apply_cambodia_preset(cid):
 
 def ensure_cambodia_preset(cid=None):
     """Bảo đảm chat chưa bị thu hồi luôn có bộ chủ đề Campuchia, kể cả khi đã có từ khóa riêng."""
-    required_langs = ("km", "th", "zh")
+    required_langs = ("km", "en", "th", "zh")
     required_order = ["km", "en", "th", "zh", "vi"]
     chat_ids = [str(cid)] if cid is not None else list(STATE["chats"])
     for chat_id in chat_ids:
