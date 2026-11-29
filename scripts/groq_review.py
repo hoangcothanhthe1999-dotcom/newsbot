@@ -65,7 +65,7 @@ def is_truncated_diff(diff: str) -> bool:
 
 
 
-def _hunk_header_parts(header: str) -> tuple[int, int, int, str] | None:
+def _hunk_header_parts(header: str) -> tuple[int, int, int, int, str] | None:
     match = re.match(
         r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$",
         header.rstrip("\n"),
@@ -74,8 +74,10 @@ def _hunk_header_parts(header: str) -> tuple[int, int, int, str] | None:
         return None
     old_start = int(match.group(1))
     new_start = int(match.group(3))
+    old_count = int(match.group(2) or 1)
+    new_count = int(match.group(4) or 1)
     suffix = match.group(5)
-    return old_start, new_start, 0, suffix
+    return old_start, new_start, old_count, new_count, suffix
 
 
 def _diff_line_counts(line: str) -> tuple[int, int] | None:
@@ -99,7 +101,7 @@ def _split_large_hunk(
     parsed = _hunk_header_parts(hunk[0])
     if parsed is None:
         return None
-    old_start, new_start, _unused, suffix = parsed
+    old_start, new_start, declared_old, declared_new, suffix = parsed
     body = hunk[1:]
     if not body:
         return None
@@ -161,6 +163,8 @@ def _split_large_hunk(
         chunks.append(
             render(current_lines, current_old, current_new, consumed_old, consumed_new)
         )
+    if consumed_old + current_old != declared_old or consumed_new + current_new != declared_new:
+        return None
     return chunks or None
 
 
