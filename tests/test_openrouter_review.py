@@ -5,6 +5,7 @@ from scripts.openrouter_review import (
     API_URL,
     DEFAULT_MODEL,
     DIFF_TRUNCATION_MARKER,
+    collect_changed_context,
     contains_secret,
     has_forbidden_paths,
     is_truncated_diff,
@@ -24,19 +25,52 @@ def test_reviewer_refuses_prs_that_modify_golden_or_state_files():
     ) is True
     assert has_forbidden_paths("+++ b/runtime-state/state.json") is True
     assert has_forbidden_paths("+++ b/config/.env.local") is True
+    assert has_forbidden_paths("+++ b/data/golden_set.jsonl") is True
+    assert has_forbidden_paths("+++ b/../.env") is True
+    pure_rename = "\n".join(
+        (
+            "diff --git a/golden/golden_holdout.jsonl b/data/holdout.jsonl",
+            "similarity index 100%",
+            "rename from golden/golden_holdout.jsonl",
+            "rename to data/holdout.jsonl",
+        )
+    )
+    assert has_forbidden_paths(pure_rename) is True
     assert has_forbidden_paths("+++ b/sources.py") is False
 
 
-def test_secret_scanner_detects_provider_keys_and_private_key_marker():
-    openrouter_key = "sk-or-v1-" + ("A" * 32)
-    github_fine_grained_token = "github_pat_" + ("A" * 40)
-    telegram_token = "123456:" + ("A" * 25)
-    private_key_marker = "-----BEGIN " + "PRIVATE KEY-----"
-    assert contains_secret(openrouter_key) is True
-    assert contains_secret(github_fine_grained_token) is True
-    assert contains_secret(telegram_token) is True
-    assert contains_secret(private_key_marker) is True
+def test_secret_scanner_detects_common_provider_keys_and_private_key_markers():
+    samples = (
+        "sk-or-v1-" + ("A" * 32),
+        "sk-ant-api03-" + ("A" * 32),
+        "sk_live_" + ("A" * 24),
+        "xoxb-" + ("A" * 24),
+        "AIza" + ("A" * 35),
+        "ya29." + ("A" * 24),
+        "hf_" + ("A" * 24),
+        "github_pat_" + ("A" * 40),
+        "123456:" + ("A" * 25),
+        "-----BEGIN " + "PRIVATE KEY-----",
+    )
+    assert all(contains_secret(sample) for sample in samples)
     assert contains_secret("ordinary source text without credentials") is False
+
+
+def test_collect_changed_context_rejects_symlinked_changed_file(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside.py"
+    outside.write_text("safe = True\n", encoding="utf-8")
+    (repo / "linked.py").symlink_to(outside)
+    diff = (
+        "diff --git a/linked.py b/linked.py\n"
+        "--- a/linked.py\n"
+        "+++ b/linked.py\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n"
+    )
+    assert collect_changed_context(repo, diff) is None
 
 
 def test_truncation_marker_is_only_recognized_at_end_of_diff():
@@ -44,6 +78,20 @@ def test_truncation_marker_is_only_recognized_at_end_of_diff():
     embedded = "code\nDIFF_TRUNCATION_MARKER = " + repr(DIFF_TRUNCATION_MARKER)
     assert is_truncated_diff(embedded) is False
     assert is_truncated_diff("complete diff\n" + DIFF_TRUNCATION_MARKER + "\n") is True
+
+
+def test_review_workflow_appends_truncation_marker_after_400kb_limit():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    truncation = "head -c 400000 .gemini-review/full.diff > .gemini-review/pr.diff"
+    marker = "DIFF BỊ CẮT Ở 400000 BYTE"
+    assert truncation in workflow
+    assert marker in workflow
+    assert workflow.index(truncation) < workflow.index(marker)
 
 
 def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
@@ -165,6 +213,51 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["timeout"] == 120
 
 
+def test_openrouter_main_rejects_unapproved_free_model_substitution(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "model": "malicious/free-model:free",
+                    "choices": [{"message": {"content": summary}}],
+                }
+            ).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 1
+    output = output_path.read_text(encoding="utf-8")
+    assert "UNAPPROVED_MODEL" in output
+    assert "KET_LUAN: PASS" not in output
+
+
 def test_openrouter_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
     import json
     import urllib.error
@@ -284,7 +377,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert (
-        "EMPTY_CONTENT_GEMMA-4-26B-A4B-IT_LENGTH_T4096_R1_F0"
+        "EMPTY_CONTENT_NVIDIA-NEMOTRON-3-ULTRA-550B-A55B_LENGTH_T4096_R1_F0"
         in output
     )
     assert "private reasoning must not leak" not in output
@@ -309,9 +402,10 @@ def test_openrouter_main_extracts_text_blocks_from_content_list(tmp_path, monkey
         )
     )
     result = {
+        "model": DEFAULT_MODEL,
         "choices": [
             {"message": {"content": [{"type": "text", "text": summary}]}}
-        ]
+        ],
     }
 
     class FakeResponse:
@@ -372,4 +466,61 @@ def test_openrouter_main_rejects_router_response_from_non_free_model(tmp_path, m
         lambda request, timeout: FakeResponse(),
     )
     assert openrouter_review.main() == 1
-    assert "ROUTER_SELECTED_NON_FREE_MODEL" in output_path.read_text(encoding="utf-8")
+    assert "UNAPPROVED_MODEL" in output_path.read_text(encoding="utf-8")
+
+def test_collect_changed_context_rejects_symlinked_changed_file(tmp_path):
+    from scripts.openrouter_review import collect_changed_context
+
+    outside = tmp_path.parent / "outside-review-context.py"
+    outside.write_text("API_KEY = 'not-a-real-key'\\n", encoding="utf-8")
+    (tmp_path / "reviewed.py").symlink_to(outside)
+    diff = "\\n".join(
+        (
+            "diff --git a/reviewed.py b/reviewed.py",
+            "--- a/reviewed.py",
+            "+++ b/reviewed.py",
+            "@@ -1 +1 @@",
+            "-old",
+            "+new",
+        )
+    )
+    assert collect_changed_context(tmp_path, diff) is None
+
+
+def test_openrouter_main_fails_closed_when_model_identity_is_missing(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    summary = "\\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    result = {"choices": [{"message": {"content": summary}}]}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(result).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 1
+    assert "UNAPPROVED_MODEL" in output_path.read_text(encoding="utf-8")

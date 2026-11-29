@@ -175,6 +175,7 @@ jobs:
           GEMINI1_SUMMARY: ${{ steps.gemini.outputs.summary }}
           GEMINI2_OUTCOME: ${{ steps.gemini2.outcome }}
           GEMINI2_SUMMARY: ${{ steps.gemini2.outputs.summary }}
+          GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}
           FALLBACK_OUTCOME: ${{ steps.openrouter.outcome }}
           FALLBACK_SUMMARY: ${{ steps.openrouter.outputs.summary }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}

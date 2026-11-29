@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Use a fixed, coding-capable free variant; reject any non-free model in the response.
+# Pin a free model and require the provider response to identify that exact model.
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
@@ -25,6 +25,13 @@ SECRET_PATTERNS = (
     re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"\bsk-or-v1-[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bsk[-_](?:live|test)[-_][A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
     re.compile(r"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
 )
@@ -55,19 +62,34 @@ def is_truncated_diff(diff: str) -> bool:
 
 def has_forbidden_paths(diff: str) -> bool:
     for line in diff.splitlines():
-        if not line.startswith(("+++ b/", "--- a/")):
+        raw_path = None
+        if line.startswith(("+++ b/", "--- a/")):
+            raw_path = line[6:].strip().strip('"')
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            fields = line.split(" ", 2)
+            if len(fields) < 3:
+                return True
+            raw_path = fields[2].strip().strip('"')
+        if not raw_path:
             continue
-        path = PurePosixPath(line[6:].strip())
-        if any(
-            part.lower() in {"golden", "golden_holdout", "secrets"}
-            for part in path.parts
-        ):
+        path = PurePosixPath(raw_path)
+        parts = {part.lower() for part in path.parts}
+        name = path.name.lower()
+        if path.is_absolute() or ".." in path.parts:
+            return True
+        if parts.intersection({"golden", "golden_holdout", "holdout", "secrets"}):
+            return True
+        if name.startswith(("golden_", "holdout_")) or name in {
+            "golden.jsonl",
+            "holdout.jsonl",
+            "state.json",
+            "secrets.json",
+            "credentials.json",
+        }:
             return True
         if (
-            path.name == "state.json"
-            or path.name.startswith(".env")
-            or path.name in {"secrets.json", "credentials.json"}
-            or path.name.endswith((".secret", ".secrets"))
+            name.startswith(".env")
+            or name.endswith((".secret", ".secrets"))
         ):
             return True
     return False
@@ -124,7 +146,18 @@ def collect_changed_context(repo_root: Path, diff: str) -> str | None:
     total = 0
     root = repo_root.resolve()
     for rel, spans in ranges.items():
-        path = (repo_root / rel).resolve()
+        # Read PR-head excerpts as untrusted text only; never execute them.
+        # Reject symlink components so a changed path cannot alias local secrets.
+        relative = PurePosixPath(rel)
+        if relative.is_absolute() or ".." in relative.parts:
+            return None
+        candidate = root.joinpath(*relative.parts)
+        cursor = root
+        for part in relative.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                return None
+        path = candidate.resolve()
         try:
             path.relative_to(root)
         except ValueError:
@@ -267,9 +300,9 @@ def main() -> int:
     except (json.JSONDecodeError, UnicodeDecodeError):
         return fail("invalid_api_response")
 
-    model_used = str(result.get("model") or DEFAULT_MODEL)
-    if model_used != "openrouter/free" and not model_used.endswith(":free"):
-        return fail("router_selected_non_free_model")
+    model_used = result.get("model")
+    if not isinstance(model_used, str) or model_used != DEFAULT_MODEL:
+        return fail("unapproved_model")
     write_output("model", model_used)
 
     try:
