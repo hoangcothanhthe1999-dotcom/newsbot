@@ -66,6 +66,11 @@ jobs:
           submodules: false
           lfs: false
 
+      # Không để symlink do PR cung cấp trỏ ra ngoài workspace khi Gemini chỉ đọc mã.
+      - name: Loại bỏ symlink khỏi dữ liệu PR
+        shell: bash
+        run: find .pr-head -type l -delete
+
       # Root workspace luôn là base branch đáng tin cậy (pull_request_target).
       - name: Ghim SHA của base checkout đáng tin cậy
         id: base
