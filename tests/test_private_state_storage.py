@@ -145,6 +145,7 @@ def test_watchdog_loads_owner_from_private_state_and_never_reads_public_state():
     assert "repository: hoangcothanhthe1999-dotcom/newsbot-ops" in workflow
     assert "runtime-state/state.json" in workflow
     assert "scripts/validate_private_state.py" in workflow
+    assert 're.fullmatch(r"-?[0-9]+", str(owner))' in workflow
     assert "TELEGRAM_OWNER_ID: ${{ steps.owner.outputs.owner_id }}" in workflow
     assert workflow.index("id: owner") < workflow.index("run: python3 watchdog.py")
     assert 'os.environ.get("TELEGRAM_OWNER_ID", "").strip()' in watchdog
