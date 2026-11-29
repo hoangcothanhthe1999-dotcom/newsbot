@@ -294,6 +294,7 @@ def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     assert 'fetch --no-tags origin "$PR_SHA"' in workflow
     assert 'http.extraheader="AUTHORIZATION: basic $AUTH"' in workflow
     assert "path: .pr-head" in workflow
+    assert "find .pr-head -type l -delete" in workflow
     assert "persist-credentials: false" in workflow
     assert "persist-credentials: true" not in workflow
     assert 'GH_TOKEN: ${{ github.token }}' in workflow
