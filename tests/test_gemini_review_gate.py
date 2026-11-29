@@ -444,7 +444,7 @@ def test_external_actions_are_pinned_to_verified_commit_shas():
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
     assert "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" in workflow
-    assert "google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489" in workflow
+    assert "google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51" in workflow
     assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
     assert "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" in workflow
 
