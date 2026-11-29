@@ -1,9 +1,9 @@
-name: AI review (Gemini + OpenRouter free fallback)
+name: AI review (Gemini + Groq + OpenRouter fallback)
 
-# Kiểm định độc lập: Gemini đọc PR; chỉ khi cả hai lượt lỗi mới dùng model OpenRouter :free. Kết luận gắn với đúng SHA đầu PR.
+# Kiểm định độc lập: Gemini -> Groq -> OpenRouter. Mọi kết quả phải gắn đúng SHA đầu PR.
 # Job "review" chỉ có quyền ĐỌC. Job "comment" chỉ có quyền ghi bình luận PR.
 # Không có quyền merge, sửa Secrets, sửa workflow hay đẩy mã. Chỉ PASS mới làm check xanh.
-# Secrets: GEMINI_API_KEY; OPENROUTER_API_KEY chỉ dùng với model free cố định.
+# Secrets: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY. Groq dùng GPT-OSS 120B; OpenRouter giữ model free.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -163,10 +163,26 @@ jobs:
             Phạm vi thay đổi: ...
             KET_LUAN: PASS hoặc FAIL hoặc INCONCLUSIVE. Không thêm dòng nào khác.
 
-      # Chỉ gọi model free sau khi Gemini lỗi và không còn retry khả thi (quota hoặc retry thất bại).
+      # Groq là reviewer độc lập đầu tiên sau khi Gemini lỗi; chỉ dùng mã reviewer từ base đáng tin cậy.
+      - name: Groq kiểm định dự phòng
+        id: groq
+        if: steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' || steps.gemini_quota.outputs.exhausted == 'true')
+        continue-on-error: true
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -f .review-tools/scripts/groq_review.py ]; then
+            python .review-tools/scripts/groq_review.py
+          else
+            echo "error=trusted_groq_reviewer_not_available" >> "$GITHUB_OUTPUT"
+            echo "Groq reviewer chưa có trong trusted base; không chạy mã reviewer từ PR."
+            exit 1
+          fi
+
+      # OpenRouter là tầng dự phòng cuối sau khi Groq thất bại.
       - name: OpenRouter free kiểm định dự phòng
         id: openrouter
-        if: steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' || steps.gemini_quota.outputs.exhausted == 'true')
+        if: steps.groq.outcome == 'failure'
         continue-on-error: true
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -208,10 +224,13 @@ jobs:
           GEMINI2_OUTCOME: ${{ steps.gemini2.outcome }}
           GEMINI2_SUMMARY: ${{ steps.gemini2.outputs.summary }}
           GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}
-          FALLBACK_OUTCOME: ${{ steps.openrouter.outcome }}
-          FALLBACK_SUMMARY: ${{ steps.openrouter.outputs.summary }}
+          FALLBACK_OUTCOME: ${{ steps.groq.outcome }}
+          FALLBACK_SUMMARY: ${{ steps.groq.outputs.summary }}
+          OPENROUTER_OUTCOME: ${{ steps.openrouter.outcome }}
+          OPENROUTER_SUMMARY: ${{ steps.openrouter.outputs.summary }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}
-          FALLBACK_ERRORS: ${{ steps.openrouter.outputs.error }}
+          FALLBACK_ERRORS: ${{ steps.groq.outputs.error }}
+          OPENROUTER_ERRORS: ${{ steps.openrouter.outputs.error }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/gemini_review_gate.py
 
@@ -257,7 +276,7 @@ jobs:
             if [ -f result/result.md ] && grep -q '[^[:space:]]' result/result.md; then
               head -c 60000 result/result.md
             else
-              echo "Gemini/OpenRouter free không trả kết quả hợp lệ (lỗi chạy, hết hạn mức hoặc thiếu khóa). Coi là INCONCLUSIVE: không merge."
+              echo "Gemini/Groq/OpenRouter không trả kết quả hợp lệ (lỗi chạy, hết hạn mức hoặc thiếu khóa). Coi là INCONCLUSIVE: không merge."
               [ -f result/err.txt ] && { echo; echo '```'; cat result/err.txt; echo '```'; }
             fi
           } > body.md
