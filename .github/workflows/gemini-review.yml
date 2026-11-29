@@ -98,7 +98,7 @@ jobs:
       - name: Gemini kiểm định
         id: gemini
         continue-on-error: true
-        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
+        uses: google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51 # v0.1.21 (preserve custom review prompt)
         env:
           # CLI từ chối chạy ở thư mục chưa tin cậy. Runner dùng một lần; công cụ vẫn bị giới hạn chỉ-đọc ở coreTools.
           GEMINI_CLI_TRUST_WORKSPACE: "true"
@@ -143,7 +143,7 @@ jobs:
         id: gemini2
         if: steps.gemini.outcome == 'failure' && steps.gemini_quota.outputs.exhausted != 'true'
         continue-on-error: true
-        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
+        uses: google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51 # v0.1.21 (preserve custom review prompt)
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
