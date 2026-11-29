@@ -170,7 +170,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 22_000
     assert captured["timeout"] == 120
-    assert captured["user_agent"] == "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+    assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
 
 def test_groq_reviewer_checks_every_chunk_and_waits_for_tpm_window(tmp_path, monkeypatch):
