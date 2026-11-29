@@ -184,3 +184,18 @@ def test_groq_request_budget_respects_project_tpm_ceiling():
     assert groq_review.MAX_TOTAL_BYTES <= 28_000
     assert groq_review.MAX_CONTEXT_BYTES <= 8_000
     assert groq_review.MAX_COMPLETION_TOKENS <= 600
+
+
+def test_groq_fails_closed_on_non_object_api_response(tmp_path, monkeypatch):
+    _, output = prepare_context(tmp_path, monkeypatch)
+
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps(["unexpected", "array"]).encode()
+
+    monkeypatch.setattr(groq_review.urllib.request, "urlopen", lambda *a, **k: Response())
+    assert groq_review.main() == 1
+    result = output.read_text(encoding="utf-8")
+    assert "INVALID_API_RESPONSE_SHAPE" in result
+    assert "test-only-gsk-dummy" not in result
