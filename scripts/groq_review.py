@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_CONTEXT_BYTES = 2_000
+MAX_CONTEXT_BYTES = 4_000
 MAX_TOTAL_BYTES = 22_000
 MAX_COMPLETION_TOKENS = 1_024
 DIFF_TRUNCATION_MARKER = (
@@ -186,7 +186,7 @@ def collect_changed_context(repo_root: Path, diff: str) -> str | None:
             if match:
                 start = int(match.group(1))
                 count = int(match.group(2) or "1")
-                ranges.setdefault(current_path, []).append((max(1, start - 5), start + count + 5))
+                ranges.setdefault(current_path, []).append((max(1, start - 2), start + count + 2))
 
     chunks: list[str] = []
     total = 0
