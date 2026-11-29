@@ -142,3 +142,21 @@ def test_groq_context_collection_rejects_symlink_escape(tmp_path):
         "-old\n+new\n"
     )
     assert groq_review.collect_changed_context(repo, diff) is None
+
+
+
+def test_groq_classifies_model_permission_403_without_leaking_response():
+    body = json.dumps(
+        {
+            "error": {
+                "message": "The model is blocked at the project level",
+                "type": "permissions_error",
+                "code": "model_permission_blocked_project",
+            }
+        }
+    ).encode()
+    code = groq_review.classify_http_error(403, body, "Forbidden")
+    assert code == (
+        "http_403_permission_permissions_error_model_permission_blocked_project"
+    )
+    assert "blocked at the project level" not in code
