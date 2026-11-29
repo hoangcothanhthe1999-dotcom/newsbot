@@ -2565,6 +2565,7 @@ FOREIGN_ASSISTANCE_MARKERS = (
 )
 PROVINCIAL_COURTESY_ACTOR_MARKERS = (
     "provincial administration", "provincial governor", "provincial delegation",
+    "provincial leader", "provincial chief", "provincial authorities",
 )
 PROVINCIAL_COURTESY_EVENT_MARKERS = (
     "agricultural products festival",
