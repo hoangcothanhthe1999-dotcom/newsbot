@@ -14,9 +14,8 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_CONTEXT_BYTES = 8_000
 MAX_TOTAL_BYTES = 22_000
-MAX_DIFF_CHUNK_BYTES = 14_000
+MAX_DIFF_CHUNK_BYTES = 17_000
 MAX_COMPLETION_TOKENS = 1_024
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
@@ -69,6 +68,8 @@ def is_truncated_diff(diff: str) -> bool:
 def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[str] | None:
     """Split a complete unified diff at hunk boundaries without dropping changed lines."""
     if max_bytes <= 0:
+        return None
+    if any(line == "GIT binary patch" or line.startswith("Binary files ") for line in diff.splitlines()):
         return None
     sections: list[tuple[list[str], list[list[str]]]] = []
     preamble: list[str] = []
@@ -343,80 +344,6 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
 def valid_review_summary(summary: str, expected_sha: str) -> bool:
     return review_summary_error(summary, expected_sha) is None
 
-
-def collect_changed_context(repo_root: Path, diff: str) -> str | None:
-    """Collect small local excerpts around changed hunks; the complete patch is in diff."""
-    if any(
-        line == "GIT binary patch" or line.startswith("Binary files ")
-        for line in diff.splitlines()
-    ):
-        return None
-    ranges: dict[str, list[tuple[int, int]]] = {}
-    current_path = ""
-    is_new_file = False
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            current_path = ""
-            is_new_file = False
-        elif line.startswith("new file mode "):
-            is_new_file = True
-        elif line.startswith("+++ b/"):
-            current_path = line[6:].strip()
-            if is_new_file or not current_path:
-                current_path = ""
-        elif line.startswith("@@") and current_path:
-            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
-            if match:
-                start = int(match.group(1))
-                count = int(match.group(2) or "1")
-                ranges.setdefault(current_path, []).append((max(1, start - 5), start + count + 5))
-
-    chunks: list[str] = []
-    total = 0
-    root = repo_root.resolve()
-    for rel, spans in ranges.items():
-        # Read PR-head excerpts as untrusted text only; never execute them.
-        # Reject symlink components so a changed path cannot alias local secrets.
-        relative = PurePosixPath(rel)
-        if relative.is_absolute() or ".." in relative.parts:
-            return None
-        candidate = root.joinpath(*relative.parts)
-        cursor = root
-        for part in relative.parts:
-            cursor = cursor / part
-            if cursor.is_symlink():
-                return None
-        path = candidate.resolve()
-        try:
-            path.relative_to(root)
-        except ValueError:
-            return None
-        if not path.is_file():
-            return None
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except (UnicodeDecodeError, OSError):
-            return None
-        merged: list[tuple[int, int]] = []
-        for start, end in sorted(spans):
-            if merged and start <= merged[-1][1] + 1:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-            else:
-                merged.append((start, end))
-        for start, end in merged:
-            last = min(end, len(lines))
-            excerpt = "\n".join(
-                f"{number}: {lines[number - 1]}"
-                for number in range(start, last + 1)
-            )
-            if contains_secret(excerpt):
-                return None
-            chunk = f"\n===== CONTEXT: {rel}:{start}-{last} =====\n{excerpt}"
-            total += len(chunk.encode("utf-8"))
-            if total > MAX_CONTEXT_BYTES:
-                return None
-            chunks.append(chunk)
-    return "\n".join(chunks)
 
 
 def classify_http_error(status: int, body: bytes, reason_text: str = "") -> str:
