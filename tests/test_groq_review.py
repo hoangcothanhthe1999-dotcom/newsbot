@@ -135,13 +135,14 @@ def test_groq_main_sends_sanitized_context_and_writes_valid_summary(tmp_path, mo
 
 def test_groq_main_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
     import urllib.error
+    from email.message import Message
 
     from scripts import groq_review
 
     _, output_path, _ = _prepare_groq_context(tmp_path, monkeypatch)
 
     def rate_limited(request, timeout):
-        raise urllib.error.HTTPError(groq_review.API_URL, 429, "Too Many Requests", {}, None)
+        raise urllib.error.HTTPError(groq_review.API_URL, 429, "Too Many Requests", Message(), None)
 
     monkeypatch.setattr(groq_review.urllib.request, "urlopen", rate_limited)
     assert groq_review.main() == 1
@@ -163,6 +164,7 @@ def test_context_collector_includes_only_local_hunk_excerpt(tmp_path):
         " line one\n-line two\n+line two changed\n"
     )
     context = collect_changed_context(repo, diff)
+    assert context is not None
     assert "CONTEXT: reviewed.py" in context
     assert "line two changed" in context
     assert len(context.encode("utf-8")) < 1500
