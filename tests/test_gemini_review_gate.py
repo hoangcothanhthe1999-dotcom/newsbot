@@ -493,3 +493,12 @@ def test_pull_request_target_is_scoped_to_main():
     assert "branches: [main]" in trigger
     for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):
         assert path in trigger
+
+
+def test_comment_job_rechecks_head_sha_and_does_not_publish_raw_errors():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    comment = workflow.split("  comment:", 1)[1]
+    assert "needs.review.outputs.sha || github.event.pull_request.head.sha" in comment
+    assert "pulls/" in comment and "--jq '.head.sha'" in comment
+    assert "result/err.txt" not in comment
+    assert "Bỏ bình luận: kết quả review thuộc SHA cũ" in comment
