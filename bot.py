@@ -1801,28 +1801,56 @@ def safe_get(url, hops=4, **kw):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-_robots = {}          # domain -> RobotFileParser | None
-_article_block = {}   # domain -> thời điểm được thử lại
+ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồn tại mỗi giờ
+ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
+_robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
+_article_block = {}           # domain -> thời điểm được thử lại
 
 
 def robots_allows(url):
-    """Tôn trọng robots.txt của từng báo khi đọc toàn văn bài viết."""
+    """Tôn trọng robots.txt khi đọc toàn văn; lỗi xác minh thì tạm dừng, không mặc định cho phép."""
     from urllib.robotparser import RobotFileParser
     p = urlparse(url)
-    dom = p.netloc
-    if dom not in _robots:
-        rp = RobotFileParser()
+    dom = p.netloc.lower()
+    if p.scheme not in ("http", "https") or not dom:
+        return False
+
+    now = time.time()
+    cached = _robots.get(dom)
+    if cached and now < cached[1]:
+        rp = cached[0]
+    else:
+        rp = False
+        ttl = ROBOTS_RETRY_TTL
         try:
             r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10)
-            if r.status_code == 200:
+            if 200 <= r.status_code < 300:
+                rp = RobotFileParser()
+                rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
+                ttl = ROBOTS_CACHE_TTL
+            elif r.status_code in (404, 410):
+                rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
+                ttl = ROBOTS_CACHE_TTL
             else:
-                rp = None  # không có robots.txt -> được phép
-        except Exception:
-            rp = None
-        _robots[dom] = rp
-    rp = _robots[dom]
-    return True if rp is None else rp.can_fetch(UA, url)
+                log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
+                         dom, r.status_code)
+        except Exception as e:
+            log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                     dom, type(e).__name__)
+        _robots[dom] = (rp, now + ttl)
+
+    if rp is None:
+        return True
+    if rp is False:
+        return False
+    try:
+        return rp.can_fetch(UA, url)
+    except Exception as e:
+        log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
+                 dom, type(e).__name__)
+        _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
+        return False
 
 
 def fetch_text(item):
@@ -1838,7 +1866,11 @@ def fetch_text(item):
         return ""
     try:
         if not robots_allows(url):
-            _article_block[dom] = time.time() + 24 * 3600
+            robots_entry = _robots.get(urlparse(url).netloc.lower())
+            # Chỉ chặn 24 giờ khi robots.txt đã đọc được và thực sự cấm URL.
+            # Lỗi mạng / HTTP tạm thời dùng ROBOTS_RETRY_TTL, không khóa toàn văn cả ngày.
+            if robots_entry and robots_entry[0] is not False:
+                _article_block[dom] = time.time() + 24 * 3600
             return ""
         import trafilatura
         with domain_slot(url):
