@@ -1,7 +1,6 @@
 # Fail-closed verdict selection for the AI PR review workflow.
 import os
 
-
 VALID_VERDICTS = {
     "KET_LUAN: PASS",
     "KET_LUAN: FAIL",
