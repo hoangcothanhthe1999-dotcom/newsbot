@@ -153,6 +153,26 @@ def test_proxy_parent_and_child_are_independently_healthy(bot, monkeypatch):
     assert rows["px:ASEAN"]["status"] == "healthy"
 
 
+def test_proxy_parent_item_count_ignores_invalid_rows(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [
+                {"source": "ADB", "title": "Valid story", "link": "https://adb.example/story"},
+                "invalid row",
+            ]
+
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: FakeResponse())
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    assert bot.health("px:docho")["last_items"] == 1
+
+
 def test_proxy_failure_does_not_overwrite_origin_health(bot, monkeypatch):
     bot.ALL_FEEDS = ["px:docho"]
     bot.PX_NEED = {"ADB": []}
@@ -213,6 +233,26 @@ def test_telegram_reader_success_records_channel_and_reader(bot, monkeypatch):
     assert bot.health("tgreader:reader")["fail"] == 0
 
 
+def test_telegram_reader_cache_hit_does_not_count_as_poll(bot, monkeypatch):
+    username = "cached_news"
+    bot.STATE["channels"] = [{"u": username, "title": "Cached News"}]
+    bot._feed_cache["tgch:" + username] = {
+        "items": [{"id": "cached", "title": "Cached item"}],
+        "at": bot.time.time(),
+    }
+
+    class Reader:
+        def fetch(self, *_args):
+            raise AssertionError("cache hit must not fetch Telegram")
+
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: Reader()))
+    monkeypatch.setattr(bot, "web_reader", None)
+    assert bot.fetch_channel(username)[0]["id"] == "cached"
+    reader_health = bot.STATE["health"].get("tgreader:reader", {})
+    assert reader_health.get("ok", 0) == 0
+    assert reader_health.get("last_attempt", 0) == 0
+
+
 def test_configured_telegram_channel_not_polled_is_visible(bot):
     bot.STATE["channels"] = [{"u": "unpolled", "title": "Unpolled Channel"}]
     row = _row(bot, "tgch:unpolled")
@@ -264,3 +304,30 @@ def test_recent_success_then_failure_is_degraded_not_hidden(bot):
     bot.mark_ok("src:https://flaky.example/", item_count=1)
     bot.mark_fail("src:https://flaky.example/", "temporary timeout")
     assert _row(bot, "src:https://flaky.example/")["status"] == "degraded"
+
+def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.ALL_FEEDS = ["src:https://failed.example/", "src:https://unpolled.example/"]
+    bot.PX_NEED = {}
+    bot.STATE["health"] = {"src:https://failed.example/": {"fail": 3}}
+    bot.STATE["channels"] = []
+    bot.STATE["chats"] = {}
+    bot.STATE["resolved"] = {}
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    report = sent[0][1]
+    assert "Nguồn: 0/1 đọc được." in report
+    assert "Giám sát nguồn: 0/2 hoạt động" in report
+    assert "bản ghi health đã phát sinh" in report
+
+
