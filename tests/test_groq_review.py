@@ -71,6 +71,14 @@ def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
     assert groq_review.contains_secret("123456:" + "A" * 25)
     assert groq_review.has_forbidden_paths("+++ b/golden/golden_holdout.jsonl")
     assert groq_review.has_forbidden_paths("rename to .env.production")
+    assert groq_review.has_forbidden_paths(
+        "diff --git a/golden/golden_holdout.jsonl b/golden/golden_holdout.jsonl\\n"
+        "Binary files a/golden/golden_holdout.jsonl and b/golden/golden_holdout.jsonl differ"
+    )
+    assert groq_review.has_forbidden_paths(
+        'diff --git "a/.env secrets" "b/.env secrets"\\n'
+        'Binary files "a/.env secrets" and "b/.env secrets" differ'
+    )
     assert not groq_review.has_forbidden_paths("+++ b/scripts/groq_review.py")
     assert groq_review.is_truncated_diff(
         "diff content\n" + groq_review.DIFF_TRUNCATION_MARKER
