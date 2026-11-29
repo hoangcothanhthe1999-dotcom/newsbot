@@ -61,7 +61,7 @@ def test_groq_summary_requires_exact_sha_all_sections_and_order():
         == "required_sections_out_of_order"
     )
     assert (
-        groq_review.review_summary_error(summary + "\nExtra line", sha)
+        groq_review.review_summary_error(summary.replace("\nKET_LUAN:", "\nExtra line\nKET_LUAN:"), sha)
         == "unexpected_summary_lines"
     )
 
