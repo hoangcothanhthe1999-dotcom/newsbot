@@ -10,8 +10,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Explicit :free model variant. Never allow a workflow variable to select a paid model.
-DEFAULT_MODEL = "google/gemma-4-26b-a4b-it:free"
+# OpenRouter's free router selects only free variants; reject any non-free model in the response.
+DEFAULT_MODEL = "openrouter/free"
 MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
@@ -161,7 +161,7 @@ def main() -> int:
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         return fail("missing_openrouter_api_key")
-    if not DEFAULT_MODEL.endswith(":free"):
+    if DEFAULT_MODEL != "openrouter/free" and not DEFAULT_MODEL.endswith(":free"):
         return fail("configured_model_is_not_free")
 
     root = Path.cwd()
@@ -216,7 +216,6 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "reasoning_effort": "none",
         "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(
@@ -268,6 +267,10 @@ def main() -> int:
     except (json.JSONDecodeError, UnicodeDecodeError):
         return fail("invalid_api_response")
 
+    model_used = str(result.get("model") or DEFAULT_MODEL)
+    if model_used != "openrouter/free" and not model_used.endswith(":free"):
+        return fail("router_selected_non_free_model")
+
     try:
         choice = result["choices"][0]
         message = choice["message"]
@@ -302,8 +305,9 @@ def main() -> int:
         return fail("incomplete_or_invalid_review_summary")
 
     write_output("summary", summary.strip())
+    write_output("model", model_used)
     write_output("error", "")
-    print("OpenRouter free independent review completed")
+    print(f"OpenRouter free independent review completed (model={model_used})")
     return 0
 
 

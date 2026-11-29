@@ -136,7 +136,12 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
             return False
 
         def read(self):
-            return json.dumps({"choices": [{"message": {"content": summary}}]}).encode()
+            return json.dumps(
+                {
+                    "model": "nvidia/nemotron-3-ultra:free",
+                    "choices": [{"message": {"content": summary}}],
+                }
+            ).encode()
 
     def fake_urlopen(request, timeout):
         captured["url"] = request.full_url
@@ -152,9 +157,10 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert "test-only-dummy-key" not in output
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
-    assert captured["payload"]["model"].endswith(":free")
+    assert captured["payload"]["model"] == "openrouter/free"
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert captured["payload"]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in captured["payload"]
+    assert "nvidia/nemotron-3-ultra:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120
@@ -325,3 +331,45 @@ def test_openrouter_main_extracts_text_blocks_from_content_list(tmp_path, monkey
     )
     assert openrouter_review.main() == 0
     assert "KET_LUAN: PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_openrouter_main_rejects_router_response_from_non_free_model(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Không phát hiện lỗi.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    result = {
+        "model": "openai/gpt-4.1",
+        "choices": [{"message": {"content": summary}}],
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(result).encode()
+
+    monkeypatch.setattr(
+        openrouter_review.urllib.request,
+        "urlopen",
+        lambda request, timeout: FakeResponse(),
+    )
+    assert openrouter_review.main() == 1
+    assert "ROUTER_SELECTED_NON_FREE_MODEL" in output_path.read_text(encoding="utf-8")
