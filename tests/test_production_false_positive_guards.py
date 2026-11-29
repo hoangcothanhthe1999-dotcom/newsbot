@@ -332,7 +332,7 @@ def test_monthly_tax_notice_with_generic_footer_tax_policy_phrase_stays_dropped(
 def test_provincial_governor_variant_without_administration_marker_is_dropped():
     story = _story(
         "Provincial governor attends agricultural products festival",
-        "The governor attended the routine local event; no trade, security, or investment agreement was signed.",
+        "The governor attended a routine local festival with speeches and prize awards only.",
         domain="preahvihear.info.gov.kh",
         source="Preah Vihear Provincial Administration",
     )
