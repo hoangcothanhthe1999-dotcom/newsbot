@@ -40,19 +40,22 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       # PR head chỉ được tải như dữ liệu; không chạy bất kỳ mã nào trong đó.
       - name: Lấy commit PR làm dữ liệu (không thực thi)
         env:
           PR_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           if [[ ! "$PR_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::PR head SHA không hợp lệ."
             exit 1
           fi
-          git fetch --no-tags origin "$PR_SHA"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch --no-tags origin "$PR_SHA"
+          unset AUTH GH_TOKEN
           git cat-file -e "${PR_SHA}^{commit}"
 
       - uses: actions/checkout@v7
