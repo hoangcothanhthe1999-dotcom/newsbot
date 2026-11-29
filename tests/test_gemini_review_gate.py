@@ -262,3 +262,18 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
     assert "INCONCLUSIVE" in result
     assert "KET_LUAN: PASS" not in result
+
+def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "id: base" in workflow
+    assert 'BASE_REF: ${{ github.event.pull_request.base.ref }}' in workflow
+    assert 'git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/newsbot-review-base"' in workflow
+    assert 'git rev-parse refs/remotes/origin/newsbot-review-base' in workflow
+    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
+    assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
+    assert "github.event.pull_request.base.sha" not in workflow
