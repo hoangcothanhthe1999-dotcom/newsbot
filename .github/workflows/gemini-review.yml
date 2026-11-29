@@ -6,12 +6,20 @@ name: AI review (Gemini + Groq + OpenRouter fallback)
 # Secrets: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY. Groq dùng GPT-OSS 120B; OpenRouter giữ model free.
 on:
   pull_request_target:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     # Hạn mức Gemini free rất nhỏ: chỉ soát PR đụng code Python hoặc thư viện.
     paths:
       - '**/*.py'
       - 'requirements.txt'
       - 'GEMINI.md'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'poetry.lock'
+      - 'requirements*.txt'
+      - 'Dockerfile'
+      - 'docker-compose*'
+      - '.gitignore'
       - '.github/workflows/**'
       - '**/*.yml'
       - '**/*.yaml'
@@ -112,7 +120,7 @@ jobs:
           settings: |-
             {
               "tools": {
-                "core": ["ReadFileTool", "ReadManyFilesTool", "GlobTool", "GrepTool", "LSTool"]
+                "core": ["read_file", "read_many_files", "glob", "grep_search", "list_directory"]
               },
               "mcpServers": {}
             }
@@ -160,7 +168,7 @@ jobs:
           settings: |-
             {
               "tools": {
-                "core": ["ReadFileTool", "ReadManyFilesTool", "GlobTool", "GrepTool", "LSTool"]
+                "core": ["read_file", "read_many_files", "glob", "grep_search", "list_directory"]
               },
               "mcpServers": {}
             }
