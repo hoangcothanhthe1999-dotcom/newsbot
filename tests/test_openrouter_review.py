@@ -284,7 +284,7 @@ def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
     assert openrouter_review.main() == 1
     output = output_path.read_text(encoding="utf-8")
     assert (
-        "EMPTY_MODEL_CONTENT_MODEL_GOOGLE_GEMMA_4_26B_A4B_IT_FREE_FINISH_LENGTH_TOKENS_4096_REASONING_1_REFUSAL_0"
+        "EMPTY_CONTENT_GEMMA-4-26B-A4B-IT_LENGTH_T4096_R1_F0"
         in output
     )
     assert "private reasoning must not leak" not in output

@@ -297,10 +297,11 @@ def main() -> int:
             bool(message.get("reasoning") or message.get("reasoning_details"))
         )
         refusal_present = int(bool(message.get("refusal")))
-        safe_model = re.sub(r"[^a-z0-9_-]", "_", model_used.lower())[:48]
+        model_name = model_used.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+        safe_model = re.sub(r"[^a-z0-9_-]", "_", model_name)[:24]
         return fail(
-            f"empty_model_content_model_{safe_model}_finish_{finish_reason}_"
-            f"tokens_{completion_tokens}_reasoning_{reasoning_present}_refusal_{refusal_present}"
+            f"empty_content_{safe_model}_{finish_reason}_t{completion_tokens}"
+            f"_r{reasoning_present}_f{refusal_present}"
         )
     if contains_secret(summary):
         return fail("possible_secret_in_model_output")
