@@ -369,3 +369,30 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     assert "bản ghi health đã phát sinh" in report
 
 
+
+
+def test_resolve_source_discovers_valid_empty_rss_child(bot, monkeypatch):
+    root = "https://empty.example/"
+    feed_url = "https://empty.example/feed"
+    empty_feed = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Empty feed</title><link>https://empty.example/</link><description>No current stories</description></channel></rss>"""
+
+    def fake_get(url, **_kwargs):
+        if url == root:
+            return SimpleNamespace(
+                status_code=200, content=b"<html><title>Empty Example</title></html>",
+                text="<html><title>Empty Example</title></html>", url=root,
+            )
+        if url == feed_url:
+            return SimpleNamespace(status_code=200, content=empty_feed, text=empty_feed.decode(), url=feed_url)
+        return SimpleNamespace(status_code=404, content=b"", text="", url=url)
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+
+    resolved = bot.resolve_source(root)
+
+    assert resolved["type"] == "rss"
+    assert resolved["url"] == feed_url
+    assert resolved["url"] in [row["health_key"] for row in bot.source_health_inventory().values()] or (
+        "rss:" + feed_url in bot.source_health_inventory()
+    )
