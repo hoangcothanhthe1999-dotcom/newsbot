@@ -186,7 +186,13 @@ def collect_changed_context(repo_root: Path, diff: str) -> str | None:
             if match:
                 start = int(match.group(1))
                 count = int(match.group(2) or "1")
-                ranges.setdefault(current_path, []).append((max(1, start - 2), start + count + 2))
+                before = (max(1, start - 2), start - 1)
+                after_start = max(1, start + count)
+                after = (after_start, after_start + 1)
+                if before[0] <= before[1]:
+                    ranges.setdefault(current_path, []).append(before)
+                if after[0] <= after[1]:
+                    ranges.setdefault(current_path, []).append(after)
 
     chunks: list[str] = []
     total = 0
