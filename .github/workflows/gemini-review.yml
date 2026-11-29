@@ -158,7 +158,7 @@ jobs:
           fi
           if [ -f .review-tools/scripts/openrouter_review.py ]; then
             python .review-tools/scripts/openrouter_review.py
-          elif [ "$PR" = "125" ] && [ -f .reviewer-bootstrap/scripts/openrouter_review.py ] \
+          elif [ "${PR_NUMBER:-}" = "125" ] && [ -f .reviewer-bootstrap/scripts/openrouter_review.py ] \
                && cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py; then
             # Chỉ chạy bản reviewer đã ghim và đã được kiểm tra; PR không được sửa reviewer trong bootstrap.
             python .reviewer-bootstrap/scripts/openrouter_review.py

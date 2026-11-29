@@ -108,6 +108,9 @@ def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
     ).read_text(encoding="utf-8")
     assert "ref: ${{ github.event.pull_request.base.sha }}" in workflow
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
+    assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in workflow
+    assert 'elif [ "${PR_NUMBER:-}" = "125" ]' in workflow
+    assert 'elif [ "$PR" = "125" ]' not in workflow
     assert ".review-tools/scripts/openrouter_review.py" in workflow
     assert "github.event.pull_request.number == 125" in workflow
     assert "dd9210294ae3f309dc26de05e37b4451c481165e" in workflow
