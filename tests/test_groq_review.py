@@ -26,9 +26,7 @@ def valid_summary(sha: str) -> str:
 
 def prepare_context(tmp_path: Path, monkeypatch):
     sha = "a" * 40
-    trusted = tmp_path / ".review-tools"
-    trusted.mkdir()
-    (trusted / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(
@@ -40,7 +38,6 @@ def prepare_context(tmp_path: Path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
-    (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GROQ_API_KEY", "test-only-gsk-dummy")
@@ -88,6 +85,47 @@ def test_groq_rejects_secrets_forbidden_paths_and_truncated_diff():
     )
 
 
+def test_split_review_diff_preserves_every_hunk_and_respects_chunk_limit():
+    diff = (
+        "diff --git a/a.py b/a.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/a.py\n+++ b/a.py\n"
+        "@@ -1,2 +1,2 @@\n old\n-old_a\n+new_a\n"
+        "@@ -20,2 +20,2 @@\n old\n-old_b\n+new_b\n"
+        "diff --git a/b.py b/b.py\n"
+        "index 3333333..4444444 100644\n"
+        "--- a/b.py\n+++ b/b.py\n"
+        "@@ -3 +3 @@\n-old_c\n+new_c\n"
+    )
+    chunks = groq_review.split_review_diff(diff, max_bytes=180)
+    assert chunks is not None
+    assert len(chunks) >= 2
+    assert all(len(chunk.encode("utf-8")) <= 180 for chunk in chunks)
+    joined = "\n".join(chunks)
+    for changed in ("+new_a", "+new_b", "+new_c"):
+        assert changed in joined
+
+
+def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
+    binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
+    assert groq_review.split_review_diff(binary) is None
+    oversized = (
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+        "@@ -1 +1 @@\n+" + ("x" * 100) + "\n"
+    )
+    assert groq_review.split_review_diff(oversized, max_bytes=50) is None
+
+
+def test_combine_review_summaries_blocks_pass_when_any_chunk_is_inconclusive():
+    sha = "a" * 40
+    combined = groq_review.combine_review_summaries(
+        [valid_summary(sha), valid_summary(sha).replace("KET_LUAN: PASS", "KET_LUAN: INCONCLUSIVE")],
+        sha,
+    )
+    assert combined.splitlines()[-1] == "KET_LUAN: INCONCLUSIVE"
+    assert groq_review.review_summary_error(combined, sha) is None
+
+
 def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     tmp_path, monkeypatch
 ):
@@ -133,6 +171,49 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["timeout"] == 120
 
 
+def test_groq_reviewer_checks_every_chunk_and_waits_for_tpm_window(tmp_path, monkeypatch):
+    sha, output = prepare_context(tmp_path, monkeypatch)
+    requests = []
+    waits = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "model": groq_review.DEFAULT_MODEL,
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {"content": valid_summary(sha)},
+                        }
+                    ],
+                }
+            ).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data.decode()))
+        return FakeResponse()
+
+    monkeypatch.setattr(groq_review, "split_review_diff", lambda diff: ["chunk one", "chunk two"])
+    monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(groq_review.time, "sleep", lambda seconds: waits.append(seconds))
+
+    assert groq_review.main() == 0
+    assert len(requests) == 2
+    assert "PHẦN DIFF 1/2" in requests[0]["messages"][1]["content"]
+    assert "PHẦN DIFF 2/2" in requests[1]["messages"][1]["content"]
+    assert waits == [65]
+    result = output.read_text(encoding="utf-8")
+    assert "Phần 1:" in result and "Phần 2:" in result
+    assert "KET_LUAN: PASS\nGROQ_REVIEW_END" in result
+
+
 def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
     _, output = prepare_context(tmp_path, monkeypatch)
 
@@ -148,30 +229,6 @@ def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch
     assert "test-only-gsk-dummy" not in result
 
 
-def test_groq_context_collection_rejects_symlink_escape(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    outside = tmp_path / "outside.py"
-    outside.write_text("private data", encoding="utf-8")
-    (repo / "link.py").symlink_to(outside)
-    diff = (
-        "diff --git a/link.py b/link.py\n"
-        "--- a/link.py\n+++ b/link.py\n@@ -1 +1 @@\n"
-        "-old\n+new\n"
-    )
-    assert groq_review.collect_changed_context(repo, diff) is None
-
-
-
-
-def test_groq_context_collection_rejects_binary_diff(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    diff = (
-        "diff --git a/image.bin b/image.bin\n"
-        "Binary files a/image.bin and b/image.bin differ\n"
-    )
-    assert groq_review.collect_changed_context(repo, diff) is None
 
 
 def test_groq_fails_closed_on_non_object_api_response(tmp_path, monkeypatch):

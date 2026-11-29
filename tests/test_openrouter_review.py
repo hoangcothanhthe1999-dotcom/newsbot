@@ -55,6 +55,26 @@ def test_review_summary_error_accepts_complete_exact_template():
     assert review_summary_error(summary, "b" * 40) is None
 
 
+def test_review_summary_rejects_out_of_order_and_extra_lines():
+    sha = "c" * 40
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Đã kiểm tra.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    lines = summary.splitlines()
+    out_of_order = "\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
+    assert review_summary_error(out_of_order, sha) == "required_sections_out_of_order"
+    assert review_summary_error(summary.replace("\nKET_LUAN:", "\nExtra line\nKET_LUAN:"), sha) == "unexpected_summary_lines"
+
+
 def test_reviewer_model_is_explicitly_free():
     assert DEFAULT_MODEL == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert DEFAULT_MODEL.endswith(":free")
@@ -121,35 +141,34 @@ def test_truncation_marker_is_only_recognized_at_end_of_diff():
 
 
 def test_review_workflow_rejects_oversized_diff_instead_of_reviewing_partial_content():
-    workflow = (
-        Path(__file__).resolve().parents[1]
-        / ".github"
-        / "workflows"
-        / "gemini-review.yml"
-    ).read_text(encoding="utf-8")
-    assert "python .review-tools/scripts/build_review_diff.py" in workflow
-    assert "Diff vượt giới hạn review; từ chối review một phần." in workflow
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "gemini-review.yml").read_text(encoding="utf-8")
+    helper = (root / "scripts" / "build_review_diff.py").read_text(encoding="utf-8")
+    assert "python scripts/build_review_diff.py" in workflow
+    assert "MAX_DIFF_BYTES = 400_000" in helper
+    assert "refusing partial review" in helper
     assert "head -c 400000 .gemini-review/full.diff" not in workflow
 
 
-def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
+def test_review_workflow_uses_trusted_base_scripts_and_target_event():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
+    assert "pull_request_target:" in workflow
+    assert not any(line == "  pull_request:" for line in workflow.splitlines())
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
-    assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in workflow
-    assert 'elif [ "${PR_NUMBER:-}" = "125" ]' in workflow
-    assert 'elif [ "$PR" = "125" ]' not in workflow
-    assert ".review-tools/scripts/openrouter_review.py" in workflow
-    assert "github.event.pull_request.number == 125" in workflow
-    assert "6390cdadc48599b7e4c026ff246ba3be4b9daf5b" in workflow
-    assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
-    assert "python scripts/openrouter_review.py" not in workflow
-    assert "GROQ_API_KEY" not in workflow
+    assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
+    assert "PR_HEAD_ROOT: .pr-head" in workflow
+    assert "python scripts/openrouter_review.py" in workflow
+    assert "python scripts/groq_review.py" in workflow
+    assert "python .review-tools/scripts/openrouter_review.py" not in workflow
+    assert "python .review-tools/scripts/groq_review.py" not in workflow
+    assert "path: .pr-head" in workflow
+    assert "persist-credentials: false" in workflow
+    assert "if: steps.groq.outcome == 'failure'" in workflow
     assert (
         "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
         "|| steps.gemini_quota.outputs.exhausted == 'true')"
@@ -179,8 +198,7 @@ def _prepare_openrouter_context(tmp_path, monkeypatch):
     import json
 
     sha = "a" * 40
-    (tmp_path / ".review-tools").mkdir()
-    (tmp_path / ".review-tools" / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(f"PR: #1\nSHA: {sha}\n", encoding="utf-8")
@@ -189,10 +207,13 @@ def _prepare_openrouter_context(tmp_path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
-    (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
+    pr_head = tmp_path / ".pr-head"
+    pr_head.mkdir()
+    (pr_head / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setenv("PR_HEAD_ROOT", str(pr_head))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
     return sha, output_path, json
 

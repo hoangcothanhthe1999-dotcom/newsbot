@@ -1,4 +1,6 @@
 """Tests for fail-closed Gemini review verdict selection."""
+import json
+import textwrap
 from pathlib import Path
 
 from scripts.gemini_review_gate import (
@@ -281,18 +283,26 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     assert "INCONCLUSIVE" in result
     assert "KET_LUAN: PASS" not in result
 
-def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
+def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "id: base" in workflow
-    assert 'BASE_REF: ${{ github.event.pull_request.base.ref }}' in workflow
-    assert 'python scripts/resolve_review_base.py --remote origin --branch "$BASE_REF" --github-output "$GITHUB_OUTPUT"' in workflow
-    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
-    assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
+    assert "pull_request_target:" in workflow
+    assert "ref: ${{ github.event.pull_request.base.ref }}" in workflow
+    assert 'run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in workflow
+    assert 'fetch --no-tags origin "$PR_SHA"' in workflow
+    assert 'http.extraheader="AUTHORIZATION: basic $AUTH"' in workflow
+    assert "path: .pr-head" in workflow
+    assert "find .pr-head -type l -delete" in workflow
+    assert "rm -rf .pr-head/.gemini .pr-head/GEMINI.md" in workflow
+    assert workflow.index("rm -rf .pr-head/.gemini .pr-head/GEMINI.md") < workflow.index("- name: Gemini kiểm định")
+    assert "persist-credentials: false" in workflow
+    assert "persist-credentials: true" not in workflow
+    assert 'GH_TOKEN: ${{ github.token }}' in workflow
+    assert 'python scripts/build_review_diff.py --base "$BASE_SHA" --head "$SHA" --output .gemini-review/pr.diff' in workflow
     assert "github.event.pull_request.base.sha" not in workflow
 
 
@@ -400,3 +410,86 @@ def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
     main()
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+def test_workflow_runs_verdict_gate_from_trusted_base_checkout():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "pull_request_target:" in workflow
+    assert "python scripts/gemini_review_gate.py" in workflow
+    assert "python .review-tools/scripts/gemini_review_gate.py" not in workflow
+
+
+def test_workflow_runs_groq_from_trusted_base_before_openrouter():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    groq_pos = workflow.index("- name: Groq kiểm định dự phòng")
+    openrouter_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
+    assert groq_pos < openrouter_pos
+    assert "python scripts/groq_review.py" in workflow
+    groq_block = workflow[groq_pos:openrouter_pos]
+    assert "PR_HEAD_ROOT: .pr-head" not in groq_block
+    assert ".groq-bootstrap" not in workflow
+    assert "python .review-tools/scripts/groq_review.py" not in workflow
+    assert "if: steps.groq.outcome == 'failure'" in workflow
+
+def test_external_actions_are_pinned_to_verified_commit_shas():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" in workflow
+    assert "google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51" in workflow
+    assert workflow.count("gemini_cli_version: '0.71.1'") == 2
+    assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
+    assert "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" in workflow
+
+
+
+def test_gemini_cli_settings_use_nested_read_only_allowlist():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    marker = "settings: |-"
+    settings_blocks = []
+    search_from = 0
+    while True:
+        try:
+            start = workflow.index(marker, search_from) + len(marker)
+        except ValueError:
+            break
+        start = workflow.index("\n", start) + 1
+        end = workflow.index("\n          prompt:", start)
+        settings_blocks.append(json.loads(textwrap.dedent(workflow[start:end])))
+        search_from = end
+
+    assert len(settings_blocks) == 2
+    for settings in settings_blocks:
+        assert settings["tools"]["core"] == [
+            "read_file",
+            "read_many_files",
+            "glob",
+            "grep_search",
+            "list_directory",
+        ]
+        assert settings["mcpServers"] == {}
+        assert "coreTools" not in settings
+        assert not {
+            "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
+            "WebSearchTool", "MemoryTool", "McpTool",
+        }.intersection(settings["tools"]["core"])
+
+
+def test_pull_request_target_is_scoped_to_main():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    trigger = workflow.split("pull_request_target:", 1)[1].split("permissions:", 1)[0]
+    assert "branches: [main]" in trigger
+    for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):
+        assert path in trigger
