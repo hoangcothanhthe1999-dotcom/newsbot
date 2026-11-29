@@ -211,7 +211,7 @@ def test_groq_reviewer_checks_every_chunk_and_waits_for_tpm_window(tmp_path, mon
     assert waits == [65]
     result = output.read_text(encoding="utf-8")
     assert "Phần 1:" in result and "Phần 2:" in result
-    assert result.rstrip().endswith("KET_LUAN: PASS")
+    assert "KET_LUAN: PASS\\nGROQ_REVIEW_END" in result
 
 
 def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch):
