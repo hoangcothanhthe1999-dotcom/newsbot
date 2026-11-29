@@ -140,6 +140,22 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          echo "review_cwd=$PWD"
+          for file in scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py .review-tools/scripts/openrouter_review.py; do
+            if [ -f "$file" ]; then
+              echo "review_file_found=$file"
+              sha256sum "$file"
+            else
+              echo "review_file_missing=$file"
+            fi
+          done
+          if [ -f scripts/openrouter_review.py ] && [ -f .reviewer-bootstrap/scripts/openrouter_review.py ]; then
+            if cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py; then
+              echo "review_bootstrap_cmp=match"
+            else
+              echo "review_bootstrap_cmp=mismatch"
+            fi
+          fi
           if [ -f .review-tools/scripts/openrouter_review.py ]; then
             python .review-tools/scripts/openrouter_review.py
           elif [ "$PR" = "125" ] && [ -f .reviewer-bootstrap/scripts/openrouter_review.py ] \
