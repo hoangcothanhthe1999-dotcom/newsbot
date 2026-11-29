@@ -1,6 +1,7 @@
 """Fail-closed verdict selection for the AI PR review workflow."""
-import re
+
 import os
+import re
 
 
 VALID_VERDICTS = {
