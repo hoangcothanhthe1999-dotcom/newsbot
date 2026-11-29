@@ -216,7 +216,7 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "reasoning_effort": "low",
+        "reasoning_effort": "none",
         "max_completion_tokens": 4096,
     }
     request = urllib.request.Request(

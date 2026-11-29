@@ -154,7 +154,7 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert captured["payload"]["model"] == DEFAULT_MODEL
     assert captured["payload"]["model"].endswith(":free")
     assert captured["payload"]["max_completion_tokens"] == 4096
-    assert captured["payload"]["reasoning_effort"] == "low"
+    assert captured["payload"]["reasoning_effort"] == "none"
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer test-only-dummy-key"
     assert captured["timeout"] == 120
