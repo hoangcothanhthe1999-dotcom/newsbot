@@ -925,16 +925,17 @@ def fetch_channel(username):
     if time.time() < health(key)["skip_until"]:
         stat_src_skip(key, "cooldown_skip")
         return cache.get("items", [])
+    reader_error = None
     try:
         r = tg_reader.get_reader() if tg_reader else None
     except Exception as e:
-        mark_fail("tgreader:reader", e)
-        mark_fail(key, e)
-        stat_src(key, err=e)
-        log.warning("Telegram reader không khả dụng: %s", e)
-        return cache.get("items", [])
+        # Telethon lỗi không đồng nghĩa toàn bộ pipeline lỗi: thử bộ đọc web công khai.
+        reader_error = e
+        r = None
+        log.warning("Telegram Telethon reader không khả dụng; thử web_reader: %s", e)
     if not r and not web_reader:
-        err = "Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+        err = ("Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+               + (f": {reader_error}" if reader_error else ""))
         mark_fail("tgreader:reader", err)
         mark_fail(key, err)
         stat_src(key, err=err)
