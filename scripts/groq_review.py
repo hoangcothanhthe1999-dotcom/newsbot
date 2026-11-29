@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
-# Pin a free model and require the provider response to identify that exact model.
+# Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_CONTEXT_BYTES = 32_000
 MAX_TOTAL_BYTES = 100_000
