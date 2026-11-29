@@ -55,6 +55,38 @@ def test_rss_with_zero_items_is_no_new_items_not_failed(bot):
     assert row["fail"] == 0
 
 
+def _patch_rss_response(bot, monkeypatch, content):
+    from requests import Response
+
+    response = Response()
+    response.status_code = 200
+    response._content = content
+    url = "https://rss.example/feed.xml"
+    monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_k: response)
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(bot.random, "uniform", lambda *_a: 0.1)
+    return url
+
+
+def test_rss_poll_with_new_item_updates_endpoint_health(bot, monkeypatch):
+    xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description><item><title>New headline</title><link>https://rss.example/story/1</link><description>Story</description></item></channel></rss>"""
+    url = _patch_rss_response(bot, monkeypatch, xml)
+    items = bot._fetch_feed(url)
+    assert len(items) == 1
+    assert bot.health(url)["last_items"] == 1
+    assert _row(bot, "rss:" + url)["status"] == "healthy"
+
+
+def test_rss_poll_with_valid_empty_feed_updates_no_new_items(bot, monkeypatch):
+    xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description></channel></rss>"""
+    url = _patch_rss_response(bot, monkeypatch, xml)
+    assert bot._fetch_feed(url) == []
+    assert bot.health(url)["fail"] == 0
+    assert bot.health(url)["last_items"] == 0
+    assert _row(bot, "rss:" + url)["status"] == "no_new_items"
+
+
 @pytest.mark.parametrize("failure", ["timeout", "http"])
 def test_rss_timeout_and_http_error_are_failed(bot, monkeypatch, failure):
     from requests import Timeout
