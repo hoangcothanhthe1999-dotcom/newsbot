@@ -67,8 +67,8 @@ def is_truncated_diff(diff: str) -> bool:
 
 def _hunk_header_parts(header: str) -> tuple[int, int, int, str] | None:
     match = re.match(
-        r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(.*)$",
-        header.rstrip("\\n"),
+        r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$",
+        header.rstrip("\n"),
     )
     if not match:
         return None
@@ -85,7 +85,7 @@ def _diff_line_counts(line: str) -> tuple[int, int] | None:
         return 1, 0
     if line.startswith("+"):
         return 0, 1
-    if line.startswith("\\\\"):
+    if line.startswith("\\"):
         return 0, 0
     return None
 
@@ -115,7 +115,7 @@ def _split_large_hunk(
                old_offset: int, new_offset: int) -> str:
         header = (
             f"@@ -{old_start + old_offset},{old_count} "
-            f"+{new_start + new_offset},{new_count} @@{suffix}\\n"
+            f"+{new_start + new_offset},{new_count} @@{suffix}\n"
         )
         return "".join(file_header) + header + "".join(lines)
 
