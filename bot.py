@@ -1029,7 +1029,7 @@ def source_health_status(entry):
     if entry.get("disabled"):
         return "disabled"
     key = entry["key"]
-    if key == "px:docho" and not APPS_PROXY_URL:
+    if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
     h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
     if not h.get("last_attempt"):
