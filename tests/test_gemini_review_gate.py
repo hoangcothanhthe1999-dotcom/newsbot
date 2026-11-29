@@ -66,3 +66,36 @@ def test_review_artifact_is_unique_per_run_attempt():
 
 def test_verdict_marker_must_be_the_final_nonempty_line():
     assert parse_verdict("KET_LUAN: PASS\nAdditional text") == "INCONCLUSIVE"
+
+
+
+def test_groq_fallback_is_used_only_after_both_gemini_steps_fail():
+    summary = select_summary(
+        "failure",
+        "KET_LUAN: PASS",
+        "failure",
+        "KET_LUAN: PASS",
+        "success",
+        "SHA đã soát: " + ("a" * 40) + "\nReview complete\nKET_LUAN: PASS",
+    )
+    assert parse_verdict(summary) == "PASS"
+
+
+def test_successful_gemini_review_takes_precedence_over_groq_fallback():
+    summary = select_summary(
+        "success",
+        "Review complete\nKET_LUAN: INCONCLUSIVE",
+        "skipped",
+        "",
+        "success",
+        "Review complete\nKET_LUAN: PASS",
+    )
+    assert parse_verdict(summary) == "INCONCLUSIVE"
+
+
+def test_failed_groq_step_cannot_pass_from_stale_summary():
+    summary = select_summary(
+        "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS", "failure", "KET_LUAN: PASS"
+    )
+    assert summary == ""
+    assert parse_verdict(summary) == "INCONCLUSIVE"

@@ -2,12 +2,21 @@
 import os
 
 
-def select_summary(first_outcome: str, first_summary: str, second_outcome: str, second_summary: str) -> str:
-    """Only accept output from an action step that completed successfully."""
+def select_summary(
+    first_outcome: str,
+    first_summary: str,
+    second_outcome: str,
+    second_summary: str,
+    third_outcome: str = "",
+    third_summary: str = "",
+) -> str:
+    """Only accept output from a reviewer step that completed successfully."""
     if first_outcome == "success":
         return first_summary
     if second_outcome == "success":
         return second_summary
+    if third_outcome == "success":
+        return third_summary
     return ""
 
 
@@ -25,11 +34,14 @@ def parse_verdict(summary: str) -> str:
 def main() -> None:
     first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
+    third_outcome = os.environ.get("GROQ_OUTCOME", "")
     summary = select_summary(
         first_outcome,
         os.environ.get("GEMINI1_SUMMARY", ""),
         second_outcome,
         os.environ.get("GEMINI2_SUMMARY", ""),
+        third_outcome,
+        os.environ.get("GROQ_SUMMARY", ""),
     )
     verdict = parse_verdict(summary)
 
@@ -42,13 +54,17 @@ def main() -> None:
     else:
         with open(result_path, "w", encoding="utf-8") as result_file:
             result_file.write(
-                "Gemini không trả kết quả hợp lệ từ một bước chạy thành công. "
+                "Gemini/Groq không trả kết quả hợp lệ từ bước review nào. "
                 "Coi là INCONCLUSIVE: không merge.\n"
             )
 
     errors = os.environ.get("GEMINI_ERRORS", "")
+    groq_errors = os.environ.get("GROQ_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
-        error_file.write(f"bước Gemini: {first_outcome}/{second_outcome}\n{errors[:2000]}")
+        error_file.write(
+            f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}\n"
+            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}"
+        )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
     if not output_path:
