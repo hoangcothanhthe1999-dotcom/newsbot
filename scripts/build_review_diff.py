@@ -94,7 +94,7 @@ def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> 
     text = diff.decode("utf-8", errors="replace")
     if state_deleted:
         text += (
-            "\n[SENSITIVE FILE METADATA ONLY] Repository-root state.json was deleted; "
+            "\n[SENSITIVE FILE METADATA ONLY] The runtime state file state.json was deleted; "
             "its contents and patch were deliberately excluded from review.\n"
         )
     return text
