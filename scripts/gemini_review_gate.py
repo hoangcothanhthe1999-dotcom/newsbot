@@ -54,6 +54,8 @@ def select_summary(
     second_summary: str,
     third_outcome: str = "",
     third_summary: str = "",
+    fourth_outcome: str = "",
+    fourth_summary: str = "",
 ) -> str:
     """Only accept output from a reviewer step that completed successfully."""
     if first_outcome == "success":
@@ -62,6 +64,8 @@ def select_summary(
         return second_summary
     if third_outcome == "success":
         return third_summary
+    if fourth_outcome == "success":
+        return fourth_summary
     return ""
 
 
@@ -71,6 +75,31 @@ def should_run_openrouter_fallback(
     return first_outcome == "failure" and (
         second_outcome == "failure" or quota_exhausted
     )
+
+
+def openrouter_should_run(
+    first_outcome: str,
+    second_outcome: str,
+    quota_exhausted: bool,
+    groq_outcome: str,
+) -> bool:
+    return should_run_openrouter_fallback(
+        first_outcome, second_outcome, quota_exhausted
+    ) and groq_outcome == "failure"
+
+
+def openrouter_routing_is_valid(
+    first_outcome: str,
+    second_outcome: str,
+    quota_exhausted: bool,
+    groq_outcome: str,
+    openrouter_outcome: str,
+) -> bool:
+    expected = openrouter_should_run(
+        first_outcome, second_outcome, quota_exhausted, groq_outcome
+    )
+    actual = openrouter_outcome not in {"", "skipped"}
+    return expected == actual
 
 
 def fallback_routing_is_valid(
@@ -97,13 +126,18 @@ def main() -> None:
     first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
     third_outcome = os.environ.get("FALLBACK_OUTCOME", "")
+    fourth_outcome = os.environ.get("OPENROUTER_OUTCOME", "")
     quota_exhausted = (
         os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true"
     )
     expected_sha = os.environ.get("EXPECTED_SHA", "").strip().lower()
-    routing_valid = fallback_routing_is_valid(
+    groq_routing_valid = fallback_routing_is_valid(
         first_outcome, second_outcome, quota_exhausted, third_outcome
     )
+    openrouter_routing_valid = openrouter_routing_is_valid(
+        first_outcome, second_outcome, quota_exhausted, third_outcome, fourth_outcome
+    )
+    routing_valid = groq_routing_valid and openrouter_routing_valid
     summary = (
         select_summary(
             first_outcome,
@@ -112,6 +146,8 @@ def main() -> None:
             os.environ.get("GEMINI2_SUMMARY", ""),
             third_outcome,
             os.environ.get("FALLBACK_SUMMARY", ""),
+            fourth_outcome,
+            os.environ.get("OPENROUTER_SUMMARY", ""),
         )
         if routing_valid
         else ""
