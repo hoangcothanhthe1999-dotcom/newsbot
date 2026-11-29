@@ -110,7 +110,7 @@ jobs:
         continue-on-error: true
         uses: google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51 # v0.1.21 (preserve custom review prompt)
         env:
-          # CLI từ chối chạy ở thư mục chưa tin cậy. Runner dùng một lần; công cụ vẫn bị giới hạn chỉ-đọc ở coreTools.
+          # CLI từ chối chạy ở thư mục chưa tin cậy. Runner dùng một lần; công cụ vẫn bị giới hạn chỉ-đọc ở tools.core.
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
           gemini_cli_version: '0.71.1'
@@ -254,9 +254,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ needs.review.outputs.sha }}
+          SHA: ${{ needs.review.outputs.sha || github.event.pull_request.head.sha }}
           VERDICT: ${{ needs.review.outputs.verdict }}
         run: |
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.head.sha')"
+          if [ "${current_sha}" != "${SHA}" ]; then
+            echo "Bỏ bình luận: kết quả review thuộc SHA cũ ${SHA}; PR hiện ở ${current_sha}."
+            exit 0
+          fi
           v="${VERDICT:-INCONCLUSIVE}"
           {
             echo "[Ge soát] ${v} SHA=${SHA}"
@@ -264,8 +269,7 @@ jobs:
             if [ -f result/result.md ] && grep -q '[^[:space:]]' result/result.md; then
               head -c 60000 result/result.md
             else
-              echo "Gemini/Groq/OpenRouter không trả kết quả hợp lệ (lỗi chạy, hết hạn mức hoặc thiếu khóa). Coi là INCONCLUSIVE: không merge."
-              [ -f result/err.txt ] && { echo; echo '```'; cat result/err.txt; echo '```'; }
+              echo "Gemini/Groq/OpenRouter không trả kết quả hợp lệ. Coi là INCONCLUSIVE: không merge."
             fi
           } > body.md
           gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@body.md
