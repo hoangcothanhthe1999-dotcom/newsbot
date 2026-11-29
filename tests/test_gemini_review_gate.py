@@ -1,4 +1,6 @@
 """Tests for fail-closed Gemini review verdict selection."""
+import json
+import textwrap
 from pathlib import Path
 
 from scripts.gemini_review_gate import (
@@ -451,3 +453,26 @@ def test_external_actions_are_pinned_to_verified_commit_shas():
     assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
     assert "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" in workflow
 
+
+
+def test_gemini_cli_settings_use_nested_read_only_allowlist():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    marker = "settings: |-"
+    start = workflow.index(marker) + len(marker)
+    start = workflow.index("\n", start) + 1
+    end = workflow.index("\n          prompt:", start)
+    settings = json.loads(textwrap.dedent(workflow[start:end]))
+
+    assert settings["tools"]["core"] == [
+        "ReadFileTool",
+        "ReadManyFilesTool",
+        "GlobTool",
+        "GrepTool",
+        "LSTool",
+    ]
+    assert settings["mcpServers"] == {}
+    assert "coreTools" not in settings
+    assert not {
+        "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
+        "WebSearchTool", "MemoryTool", "McpTool",
+    }.intersection(settings["tools"]["core"])
