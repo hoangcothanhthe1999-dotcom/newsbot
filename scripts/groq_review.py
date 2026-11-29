@@ -365,6 +365,8 @@ def main() -> int:
 
     if not isinstance(result, dict):
         return fail("invalid_api_response_shape")
+    if not isinstance(result, dict):
+        return fail("invalid_api_response_shape")
     model_used = result.get("model")
     if not isinstance(model_used, str) or model_used != DEFAULT_MODEL:
         return fail("unapproved_model")
@@ -374,7 +376,7 @@ def main() -> int:
         choice = result["choices"][0]
         message = choice["message"]
         raw_content = message.get("content")
-    except (KeyError, IndexError, TypeError):
+    except (KeyError, IndexError, TypeError, AttributeError):
         return fail("missing_model_content")
     if isinstance(raw_content, str):
         summary = raw_content
