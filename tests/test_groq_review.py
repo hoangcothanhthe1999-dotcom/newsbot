@@ -168,8 +168,8 @@ def test_groq_context_collection_rejects_binary_diff(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     diff = (
-        "diff --git a/image.bin b/image.bin\\n"
-        "Binary files a/image.bin and b/image.bin differ\\n"
+        "diff --git a/image.bin b/image.bin\n"
+        "Binary files a/image.bin and b/image.bin differ\n"
     )
     assert groq_review.collect_changed_context(repo, diff) is None
 
