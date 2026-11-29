@@ -1,8 +1,20 @@
 """Tests for fail-closed Gemini review verdict selection."""
 from pathlib import Path
+\n\ndef _valid_summary(sha="a" * 40, verdict="PASS"):
+    return "\\n".join((
+        f"SHA đã soát: {sha}",
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Lỗi nghiêm trọng: 0",
+        "Lỗi thông thường: 0",
+        "Test đối kháng đề xuất: Không có.",
+        "Test hồi quy đủ sức: Đã xem xét.",
+        "Phạm vi thay đổi: Đúng.",
+        f"KET_LUAN: {verdict}",
+    ))
 
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
+    review_summary_error,
     main,
     parse_verdict,
     select_summary,
@@ -169,13 +181,14 @@ def test_gate_rejects_stale_gemini_pass_when_quota_fallback_was_skipped(
 
 def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "a" * 40)
     monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
     monkeypatch.setenv("GEMINI1_SUMMARY", "")
     monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
     monkeypatch.setenv("GEMINI2_SUMMARY", "")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
     monkeypatch.setenv("FALLBACK_OUTCOME", "success")
-    monkeypatch.setenv("FALLBACK_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary())
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
@@ -234,7 +247,7 @@ def test_fallback_routing_outcome_must_match_decision_matrix():
 
 def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, monkeypatch):
     sha = "a" * 40
-    valid_summary = "\\n".join(
+    valid_summary = "\n".join(
         (
             f"SHA đã soát: {sha}",
             "Kiểm tra logic: Không phát hiện lỗi.",
@@ -283,17 +296,17 @@ def test_summary_gate_requires_exact_sha_and_all_ordered_sections():
     summary = _valid_summary(sha)
     assert review_summary_error(summary, sha) is None
     assert review_summary_error(summary, "c" * 40) == "missing_or_mismatched_sha"
-    assert review_summary_error(summary.replace("Test đối kháng đề xuất: Không có.\\n", ""), sha) == "missing_or_duplicate_required_section"
-    assert review_summary_error(summary.replace("Phạm vi thay đổi: Đúng.\\n", ""), sha) == "missing_or_duplicate_required_section"
+    assert review_summary_error(summary.replace("Test đối kháng đề xuất: Không có.\n", ""), sha) == "missing_or_duplicate_required_section"
+    assert review_summary_error(summary.replace("Phạm vi thay đổi: Đúng.\n", ""), sha) == "missing_or_duplicate_required_section"
 
 
 def test_summary_gate_rejects_extra_lines_and_wrong_section_order():
     sha = "d" * 40
     summary = _valid_summary(sha)
-    assert review_summary_error(summary + "\\nLời kết", sha) == "missing_exact_final_verdict"
+    assert review_summary_error(summary + "\nLời kết", sha) == "missing_exact_final_verdict"
     lines = summary.splitlines()
     lines[2], lines[3] = lines[3], lines[2]
-    assert review_summary_error("\\n".join(lines), sha) == "required_sections_out_of_order"
+    assert review_summary_error("\n".join(lines), sha) == "required_sections_out_of_order"
 
 
 def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
