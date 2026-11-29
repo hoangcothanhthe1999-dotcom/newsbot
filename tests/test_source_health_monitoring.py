@@ -292,6 +292,15 @@ def test_proxy_missing_configuration_is_not_configured(bot, monkeypatch):
     assert rows["px:ASEAN"]["status"] == "not_configured"
 
 
+def test_disabled_custom_source_is_not_polled(bot):
+    url = "https://disabled.example/"
+    source = {"url": url, "name": "Disabled source", "disabled": True}
+    bot.ALL_FEEDS = []
+    bot.STATE["chats"] = {"1": {"sources": [source]}}
+    assert bot.custom_source_urls({"sources": [source]}) == []
+    assert _row(bot, "src:" + url)["status"] == "disabled"
+
+
 def test_disabled_channel_is_not_polled(bot):
     bot.STATE["channels"] = [{"u": "disabled_news", "title": "Disabled", "disabled": True}]
     row = _row(bot, "tgch:disabled_news")
