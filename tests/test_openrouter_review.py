@@ -197,15 +197,15 @@ def test_collect_changed_context_detects_binary_patch_line_not_source_literal(tm
 
     source = 'if "GIT binary patch" in diff:\n    return None\n'
     (tmp_path / "reviewed.py").write_text(source, encoding="utf-8")
-    diff = '\n'.join((
-        "diff --git a/reviewed.py b/reviewed.py",
-        "--- a/reviewed.py",
-        "+++ b/reviewed.py",
-        "@@ -1,2 +1,2 @@",
-        '-if "old" in diff:',
-        '+if "GIT binary patch" in diff:',
-        "     return None",
-    ))
+    diff = (
+        "diff --git a/reviewed.py b/reviewed.py\n"
+        "--- a/reviewed.py\n"
+        "+++ b/reviewed.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        '-if "old" in diff:\n'
+        '+if "GIT binary patch" in diff:\n'
+        "     return None"
+    )
 
     assert collect_changed_context(tmp_path, diff) is not None
     assert collect_changed_context(tmp_path, diff + "\nGIT binary patch\n") is None
