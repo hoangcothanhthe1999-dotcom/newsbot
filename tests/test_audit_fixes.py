@@ -163,3 +163,37 @@ def test_health_report_uses_proxy_fallback_label_for_empty_proxy_key(bot, monkey
     bot.health_report()
 
     assert "Đang hỏng: proxy." in sent[0][1]
+
+
+
+def test_configured_telegram_channel_is_reported_when_no_reader_exists(bot, monkeypatch):
+    bot.STATE["channels"] = [{"u": "news"}]
+    bot.STATE["health"].clear()
+    bot.SESSION_STATS["src"].clear()
+    bot._feed_cache.clear()
+    monkeypatch.setattr(bot, "tg_reader", None)
+    monkeypatch.setattr(bot, "web_reader", None)
+
+    assert bot.channel_urls() == ["tgch:news"]
+    assert bot.fetch_channel("news") == []
+    assert bot.health("tgch:news")["fail"] == 1
+    assert bot.SESSION_STATS["src"]["tgch:news"]["fail"] == 1
+
+
+def test_health_report_includes_failed_telegram_channels(bot, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+
+    sent = []
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append((cid, text)))
+    bot.STATE["hr_day"] = ""
+    bot.STATE["health"] = {"tgch:news": {"fail": 3}}
+
+    bot.health_report()
+
+    assert "Nguồn: 0/1 đọc được." in sent[0][1]
+    assert "Đang hỏng: @news." in sent[0][1]
