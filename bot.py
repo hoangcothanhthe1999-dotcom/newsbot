@@ -2559,7 +2559,7 @@ CULTURE_EVENT_TITLE_MARKERS = (
     "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
 )
 FOREIGN_ASSISTANCE_MARKERS = (
-    "china-funded", "lancang-mekong cooperation", "lmc special fund",
+    "china-funded", "chinese-funded", "lancang-mekong cooperation", "lmc special fund",
     "foreign aid", "development assistance", "grant from",
     "loan from", "funded by the government of",
 )
@@ -2599,7 +2599,11 @@ def is_out_of_scope_cambo_content(it):
             and not foreign_assistance):
         return True
     if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
-        return not any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        title_has_policy = any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        # A tax notice is only rescued by body-level policy language when it is
+        # tied to identifiable foreign assistance; generic footer text is not enough.
+        funded_tax_policy = foreign_assistance and any(w in text for w in TAX_POLICY_EXCEPTIONS)
+        return not (title_has_policy or funded_tax_policy)
     ambassador_meeting = (
         "ambassador" in text
         and any(w in text for w in ("met ", "meeting", "held talks", "discussed", "consultation"))

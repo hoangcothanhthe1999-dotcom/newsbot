@@ -277,3 +277,33 @@ def test_monthly_tax_notice_with_new_rate_in_title_is_preserved():
         source="General Department of Taxation",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+def test_provincial_festival_with_chinese_funded_aid_remains_eligible():
+    story = _story(
+        "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
+        "The provincial administration received a Chinese-funded agricultural equipment grant.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_monthly_tax_notice_with_foreign_funded_tax_exemption_remains_eligible():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "The notice explains a tax exemption for a China-funded development project.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_monthly_tax_notice_body_policy_phrase_without_foreign_assistance_stays_dropped():
+    story = _story(
+        "Monthly tax filing notice for October 2026",
+        "Routine deadline reminder. Footer: tax exemption and tax policy information.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
