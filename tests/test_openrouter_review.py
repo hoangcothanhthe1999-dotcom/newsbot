@@ -147,7 +147,7 @@ def test_review_workflow_rejects_oversized_diff_instead_of_reviewing_partial_con
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "python .review-tools/scripts/build_review_diff.py" in workflow
+    assert "python scripts/build_review_diff.py" in workflow
     assert "Diff vượt giới hạn review; từ chối review một phần." in workflow
     assert "head -c 400000 .gemini-review/full.diff" not in workflow
 
@@ -160,7 +160,7 @@ def test_review_workflow_uses_trusted_base_scripts_and_target_event():
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
     assert "pull_request_target:" in workflow
-    assert "\\n  pull_request:" not in workflow
+    assert not any(line == "  pull_request:" for line in workflow.splitlines())
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
     assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
     assert "PR_HEAD_ROOT: .pr-head" in workflow
