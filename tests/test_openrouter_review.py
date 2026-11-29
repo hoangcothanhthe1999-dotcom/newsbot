@@ -120,18 +120,16 @@ def test_truncation_marker_is_only_recognized_at_end_of_diff():
     assert is_truncated_diff("complete diff\n" + DIFF_TRUNCATION_MARKER + "\n") is True
 
 
-def test_review_workflow_appends_truncation_marker_after_400kb_limit():
+def test_review_workflow_rejects_oversized_diff_instead_of_reviewing_partial_content():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    truncation = "head -c 400000 .gemini-review/full.diff > .gemini-review/pr.diff"
-    marker = "DIFF BỊ CẮT Ở 400000 BYTE"
-    assert truncation in workflow
-    assert marker in workflow
-    assert workflow.index(truncation) < workflow.index(marker)
+    assert "python .review-tools/scripts/build_review_diff.py" in workflow
+    assert "Diff vượt giới hạn review; từ chối review một phần." in workflow
+    assert "head -c 400000 .gemini-review/full.diff" not in workflow
 
 
 def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
