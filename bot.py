@@ -2880,24 +2880,29 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Tin nhắn đơn giản như người bạn nhắn: '5h30 (3p trước) Báo Fresh News đăng tin: ...' + link bài gốc."""
+    """Telegram chỉ hiển thị tiêu đề và link gốc; tin biên giới có nhãn."""
     e = html.escape
     info = item_info(it)
-    title = (info.get("title_vi") or it["title"]).strip().rstrip(".")
-    when = ""
-    if it.get("ts"):
-        dt = datetime.fromtimestamp(it["ts"], VN_TZ)
-        when = f"{dt.hour}h{dt.minute:02d} ({short_ago(it['ts'])}) "
-    src = it["source"]
-    official = item_tier(it) == 1 or is_statement(it)
-    who = src if official else ("Báo " + src if not src.lower().startswith(("báo", "bao")) else src)
-    kind = "đăng thông cáo" if is_statement(it) else "đăng tin"
+    title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f'{mark}{e(when)}{e(who)} {kind}: {e(title)}.\n{e(link)}'
+    return f"{mark}{e(title)}\n{e(link)}"
 
 
-
+def format_item_batch(entries, limit=3600):
+    """Gộp nhiều tin nhưng mỗi mục chỉ gồm tiêu đề và link gốc."""
+    chunks, current = [], ""
+    for it, tags in entries:
+        item_text = fmt_item(it, tags, False)
+        separator = "\n\n" if current else ""
+        if current and len(current) + len(separator) + len(item_text) > limit:
+            chunks.append(current)
+            current = ""
+            separator = ""
+        current += separator + item_text
+    if current:
+        chunks.append(current)
+    return chunks
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -2943,15 +2948,11 @@ def should_ring(c, it):
 
 
 
-HELP = ("Mình tự gửi tin Campuchia cho bạn từ 6h đến 16h hằng ngày, không cần bấm gì.\n"
-        "Gõ /tat để tắt, /bat để mở lại.")
+HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
+        "Gõ /bat để bật, /tat để tắt.")
 
 MAIN_KB = {"remove_keyboard": True}
-BUTTONS = {"📰 Tin mới nhất": "/moi", "🔥 Tin nóng hôm nay": "/nong", "📋 Chủ đề": "/menu",
-           "🔎 Từ khoá": "/tukhoa", "⭐ Đã lưu": "/daluu", "⚙️ Cài đặt": "/caidat", "📊 Xuất Excel": "/excel", "⏸ Tắt bot": "/tat", "▶️ Mở bot": "/bat",
-           # nút của bản cũ (bàn phím cũ có thể còn trên máy)
-           "🔎 Thêm từ khoá": "/tukhoa", "📊 Đang theo dõi": "/list", "❓ Hướng dẫn": "/help"}
-
+BUTTONS = {}
 
 
 
@@ -3127,13 +3128,13 @@ def handle_message(msg):
         return
     c = chat_state(cid)
     cmd = text.partition(" ")[0].split("@")[0].lower()
-    if cmd in ("/start", "/help"):
+    if cmd == "/start":
         send(cid, HELP, MAIN_KB)
         if c["paused"]:
             send(cid, "Bot đang tắt nên chưa gửi tin. Gõ /bat để mở lại.")
-    elif cmd in ("/pause", "/resume", "/tat", "/bat"):
+    elif cmd in ("/tat", "/bat"):
         with state_lock:
-            c["paused"] = cmd in ("/pause", "/tat")
+            c["paused"] = cmd == "/tat"
             save_state()
         send(cid, "Đã tắt bot. Gõ /bat để mở lại." if c["paused"] else "Đã mở bot, có tin mình gửi ngay.")
         WAKE.set()
@@ -3415,20 +3416,9 @@ def deliver(cid, cs, c, entries, now):
     overflow = [e for e in overflow if not is_night_item(e[0])]
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
-        lines = [f"🌙 <b>TIN ĐÊM QUA</b> (16h hôm trước – 06h): {len(night)} tin"]
-        for it, _ in night:
-            title = _summary_cache.get(it["id"], {}).get("title_vi") or it["title"]
-            hhmm = datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%H:%M")
-            lines.append(f'🌙 {hhmm} <a href="{html.escape(it["link"], quote=True)}">{html.escape(title)}</a> '
-                         f'<i>({html.escape(it["source"])})</i>')
-        chunk, night_ok = "", True
-        for ln in lines:
-            if len(chunk) + len(ln) > 3900:
-                night_ok = bool(send(cid, chunk, silent=True)) and night_ok
-                chunk = ""
-            chunk += ln + "\n"
-        if chunk:
-            night_ok = bool(send(cid, chunk, silent=True)) and night_ok
+        night_ok = True
+        for part in format_item_batch(night):
+            night_ok = bool(send(cid, part, silent=True)) and night_ok
         for pos, (it, tags) in enumerate(night, 1):
             trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags), pos=pos, of=len(night),
@@ -3439,19 +3429,9 @@ def deliver(cid, cs, c, entries, now):
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
     if overflow:
-        lines = [f"📚 <b>{len(overflow)} tin khác</b> (gộp để tránh làm phiền):"]
-        for it, _ in overflow:
-            title = _summary_cache.get(it["id"], {}).get("title_vi") or it["title"]
-            lines.append(f'• <a href="{html.escape(it["link"], quote=True)}">{html.escape(title)}</a> '
-                         f'<i>({html.escape(it["source"])})</i>')
-        chunk, over_ok = "", True
-        for ln in lines:
-            if len(chunk) + len(ln) > 3900:
-                over_ok = bool(send(cid, chunk, silent=True)) and over_ok
-                chunk = ""
-            chunk += ln + "\n"
-        if chunk:
-            over_ok = bool(send(cid, chunk, silent=True)) and over_ok
+        over_ok = True
+        for part in format_item_batch(overflow):
+            over_ok = bool(send(cid, part, silent=True)) and over_ok
         for it, tags in overflow:
             trace("send", "sent" if over_ok else "error", "sent_overflow_list" if over_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags))
@@ -3711,12 +3691,16 @@ def setup_profile():
         if cur != BOT_NAME:
             tg("setMyName", name=BOT_NAME[:64])
         tg("setMyShortDescription", short_description=(
-            "Hoang – radar săn tin nóng: quét liên tục báo chính thống trong & ngoài nước, AI tóm tắt, "
-            "lọc trùng, lọc lạc đề.")[:120])
+            "Tin Campuchia: chính trị, ngoại giao, quốc phòng, kinh tế, biên giới; chỉ gửi tiêu đề và link gốc."
+        )[:120])
         tg("setMyDescription", description=(
-            "🔴 Hoang – Săn tin nóng\n\n• Theo dõi chủ đề hoặc từ khoá bất kỳ\n• Quét báo chính thống VN & quốc tế "
-            "mỗi phút\n• AI tóm tắt, dịch tin nước ngoài, chấm điểm tin nóng\n• Lọc tin trùng & lạc đề\n"
-            "\nBấm BẮT ĐẦU là tin tự về.")[:512])
+            "Newsbot theo dõi Campuchia: chính trị và hoạt động lãnh đạo; ngoại giao; "
+            "biên giới Campuchia–Thái Lan và Việt Nam–Campuchia; quốc phòng, an ninh; "
+            "kinh tế, tài chính, thương mại; lừa đảo trực tuyến và tội phạm xuyên quốc gia; "
+            "vay vốn, viện trợ và quan hệ quốc tế.\n\n"
+            "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\n\n"
+            "/bat – bật bot\n/tat – tắt bot"
+        )[:512])
     except Exception as e:
         log.warning("Không đặt được tên/mô tả bot: %s", e)
 
