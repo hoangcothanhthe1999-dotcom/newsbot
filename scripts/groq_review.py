@@ -65,12 +65,112 @@ def is_truncated_diff(diff: str) -> bool:
 
 
 
+def _hunk_header_parts(header: str) -> tuple[int, int, int, str] | None:
+    match = re.match(
+        r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(.*)$",
+        header.rstrip("\\n"),
+    )
+    if not match:
+        return None
+    old_start = int(match.group(1))
+    new_start = int(match.group(3))
+    suffix = match.group(5)
+    return old_start, new_start, 0, suffix
+
+
+def _diff_line_counts(line: str) -> tuple[int, int] | None:
+    if line.startswith(" "):
+        return 1, 1
+    if line.startswith("-"):
+        return 1, 0
+    if line.startswith("+"):
+        return 0, 1
+    if line.startswith("\\\\"):
+        return 0, 0
+    return None
+
+
+def _split_large_hunk(
+    file_header: list[str], hunk: list[str], max_bytes: int
+) -> list[str] | None:
+    """Split one oversized unified-diff hunk at line boundaries, recalculating ranges."""
+    if not hunk:
+        return None
+    parsed = _hunk_header_parts(hunk[0])
+    if parsed is None:
+        return None
+    old_start, new_start, _unused, suffix = parsed
+    body = hunk[1:]
+    if not body:
+        return None
+
+    chunks: list[str] = []
+    current_lines: list[str] = []
+    current_old = 0
+    current_new = 0
+    consumed_old = 0
+    consumed_new = 0
+
+    def render(lines: list[str], old_count: int, new_count: int,
+               old_offset: int, new_offset: int) -> str:
+        header = (
+            f"@@ -{old_start + old_offset},{old_count} "
+            f"+{new_start + new_offset},{new_count} @@{suffix}\\n"
+        )
+        return "".join(file_header) + header + "".join(lines)
+
+    for line in body:
+        increments = _diff_line_counts(line)
+        if increments is None:
+            return None
+        old_inc, new_inc = increments
+        candidate_lines = current_lines + [line]
+        candidate = render(
+            candidate_lines,
+            current_old + old_inc,
+            current_new + new_inc,
+            consumed_old,
+            consumed_new,
+        )
+        if len(candidate.encode("utf-8")) > max_bytes:
+            if not current_lines:
+                return None
+            chunks.append(
+                render(
+                    current_lines, current_old, current_new,
+                    consumed_old, consumed_new,
+                )
+            )
+            consumed_old += current_old
+            consumed_new += current_new
+            current_lines = [line]
+            current_old = old_inc
+            current_new = new_inc
+            single = render(
+                current_lines, current_old, current_new,
+                consumed_old, consumed_new,
+            )
+            if len(single.encode("utf-8")) > max_bytes:
+                return None
+        else:
+            current_lines = candidate_lines
+            current_old += old_inc
+            current_new += new_inc
+
+    if current_lines:
+        chunks.append(
+            render(current_lines, current_old, current_new, consumed_old, consumed_new)
+        )
+    return chunks or None
+
+
 def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[str] | None:
-    """Split a complete unified diff at hunk boundaries without dropping changed lines."""
+    """Split complete unified diffs at hunk/line boundaries without dropping changed lines."""
     if max_bytes <= 0:
         return None
     if any(line == "GIT binary patch" or line.startswith("Binary files ") for line in diff.splitlines()):
         return None
+
     sections: list[tuple[list[str], list[list[str]]]] = []
     preamble: list[str] = []
     header: list[str] = []
@@ -104,15 +204,33 @@ def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[
 
     units: list[str] = []
     for file_header, file_hunks in sections:
-        if file_hunks:
-            units.extend("".join(file_header + hunk) for hunk in file_hunks)
-        else:
-            units.append("".join(file_header))
+        if not file_hunks:
+            unit = "".join(file_header)
+            if len(unit.encode("utf-8")) > max_bytes:
+                return None
+            units.append(unit)
+            continue
+        for hunk in file_hunks:
+            unit = "".join(file_header + hunk)
+            if len(unit.encode("utf-8")) <= max_bytes:
+                units.append(unit)
+                continue
+            fragments = _split_large_hunk(file_header, hunk, max_bytes)
+            if fragments is None:
+                return None
+            units.extend(fragments)
+
     if preamble:
         if units:
-            units[-1] += "".join(preamble)
+            combined = units[-1] + "".join(preamble)
+            if len(combined.encode("utf-8")) > max_bytes:
+                return None
+            units[-1] = combined
         else:
-            units.append("".join(preamble))
+            unit = "".join(preamble)
+            if len(unit.encode("utf-8")) > max_bytes:
+                return None
+            units.append(unit)
     if not units:
         return None
 
@@ -130,7 +248,6 @@ def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[
     if current:
         chunks.append(current)
     return chunks
-
 
 def combine_review_summaries(summaries: list[str], expected_sha: str) -> str:
     """Combine per-chunk reviews conservatively; any failed/inconclusive chunk blocks PASS."""
