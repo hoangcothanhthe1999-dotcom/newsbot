@@ -212,8 +212,12 @@ def test_resolved_rss_endpoints_are_reported_independently(bot):
 
 def test_proxy_missing_configuration_is_not_configured(bot, monkeypatch):
     bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
     monkeypatch.setattr(bot, "APPS_PROXY_URL", "")
-    assert _row(bot, "px:docho")["status"] == "not_configured"
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["px:docho"]["status"] == "not_configured"
+    assert rows["px:ADB"]["status"] == "not_configured"
+    assert rows["px:ASEAN"]["status"] == "not_configured"
 
 
 def test_disabled_channel_is_not_polled(bot):
