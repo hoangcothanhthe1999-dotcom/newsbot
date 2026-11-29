@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Explicit :free model variant. Never allow a workflow variable to select a paid model.
 DEFAULT_MODEL = "recursive/flint-v1.0:free"
-MAX_CONTEXT_BYTES = 8_000
+MAX_CONTEXT_BYTES = 20_000
 MAX_TOTAL_BYTES = 80_000
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
@@ -98,7 +98,7 @@ def valid_review_summary(summary: str, expected_sha: str) -> bool:
 
 def collect_changed_context(repo_root: Path, diff: str) -> str | None:
     """Collect small local excerpts around changed hunks; the complete patch is in diff."""
-    if "GIT binary patch" in diff:
+    if any(line == "GIT binary patch" for line in diff.splitlines()):
         return None
     ranges: dict[str, list[tuple[int, int]]] = {}
     current_path = ""

@@ -190,3 +190,42 @@ def test_openrouter_main_fails_closed_on_truncated_diff_without_api_call(tmp_pat
     monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", unexpected_call)
     assert openrouter_review.main() == 1
     assert "DIFF_TRUNCATED_INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+
+def test_collect_changed_context_detects_binary_patch_line_not_source_literal(tmp_path):
+    from scripts.openrouter_review import collect_changed_context
+
+    source = 'if "GIT binary patch" in diff:\n    return None\n'
+    (tmp_path / "reviewed.py").write_text(source, encoding="utf-8")
+    diff = '\n'.join((
+        "diff --git a/reviewed.py b/reviewed.py",
+        "--- a/reviewed.py",
+        "+++ b/reviewed.py",
+        "@@ -1,2 +1,2 @@",
+        '-if "old" in diff:',
+        '+if "GIT binary patch" in diff:',
+        "     return None",
+    ))
+
+    assert collect_changed_context(tmp_path, diff) is not None
+    assert collect_changed_context(tmp_path, diff + "\nGIT binary patch\n") is None
+
+
+def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
+    from scripts.openrouter_review import MAX_CONTEXT_BYTES, collect_changed_context
+
+    long_line = "x" * 9_000
+    (tmp_path / "reviewed.py").write_text(long_line + "\n", encoding="utf-8")
+    diff = "\n".join((
+        "diff --git a/reviewed.py b/reviewed.py",
+        "--- a/reviewed.py",
+        "+++ b/reviewed.py",
+        "@@ -1 +1 @@",
+        "-old",
+        "+" + long_line,
+    ))
+
+    context = collect_changed_context(tmp_path, diff)
+    assert MAX_CONTEXT_BYTES == 20_000
+    assert context is not None
+    assert len(context.encode("utf-8")) > 8_000
