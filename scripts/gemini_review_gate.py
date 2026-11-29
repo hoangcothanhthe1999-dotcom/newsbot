@@ -1,7 +1,7 @@
 """Fail-closed verdict selection for the AI PR review workflow."""
 
 import re
-import os
+from os import environ, makedirs
 
 
 VALID_VERDICTS = {
@@ -97,7 +97,7 @@ def parse_verdict(summary: str) -> str:
 
 
 def main() -> None:
-    first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
+    first_outcome = environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
     third_outcome = os.environ.get("FALLBACK_OUTCOME", "")
     quota_exhausted = (
@@ -132,7 +132,7 @@ def main() -> None:
     )
 
     result_dir = ".gemini-review"
-    os.makedirs(result_dir, exist_ok=True)
+    makedirs(result_dir, exist_ok=True)
     result_path = os.path.join(result_dir, "result.md")
     if validation_error:
         result_content = (
