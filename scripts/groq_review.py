@@ -13,8 +13,9 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_CONTEXT_BYTES = 32_000
-MAX_TOTAL_BYTES = 100_000
+MAX_CONTEXT_BYTES = 2_000
+MAX_TOTAL_BYTES = 16_000
+MAX_COMPLETION_TOKENS = 1_024
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
 )
@@ -337,7 +338,7 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_completion_tokens": 8192,
+        "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "reasoning_effort": "low",
     }
     request = urllib.request.Request(
@@ -360,6 +361,8 @@ def main() -> int:
     except (json.JSONDecodeError, UnicodeDecodeError):
         return fail("invalid_api_response")
 
+    if not isinstance(result, dict):
+        return fail("invalid_api_response_shape")
     model_used = result.get("model")
     if not isinstance(model_used, str) or model_used != DEFAULT_MODEL:
         return fail("unapproved_model")
@@ -368,9 +371,11 @@ def main() -> int:
     try:
         choice = result["choices"][0]
         message = choice["message"]
-        raw_content = message.get("content")
     except (KeyError, IndexError, TypeError):
         return fail("missing_model_content")
+    if not isinstance(choice, dict) or not isinstance(message, dict):
+        return fail("invalid_api_response_shape")
+    raw_content = message.get("content")
     if isinstance(raw_content, str):
         summary = raw_content
     elif isinstance(raw_content, list):
@@ -411,7 +416,6 @@ def main() -> int:
         )
 
     write_output("summary", summary.strip())
-    write_output("model", model_used)
     write_output("error", "")
     print(f"Groq independent review completed (model={model_used})")
     return 0
