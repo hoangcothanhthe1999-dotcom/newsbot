@@ -688,32 +688,50 @@ def _reader_links(url):
         return None, None
 
 
+def _get_with_robots_redirects(url, max_redirects=5):
+    """Fetch one page while checking robots.txt before every redirect hop."""
+    current_url = url
+    for hop in range(max_redirects + 1):
+        if not robots_allows(current_url):
+            raise PermissionError(f"robots.txt không cho phép theo dõi: {current_url}")
+        with domain_slot(current_url):
+            response = HTTP.get(
+                current_url,
+                timeout=20,
+                headers={"Accept": "text/html,*/*;q=0.8"},
+                allow_redirects=False,
+            )
+        if response.status_code in BLOCK_CODES:
+            raise ReaderBlocked(f"HTTP {response.status_code} (bị từ chối)")
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("Location")
+            if not location:
+                raise RuntimeError("HTTP redirect thiếu Location")
+            if hop >= max_redirects:
+                raise RuntimeError("Quá số lần chuyển hướng cho phép")
+            current_url = urljoin(current_url, location)
+            continue
+        response.raise_for_status()
+        return response, current_url
+    raise RuntimeError("Quá số lần chuyển hướng cho phép")
+
+
 def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
-    if not robots_allows(url):
-        # Báo lỗi cho fetch_source(); không trả [] vì caller sẽ hiểu nhầm là feed rỗng hợp lệ.
-        raise PermissionError("robots.txt không cho phép theo dõi")
-    with domain_slot(url):
-        r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
-    if r.status_code in BLOCK_CODES:
-        raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
-    r.raise_for_status()
-
-    final_url = getattr(r, "url", url) or url
-    if final_url != url and not robots_allows(final_url):
-        raise PermissionError("robots.txt không cho phép theo dõi URL sau chuyển hướng")
-
+    r, request_url = _get_with_robots_redirects(url)
+    final_url = getattr(r, "url", request_url) or request_url
+    if final_url != request_url and not robots_allows(final_url):
+        raise PermissionError("robots.txt không cho phép theo dõi URL cuối")
     text, dom = r.text, domain_of(final_url)
     links = _page_links(text, final_url)
     if len(links) < 3:
         # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
-        fallback_links, fallback_text = _reader_links(url)
+        fallback_links, fallback_text = _reader_links(final_url)
         if fallback_links is None:
             raise RuntimeError(
                 f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
             )
         links, text = fallback_links, fallback_text
-        dom = domain_of(url)
     now = time.time()
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})

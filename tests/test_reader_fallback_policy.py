@@ -24,11 +24,17 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
-def _resp(status, text="<html></html>", url="https://example.com/"):
+def _resp(status, text="<html></html>", url: str | None = "https://example.com/", headers=None):
     def raise_for_status():
         if status >= 400:
             raise RuntimeError(f"HTTP {status}")
-    return SimpleNamespace(status_code=status, text=text, url=url, raise_for_status=raise_for_status)
+    return SimpleNamespace(
+        status_code=status,
+        text=text,
+        url=url,
+        headers=headers or {},
+        raise_for_status=raise_for_status,
+    )
 
 
 @pytest.mark.parametrize("status", [401, 403, 406, 429, 451, 503])
@@ -64,21 +70,58 @@ def test_network_timeout_does_not_use_reader(bot, monkeypatch):
     assert calls == []
 
 
-def test_redirect_target_must_also_allow_robots(bot, monkeypatch):
+def test_redirect_chain_checks_robots_before_fetching_each_hop(bot, monkeypatch):
     source = "https://example.com/"
-    redirected = "https://blocked.example.net/"
-    parsed = []
-    reader_calls = []
-    monkeypatch.setattr(bot, "robots_allows", lambda url: url == source)
-    monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(200, "ok", url=redirected))
-    monkeypatch.setattr(bot, "_page_links", lambda *_a: parsed.append(True) or {
-        f"https://blocked.example.net/news/{i}": f"Headline {i}" for i in range(3)
-    })
-    monkeypatch.setattr(bot, "_reader_links", lambda url: reader_calls.append(url) or ({}, ""))
+    blocked = "https://blocked.example.net/"
+    allowed_final = "https://allowed.example.org/"
+    calls = []
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != blocked)
+
+    def get(url, **_kwargs):
+        calls.append(url)
+        if url == source:
+            return _resp(302, url=source, headers={"Location": blocked})
+        if url == blocked:
+            return _resp(302, url=blocked, headers={"Location": allowed_final})
+        raise AssertionError(f"Unexpected redirect request: {url}")
+
+    monkeypatch.setattr(bot.HTTP, "get", get)
+    monkeypatch.setattr(bot, "_page_links", lambda *_a: pytest.fail("must not parse blocked redirect"))
+    monkeypatch.setattr(bot, "_reader_links", lambda *_a: pytest.fail("must not use Reader"))
     with pytest.raises(PermissionError):
         bot.fetch_page(source, "Example")
-    assert parsed == []
-    assert reader_calls == []
+    assert calls == [source]
+
+
+def test_allowed_redirect_is_checked_before_target_fetch(bot, monkeypatch):
+    source = "https://example.com/"
+    target = "https://news.example.net/"
+    calls = []
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url in {source, target})
+
+    def get(url, **_kwargs):
+        calls.append(url)
+        if url == source:
+            return _resp(302, url=source, headers={"Location": target})
+        return _resp(200, "ok", url=target)
+
+    monkeypatch.setattr(bot.HTTP, "get", get)
+    monkeypatch.setattr(bot, "_page_links", lambda *_a: {
+        f"{target}news/{i}": f"Headline {i}" for i in range(3)
+    })
+    items = bot.fetch_page(source, "Example")
+    assert calls == [source, target]
+    assert len(items) == 3
+
+
+def test_missing_response_url_uses_requested_url(bot, monkeypatch):
+    source = "https://example.com/"
+    monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(200, "ok", url=None))
+    monkeypatch.setattr(bot, "_page_links", lambda *_a: {
+        f"{source}news/{i}": f"Headline {i}" for i in range(3)
+    })
+    items = bot.fetch_page(source, "Example")
+    assert len(items) == 3
 
 
 def test_js_page_with_few_links_uses_successful_reader_result(bot, monkeypatch):
