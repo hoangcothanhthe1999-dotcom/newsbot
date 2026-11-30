@@ -1946,13 +1946,25 @@ def _is_daily_quota_error(body):
             payload = json.loads(raw)
         except (json.JSONDecodeError, TypeError):
             payload = {}
-    error = payload.get("error", {}) if isinstance(payload, dict) else {}
-    message = " ".join((
-        str(error.get("message", "")) if isinstance(error, dict) else "",
-        str(error.get("type", "")) if isinstance(error, dict) else "",
-        str(error.get("code", "")) if isinstance(error, dict) else "",
-        str(body or "") if not payload else "",
-    )).lower()
+    # Provider error bodies are inconsistent: quota text may live at the
+    # top level, under ``error``, or in nested detail objects. Inspect every
+    # string value so a truthy JSON payload never hides its message.
+    message_parts = []
+
+    def collect_strings(value):
+        if isinstance(value, dict):
+            for nested in value.values():
+                collect_strings(nested)
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                collect_strings(nested)
+        elif isinstance(value, str):
+            message_parts.append(value)
+
+    collect_strings(payload)
+    if not payload:
+        message_parts.append(str(body or ""))
+    message = " ".join(message_parts).lower()
     return any(term in message for term in (
         "daily quota", "daily limit", "per day quota", "per-day quota",
         "quota per day", "requests per day", "tokens per day",

@@ -223,6 +223,9 @@ def test_daily_quota_error_variants_are_recognized(bot):
     assert bot._is_daily_quota_error("quota exhausted")
     assert bot._is_daily_quota_error("daily cap reached")
     assert bot._is_daily_quota_error({"error": {"message": "Daily cap exceeded"}})
+    assert bot._is_daily_quota_error({"message": "Daily quota exceeded"})
+    assert bot._is_daily_quota_error({"error": {"details": "Daily limit reached"}})
+    assert bot._is_daily_quota_error('{"message": "Daily quota exceeded"}')
 
 
 def test_retry_after_is_clamped_and_http_date_is_supported(bot):
