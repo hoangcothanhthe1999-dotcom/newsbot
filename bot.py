@@ -2872,10 +2872,29 @@ def note_dropped(reason, it):
         pass
 
 
+def is_calendar_only_title(it):
+    """Reject a standalone Khmer calendar/date post, not a news headline containing a date."""
+    title = re.sub(r"\s+", " ", str(it.get("title", ""))).strip()
+    if not title:
+        return False
+    pattern = (
+        r"\u1790\u17d2\u1784\u17c3(?:\u1785\u1793\u17d2\u1791|\u17a2\u1784\u17d2\u1782\u17b6\u179a|"
+        r"\u1796\u17bb\u1792|\u1796\u17d2\u179a\u17a0\u179f\u17d2\u1794\u178f\u17b7\u17cd|"
+        r"\u179f\u17bb\u1780\u17d2\u179a|\u179f\u17c5\u179a\u17cd|\u17a2\u17b6\u1791\u17b7\u178f\u17d2\u1799)"
+        r"\s+.{0,90}?\u1796\u17bb\u1791\u17d2\u1792\u179f\u1780\u179a\u17b6\u1787"
+        r"\s*[0-9\u17e0-\u17e9]+\s+"
+        r"\u178f\u17d2\u179a\u17bc\u179c\u1793\u17b9\u1784\u1790\u17d2\u1784\u17c3\u1791\u17b8"
+        r"[0-9\u17e0-\u17e9]+\s+\u1781\u17c2[\u1780-\u17ff]+"
+        r"\s+\u1786\u17d2\u1793\u17b6\u17c6[0-9\u17e0-\u17e9]{4}[\u17d4.!]?"
+    )
+    return re.fullmatch(pattern, title) is not None
+
+
 def drop_irrelevant(entries):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
-             if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
+             if tag_criterion(t) and not is_calendar_only_title(it)
+             and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
     if pairs:
         ok, unknown = ai_relevant(pairs)
@@ -2884,6 +2903,8 @@ def drop_irrelevant(entries):
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
+        if is_calendar_only_title(it):
+            return False, "calendar_only_title"
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
