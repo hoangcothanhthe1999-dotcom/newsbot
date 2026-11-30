@@ -190,6 +190,38 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_chinese_funded_grant_rescues_provincial_courtesy_festival():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "A Chinese-funded grant was provided to the province.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+
+
+def test_new_tax_rate_in_title_rescues_monthly_tax_notice():
+    story = _story(
+        "Monthly tax filing notice — new tax rate announced",
+        "The new tax rate takes effect next month.",
+        domain="tax.gov.kh",
+        source="General Department of Taxation",
+        official=True,
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+
+
+def test_tourism_roadshow_with_ambassador_and_mou_is_preserved():
+    story = _story(
+        "Cambodia tourism roadshow with Japanese ambassador met and signed MOU",
+        "The ambassador and Cambodian officials signed an MOU on cooperation.",
+        domain="akp.gov.kh",
+        source="AKP",
+        official=True,
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+
+
 def test_negated_foreign_aid_does_not_rescue_out_of_scope_provincial_festival():
     story = _story(
         "Provincial governor attends agricultural products festival",
