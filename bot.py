@@ -2682,6 +2682,11 @@ JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุต�
                     "traffic accident", "drowned", "charity", "donates", "scholarship", "pho ", "mother's", "recipe"]
 
 
+# Từ CORE cho biết chủ đề an ninh/biên giới thật (không chỉ là tên/chức danh lãnh đạo).
+STRONG_CORE_WORDS = ["biên giới", "cửa khẩu", "ngừng bắn", "trừng phạt", "border", "ceasefire", "cease-fire", "sanction",
+                     "ព្រំដែន", "ទណ្ឌកម្ម", "ឈប់បាញ់", "ชายแดน", "หยุดยิง", "边境", "制裁", "停火"]
+
+
 def _cambo_text(it):
     return (it["title"] + " " + it.get("desc", "")[:300]).lower()
 
@@ -2768,6 +2773,9 @@ def pre_decide(tag, it):
     if not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
+        # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
+        if not any(w in text for w in STRONG_CORE_WORDS) and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
+            return None
         return True
     return None
 
