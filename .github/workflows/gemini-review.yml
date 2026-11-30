@@ -1,6 +1,6 @@
 name: AI review (Gemini + Groq + OpenRouter fallback)
 
-# Kiểm định độc lập: Gemini -> Groq -> OpenRouter. Mọi kết quả phải gắn đúng SHA đầu PR.
+      # OpenRouter runs after a Groq failure or a missing definitive PASS/FAIL verdict.
 # Job "review" chỉ có quyền ĐỌC. Job "comment" chỉ có quyền ghi bình luận PR.
 # Không có quyền merge, sửa Secrets, sửa workflow hay đẩy mã. Chỉ PASS mới làm check xanh.
 # Secrets: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY. Groq dùng GPT-OSS 120B; OpenRouter giữ model free.
@@ -195,11 +195,19 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python scripts/groq_review.py
 
-      # Dùng outcome (không dùng conclusion): continue-on-error có thể làm conclusion thành success dù script thất bại.
-      # Chỉ gọi OpenRouter khi Groq thực sự lỗi; nếu Groq bị skipped do Gemini PASS thì không gọi.
+      # Validate Groq's complete summary and exact PR SHA before routing.
+      - name: Kiểm tra summary Groq để định tuyến
+        id: groq_route
+        if: steps.groq.outcome == 'success'
+        env:
+          GROQ_SUMMARY: ${{ steps.groq.outputs.summary }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/gemini_review_gate.py --check-openrouter
+
+      # A Groq failure or a malformed/non-definitive successful summary requires OpenRouter.
       - name: OpenRouter free kiểm định dự phòng
         id: openrouter
-        if: steps.groq.outcome == 'failure' || (steps.groq.outcome == 'success' && !contains(steps.groq.outputs.summary, 'KET_LUAN: PASS') && !contains(steps.groq.outputs.summary, 'KET_LUAN: FAIL'))
+        if: steps.groq.outcome == 'failure' || (steps.groq.outcome == 'success' && steps.groq_route.outputs.run == 'true')
         continue-on-error: true
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
