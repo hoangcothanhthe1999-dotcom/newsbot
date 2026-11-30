@@ -702,7 +702,8 @@ def _reader_links(url):
 # acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
 # (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn (SỔ LỖI #2).
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
-_TOKEN_VALUE_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}$")
+_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
+_HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng
 
 
 def page_link_signature(link, label=""):
@@ -718,7 +719,7 @@ def page_link_signature(link, label=""):
         if _TOKEN_NAME_RE.match(k):
             rotating = True
             stable.append(("*", v))
-        elif _TOKEN_VALUE_RE.match(v):
+        elif _TOKEN_VALUE_RE.match(v) and not _HEX_ONLY_RE.match(v):
             rotating = True
             stable.append((k, "*"))
         else:
@@ -752,11 +753,13 @@ def fetch_page(url, name=""):
             raise err
         dom = domain_of(url)
     now = time.time()
+    born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})
         first = not seen
         sigs = STATE.setdefault("pg_sig", {}).setdefault(url, {})
-        migrate = bool(seen) and not sigs   # lần đầu có khóa ổn định trên trang đã theo dõi: không đổ lại bài đang hiển thị
+        # lần đầu có khóa ổn định trên trang đã theo dõi (và trang đã có link mang mã xoay vòng): không đổ lại bài đang hiển thị
+        migrate = bool(seen) and not sigs and any(page_link_signature(k) is not None for k in seen)
         for link, label in links.items():
             sig = page_link_signature(link, label)
             rec = sigs.get(sig) if sig is not None else None
@@ -765,6 +768,7 @@ def fetch_page(url, name=""):
             if link in seen:
                 if sig is not None and rec is None:
                     sigs[sig] = [seen[link], now]
+                born_of[link] = seen[link]
                 continue
             if sig is None:
                 seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
@@ -774,12 +778,13 @@ def fetch_page(url, name=""):
                 born = now - 3 * 86400 if (first or migrate) else now
                 sigs[sig] = [born, now]
                 seen[link] = born
+            born_of[link] = seen[link]
         if len(seen) > 800:
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
     source = name or page_title(text) or dom
     return [{"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": label, "link": link, "desc": "",
-             "source": source, "domain": dom, "ts": int(STATE["pg"][url].get(link, now)), "gnews": False,
+             "source": source, "domain": dom, "ts": int(born_of.get(link, now)), "gnews": False,
              "vn": is_vn(dom), "lang": detect_lang(label)} for link, label in list(links.items())[:120]]
 
 
