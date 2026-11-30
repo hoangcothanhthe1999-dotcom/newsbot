@@ -174,7 +174,8 @@ def test_review_workflow_uses_trusted_base_scripts_and_target_event():
     assert "python .review-tools/scripts/groq_review.py" not in workflow
     assert "path: .pr-head" in workflow
     assert "persist-credentials: false" in workflow
-    assert 'if: "${{ steps.groq.outcome == \'failure\' ||' in workflow
+    assert "id: groq_route" in workflow
+    assert "steps.groq_route.outputs.run == 'true'" in workflow
     assert (
         "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
         "|| steps.gemini_quota.outputs.exhausted == 'true')"
