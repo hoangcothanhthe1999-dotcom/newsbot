@@ -33,10 +33,6 @@ def test_workflows_use_node24_compatible_action_majors_or_verified_pins():
 
 def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
     content = (WORKFLOWS / "gemini-review.yml").read_text(encoding="utf-8")
-    expected = (
-        "if: steps.groq.outcome == 'failure' || "
-        "(steps.groq.outcome == 'success' "
-        "&& !contains(steps.groq.outputs.summary, 'KET_LUAN: PASS') "
-        "&& !contains(steps.groq.outputs.summary, 'KET_LUAN: FAIL'))"
-    )
-    assert expected in content
+    assert "id: groq_route" in content
+    assert "python scripts/gemini_review_gate.py --check-openrouter" in content
+    assert "steps.groq_route.outputs.run == 'true'" in content
