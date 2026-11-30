@@ -184,6 +184,20 @@ def test_gemini_429_respects_retry_after_header_without_daily_quota(bot, monkeyp
     assert bot._gem_cool[0] >= now + 7200
 
 
+def test_gemini_rate_limit_stops_model_rotation(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a", "gemini-test-b"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+    calls = []
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (
+        calls.append(a[0]) or FakeResp(429, text="temporary rate limit",
+                                      headers={"Retry-After": "120"})
+    ))
+    bot._gem_cool[0] = 0.0
+    assert bot._gemini_call("p") is None
+    assert len(calls) == 1
+
+
 def test_gemini_daily_quota_stops_model_rotation(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
     monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a", "gemini-test-b"])

@@ -2209,7 +2209,7 @@ def _gemini_call(prompt):
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
-    daily_quota = False
+    rate_limited = False
     while True:
         models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"]:
@@ -2246,6 +2246,7 @@ def _gemini_call(prompt):
                 cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
                 _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
                 daily_quota = _is_daily_quota_error(r.text)
+                rate_limited = True
                 log.warning("Gemini %s; cooldown %.0f seconds",
                             "daily quota exhausted" if daily_quota else "rate limited", cooldown)
                 # A 429 reset applies to this Gemini provider; do not rotate
@@ -2275,7 +2276,7 @@ def _gemini_call(prompt):
                                                      or r.status_code != 400):
                 key_errors += 1
             break  # 400/403 -> thử model khác
-        if daily_quota or len(tried) >= 6:
+        if rate_limited or len(tried) >= 6:
             break
     if key_errors:
         # key sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian, tin vẫn gửi (không có tóm tắt AI)
