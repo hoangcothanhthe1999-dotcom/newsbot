@@ -11,7 +11,7 @@ Bot tự quét **báo Campuchia, Thái Lan, Trung Quốc và quốc tế**, gồ
 ## Bước 1 – Tạo bot Telegram (2 phút)
 
 1. Mở Telegram, tìm **@BotFather** → bấm **Start**.
-2. Gõ `/newbot` → đặt tên (vd: `Tin Nóng Của Nghĩa`) → đặt username kết thúc bằng `bot` (vd: `nghia_tinnong_bot`).
+2. Gõ `/newbot` → đặt tên (vd: `Tin Nóng Của Nghĩa`) → đặt username kết thúc bằng `bot` (vd: `ten_bot_cua_ban_bot`).
 3. BotFather gửi lại một **token** dạng `123456789:AAH...` → lưu lại.
 
 ## Bước 2 – Lấy API key Gemini miễn phí (1 phút)
