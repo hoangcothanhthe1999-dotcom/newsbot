@@ -243,6 +243,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 22_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 12_000
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
