@@ -12,6 +12,7 @@ from scripts.gemini_review_gate import (
     review_summary_error,
     select_summary,
     should_run_openrouter_fallback,
+    write_openrouter_route,
 )
 
 
@@ -323,6 +324,8 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     monkeypatch.setenv("FALLBACK_SUMMARY", valid_summary)
     monkeypatch.setenv("GEMINI_ERRORS", "")
     monkeypatch.setenv("FALLBACK_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
     main()
 
@@ -391,27 +394,61 @@ def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
 
 
 
-def test_openrouter_runs_only_after_groq_fails():
-    assert openrouter_should_run("failure", "failure", False, "failure")
-    assert not openrouter_should_run("failure", "failure", False, "success")
+def test_openrouter_runs_after_groq_failure_or_non_definitive_summary():
+    sha = "a" * 40
+    cases = (
+        ("failure", "", True),
+        ("success", _valid_summary(sha, "PASS"), False),
+        ("success", _valid_summary(sha, "FAIL"), False),
+        ("success", _valid_summary(sha, "INCONCLUSIVE"), True),
+        ("success", "", True),
+        ("success", "KET_LUAN: PASS", True),
+        ("success", _valid_summary("b" * 40, "PASS"), True),
+    )
+    for outcome, summary, expected in cases:
+        assert openrouter_should_run(
+            "failure", "failure", False, outcome, summary, sha
+        ) is expected
     assert not openrouter_should_run("success", "skipped", False, "skipped")
 
 
-def test_openrouter_routing_must_match_groq_outcome():
+def test_workflow_route_helper_uses_full_summary_and_exact_sha(tmp_path, monkeypatch):
+    sha = "a" * 40
     cases = (
-        ("failure", "failure", False, "failure", "success", True),
-        ("failure", "failure", False, "success", "skipped", True),
-        ("failure", "failure", False, "failure", "skipped", False),
-        ("failure", "failure", False, "success", "success", False),
-        ("success", "skipped", False, "skipped", "skipped", True),
+        (_valid_summary(sha, "PASS"), sha, "false"),
+        (_valid_summary(sha, "FAIL"), sha, "false"),
+        (_valid_summary(sha, "INCONCLUSIVE"), sha, "true"),
+        ("", sha, "true"),
+        ("KET_LUAN: PASS", sha, "true"),
+        (_valid_summary("b" * 40, "PASS"), sha, "true"),
+        (_valid_summary(sha, "PASS"), "", "true"),
     )
-    for first, second, quota, groq, openrouter, expected in cases:
+    for index, (summary, expected_sha, expected) in enumerate(cases):
+        output_path = tmp_path / f"route-{index}.txt"
+        monkeypatch.setenv("GROQ_SUMMARY", summary)
+        monkeypatch.setenv("EXPECTED_SHA", expected_sha)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        write_openrouter_route()
+        assert output_path.read_text(encoding="utf-8") == f"run={expected}\n"
+
+
+def test_openrouter_routing_must_match_validated_groq_summary():
+    sha = "a" * 40
+    cases = (
+        ("failure", "success", "", True),
+        ("success", "skipped", _valid_summary(sha, "PASS"), True),
+        ("success", "success", _valid_summary(sha, "PASS"), False),
+        ("success", "success", _valid_summary(sha, "INCONCLUSIVE"), True),
+        ("success", "skipped", _valid_summary(sha, "INCONCLUSIVE"), False),
+        ("skipped", "skipped", "", True),
+    )
+    for groq, openrouter, summary, expected in cases:
         assert openrouter_routing_is_valid(
-            first, second, quota, groq, openrouter
+            "failure", "failure", False, groq, openrouter, summary, sha
         ) is expected
 
 
-def test_gate_accepts_openrouter_only_after_groq_fails(tmp_path, monkeypatch):
+def test_gate_accepts_openrouter_after_groq_inconclusive(tmp_path, monkeypatch):
     sha = "a" * 40
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EXPECTED_SHA", sha)
@@ -420,8 +457,8 @@ def test_gate_accepts_openrouter_only_after_groq_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
     monkeypatch.setenv("GEMINI2_SUMMARY", "")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
-    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
-    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "INCONCLUSIVE"))
     monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
     monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
     monkeypatch.setenv("GEMINI_ERRORS", "")
@@ -435,7 +472,7 @@ def test_gate_accepts_openrouter_only_after_groq_fails(tmp_path, monkeypatch):
     assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
 
 
-def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
+def test_gate_rejects_openrouter_when_groq_has_definitive_fail(tmp_path, monkeypatch):
     sha = "a" * 40
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EXPECTED_SHA", sha)
@@ -445,7 +482,7 @@ def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI2_SUMMARY", "")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
     monkeypatch.setenv("FALLBACK_OUTCOME", "success")
-    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "FAIL"))
     monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
     monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
     monkeypatch.setenv("GEMINI_ERRORS", "")
@@ -457,6 +494,55 @@ def test_gate_rejects_openrouter_if_groq_succeeded(tmp_path, monkeypatch):
     main()
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+def test_openrouter_fail_or_inconclusive_never_becomes_pass(tmp_path, monkeypatch):
+    sha = "a" * 40
+    for verdict in ("FAIL", "INCONCLUSIVE"):
+        case_dir = tmp_path / verdict
+        case_dir.mkdir()
+        monkeypatch.chdir(case_dir)
+        monkeypatch.setenv("EXPECTED_SHA", sha)
+        monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+        monkeypatch.setenv("GEMINI1_SUMMARY", "")
+        monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+        monkeypatch.setenv("GEMINI2_SUMMARY", "")
+        monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+        monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+        monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "INCONCLUSIVE"))
+        monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+        monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha, verdict))
+        monkeypatch.setenv("GEMINI_ERRORS", "")
+        monkeypatch.setenv("FALLBACK_ERRORS", "")
+        monkeypatch.setenv("OPENROUTER_ERRORS", "")
+        output_path = case_dir / "github-output.txt"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        main()
+        result = output_path.read_text(encoding="utf-8")
+        assert f"verdict={verdict}" in result
+        assert "verdict=PASS" not in result
+
+
+def test_groq_success_missing_verdict_routes_to_openrouter_pass(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha).rsplit("KET_LUAN:", 1)[0])
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha, "PASS"))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+    main()
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
 
 def test_workflow_runs_verdict_gate_from_trusted_base_checkout():
     workflow = (
@@ -486,7 +572,9 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert "PR_HEAD_ROOT: .pr-head" not in groq_block
     assert ".groq-bootstrap" not in workflow
     assert "python .review-tools/scripts/groq_review.py" not in workflow
-    assert "if: steps.groq.outcome == 'failure'" in workflow
+    assert "id: groq_route" in workflow
+    assert "python scripts/gemini_review_gate.py --check-openrouter" in workflow
+    assert "steps.groq_route.outputs.run == 'true'" in workflow
 
 def test_external_actions_are_pinned_to_verified_commit_shas():
     workflow = (
