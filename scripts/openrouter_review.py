@@ -100,7 +100,13 @@ def contains_secret(text: str) -> bool:
 
 
 def review_summary_error(summary: str, expected_sha: str) -> str | None:
-    """Require the exact SHA and the complete, ordered eight-line template."""
+    """Require the exact SHA, ordered unique sections, and final verdict.
+
+    Section bodies may span multiple lines because providers sometimes wrap
+    otherwise valid review content. The structural contract remains strict:
+    one SHA line, six ordered unique headings with non-empty bodies, and one
+    exact final verdict line.
+    """
     valid_verdicts = {
         "KET_LUAN: PASS",
         "KET_LUAN: FAIL",
@@ -134,14 +140,27 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
         if len(matches) != 1:
             return "missing_or_duplicate_required_section"
         position = matches[0]
-        if not lines[position][len(prefix):].strip():
-            return "empty_required_section"
         section_positions.append(position)
 
     if section_positions != sorted(section_positions):
         return "required_sections_out_of_order"
-    if len(lines) != len(required_sections) + 2:
-        return "unexpected_summary_lines"
+    if section_positions[0] != 1:
+        return "unexpected_content_before_sections"
+
+    # Treat wrapped lines as continuation of the current section. A section
+    # is non-empty when either its heading carries text or a continuation
+    # line appears before the next required heading/final verdict.
+    for index, position in enumerate(section_positions):
+        prefix = required_sections[index] + ":"
+        inline_content = lines[position][len(prefix):].strip()
+        next_position = (
+            section_positions[index + 1]
+            if index + 1 < len(section_positions)
+            else len(lines) - 1
+        )
+        continuation = any(line.strip() for line in lines[position + 1:next_position])
+        if not inline_content and not continuation:
+            return "empty_required_section"
     return None
 
 def valid_review_summary(summary: str, expected_sha: str) -> bool:
