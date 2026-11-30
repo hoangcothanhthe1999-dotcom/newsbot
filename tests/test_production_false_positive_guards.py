@@ -138,6 +138,30 @@ def test_provincial_festival_attendance_is_not_substantive_bilateral_cooperation
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_negated_foreign_aid_does_not_rescue_out_of_scope_provincial_festival():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "No foreign aid was provided. The provincial administration attended a routine local event "
+        "without any trade or investment outcome.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.has_positive_marker(bot._cambo_text(story), bot.FOREIGN_ASSISTANCE_MARKERS) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_unrelated_leading_negation_does_not_hide_positive_trade_agreement():
+    story = _story(
+        "Provincial governor attends agricultural products festival",
+        "No concerns were raised, and the provincial administration signed a trade agreement "
+        "creating new market access at the agricultural products festival.",
+        domain="preahvihear.info.gov.kh",
+        source="Preah Vihear Provincial Administration",
+    )
+    assert bot.has_positive_marker(bot._cambo_text(story), bot.PROVINCIAL_EVENT_SUBSTANCE_MARKERS) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
 def test_provincial_festival_with_cultural_exchange_mou_is_still_dropped():
     story = _story(
         "Preah Vihear and Champasak Provinces Strengthen Bilateral Cooperation",
