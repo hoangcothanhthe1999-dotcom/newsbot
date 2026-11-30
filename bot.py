@@ -693,25 +693,26 @@ def fetch_page(url, name=""):
     if not robots_allows(url):
         # Báo lỗi cho fetch_source(); không trả [] vì caller sẽ hiểu nhầm là feed rỗng hợp lệ.
         raise PermissionError("robots.txt không cho phép theo dõi")
-    links, text, dom, err = None, "", domain_of(url), None
-    try:
-        with domain_slot(url):
-            r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
-        if r.status_code in BLOCK_CODES:
-            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
-        r.raise_for_status()
-        text, dom = r.text, domain_of(r.url)
-        links = _page_links(text, r.url)
-        if len(links) < 3:
-            raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
-    except Exception as e:
-        err = e
-        if isinstance(e, ReaderBlocked):
-            # Nguồn đã từ chối (401/403/429/451/503…): tôn trọng, không đi vòng qua dịch vụ trung gian.
-            raise
-        links, text = _reader_links(url)
-        if links is None:
-            raise err
+    with domain_slot(url):
+        r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
+    if r.status_code in BLOCK_CODES:
+        raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
+    r.raise_for_status()
+
+    final_url = getattr(r, "url", url) or url
+    if final_url != url and not robots_allows(final_url):
+        raise PermissionError("robots.txt không cho phép theo dõi URL sau chuyển hướng")
+
+    text, dom = r.text, domain_of(final_url)
+    links = _page_links(text, final_url)
+    if len(links) < 3:
+        # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
+        fallback_links, fallback_text = _reader_links(url)
+        if fallback_links is None:
+            raise RuntimeError(
+                f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
+            )
+        links, text = fallback_links, fallback_text
         dom = domain_of(url)
     now = time.time()
     with state_lock:
