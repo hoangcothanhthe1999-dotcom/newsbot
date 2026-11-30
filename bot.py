@@ -667,8 +667,12 @@ def _page_links(text, base_url):
     return links
 
 
+class ReaderBlocked(RuntimeError):
+    """Nguồn chủ động từ chối truy cập: dừng endpoint, ghi lỗi, KHÔNG chuyển sang r.jina.ai."""
+
+
 def _reader_links(url):
-    """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (vượt chặn IP, chạy được JavaScript) rồi lấy link như thường."""
+    """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (chỉ cho trang dùng JavaScript; không dùng khi nguồn từ chối) rồi lấy link như thường."""
     if not READER_FALLBACK:
         return None, None
     try:
@@ -694,7 +698,7 @@ def fetch_page(url, name=""):
         with domain_slot(url):
             r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
-            raise RuntimeError(f"HTTP {r.status_code} (bị từ chối)")
+            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
         r.raise_for_status()
         text, dom = r.text, domain_of(r.url)
         links = _page_links(text, r.url)
@@ -702,6 +706,9 @@ def fetch_page(url, name=""):
             raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
     except Exception as e:
         err = e
+        if isinstance(e, ReaderBlocked):
+            # Nguồn đã từ chối (401/403/429/451/503…): tôn trọng, không đi vòng qua dịch vụ trung gian.
+            raise
         links, text = _reader_links(url)
         if links is None:
             raise err
