@@ -66,6 +66,14 @@ def test_compact_pr_info_preserves_sha_and_bounds_description():
     assert "PR description truncated" in compact
 
 
+def test_extract_function_source_without_docstring_does_not_duplicate_header():
+    source = "def pre_decide(tag, it):\n    return None\n"
+    extracted = groq_review._extract_function_source(source, "pre_decide")
+    assert extracted is not None
+    assert extracted.count("def pre_decide") == 1
+    assert "return None" in extracted
+
+
 def test_pre_decide_context_includes_labeled_base_and_pr_versions_within_budget():
     base = "def pre_decide(tag, it):\n    return None\n"
     pr = "def pre_decide(tag, it):\n    if tag != CAMBO_TAG:\n        return None\n    return False\n"
@@ -75,7 +83,10 @@ def test_pre_decide_context_includes_labeled_base_and_pr_versions_within_budget(
     assert "PR HEAD" in context
     assert "return None" in context
     assert "return False" in context
-    assert len(context.encode("utf-8")) <= 500
+    context_size = len(context.encode("utf-8"))
+    assert context_size <= 500
+    assert groq_review.build_pre_decide_context(base, pr, max_bytes=context_size) == context
+    assert groq_review.build_pre_decide_context(base, pr, max_bytes=context_size - 1) is None
     assert groq_review.build_pre_decide_context(base, pr, max_bytes=10) is None
 
 

@@ -469,7 +469,7 @@ def _extract_function_source(source: str, function_name: str) -> str | None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name:
             if node.end_lineno is None:
                 return None
-            first_line = node.lineno
+            first_line = node.lineno + 1
             if node.body and isinstance(node.body[0], ast.Expr):
                 value = node.body[0].value
                 docstring_end = node.body[0].end_lineno
