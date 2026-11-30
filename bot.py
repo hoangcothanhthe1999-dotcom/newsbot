@@ -477,7 +477,9 @@ def is_vn(domain):
 
 
 def domain_in(domain, lst):
-    return any(domain == d or domain.endswith("." + d) for d in lst)
+    # Normalize untrusted/malformed metadata before suffix checks.
+    value = str(domain or "").strip().lower().rstrip(".")
+    return any(value == d or value.endswith("." + d) for d in lst)
 
 
 def item_tier(it):
@@ -506,7 +508,7 @@ def blocked(domain):
 
 
 def trusted(domain):
-    return any(domain == t or domain.endswith("." + t) for t in TRUSTED_DOMAINS)
+    return domain_in(domain, TRUSTED_DOMAINS)
 
 
 SOURCE_NAMES = {
@@ -539,20 +541,25 @@ def domain_slot(url):
 
 def health(url):
     with state_lock:
-        return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "err": "",
-                                                "skip_until": 0, "since": 0, "alerted": False})
+        return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
+                                                "last_items": None, "err": "", "skip_until": 0,
+                                                "since": 0, "alerted": False})
 
 
-def mark_ok(url):
+def mark_ok(url, item_count=None):
     with state_lock:
         h = health(url)
-        h.update(fail=0, last_ok=time.time(), err="", skip_until=0, since=0, alerted=False)
+        now = time.time()
+        h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False)
+        if item_count is not None:
+            h["last_items"] = max(0, int(item_count))
         h["ok"] = h.get("ok", 0) + 1
 
 
 def mark_fail(url, err, retry_after=None):
     with state_lock:
         h = health(url)
+        h["last_attempt"] = time.time()
         h["fail"] += 1
         h["err"] = str(err)[:120]
         if not h["since"]:
@@ -612,7 +619,8 @@ def resolve_source(url, force=False):
                         fr = HTTP.get(t, timeout=12)
                     if fr.status_code == 200 and looks_like_feed(fr.content):
                         f = feedparser.parse(fr.content)
-                        if f.entries:
+                        # RSS hợp lệ có thể đang rỗng; chỉ bỏ qua khi parser báo lỗi và không có entry.
+                        if f.entries or not getattr(f, "bozo", False):
                             res.update(type="rss", url=t)
                             break
                 except Exception:
@@ -659,8 +667,12 @@ def _page_links(text, base_url):
     return links
 
 
+class ReaderBlocked(RuntimeError):
+    """Nguồn chủ động từ chối truy cập: dừng endpoint, ghi lỗi, KHÔNG chuyển sang r.jina.ai."""
+
+
 def _reader_links(url):
-    """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (vượt chặn IP, chạy được JavaScript) rồi lấy link như thường."""
+    """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (chỉ cho trang dùng JavaScript; không dùng khi nguồn từ chối) rồi lấy link như thường."""
     if not READER_FALLBACK:
         return None, None
     try:
@@ -686,7 +698,7 @@ def fetch_page(url, name=""):
         with domain_slot(url):
             r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
-            raise RuntimeError(f"HTTP {r.status_code} (bị từ chối)")
+            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
         r.raise_for_status()
         text, dom = r.text, domain_of(r.url)
         links = _page_links(text, r.url)
@@ -694,6 +706,9 @@ def fetch_page(url, name=""):
             raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
     except Exception as e:
         err = e
+        if isinstance(e, ReaderBlocked):
+            # Nguồn đã từ chối (401/403/429/451/503…): tôn trọng, không đi vòng qua dịch vụ trung gian.
+            raise
         links, text = _reader_links(url)
         if links is None:
             raise err
@@ -880,7 +895,7 @@ def fetch_source(home, name=""):
         if name:
             for it in items:
                 it["source"] = name
-        mark_ok(key)
+        mark_ok(key, item_count=len(items))
         stat_src(key, items=items)
     except Exception as e:
         mark_fail(key, e)
@@ -917,9 +932,18 @@ def fetch_channel(username):
     if time.time() < health(key)["skip_until"]:
         stat_src_skip(key, "cooldown_skip")
         return cache.get("items", [])
-    r = tg_reader.get_reader() if tg_reader else None
+    reader_error = None
+    try:
+        r = tg_reader.get_reader() if tg_reader else None
+    except Exception as e:
+        # Telethon lỗi không đồng nghĩa toàn bộ pipeline lỗi: thử bộ đọc web công khai.
+        reader_error = e
+        r = None
+        log.warning("Telegram Telethon reader không khả dụng; thử web_reader: %s", e)
     if not r and not web_reader:
-        err = "Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+        err = ("Không có bộ đọc Telegram khả dụng (tg_reader/web_reader)"
+               + (f": {reader_error}" if reader_error else ""))
+        mark_fail("tgreader:reader", err)
         mark_fail(key, err)
         stat_src(key, err=err)
         return cache.get("items", [])
@@ -930,10 +954,12 @@ def fetch_channel(username):
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
     except Exception as e:
+        mark_fail("tgreader:reader", e)
         mark_fail(key, e)
         stat_src(key, err=e)
         log.warning("Lỗi đọc kênh @%s: %s", username, e)
         return cache.get("items", [])
+    mark_ok("tgreader:reader")
     items = []
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
@@ -945,18 +971,114 @@ def fetch_channel(username):
                       "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
                       "photo": m["photo"]})
     _feed_cache[key] = {"items": items, "at": time.time()}
-    mark_ok(key)
+    mark_ok(key, item_count=len(items))
     stat_src(key, items=items)
     return items
 
 
 def channel_urls():
-    # Luôn đưa kênh đã cấu hình vào phiên quét để lỗi thiếu bộ đọc được ghi nhận, không âm thầm bỏ qua.
-    return ["tgch:" + c["u"] for c in STATE.get("channels", [])]
+    # Kênh đã cấu hình luôn được kiểm kê/poll; reader lỗi phải hiện thành trạng thái, không âm thầm bỏ qua.
+    return ["tgch:" + c["u"] for c in STATE.get("channels", []) if not c.get("disabled")]
 
 
 def official_urls():
     return ["src:" + s["url"] for s in OFFICIAL_SITES]
+
+
+def source_health_inventory():
+    """Danh mục cấu hình nguồn, độc lập với việc đã từng polling hay đã có health record."""
+    inventory = {}
+
+    def add(key, label, kind, health_key=None, disabled=False):
+        entry = inventory.get(key)
+        if entry is None:
+            inventory[key] = {"key": key, "label": label or key, "kind": kind,
+                              "health_key": health_key or key, "disabled": bool(disabled)}
+        else:
+            # Một endpoint dùng chung chỉ bị xem là tắt nếu TẤT CẢ đăng ký của nó đều tắt.
+            entry["disabled"] = entry["disabled"] and bool(disabled)
+
+    for url in ALL_FEEDS:
+        if url.startswith("src:"):
+            add(url, SRC_NAMES.get(url) or domain_of(url[4:]), "source")
+        elif url.startswith("px:"):
+            add(url, url[3:] or "proxy", "proxy")
+        else:
+            add("rss:" + url, domain_of(url), "rss_endpoint", health_key=url)
+
+    for channel in STATE.get("channels", []):
+        username = str(channel.get("u", "")).strip()
+        if username:
+            add("tgch:" + username, channel.get("title") or "@" + username,
+                "telegram", disabled=channel.get("disabled", False))
+
+    # Inventory là hợp của nguồn toàn cục và nguồn riêng từng chat. Nếu URL vẫn nằm trong ALL_FEEDS,
+    # tắt một đăng ký riêng của chat không được vô hiệu hóa endpoint toàn cục đang còn được poll.
+    for chat in STATE.get("chats", {}).values():
+        for source in chat.get("sources", []):
+            url = str(source.get("url", "")).strip()
+            if url:
+                add("src:" + url, source.get("name") or domain_of(url), "source",
+                    disabled=source.get("disabled", False))
+
+    for resolved in STATE.get("resolved", {}).values():
+        if isinstance(resolved, dict) and resolved.get("type") == "rss" and resolved.get("url"):
+            endpoint = str(resolved["url"])
+            add("rss:" + endpoint, domain_of(endpoint), "rss_endpoint", health_key=endpoint)
+
+    for name in PX_NEED:
+        add("px:" + name, name, "proxy_child")
+
+    for key in STATE.get("health", {}):
+        if key.startswith(("src:", "px:", "tgch:")):
+            label = SRC_NAMES.get(key) or (("@" + key[5:]) if key.startswith("tgch:") else key.split(":", 1)[-1])
+            kind = "telegram" if key.startswith("tgch:") else ("proxy_child" if key.startswith("px:") and key != "px:docho" else "source")
+            add(key, label, kind)
+        elif key.startswith(("http://", "https://")):
+            add("rss:" + key, domain_of(key), "rss_endpoint", health_key=key)
+
+    if STATE.get("channels"):
+        add("tgreader:reader", "Telegram reader", "telegram_reader")
+    return inventory
+
+
+def source_health_status(entry):
+    """Phân loại theo lần polling thực tế; cache không được tính là một lần polling mới."""
+    if entry.get("disabled"):
+        return "disabled"
+    key = entry["key"]
+    if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
+        return "not_configured"
+    h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+    if not h.get("last_attempt"):
+        return "not_polled"
+    if h.get("fail", 0):
+        last_ok = h.get("last_ok", 0)
+        if last_ok and h["last_attempt"] - last_ok <= 86400:
+            return "degraded"
+        return "failed"
+    if h.get("last_items") == 0:
+        return "no_new_items"
+    return "healthy"
+
+
+def source_health_snapshot():
+    """Snapshot không làm thay đổi state; mỗi endpoint cha/con là một dòng độc lập."""
+    rows = []
+    for key, entry in source_health_inventory().items():
+        h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+        rows.append({**entry, "status": source_health_status(entry),
+                     "ok": h.get("ok", 0), "fail": h.get("fail", 0),
+                     "last_attempt": h.get("last_attempt", 0), "last_ok": h.get("last_ok", 0),
+                     "last_items": h.get("last_items"), "err": h.get("err", "")})
+    by_key = {row["key"]: row for row in rows}
+    proxy_parent = by_key.get("px:docho")
+    if proxy_parent:
+        child_issues = [row for row in rows if row["kind"] == "proxy_child"
+                        and row["status"] in ("failed", "degraded")]
+        if child_issues and proxy_parent["status"] in ("healthy", "no_new_items"):
+            proxy_parent["status"] = "degraded"
+    return sorted(rows, key=lambda row: (row["kind"], row["key"]))
 
 
 APPS_PROXY_URL = os.environ.get("APPS_PROXY_URL", "").strip()   # web app Apps Script "đọc hộ" (IP của Google) cho các trang chặn IP máy chủ Actions
@@ -1046,7 +1168,6 @@ def fetch_proxy(url):
         mark_fail(url, _redact(e))
         log.warning("Đọc hộ qua Apps Script lỗi: %s", _redact(e))
         return cache.get("items", [])
-    mark_ok(url)
     now = time.time()
     items = []
     data = [d for d in data if isinstance(d, dict)]   # phần tử lạ trong JSON web app: bỏ qua, không làm hỏng cả nguồn
@@ -1088,9 +1209,13 @@ def fetch_proxy(url):
     for src, err in src_errors.items():
         mark_fail("px:" + src, err)
         stat_src("px:" + src, err=err)
+    successful_items = 0
     for src in src_success - src_errors.keys():
-        mark_ok("px:" + src)
-        stat_src("px:" + src, items=[i for i in items if i["source"] == src])
+        child_items = [i for i in items if i["source"] == src]
+        successful_items += len(child_items)
+        mark_ok("px:" + src, item_count=len(child_items))
+        stat_src("px:" + src, items=child_items)
+    mark_ok(url, item_count=successful_items)
     _feed_cache[url] = {"items": items, "at": now}
     return items
 
@@ -1125,7 +1250,7 @@ def _fetch_feed(url):
             time.sleep(random.uniform(0.1, 0.6))
             r = HTTP.get(url, headers=headers, timeout=12)
         if r.status_code == 304:
-            mark_ok(url)
+            mark_ok(url, item_count=len(cache.get("items", [])))
             cache["at"] = time.time()
             return cache.get("items", [])
         if r.status_code in BLOCK_CODES:
@@ -1139,12 +1264,19 @@ def _fetch_feed(url):
         log.warning("Lỗi tải %s: %s", url[:90], e)
         return cache.get("items", [])
 
-    parsed = feedparser.parse(r.content)
+    try:
+        parsed = feedparser.parse(r.content)
+    except Exception as e:
+        mark_fail(url, "RSS parsing error: " + str(e))
+        log.warning("Lỗi phân tích RSS %s: %s", url[:90], e)
+        return cache.get("items", [])
     if not parsed.entries and not re.search(rb"<(rss|feed|rdf:RDF)[\s>]", r.content[:3000]):
         # trang trả về HTML (thường là trang chặn bot / captcha) thay vì RSS
         mark_fail(url, "Không phải RSS (có thể là trang chặn bot)")
         return cache.get("items", [])
-    mark_ok(url)
+    if getattr(parsed, "bozo", False) and not parsed.entries:
+        mark_fail(url, "RSS parsing error: malformed feed")
+        return cache.get("items", [])
     is_gnews = "news.google.com" in url
     feed_title = strip_html(parsed.feed.get("title", "")) if parsed.get("feed") else ""
     items = []
@@ -1181,6 +1313,7 @@ def _fetch_feed(url):
             "title": title, "link": link, "desc": desc, "source": source,
             "domain": dom, "ts": ts, "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
         })
+    mark_ok(url, item_count=len(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
                         "items": items, "at": time.time()}
     return items
@@ -1595,7 +1728,7 @@ def lang_source_urls(langs):
 
 
 def custom_source_urls(c):
-    return ["src:" + s["url"] for s in c.get("sources", [])]
+    return ["src:" + s["url"] for s in c.get("sources", []) if not s.get("disabled")]
 
 
 def keyword_gnews_urls(kw, when="1d", intl=True, langs=()):
@@ -1755,6 +1888,8 @@ def chat_subs(c, fetched, now, max_age=None):
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw, collect_keyword(kw, fetched, now, "1d", max_age, langs)) for kw in c["keywords"]]
     for src in c.get("sources", []):
+        if src.get("disabled"):
+            continue
         if src.get("all"):   # nguồn riêng chọn "nhận mọi tin"
             items = [it for it in fetched.get("src:" + src["url"], []) if fresh(it, now, max_age)]
             subs.append(("s:" + src["url"], "📡 " + src.get("name", domain_of(src["url"])), items))
@@ -1934,9 +2069,83 @@ _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
+def _is_daily_quota_error(body):
+    """Recognize provider messages that explicitly describe a daily quota."""
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", "replace")
+    if isinstance(body, dict):
+        payload = body
+    else:
+        raw = str(body or "")
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            payload = {}
+    # Provider error bodies are inconsistent: quota text may live at the
+    # top level, under ``error``, or in nested detail objects. Inspect every
+    # string value so a truthy JSON payload never hides its message.
+    message_parts = []
+
+    def collect_strings(value):
+        if isinstance(value, dict):
+            for nested in value.values():
+                collect_strings(nested)
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                collect_strings(nested)
+        elif isinstance(value, str):
+            message_parts.append(value)
+
+    collect_strings(payload)
+    if not payload:
+        message_parts.append(str(body or ""))
+    message = " ".join(message_parts).lower()
+    return any(term in message for term in (
+        "daily quota", "daily limit", "per day quota", "per-day quota",
+        "quota per day", "requests per day", "tokens per day",
+        "limit for the day", "day's quota", "daily usage limit",
+        "quota exhausted", "daily cap reached", "daily cap exceeded",
+    ))
+
+
+def _rate_limit_cooldown(headers, default=60.0, body=None):
+    """Compute cooldown from provider reset headers; fail closed for daily quotas."""
+    candidates = []
+    headers = headers or {}
+    retry_after = headers.get("Retry-After") or headers.get("retry-after")
+    if retry_after:
+        try:
+            candidates.append(float(retry_after))
+        except (TypeError, ValueError):
+            try:
+                retry_at = email.utils.parsedate_to_datetime(str(retry_after))
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=UTC)
+                candidates.append((retry_at - datetime.now(UTC)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+    for key in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
+        value = str(headers.get(key) or "").strip().lower()
+        if not value:
+            continue
+        parts = re.findall(r"(\d+(?:\.\d+)?)\s*(h|m|s)", value)
+        if parts and "".join(n + unit for n, unit in parts) == re.sub(r"\s+", "", value):
+            candidates.append(sum(float(n) * {"h": 3600, "m": 60, "s": 1}[unit]
+                                  for n, unit in parts))
+    valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
+    if valid:
+        return max(valid)
+    if _is_daily_quota_error(body):
+        return 86400.0
+    return float(default)
+
+
 def _openrouter_call(prompt):
-    """AI dự phòng thứ ba (OpenRouter, tương thích OpenAI). Chỉ chạy khi có OPENROUTER_API_KEY."""
+    """AI dự phòng thứ ba (OpenRouter, tương thích OpenAI); chỉ cho phép model miễn phí."""
     if not OPENROUTER_KEY or time.time() < _orr["off_until"]:
+        return None
+    if not OPENROUTER_MODEL.endswith(":free"):
+        log.error("OpenRouter bị chặn: model cấu hình không có hậu tố :free")
         return None
     wait = _orr["last"] + 3.0 - time.time()
     if wait > 0:
@@ -1960,11 +2169,9 @@ def _openrouter_call(prompt):
         ai_set(True, f"hoạt động tốt (OpenRouter dự phòng, {OPENROUTER_MODEL})")
         return out
     if r.status_code == 429:
-        try:
-            ra = float(r.headers.get("retry-after", "30"))
-        except ValueError:
-            ra = 30.0
-        _orr["off_until"] = time.time() + min(max(ra, 10), 300)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
+        _orr["off_until"] = time.time() + cooldown
+        log.warning("OpenRouter rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 402, 403):
         _orr["off_until"] = time.time() + 3600
         log.warning("Khóa OpenRouter bị từ chối (HTTP %s)", r.status_code)
@@ -2006,7 +2213,9 @@ def _cf_call(prompt):
         ai_set(True, f"hoạt động tốt (Cloudflare Workers AI dự phòng, {CF_MODEL})")
         return out
     if r.status_code == 429:
-        _cf["off_until"] = time.time() + 120
+        cooldown = _rate_limit_cooldown(r.headers, default=120.0, body=r.text)
+        _cf["off_until"] = time.time() + cooldown
+        log.warning("Cloudflare Workers AI rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _cf["off_until"] = time.time() + 3600
         log.warning("Khóa Cloudflare Workers AI bị từ chối (HTTP %s)", r.status_code)
@@ -2028,7 +2237,8 @@ def _groq_call(prompt):
             "messages": [{"role": "user", "content": prompt + "\n\nChỉ trả lời bằng JSON hợp lệ, không thêm chữ nào khác."}]}
     try:
         r = requests.post("https://api.groq.com/openai/v1/chat/completions",
-                          headers={"Authorization": "Bearer " + GROQ_KEY}, json=body, timeout=40)
+                          headers={"Authorization": "Bearer " + GROQ_KEY, "User-Agent": UA},
+                          json=body, timeout=40)
     except Exception as e:
         log.warning("Groq lỗi mạng: %s", e)
         return None
@@ -2042,11 +2252,9 @@ def _groq_call(prompt):
         ai_set(True, f"hoạt động tốt (Groq dự phòng, {GROQ_MODEL})")
         return out
     if r.status_code == 429:
-        try:
-            ra = float(r.headers.get("retry-after", "30"))
-        except ValueError:
-            ra = 30.0
-        _groq["off_until"] = time.time() + min(max(ra, 10), 300)
+        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
+        _groq["off_until"] = time.time() + cooldown
+        log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _groq["off_until"] = time.time() + 3600
         log.warning("Khóa Groq bị từ chối (HTTP %s)", r.status_code)
@@ -2075,7 +2283,7 @@ def gemini(prompt):
             _ai_last[0] = time.time()
             out = ai_track("gemini", _gemini_call, prompt)
             if not out and (GROQ_KEY or OPENROUTER_KEY or CF_KEY):
-                _gem_cool[0] = time.time() + 300    # Gemini đang hết lượt: 5 phút tới đi thẳng Groq
+                _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
         # Rỗng cũng coi là thất bại (trước 24/11: chuỗi rỗng chặn các tầng sau)
         if not out and GROQ_KEY:
             out = ai_track("groq", _groq_call, prompt)
@@ -2136,6 +2344,7 @@ def _gemini_call(prompt):
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
+    rate_limited = False
     while True:
         models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"]:
@@ -2167,8 +2376,19 @@ def _gemini_call(prompt):
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
                 except Exception:
                     return None
-            if r.status_code in (429, 500, 503):
-                ai_set(False, f"hết lượt miễn phí / quá tải tạm thời (HTTP {r.status_code})")
+            if r.status_code == 429:
+                ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
+                cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
+                _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
+                daily_quota = _is_daily_quota_error(r.text)
+                rate_limited = True
+                log.warning("Gemini %s; cooldown %.0f seconds",
+                            "daily quota exhausted" if daily_quota else "rate limited", cooldown)
+                # A 429 reset applies to this Gemini provider; do not rotate
+                # models and immediately hit the same provider again.
+                break
+            if r.status_code in (500, 503):
+                ai_set(False, f"Gemini quá tải tạm thời (HTTP {r.status_code})")
                 if deadline - time.time() > 6:
                     time.sleep(5)
                 continue
@@ -2191,7 +2411,7 @@ def _gemini_call(prompt):
                                                      or r.status_code != 400):
                 key_errors += 1
             break  # 400/403 -> thử model khác
-        if len(tried) >= 6:
+        if rate_limited or len(tried) >= 6:
             break
     if key_errors:
         # key sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian, tin vẫn gửi (không có tóm tắt AI)
@@ -2675,10 +2895,29 @@ def note_dropped(reason, it):
         pass
 
 
+def is_calendar_only_title(it):
+    """Reject a standalone Khmer calendar/date post, not a news headline containing a date."""
+    title = re.sub(r"\s+", " ", str(it.get("title", ""))).strip()
+    if not title:
+        return False
+    pattern = (
+        r"\u1790\u17d2\u1784\u17c3(?:\u1785\u1793\u17d2\u1791|\u17a2\u1784\u17d2\u1782\u17b6\u179a|"
+        r"\u1796\u17bb\u1792|\u1796\u17d2\u179a\u17a0\u179f\u17d2\u1794\u178f\u17b7\u17cd|"
+        r"\u179f\u17bb\u1780\u17d2\u179a|\u179f\u17c5\u179a\u17cd|\u17a2\u17b6\u1791\u17b7\u178f\u17d2\u1799)"
+        r"\s+.{0,90}?\u1796\u17bb\u1791\u17d2\u1792\u179f\u1780\u179a\u17b6\u1787"
+        r"\s*[0-9\u17e0-\u17e9]+\s+"
+        r"\u178f\u17d2\u179a\u17bc\u179c\u1793\u17b9\u1784\u1790\u17d2\u1784\u17c3\u1791\u17b8"
+        r"[0-9\u17e0-\u17e9]+\s+\u1781\u17c2[\u1780-\u17ff]+"
+        r"\s+\u1786\u17d2\u1793\u17b6\u17c6[0-9\u17e0-\u17e9]{4}[\u17d4.!]?"
+    )
+    return re.fullmatch(pattern, title) is not None
+
+
 def drop_irrelevant(entries):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
-             if tag_criterion(t) and not strong_match(t, it) and not hard_official(it)
+             if tag_criterion(t) and not is_calendar_only_title(it)
+             and not strong_match(t, it) and not hard_official(it)
              and pre_decide(t, it) is None]
     if pairs:
         ok, unknown = ai_relevant(pairs)
@@ -2687,6 +2926,8 @@ def drop_irrelevant(entries):
 
     def route(it, t):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
+        if is_calendar_only_title(it):
+            return False, "calendar_only_title"
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
@@ -3628,37 +3869,87 @@ def health_report():
     if not target:
         return
     with state_lock:
-        STATE["hr_day"] = tag
         d = dict(_day_stats())
-        bad, total = [], 0
-        for k, h in STATE.get("health", {}).items():
-            if not k.startswith(("src:", "px:", "tgch:")):
-                continue
-            total += 1
-            if h.get("fail", 0) >= 3:
-                if k.startswith("src:"):
-                    label = SRC_NAMES.get(k) or domain_of(k[4:])
-                elif k.startswith("px:"):
-                    label = SRC_NAMES.get(k) or k[3:] or "proxy"
-                else:
-                    label = "@" + k[5:] if k[5:] else "Telegram"
-                bad.append(label)
-        save_state()
     S = SESSION_STATS
     sent = d["sent"] + S["sent"]
     off = d["off"] + S["ai_offtopic"]
     dup = d["dup"] + S["ai_dup"]
     stale = d.get("stale", 0) + STALE_DROPPED["n"]
+    rows = source_health_snapshot()
+    statuses = ("healthy", "no_new_items", "degraded", "failed", "not_configured", "not_polled", "disabled")
+    counts = {status: sum(1 for row in rows if row["status"] == status) for status in statuses}
+    active = counts["healthy"] + counts["no_new_items"]
     lines = [f"{now.strftime('%H:%M')} Tổng kết hôm nay: gửi {sent} tin; AI loại {off} lạc đề, {dup} trùng, {stale} quá tuổi.",
              f"Phiên chạy: {d['sessions']}; lúc chuyển phiên hở lâu nhất {d['max_gap']} phút.",
              f"AI: {AI['status']}."]
-    if total:
-        if bad:
-            shown = ", ".join(bad[:8]) + (f" (+{len(bad) - 8} nguồn nữa)" if len(bad) > 8 else "")
-            lines.append(f"Nguồn: {total - len(bad)}/{total} đọc được. Đang hỏng: {shown}.")
+    # Duy trì dòng tổng kết legacy cho các dashboard/test cũ; chi tiết mới bên dưới kiểm kê cả nguồn chưa polling.
+    legacy = [(key, health_data) for key, health_data in STATE.get("health", {}).items()
+              if key.startswith(("src:", "px:", "tgch:"))]
+    legacy_bad = []
+    for key, health_data in legacy:
+        if health_data.get("fail", 0) < 3:
+            continue
+        if key.startswith("src:"):
+            label = SRC_NAMES.get(key) or domain_of(key[4:])
+        elif key.startswith("px:"):
+            label = SRC_NAMES.get(key) or key[3:] or "proxy"
         else:
-            lines.append(f"Nguồn: {total}/{total} đọc được.")
-    send(target, "\n".join(lines), silent=True)
+            label = "@" + key[5:] if key[5:] else "Telegram"
+        legacy_bad.append(label)
+    if legacy:
+        lines.append(f"Nguồn: {len(legacy) - len(legacy_bad)}/{len(legacy)} đọc được.")
+        if legacy_bad:
+            shown = ", ".join(legacy_bad[:8]) + (f" (+{len(legacy_bad) - 8} nguồn nữa)" if len(legacy_bad) > 8 else "")
+            lines.append(f"Đang hỏng: {shown}.")
+        lines.append("Lưu ý: 'Nguồn' chỉ tính bản ghi health đã phát sinh (ngưỡng lỗi 3 lần); 'Giám sát nguồn' kiểm kê toàn bộ cấu hình.")
+    if rows:
+        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
+        for status in ("failed", "degraded", "not_configured", "not_polled"):
+            selected = [row for row in rows if row["status"] == status]
+            if selected:
+                details = []
+                for row in selected[:5]:
+                    detail = row["label"]
+                    if status in ("failed", "degraded"):
+                        raw_error = str(row.get("err") or "").lower()
+                        if re.search(r"\bhttp\s*429\b|\b429\b", raw_error):
+                            error = "HTTP 429"
+                        elif re.search(r"\bhttp\s*403\b|\b403\b", raw_error):
+                            error = "HTTP 403"
+                        elif re.search(r"\bhttp\s*404\b|\b404\b", raw_error):
+                            error = "HTTP 404"
+                        elif re.search(r"\bhttp\s*5\d\d\b", raw_error):
+                            error = "HTTP 5xx"
+                        elif "timeout" in raw_error or "timed out" in raw_error:
+                            error = "timeout"
+                        elif "robot" in raw_error:
+                            error = "robots chặn"
+                        elif "captcha" in raw_error:
+                            error = "CAPTCHA"
+                        elif "parse" in raw_error or "xml" in raw_error or "rss parsing" in raw_error:
+                            error = "lỗi phân tích RSS"
+                        elif "connection" in raw_error or "connect" in raw_error:
+                            error = "lỗi kết nối"
+                        else:
+                            error = "lỗi fetch"
+                        detail += f" ({error}"
+                        if row.get("last_attempt"):
+                            try:
+                                polled = datetime.fromtimestamp(row["last_attempt"], VN_TZ).strftime("%d/%m %H:%M")
+                                detail += f"; poll {polled}"
+                            except (OverflowError, OSError, TypeError, ValueError):
+                                pass
+                        detail += ")"
+                    details.append(detail)
+                shown = ", ".join(details)
+                if len(selected) > 5:
+                    shown += f" (+{len(selected) - 5} nữa)"
+                lines.append(f"{status}: {shown}.")
+    result = send(target, "\n".join(lines), silent=True)
+    if result is not None:
+        with state_lock:
+            STATE["hr_day"] = tag
+            save_state()
 
 
 def error_alert():
