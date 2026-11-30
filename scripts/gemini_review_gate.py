@@ -53,7 +53,10 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
             if index + 1 < len(section_positions)
             else len(lines) - 1
         )
-        continuation = any(line.strip() for line in lines[position + 1:next_position])
+        continuation = any(
+            line.strip() and not line.strip().endswith(":")
+            for line in lines[position + 1:next_position]
+        )
         if not inline_content and not continuation:
             return "empty_required_section"
     return None
