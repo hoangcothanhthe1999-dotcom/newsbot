@@ -308,7 +308,10 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_completion_tokens": 8192,
+        # Nemotron Ultra spends the default completion budget on hidden reasoning.
+        # Disable reasoning so the strict eight-line review can reach message.content.
+        "reasoning": {"effort": "none"},
+        "max_tokens": 2048,
     }
     request = urllib.request.Request(
         API_URL,

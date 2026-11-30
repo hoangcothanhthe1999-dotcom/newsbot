@@ -273,8 +273,8 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert "dummy" not in output
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
-    assert "reasoning" not in captured["payload"]
-    assert captured["payload"]["max_completion_tokens"] == 8192
+    assert captured["payload"]["reasoning"] == {"effort": "none"}
+    assert captured["payload"]["max_tokens"] == 2048
     assert "nvidia/nemotron-3-ultra-550b-a55b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer dummy"
