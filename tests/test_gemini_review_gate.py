@@ -94,11 +94,20 @@ def test_verdict_marker_must_be_the_final_nonempty_line():
 
 
 
+def test_review_summary_rejects_empty_wrapped_section_body():
+    sha = "f" * 40
+    summary = _valid_summary(sha).replace(
+        "Test \u0111\u1ed1i kh\u00e1ng \u0111\u1ec1 xu\u1ea5t: Kh\u00f4ng c\u00f3.",
+        "Test \u0111\u1ed1i kh\u00e1ng \u0111\u1ec1 xu\u1ea5t:\nC\u1ea3nh b\u00e1o:",
+    )
+    assert review_summary_error(summary, sha) == "empty_required_section"
+
+
 def test_review_summary_accepts_wrapped_warning_line_inside_section():
     sha = "d" * 40
     summary = _valid_summary(sha).replace(
-        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t:",
-        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:",
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t: Kh?ng c?.",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:\nKh?ng c?.",
     )
     assert review_summary_error(summary, sha) is None
     assert review_summary_error(summary + "\nAdditional text", sha) == "missing_exact_final_verdict"
@@ -220,8 +229,8 @@ def test_gate_accepts_openrouter_summary_with_wrapped_warning_after_groq_failure
 ):
     sha = "e" * 40
     summary = _valid_summary(sha).replace(
-        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t:",
-        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:",
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t: Kh?ng c?.",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:\n1. Ki?m tra tr??ng h?p l?i m?ng.",
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EXPECTED_SHA", sha)
