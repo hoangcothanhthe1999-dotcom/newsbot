@@ -28,6 +28,15 @@ def valid_summary(sha: str) -> str:
 def prepare_context(tmp_path: Path, monkeypatch):
     sha = "a" * 40
     (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "bot.py").write_text(
+        "def pre_decide(tag, it):\n    return None\n", encoding="utf-8"
+    )
+    pr_head = tmp_path / ".pr-head"
+    pr_head.mkdir()
+    (pr_head / "bot.py").write_text(
+        "def pre_decide(tag, it):\n    if tag != CAMBO_TAG:\n        return None\n    return False\n",
+        encoding="utf-8",
+    )
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(
@@ -55,6 +64,37 @@ def test_compact_pr_info_preserves_sha_and_bounds_description():
     assert "x" * 300 in compact
     assert "x" * 301 not in compact
     assert "PR description truncated" in compact
+
+
+def test_extract_function_source_without_docstring_does_not_duplicate_header():
+    source = "def pre_decide(tag, it):\n    return None\n"
+    extracted = groq_review._extract_function_source(source, "pre_decide")
+    assert extracted is not None
+    assert extracted.count("def pre_decide") == 1
+    assert "return None" in extracted
+
+
+def test_pre_decide_context_includes_labeled_base_and_pr_versions_within_budget():
+    base = "def pre_decide(tag, it):\n    return None\n"
+    pr = "def pre_decide(tag, it):\n    if tag != CAMBO_TAG:\n        return None\n    return False\n"
+    context = groq_review.build_pre_decide_context(base, pr, max_bytes=500)
+    assert context is not None
+    assert "BASE MAIN" in context
+    assert "PR HEAD" in context
+    assert "return None" in context
+    assert "return False" in context
+    context_size = len(context.encode("utf-8"))
+    assert context_size <= 500
+    assert groq_review.build_pre_decide_context(base, pr, max_bytes=context_size) == context
+    assert groq_review.build_pre_decide_context(base, pr, max_bytes=context_size - 1) is None
+    assert groq_review.build_pre_decide_context(base, pr, max_bytes=10) is None
+
+
+def test_pre_decide_context_fails_closed_when_source_is_missing_or_invalid():
+    valid = "def pre_decide(tag, it):\n    return None\n"
+    assert groq_review.build_pre_decide_context(valid, "not valid python !!!", 1000) is None
+    assert groq_review.build_pre_decide_context("not valid python !!!", valid, 1000) is None
+    assert groq_review.build_pre_decide_context(valid, valid, 0) is None
 
 def test_groq_summary_requires_exact_sha_all_sections_and_order():
     sha = "a" * 40
@@ -257,6 +297,45 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
+
+def test_groq_adds_pre_decide_source_context_to_regression_test_chunk(tmp_path, monkeypatch):
+    sha, _output = prepare_context(tmp_path, monkeypatch)
+    diff = (
+        "diff --git a/tests/test_production_false_positive_guards.py b/tests/test_production_false_positive_guards.py\n"
+        "--- /dev/null\n+++ b/tests/test_production_false_positive_guards.py\n"
+        "@@ -0,0 +1,2 @@\n+def test_pre_decide():\n+    assert bot.pre_decide(tag, story) is False\n"
+    )
+    (tmp_path / ".gemini-review" / "pr.diff").write_text(diff, encoding="utf-8")
+    captured = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "model": groq_review.DEFAULT_MODEL,
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": valid_summary(sha)},
+                }],
+            }).encode()
+
+    def fake_urlopen(request, timeout):
+        payload = json.loads(request.data.decode())
+        captured.append(payload["messages"][1]["content"])
+        return FakeResponse()
+
+    monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
+    assert groq_review.main() == 0
+    assert len(captured) == 1
+    assert "BASE MAIN: pre_decide ANTECEDENT" in captured[0]
+    assert "PR HEAD: pre_decide CURRENT VERSION" in captured[0]
+    assert "return False" in captured[0]
+    assert len(captured[0].encode("utf-8")) + len(groq_review.build_system_prompt(sha).encode("utf-8")) <= groq_review.MAX_TOTAL_BYTES
 
 def test_groq_reviewer_checks_every_chunk_and_waits_for_tpm_window(tmp_path, monkeypatch):
     sha, output = prepare_context(tmp_path, monkeypatch)
