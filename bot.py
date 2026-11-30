@@ -2729,17 +2729,39 @@ def _drug_term_present(text, term):
 
 DRUG_CASE_EXCEPTIONS = (
     "transnational", "cross-border", "cross border", "international drug network",
-    "transnational network", "cross-border network", "drug syndicate", "drug cartel",
-    "organized crime network", "organized criminal network", "cambodia-thailand",
+    "transnational network", "transnational networks", "cross-border network", "cross-border networks",
+    "drug syndicate", "drug syndicates", "drug cartel", "drug cartels",
+    "organized crime network", "organized crime networks",
+    "organized criminal network", "organized criminal networks", "cambodia-thailand",
     "cambodia-vietnam", "border security", "border area", "border crossing",
     "protection racket", "official protection", "high-level corruption",
-    "national campaign", "nationwide campaign", "national strategy", "national policy",
-    "policy", "strategy", "law", "legislation", "regulation", "regulations",
-    "rule", "rules", "procedure", "procedures", "guideline", "guidelines",
-    "protocol", "treatment", "rehabilitation", "addiction", "health", "medical",
-    "គោលនយោបាយ", "ច្បាប់", "បទប្បញ្ញត្តិ", "យុទ្ធសាស្ត្រ", "ការព្យាបាល",
-    "นโยบาย", "กฎหมาย", "กฎระเบียบ", "ยุทธศาสตร์", "การบำบัด", "ฟื้นฟู",
-    "政策", "法律", "法规", "战略", "治疗", "康复",
+    "national campaign", "national campaigns", "nationwide campaign", "nationwide campaigns",
+    "national strategy", "national strategies", "national policy", "national policies",
+    "new policy", "policy on", "policy for", "policy to", "drug policy", "narcotics policy",
+    "new law", "draft law", "amended law", "amendment to the law", "amendment of the law",
+    "amendment to law", "amendment of law", "law on drug control", "drug control law",
+    "amended legislation", "amendment to the law on drug control",
+    "amendment of the law on drug control", "law reform", "law amendment", "new legislation",
+    "draft legislation", "legislation on", "new regulation", "new regulations",
+    "regulations on", "regulation of", "new rule", "new rules", "rules governing",
+    "rules on", "rules for", "procedure for", "procedures for", "guidelines on",
+    "guidelines for", "protocol for", "drug treatment", "addiction treatment",
+    "methamphetamine treatment", "drug rehabilitation", "substance abuse treatment",
+    "addiction rehabilitation", "drug treatment program", "addiction treatment program",
+    "drug rehabilitation program", "addiction rehabilitation program",
+    "drug addiction services", "drug addiction research",
+    "public health policy on drug use", "public health response to drug abuse",
+    "health policy on addiction", "health policy on substance use",
+    "medical research on drug use", "medical research on narcotics",
+    "clinical research on addiction",
+    "គោលនយោបាយថ្មីស្តីពីការគ្រប់គ្រងគ្រឿងញៀន", "គោលនយោបាយស្តីពីគ្រឿងញៀន",
+    "ច្បាប់ថ្មីស្តីពីគ្រឿងញៀន", "សេចក្តីព្រាងច្បាប់ស្តីពីគ្រឿងញៀន",
+    "វិសោធនកម្មច្បាប់ស្តីពីគ្រឿងញៀន", "បទប្បញ្ញត្តិថ្មីស្តីពីគ្រឿងញៀន",
+    "យុទ្ធសាស្ត្រប្រឆាំងគ្រឿងញៀន", "ការព្យាបាលគ្រឿងញៀន", "ការស្តារនីតិសម្បទា",
+    "นโยบายยาเสพติด", "ร่างกฎหมายยาเสพติด", "แก้ไขกฎหมายยาเสพติด",
+    "กฎระเบียบยาเสพติดใหม่", "ยุทธศาสตร์ยาเสพติด", "การบำบัดยาเสพติด", "ฟื้นฟูผู้ติดยา",
+    "禁毒政策", "毒品政策", "禁毒新法", "修订禁毒法律", "禁毒新规",
+    "药物成瘾治疗", "戒毒治疗", "戒毒康复",
     "ឆ្លងដែន", "ព្រំដែន", "បណ្តាញឧក្រិដ្ឋកម្ម", "ពុករលួយ",
     "ข้ามชาติ", "ชายแดน", "เครือข่ายข้ามชาติ", "ทุจริต",
     "跨国", "跨境", "边境", "腐败",
@@ -2756,7 +2778,7 @@ def is_routine_drug_enforcement(it):
         return False
     if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
-    return not any(w in text for w in DRUG_CASE_EXCEPTIONS)
+    return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
 
 
 def pre_decide(tag, it):
