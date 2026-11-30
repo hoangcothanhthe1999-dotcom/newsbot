@@ -44,6 +44,25 @@ def build_alert(report: str) -> str | None:
     return ("⚠️ Cuối ngày: có bất thường\n" + "\n".join(bad))[:MAX_CHARS]
 
 
+def load_owner():
+    """Owner lấy từ TELEGRAM_OWNER_ID (workflow đọc từ kho state riêng tư newsbot-ops, giống watchdog).
+    state.json ở thư mục gốc chỉ còn là dự phòng cho chạy tay: sau migration repo mã không còn file này."""
+    owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
+    if owner:
+        return owner
+    for path in (os.environ.get("NEWSBOT_STATE_PATH", ""), ".newsbot-state/runtime-state/state.json", "state.json"):
+        if not path:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                owner = json.load(f).get("owner")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if owner:
+            return owner
+    return None
+
+
 def main() -> int:
     day = report_day()
     out = subprocess.run([sys.executable, "check_run.py", "--day", day], capture_output=True, text=True, timeout=600, check=False)
@@ -60,11 +79,7 @@ def main() -> int:
         print("Ngày bình thường: không gửi Telegram.")
         return 0
     tg = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    try:
-        with open("state.json", encoding="utf-8") as f:
-            owner = json.load(f).get("owner")
-    except (OSError, ValueError):
-        owner = None
+    owner = load_owner()
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1

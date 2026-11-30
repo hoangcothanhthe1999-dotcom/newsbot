@@ -25,3 +25,32 @@ def test_alert_truncated():
     rep = "📅 1 phiên; gửi 3 tin; đọc 1 bài\n" + "\n".join("🔴 " + "x" * 100 for _ in range(30))
     msg = daily_alert.build_alert(rep)
     assert msg is not None and len(msg) <= daily_alert.MAX_CHARS
+
+
+def test_owner_from_env_after_state_migration(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # repo mã không còn state.json
+    monkeypatch.setenv("TELEGRAM_OWNER_ID", "123456789")
+    assert daily_alert.load_owner() == "123456789"
+
+
+def test_owner_from_private_state_checkout(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    monkeypatch.delenv("NEWSBOT_STATE_PATH", raising=False)
+    p = tmp_path / ".newsbot-state" / "runtime-state"
+    p.mkdir(parents=True)
+    (p / "state.json").write_text('{"owner": 42}', encoding="utf-8")
+    assert daily_alert.load_owner() == 42
+
+
+def test_owner_missing_returns_none(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    monkeypatch.delenv("NEWSBOT_STATE_PATH", raising=False)
+    assert daily_alert.load_owner() is None
+
+
+def test_daily_report_workflow_reads_private_state():
+    import pathlib
+    wf = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/daily-report.yml").read_text(encoding="utf-8")
+    assert "newsbot-ops" in wf and "TELEGRAM_OWNER_ID" in wf and "validate_private_state.py" in wf
