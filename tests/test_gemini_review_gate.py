@@ -94,6 +94,17 @@ def test_verdict_marker_must_be_the_final_nonempty_line():
 
 
 
+def test_review_summary_accepts_wrapped_warning_line_inside_section():
+    sha = "d" * 40
+    summary = _valid_summary(sha).replace(
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t:",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:",
+    )
+    assert review_summary_error(summary, sha) is None
+    assert review_summary_error(summary + "\nAdditional text", sha) == "missing_exact_final_verdict"
+
+
+
 def test_openrouter_fallback_is_used_only_after_both_gemini_steps_fail():
     summary = select_summary(
         "failure",
@@ -196,6 +207,33 @@ def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypa
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
     monkeypatch.setenv("FALLBACK_OUTCOME", "success")
     monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary())
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_accepts_openrouter_summary_with_wrapped_warning_after_groq_failure(
+    tmp_path, monkeypatch
+):
+    sha = "e" * 40
+    summary = _valid_summary(sha).replace(
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t:",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", summary)
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
