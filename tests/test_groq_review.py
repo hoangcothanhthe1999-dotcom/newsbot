@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 from email.message import Message
 from pathlib import Path
@@ -104,6 +105,79 @@ def test_split_review_diff_preserves_every_hunk_and_respects_chunk_limit():
     joined = "\n".join(chunks)
     for changed in ("+new_a", "+new_b", "+new_c"):
         assert changed in joined
+
+
+def test_split_review_diff_splits_one_large_hunk_without_losing_lines():
+    body = [f"+added line {index:04d} " + ("x" * 70) + "\n" for index in range(240)]
+    diff = (
+        "diff --git a/large.py b/large.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/large.py\n+++ b/large.py\n"
+        "@@ -0,0 +1,240 @@\n"
+        + "".join(body)
+    )
+
+    chunks = groq_review.split_review_diff(diff, max_bytes=900)
+
+    assert chunks is not None
+    assert len(chunks) > 1
+    assert all(len(chunk.encode("utf-8")) <= 900 for chunk in chunks)
+    combined = "".join(chunks)
+    for line in body:
+        assert combined.count(line) == 1
+
+    for chunk in chunks:
+        hunk_header = next(line for line in chunk.splitlines() if line.startswith("@@"))
+        match = re.match(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@", hunk_header)
+        assert match is not None
+        old_count, new_count = int(match.group(2)), int(match.group(4))
+        hunk_body = chunk.split(hunk_header + "\n", 1)[1].splitlines()
+        actual_old = sum(1 for line in hunk_body if line.startswith((" ", "-")))
+        actual_new = sum(1 for line in hunk_body if line.startswith((" ", "+")))
+        assert old_count == actual_old == 0
+        assert new_count == actual_new
+
+
+def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_deletions():
+    body = []
+    for index in range(120):
+        body.append(f" context line {index:04d} " + ("c" * 35) + "\n")
+        body.append(f"-old line {index:04d} " + ("o" * 35) + "\n")
+        body.append(f"+new line {index:04d} " + ("n" * 35) + "\n")
+    diff = (
+        "diff --git a/mixed.py b/mixed.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/mixed.py\n+++ b/mixed.py\n"
+        "@@ -10,240 +20,240 @@ def mixed():\n"
+        + "".join(body)
+    )
+
+    chunks = groq_review.split_review_diff(diff, max_bytes=1_200)
+
+    assert chunks is not None
+    assert len(chunks) > 1
+    assert all(len(chunk.encode("utf-8")) <= 1_200 for chunk in chunks)
+    combined = "".join(chunks)
+    for line in body:
+        assert combined.count(line) == 1
+
+    expected_old_start = 10
+    expected_new_start = 20
+    for chunk in chunks:
+        hunk_header = next(line for line in chunk.splitlines() if line.startswith("@@"))
+        match = re.match(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@", hunk_header)
+        assert match is not None
+        old_start, old_count = int(match.group(1)), int(match.group(2))
+        new_start, new_count = int(match.group(3)), int(match.group(4))
+        assert old_start == expected_old_start
+        assert new_start == expected_new_start
+        hunk_body = chunk.split(hunk_header + "\n", 1)[1].splitlines()
+        actual_old = sum(1 for line in hunk_body if line.startswith((" ", "-")))
+        actual_new = sum(1 for line in hunk_body if line.startswith((" ", "+")))
+        assert old_count == actual_old
+        assert new_count == actual_new
+        expected_old_start += old_count
+        expected_new_start += new_count
 
 
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
