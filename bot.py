@@ -728,22 +728,21 @@ def fetch_page(url, name=""):
         fallback_links, fallback_text = _reader_links(url)
         if fallback_links is None:
             raise
-        r, request_url = None, url
-        links, text, dom, final_url = fallback_links, fallback_text, domain_of(url), url
-    if r is not None:
+        links, text, dom = fallback_links, fallback_text, domain_of(url)
+    else:
         final_url = getattr(r, "url", request_url) or request_url
         if final_url != request_url and not robots_allows(final_url):
             raise PermissionError("robots.txt không cho phép theo dõi URL cuối")
         text, dom = r.text, domain_of(final_url)
         links = _page_links(text, final_url)
-    if r is not None and len(links) < 3:
-        # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
-        fallback_links, fallback_text = _reader_links(final_url)
-        if fallback_links is None:
-            raise RuntimeError(
-                f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
-            )
-        links, text = fallback_links, fallback_text
+        if len(links) < 3:
+            # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
+            fallback_links, fallback_text = _reader_links(final_url)
+            if fallback_links is None:
+                raise RuntimeError(
+                    f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
+                )
+            links, text = fallback_links, fallback_text
     now = time.time()
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})
