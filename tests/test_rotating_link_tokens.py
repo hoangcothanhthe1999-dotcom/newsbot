@@ -6,7 +6,7 @@ import pytest
 
 import bot
 
-PAGE = "https://www.example.gov.kh/"
+PAGE = "https://www.tax.gov.kh/"
 LABEL_A = "Thong bao ve viec khai va nop thue phuong tien van tai"
 LABEL_B = "Huong dan cung ung khong chiu thue doi voi dich vu nha khoa"
 LABEL_C = "Thong bao moi ve bieu mau hoa don dien tu nam hai nghin"
@@ -26,9 +26,12 @@ class _Resp:
 class _Http:
     def __init__(self):
         self.html = ""
+        self.url = PAGE
 
     def get(self, *_a, **_k):
-        return _Resp(self.html)
+        response = _Resp(self.html)
+        response.url = self.url
+        return response
 
 
 def tok(n):
@@ -129,7 +132,7 @@ def test_truly_new_article_with_rotating_token_is_fresh_once(page, monkeypatch):
 
 def test_existing_page_memory_is_migrated_without_flooding_old_articles(page):
     now = time.time()
-    legacy = f"https://www.example.gov.kh/kh/article?key={tok(1)}"
+    legacy = f"https://www.tax.gov.kh/kh/article?key={tok(1)}"
     bot.STATE["pg"][PAGE] = {legacy: now - 86400}   # trạng thái cũ: đã theo dõi trang nhưng chưa có khóa ổn định
     page.html = _html([(f"/kh/article?key={tok(1)}", LABEL_A), (f"/kh/article?key={tok(2)}", LABEL_B),
                        (f"/kh/article?key={tok(3)}", LABEL_C)])
@@ -139,18 +142,20 @@ def test_existing_page_memory_is_migrated_without_flooding_old_articles(page):
 
 
 def test_ordinary_links_behave_as_before(page, monkeypatch):
+    ordinary_page = "https://www.example.gov.kh/"
+    page.url = ordinary_page
     page.html = _html([("/news/101", LABEL_A), ("/news/102", LABEL_B), ("/news/103", LABEL_C)])
-    first = _ts_by_label(bot.fetch_page(PAGE))
+    first = _ts_by_label(bot.fetch_page(ordinary_page))
     assert all(ts <= time.time() - 2 * 86400 for ts in first.values())
 
     t1 = time.time() + 3600
     monkeypatch.setattr(bot.time, "time", lambda: t1)
     page.html = _html([("/news/104", "Bai moi hoan toan khong lien quan toi ba bai kia"), ("/news/101", LABEL_A),
                        ("/news/102", LABEL_B), ("/news/103", LABEL_C)])
-    got = _ts_by_label(bot.fetch_page(PAGE))
+    got = _ts_by_label(bot.fetch_page(ordinary_page))
     assert got["Bai moi hoan toan khong lien quan toi ba bai kia"] == int(t1)
     assert got[LABEL_A] == first[LABEL_A]
-    assert bot.STATE["pg_sig"][PAGE] == {}   # link thường không tạo khóa ổn định
+    assert bot.STATE["pg_sig"][ordinary_page] == {}   # link thường không tạo khóa ổn định
 
 
 # ---------------------------------------------------------------- prune_state
@@ -164,6 +169,30 @@ def test_prune_state_keeps_recent_signatures_and_drops_stale_or_vietnamese(monke
     bot.prune_state()
     assert set(bot.STATE["pg_sig"]) == {PAGE}
     assert set(bot.STATE["pg_sig"][PAGE]) == {"fresh"}
+
+
+def test_signature_keeps_encoded_query_delimiters_unambiguous():
+    first = "https://www.tax.gov.kh/kh/article?key=5t5nc218484296U0145&meta=x%26y%3Dz"
+    second = "https://www.tax.gov.kh/kh/article?key=n74Cxw22704298072x1&meta=x&y=z"
+    assert bot.page_link_signature(first, LABEL_A) != bot.page_link_signature(second, LABEL_A)
+
+
+def test_random_looking_stable_ids_on_other_domains_are_not_collapsed():
+    first = "https://news.example.com/article?id=Abc123def456ghi789"
+    second = "https://news.example.com/article?id=Zyx987uvw654rst321"
+    title = "Same headline"
+    assert bot.page_link_signature(first, title) is None
+    assert bot.page_link_signature(second, title) is None
+
+
+def test_random_looking_key_on_unverified_domain_is_not_treated_as_rotating():
+    link = "https://other.gov.kh/article?key=5t5nc218484296U0145"
+    assert bot.page_link_signature(link, LABEL_A) is None
+
+
+def test_rotating_token_detection_does_not_match_lookalike_host():
+    link = "https://tax.gov.kh.attacker.example/article?key=5t5nc218484296U0145"
+    assert bot.page_link_signature(link, LABEL_A) is None
 
 
 def test_signature_recognises_tokens_with_at_sign():
@@ -198,7 +227,7 @@ def test_old_articles_stay_old_when_seen_is_full_and_tokens_change_every_load(pa
 def test_first_run_after_deploy_with_full_seen_does_not_flood(page, monkeypatch):
     t0 = time.time()
     monkeypatch.setattr(bot.time, "time", lambda: t0)
-    bot.STATE["pg"][PAGE] = {f"https://www.example.gov.kh/kh/article?key={tok(900 + i)}": t0 - 3600 - i for i in range(800)}
+    bot.STATE["pg"][PAGE] = {f"https://www.tax.gov.kh/kh/article?key={tok(900 + i)}": t0 - 3600 - i for i in range(800)}
     labels = [f"Thong bao dang hien thi so {i:02d} cua co quan thue" for i in range(25)]
     got = _rotating_page(page, labels, 5)
     assert all(ts <= t0 - 2 * 86400 for ts in got.values()), "triển khai lên trạng thái đã đầy không được đổ tin cũ"
@@ -207,7 +236,8 @@ def test_first_run_after_deploy_with_full_seen_does_not_flood(page, monkeypatch)
 def test_first_token_link_on_page_with_ordinary_links_is_genuinely_new(page, monkeypatch):
     t0 = time.time()
     monkeypatch.setattr(bot.time, "time", lambda: t0)
-    bot.STATE["pg"][PAGE] = {f"https://www.example.gov.kh/news/{i}": t0 - 86400 for i in range(5)}   # chưa từng có link mã xoay vòng
-    page.html = _html([("/news/1", LABEL_A), ("/news/2", LABEL_B), (f"/kh/article?key={tok(3)}", LABEL_C)])
+    bot.STATE["pg"][PAGE] = {f"https://www.tax.gov.kh/kh/article?id={i}": t0 - 86400 for i in range(5)}   # chưa từng có link mã xoay vòng
+    page.html = _html([(f"/kh/article?key={tok(3)}", LABEL_A), (f"/kh/article?key={tok(4)}", LABEL_B),
+                       (f"/kh/article?key={tok(5)}", LABEL_C)])
     got = _ts_by_label(bot.fetch_page(PAGE))
     assert got[LABEL_C] == int(t0)   # bài thật sự mới (lần đầu có mã) vẫn được báo

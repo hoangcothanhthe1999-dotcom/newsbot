@@ -22,7 +22,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
-from urllib.parse import parse_qsl, quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qsl, quote_plus, unquote, urlencode, urljoin, urlparse
 
 import feedparser
 import requests
@@ -707,26 +707,29 @@ _HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuầ
 
 
 def page_link_signature(link, label=""):
-    """Khóa ổn định cho link có mã xoay vòng trong chuỗi truy vấn: tên miền + đường dẫn + tham số ổn định
-    (mã xoay vòng thay bằng *) + tiêu đề chuẩn hóa. Trả None nếu link không có mã như vậy (khi đó dùng chính link)."""
+    """Khóa ổn định cho hai CMS đã xác minh mã phiên xoay vòng: tax.gov.kh và acu.gov.kh.
+    Không áp dụng heuristic chuỗi ngẫu nhiên lên domain khác vì có thể là ID bài viết ổn định."""
     try:
         p = urlparse(str(link or ""))
         params = parse_qsl(p.query, keep_blank_values=True)
     except ValueError:
         return None
+    host = (p.hostname or "").lower().rstrip(".")
+    is_tax = host == "tax.gov.kh" or host.endswith(".tax.gov.kh")
+    is_acu = host == "acu.gov.kh" or host.endswith(".acu.gov.kh")
     rotating, stable = False, []
     for k, v in params:
-        if _TOKEN_NAME_RE.match(k):
+        if is_acu and _TOKEN_NAME_RE.match(k):
             rotating = True
             stable.append(("*", v))
-        elif _TOKEN_VALUE_RE.match(v) and not _HEX_ONLY_RE.match(v):
+        elif is_tax and k.lower() == "key" and _TOKEN_VALUE_RE.match(v) and not _HEX_ONLY_RE.match(v):
             rotating = True
             stable.append((k, "*"))
         else:
             stable.append((k, v))
     if not rotating:
         return None
-    query = "&".join(f"{k}={v}" for k, v in sorted(stable))
+    query = urlencode(sorted(stable))
     return f"{p.netloc.lower()}{p.path}?{query}#{norm(label)[:200]}"
 
 
