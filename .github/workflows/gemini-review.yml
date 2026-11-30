@@ -188,8 +188,8 @@ jobs:
         id: groq
         if: steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' || steps.gemini_quota.outputs.exhausted == 'true')
         continue-on-error: true
-        # Gi? th?i gian cho OpenRouter fallback trong gi?i h?n 15 ph?t c?a job.
-        timeout-minutes: 12
+        # Preserve time for the OpenRouter fallback within the 15-minute job limit.
+        timeout-minutes: 13
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

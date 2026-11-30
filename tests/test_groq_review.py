@@ -46,6 +46,16 @@ def prepare_context(tmp_path: Path, monkeypatch):
     return sha, output
 
 
+def test_compact_pr_info_preserves_sha_and_bounds_description():
+    sha = "a" * 40
+    marker = "M\u00d4 T\u1ea2:\n"
+    info = f"PR: #136\nSHA: {sha}\nTITLE: Example\n\n{marker}" + ("x" * 900)
+    compact = groq_review.compact_pr_info(info)
+    assert compact.startswith(f"PR: #136\nSHA: {sha}\nTITLE: Example\n\n{marker}")
+    assert "x" * 300 in compact
+    assert "x" * 301 not in compact
+    assert "PR description truncated" in compact
+
 def test_groq_summary_requires_exact_sha_all_sections_and_order():
     sha = "a" * 40
     summary = valid_summary(sha)
@@ -243,7 +253,7 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
     assert groq_review.MAX_TOTAL_BYTES == 7_000
-    assert groq_review.MAX_DIFF_CHUNK_BYTES == 2_900
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 2_700
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
@@ -399,9 +409,8 @@ def test_groq_retries_once_when_review_template_has_an_empty_section(tmp_path, m
 
 
 def test_groq_prompt_explicitly_forbids_empty_sections():
-    import inspect
-
-    source = inspect.getsource(groq_review.main)
-    assert "Mỗi mục trong 6 mục bắt buộc phải có nội dung cụ thể" in source
+    prompt = groq_review.build_system_prompt("a" * 40)
+    assert "M\u1ed7i m\u1ee5c trong 6 m\u1ee5c b\u1eaft bu\u1ed9c ph\u1ea3i c\u00f3 n\u1ed9i dung c\u1ee5 th\u1ec3" in prompt
+    assert "SHA \u0111\u00e3 so\u00e1t: " + "a" * 40 in prompt
     assert groq_review.MAX_COMPLETION_TOKENS == 768
     assert groq_review.MAX_TOTAL_BYTES + groq_review.MAX_COMPLETION_TOKENS <= 8_000
