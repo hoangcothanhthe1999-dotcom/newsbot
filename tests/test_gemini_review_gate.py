@@ -486,7 +486,7 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert "PR_HEAD_ROOT: .pr-head" not in groq_block
     assert ".groq-bootstrap" not in workflow
     assert "python .review-tools/scripts/groq_review.py" not in workflow
-    assert "if: ${{ steps.groq.outcome == 'failure' ||" in workflow
+    assert 'if: "${{ steps.groq.outcome == \'failure\' ||' in workflow
 
 def test_external_actions_are_pinned_to_verified_commit_shas():
     workflow = (

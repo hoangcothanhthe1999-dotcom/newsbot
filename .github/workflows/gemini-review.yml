@@ -199,7 +199,7 @@ jobs:
       # Chỉ gọi OpenRouter khi Groq thực sự lỗi; nếu Groq bị skipped do Gemini PASS thì không gọi.
       - name: OpenRouter free kiểm định dự phòng
         id: openrouter
-        if: ${{ steps.groq.outcome == 'failure' || (steps.groq.outcome == 'success' && ! contains(steps.groq.outputs.summary, 'KET_LUAN: PASS') && ! contains(steps.groq.outputs.summary, 'KET_LUAN: FAIL')) }}
+        if: "${{ steps.groq.outcome == 'failure' || (steps.groq.outcome == 'success' && ! contains(steps.groq.outputs.summary, 'KET_LUAN: PASS') && ! contains(steps.groq.outputs.summary, 'KET_LUAN: FAIL')) }}"
         continue-on-error: true
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
