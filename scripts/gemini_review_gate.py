@@ -42,8 +42,22 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
 
     if section_positions != sorted(section_positions):
         return "required_sections_out_of_order"
-    if len(lines) != len(REQUIRED_SECTIONS) + 2:
-        return "unexpected_summary_lines"
+    if section_positions[0] != 1:
+        return "unexpected_content_before_sections"
+
+    # Match the OpenRouter validator: wrapped section bodies are allowed, but
+    # the SHA, six ordered headings, and final verdict remain mandatory.
+    for index, position in enumerate(section_positions):
+        prefix = REQUIRED_SECTIONS[index] + ":"
+        inline_content = lines[position][len(prefix):].strip()
+        next_position = (
+            section_positions[index + 1]
+            if index + 1 < len(section_positions)
+            else len(lines) - 1
+        )
+        continuation = any(line.strip() for line in lines[position + 1:next_position])
+        if not inline_content and not continuation:
+            return "empty_required_section"
     return None
 
 
