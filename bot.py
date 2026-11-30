@@ -2241,14 +2241,18 @@ def _gemini_call(prompt):
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
                 except Exception:
                     return None
-            if r.status_code in (429, 500, 503):
-                ai_set(False, f"hết lượt miễn phí / quá tải tạm thời (HTTP {r.status_code})")
-                if r.status_code == 429 and _is_daily_quota_error(r.text):
-                    cooldown = _rate_limit_cooldown({}, default=300.0, body=r.text)
-                    _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
-                    daily_quota = True
-                    log.warning("Gemini daily quota exhausted; cooldown %.0f seconds", cooldown)
-                    break
+            if r.status_code == 429:
+                ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
+                cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
+                _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
+                daily_quota = _is_daily_quota_error(r.text)
+                log.warning("Gemini %s; cooldown %.0f seconds",
+                            "daily quota exhausted" if daily_quota else "rate limited", cooldown)
+                # A 429 reset applies to this Gemini provider; do not rotate
+                # models and immediately hit the same provider again.
+                break
+            if r.status_code in (500, 503):
+                ai_set(False, f"Gemini quá tải tạm thời (HTTP {r.status_code})")
                 if deadline - time.time() > 6:
                     time.sleep(5)
                 continue

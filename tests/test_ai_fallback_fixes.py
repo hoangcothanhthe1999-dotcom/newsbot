@@ -172,6 +172,18 @@ def test_openrouter_blocks_non_free_environment_override(bot, monkeypatch):
     assert called == []
 
 
+def test_gemini_429_respects_retry_after_header_without_daily_quota(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(
+        429, text="temporary rate limit", headers={"Retry-After": "7200"}))
+    bot._gem_cool[0] = 0.0
+    now = bot.time.time()
+    assert bot._gemini_call("p") is None
+    assert bot._gem_cool[0] >= now + 7200
+
+
 def test_gemini_daily_quota_stops_model_rotation(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
     monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a", "gemini-test-b"])
