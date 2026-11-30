@@ -482,6 +482,7 @@ def test_workflow_runs_groq_from_trusted_base_before_openrouter():
     assert groq_pos < openrouter_pos
     assert "python scripts/groq_review.py" in workflow
     groq_block = workflow[groq_pos:openrouter_pos]
+    assert "timeout-minutes: 12" in groq_block
     assert "PR_HEAD_ROOT: .pr-head" not in groq_block
     assert ".groq-bootstrap" not in workflow
     assert "python .review-tools/scripts/groq_review.py" not in workflow
