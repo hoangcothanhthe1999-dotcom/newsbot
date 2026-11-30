@@ -2531,6 +2531,7 @@ def ai_relevant(pairs):
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
                 "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
+                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
                 "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
@@ -2730,17 +2731,39 @@ def _drug_term_present(text, term):
 
 DRUG_CASE_EXCEPTIONS = (
     "transnational", "cross-border", "cross border", "international drug network",
-    "transnational network", "cross-border network", "drug syndicate", "drug cartel",
-    "organized crime network", "organized criminal network", "cambodia-thailand",
+    "transnational network", "transnational networks", "cross-border network", "cross-border networks",
+    "drug syndicate", "drug syndicates", "drug cartel", "drug cartels",
+    "organized crime network", "organized crime networks",
+    "organized criminal network", "organized criminal networks", "cambodia-thailand",
     "cambodia-vietnam", "border security", "border area", "border crossing",
     "protection racket", "official protection", "high-level corruption",
-    "national campaign", "nationwide campaign", "national strategy", "national policy",
-    "policy", "strategy", "law", "legislation", "regulation", "regulations",
-    "rule", "rules", "procedure", "procedures", "guideline", "guidelines",
-    "protocol", "treatment", "rehabilitation", "addiction", "health", "medical",
-    "គោលនយោបាយ", "ច្បាប់", "បទប្បញ្ញត្តិ", "យុទ្ធសាស្ត្រ", "ការព្យាបាល",
-    "นโยบาย", "กฎหมาย", "กฎระเบียบ", "ยุทธศาสตร์", "การบำบัด", "ฟื้นฟู",
-    "政策", "法律", "法规", "战略", "治疗", "康复",
+    "national campaign", "national campaigns", "nationwide campaign", "nationwide campaigns",
+    "national strategy", "national strategies", "national policy", "national policies",
+    "new policy", "policy on", "policy for", "policy to", "drug policy", "narcotics policy",
+    "new law", "draft law", "amended law", "amendment to the law", "amendment of the law",
+    "amendment to law", "amendment of law", "law on drug control", "drug control law",
+    "amended legislation", "amendment to the law on drug control",
+    "amendment of the law on drug control", "law reform", "law amendment", "new legislation",
+    "draft legislation", "legislation on", "new regulation", "new regulations",
+    "regulations on", "regulation of", "new rule", "new rules", "rules governing",
+    "rules on", "rules for", "procedure for", "procedures for", "guidelines on",
+    "guidelines for", "protocol for", "drug treatment", "addiction treatment",
+    "methamphetamine treatment", "drug rehabilitation", "substance abuse treatment",
+    "addiction rehabilitation", "drug treatment program", "addiction treatment program",
+    "drug rehabilitation program", "addiction rehabilitation program",
+    "drug addiction services", "drug addiction research",
+    "public health policy on drug use", "public health response to drug abuse",
+    "health policy on addiction", "health policy on substance use",
+    "medical research on drug use", "medical research on narcotics",
+    "clinical research on addiction",
+    "គោលនយោបាយថ្មីស្តីពីការគ្រប់គ្រងគ្រឿងញៀន", "គោលនយោបាយស្តីពីគ្រឿងញៀន",
+    "ច្បាប់ថ្មីស្តីពីគ្រឿងញៀន", "សេចក្តីព្រាងច្បាប់ស្តីពីគ្រឿងញៀន",
+    "វិសោធនកម្មច្បាប់ស្តីពីគ្រឿងញៀន", "បទប្បញ្ញត្តិថ្មីស្តីពីគ្រឿងញៀន",
+    "យុទ្ធសាស្ត្រប្រឆាំងគ្រឿងញៀន", "ការព្យាបាលគ្រឿងញៀន", "ការស្តារនីតិសម្បទា",
+    "นโยบายยาเสพติด", "ร่างกฎหมายยาเสพติด", "แก้ไขกฎหมายยาเสพติด",
+    "กฎระเบียบยาเสพติดใหม่", "ยุทธศาสตร์ยาเสพติด", "การบำบัดยาเสพติด", "ฟื้นฟูผู้ติดยา",
+    "禁毒政策", "毒品政策", "禁毒新法", "修订禁毒法律", "禁毒新规",
+    "药物成瘾治疗", "戒毒治疗", "戒毒康复",
     "ឆ្លងដែន", "ព្រំដែន", "បណ្តាញឧក្រិដ្ឋកម្ម", "ពុករលួយ",
     "ข้ามชาติ", "ชายแดน", "เครือข่ายข้ามชาติ", "ทุจริต",
     "跨国", "跨境", "边境", "腐败",
@@ -2757,21 +2780,176 @@ def is_routine_drug_enforcement(it):
         return False
     if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
-    return not any(w in text for w in DRUG_CASE_EXCEPTIONS)
+    return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
+
+
+OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
+    "public healthcare", "healthcare models", "healthcare delivery",
+    "healthcare institutions",
+)
+TOURISM_PROMOTION_MARKERS = (
+    "tourism potential", "tourism roadshow", "tourism promotion",
+    "travel trade representatives",
+    "attract chinese visitors",
+    "ctb, siem reap airport host roadshow", "700 chinese agents",
+)
+TOURISM_POLICY_EXCEPTIONS = (
+    "national tourism policy", "tourism development master plan",
+    "tourism infrastructure investment", "tourism investment policy",
+)
+TOURISM_DIPLOMACY_EXCEPTIONS = (
+    "bilateral talks", "bilateral meeting",
+    "memorandum of understanding", "foreign minister",
+)
+CULTURE_EVENT_TITLE_MARKERS = (
+    "temple restoration", "restoration of beng mealea",
+    "traditional wedding", "intangible cultural heritage",
+    "អាពាហ៍ពិពាហ៍ខ្មែរ", "បេតិកភណ្ឌវប្បធម៌អរូបី",
+)
+FOREIGN_ASSISTANCE_MARKERS = (
+    "china-funded", "chinese-funded", "lancang-mekong cooperation", "lmc special fund",
+    "foreign aid", "development assistance", "grant from",
+    "loan from", "funded by the government of",
+)
+PROVINCIAL_COURTESY_ACTOR_MARKERS = (
+    "provincial administration", "provincial governor", "provincial delegation",
+    "provincial leader", "provincial chief", "provincial authorities",
+)
+PROVINCIAL_COURTESY_EVENT_MARKERS = (
+    "agricultural products festival",
+)
+PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
+    "investment agreement", "trade agreement", "security agreement",
+    "border management agreement", "investment project", "market access",
+    "trade corridor", "industrial cooperation", "joint infrastructure",
+    "policy decision", "joint patrol",
+)
+ROUTINE_TAX_COMPLIANCE_MARKERS = (
+    "monthly tax return", "monthly tax filing", "monthly tax payment",
+    "tax return deadline", "deadline for monthly tax",
+    "បង់ពន្ធប្រចាំខែ", "ដាក់លិខិតប្រកាសពន្ធប្រចាំខែ",
+    "ការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែ",
+)
+TAX_POLICY_EXCEPTIONS = (
+    "new tax rate", "tax reform", "new tax law", "tax policy",
+    "tax exemption", "tax incentive", "tax code amendment",
+    "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
+)
+TAX_POLICY_BODY_EXCEPTIONS = (
+    # Strong substantive policy signals; generic footer phrases such as "tax policy"
+    # and "tax exemption" are deliberately excluded.
+    "new tax rate", "tax reform", "new tax law", "tax rate increase",
+    "tax rate reduction", "national tax reform", "tax code amendment",
+    "nationwide tax rate", "revised national tax rate",
+    "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ",
+)
+
+
+def has_positive_marker(text, markers):
+    """Match substantive markers only when they are not negated in the same clause."""
+    clauses = re.split(r"[.!?;]+|\bbut\b|\bhowever\b|\balthough\b", text.lower())
+    prefix_negation = re.compile(
+        r"\b(?:no|not|without|none|neither|never|absence of|lack of)(?:[\s,]+\w+){0,3}\s*$"
+    )
+    suffix_negation = re.compile(
+        r"\b(?:is|are|was|were|has|have|had|did|does|do|will|would|can|could|should|may|might|must)\s+not\b"
+        r"|\b(?:isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|didn't|doesn't|don't|won't|wouldn't|can't|couldn't|shouldn't)\b"
+        r"|\bnever\b|\bnot\s+(?:signed|approved|agreed|adopted|concluded|established|implemented|secured|created)\b"
+    )
+    for clause in clauses:
+        for marker in markers:
+            for match in re.finditer(re.escape(marker), clause):
+                prefix = clause[:match.start()].replace("not only", "")
+                suffix = clause[match.end():match.end() + 80]
+                if prefix_negation.search(prefix) or suffix_negation.search(suffix):
+                    continue
+                return True
+    return False
+
+def is_out_of_scope_cambo_content(it):
+    """Chặn các ca ngoài phạm vi đã được xác nhận từ log production; không chặn chính sách cấp quốc gia."""
+    title = str(it.get("title", "")).lower()
+    text = _cambo_text(it)
+    foreign_assistance = has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
+    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
+        return True
+    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
+        return True
+    if (
+        any(w in text for w in PROVINCIAL_COURTESY_ACTOR_MARKERS)
+        and any(w in text for w in PROVINCIAL_COURTESY_EVENT_MARKERS)
+        and not has_positive_marker(text, PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+        and not foreign_assistance
+    ):
+        return True
+    if any(w in text for w in ROUTINE_TAX_COMPLIANCE_MARKERS):
+        title_has_policy = any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        # A tax notice is only rescued by body-level policy language when it is
+        # tied to identifiable foreign assistance; generic footer text is not enough.
+        body_tax_policy = any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
+        funded_tax_policy = foreign_assistance and any(w in text for w in TAX_POLICY_EXCEPTIONS)
+        return not (title_has_policy or body_tax_policy or funded_tax_policy)
+    ambassador_meeting = (
+        "ambassador" in text
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
+    )
+    formal_mou = re.search(r"\bmou\b", text) is not None
+    tourism_diplomacy = (
+        any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or ambassador_meeting
+        or formal_mou
+    )
+    return (
+        any(w in text for w in TOURISM_PROMOTION_MARKERS)
+        and not any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        and not tourism_diplomacy
+        and not foreign_assistance
+    )
+
+
+def has_cambo_scope_override(it):
+    """Positive scope signals that must survive the generic junk-title gate."""
+    text = _cambo_text(it)
+    title = str(it.get("title", "")).lower()
+    foreign_assistance = has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
+    ambassador_meeting = (
+        "ambassador" in text
+        and (
+            re.search(r"\bmet\b", text) is not None
+            or any(w in text for w in ("meeting", "held talks", "discussed", "consultation"))
+        )
+    )
+    formal_mou = re.search(r"\bmou\b", text) is not None
+    return (
+        foreign_assistance
+        or ambassador_meeting
+        or formal_mou
+        or any(w in title for w in TAX_POLICY_EXCEPTIONS)
+        or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
+        or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
+        or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
+        or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
+    )
 
 
 def pre_decide(tag, it):
-    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ (tin thể thao/giải trí rõ ràng), None = hỏi AI.
+    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if tag != CAMBO_TAG:
         return None
+    if is_out_of_scope_cambo_content(it):
+        return False
     if is_greeting_only(it):
         return False
     if is_routine_drug_enforcement(it):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
-    if not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
+    if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
+            and not has_cambo_scope_override(it)):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
         # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
