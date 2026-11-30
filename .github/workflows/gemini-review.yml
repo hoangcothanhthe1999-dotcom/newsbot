@@ -193,7 +193,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python scripts/groq_review.py
 
-      # OpenRouter là tầng dự phòng cuối sau khi Groq thất bại.
+      # Dùng outcome (không dùng conclusion): continue-on-error có thể làm conclusion thành success dù script thất bại.
+      # Chỉ gọi OpenRouter khi Groq thực sự lỗi; nếu Groq bị skipped do Gemini PASS thì không gọi.
       - name: OpenRouter free kiểm định dự phòng
         id: openrouter
         if: steps.groq.outcome == 'failure'

@@ -342,3 +342,48 @@ def test_groq_classifies_model_permission_403_without_leaking_response():
         "http_403_permission_permissions_error_model_permission_blocked_project"
     )
     assert "blocked at the project level" not in code
+
+
+def test_groq_retries_once_when_review_template_has_an_empty_section(tmp_path, monkeypatch):
+    sha, output = prepare_context(tmp_path, monkeypatch)
+    invalid = valid_summary(sha).replace("Lỗi thông thường: 0", "Lỗi thông thường: ")
+    responses = [invalid, valid_summary(sha)]
+    prompts = []
+
+    class FakeResponse:
+        def __init__(self, content):
+            self.content = content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "model": groq_review.DEFAULT_MODEL,
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": self.content},
+                }],
+            }).encode()
+
+    def fake_urlopen(request, timeout):
+        payload = json.loads(request.data.decode())
+        prompts.append(payload["messages"][1]["content"])
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
+    assert groq_review.main() == 0
+    assert len(prompts) == 2
+    assert "YÊU CẦU SỬA ĐỊNH DẠNG" in prompts[1]
+    assert "KET_LUAN: PASS" in output.read_text(encoding="utf-8")
+
+
+def test_groq_prompt_explicitly_forbids_empty_sections():
+    import inspect
+
+    source = inspect.getsource(groq_review.main)
+    assert "Mỗi mục trong 6 mục bắt buộc phải có nội dung cụ thể" in source
+    assert groq_review.MAX_COMPLETION_TOKENS == 1_536

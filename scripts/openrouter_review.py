@@ -100,7 +100,13 @@ def contains_secret(text: str) -> bool:
 
 
 def review_summary_error(summary: str, expected_sha: str) -> str | None:
-    """Require the exact SHA and the complete, ordered eight-line template."""
+    """Require the exact SHA, ordered unique sections, and final verdict.
+
+    Section bodies may span multiple lines because providers sometimes wrap
+    otherwise valid review content. The structural contract remains strict:
+    one SHA line, six ordered unique headings with non-empty bodies, and one
+    exact final verdict line.
+    """
     valid_verdicts = {
         "KET_LUAN: PASS",
         "KET_LUAN: FAIL",
@@ -134,14 +140,27 @@ def review_summary_error(summary: str, expected_sha: str) -> str | None:
         if len(matches) != 1:
             return "missing_or_duplicate_required_section"
         position = matches[0]
-        if not lines[position][len(prefix):].strip():
-            return "empty_required_section"
         section_positions.append(position)
 
     if section_positions != sorted(section_positions):
         return "required_sections_out_of_order"
-    if len(lines) != len(required_sections) + 2:
-        return "unexpected_summary_lines"
+    if section_positions[0] != 1:
+        return "unexpected_content_before_sections"
+
+    # Treat wrapped lines as continuation of the current section. A section
+    # is non-empty when either its heading carries text or a continuation
+    # line appears before the next required heading/final verdict.
+    for index, position in enumerate(section_positions):
+        prefix = required_sections[index] + ":"
+        inline_content = lines[position][len(prefix):].strip()
+        next_position = (
+            section_positions[index + 1]
+            if index + 1 < len(section_positions)
+            else len(lines) - 1
+        )
+        continuation = any(line.strip() for line in lines[position + 1:next_position])
+        if not inline_content and not continuation:
+            return "empty_required_section"
     return None
 
 def valid_review_summary(summary: str, expected_sha: str) -> bool:
@@ -382,13 +401,70 @@ def main() -> int:
         return fail("possible_secret_in_model_output")
     summary_error = review_summary_error(summary, sha_match.group(1))
     if summary_error:
-        usage = result.get("usage") or {}
-        finish_reason = str(choice.get("finish_reason", "unknown"))
-        completion_tokens = usage.get("completion_tokens", "unknown")
-        return fail(
-            f"incomplete_or_invalid_review_summary_{summary_error}_"
-            f"{finish_reason}_t{completion_tokens}"
+        # One bounded format-repair attempt; validation remains fail-closed.
+        repair_payload = dict(payload)
+        repair_payload["messages"] = [
+            {
+                "role": "system",
+                "content": system_prompt
+                + "\n\nFORMAT REPAIR: previous response failed strict validation. "
+                + "Re-review the same PR and output exactly eight non-empty lines. "
+                + "Do not duplicate or omit sections or add commentary. Preserve exact SHA.",
+            },
+            {
+                "role": "user",
+                "content": user_prompt
+                + "\n\nYÊU CẦU ĐỊNH DẠNG LẠI: đánh giá lại cùng nội dung, xuất đúng 8 dòng, "
+                + "đủ mỗi mục đúng một lần, không thêm dòng, không bỏ mục; "
+                + "nếu không phát hiện vấn đề hãy ghi rõ Không phát hiện.",
+            },
+        ]
+        repair_request = urllib.request.Request(
+            API_URL,
+            data=json.dumps(repair_payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://github.com/hoangcothanhthe1999-dotcom/newsbot",
+                "X-Title": "NewsBot independent PR review format repair",
+            },
+            method="POST",
         )
+        try:
+            with urllib.request.urlopen(repair_request, timeout=120) as response:
+                repaired = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return fail(f"format_repair_http_{exc.code}")
+        except (urllib.error.URLError, TimeoutError):
+            return fail("format_repair_network_or_timeout")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return fail("format_repair_invalid_api_response")
+
+        if not isinstance(repaired, dict) or repaired.get("model") != DEFAULT_MODEL:
+            return fail("format_repair_unapproved_model")
+        try:
+            repaired_choice = repaired["choices"][0]
+            repaired_message = repaired_choice["message"]
+            repaired_content = repaired_message.get("content")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            return fail("format_repair_missing_model_content")
+        if isinstance(repaired_content, str):
+            repaired_summary = repaired_content
+        elif isinstance(repaired_content, list):
+            repaired_summary = "\n".join(
+                part["text"] for part in repaired_content
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
+        else:
+            repaired_summary = ""
+        if str(repaired_choice.get("finish_reason", "unknown")) != "stop":
+            return fail("format_repair_output_not_complete")
+        if contains_secret(repaired_summary):
+            return fail("possible_secret_in_repaired_model_output")
+        repaired_error = review_summary_error(repaired_summary, sha_match.group(1))
+        if repaired_error:
+            return fail(f"format_repair_invalid_summary_{repaired_error}")
+        summary = repaired_summary
 
     write_output("summary", summary.strip())
     write_output("model", model_used)
