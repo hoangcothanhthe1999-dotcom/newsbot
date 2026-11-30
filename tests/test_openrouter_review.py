@@ -55,7 +55,7 @@ def test_review_summary_error_accepts_complete_exact_template():
     assert review_summary_error(summary, "b" * 40) is None
 
 
-def test_review_summary_rejects_out_of_order_and_extra_lines():
+def test_review_summary_rejects_out_of_order_and_accepts_wrapped_section_bodies():
     sha = "c" * 40
     summary = "\n".join(
         (
@@ -72,7 +72,13 @@ def test_review_summary_rejects_out_of_order_and_extra_lines():
     lines = summary.splitlines()
     out_of_order = "\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
     assert review_summary_error(out_of_order, sha) == "required_sections_out_of_order"
-    assert review_summary_error(summary.replace("\nKET_LUAN:", "\nExtra line\nKET_LUAN:"), sha) == "unexpected_summary_lines"
+    wrapped = summary.replace(
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Kiểm tra logic:\nĐã kiểm tra toàn bộ nhánh xử lý và dữ liệu đầu vào.",
+    )
+    assert review_summary_error(wrapped, sha) is None
+    assert review_summary_error("Extra preamble\n" + summary, sha) == "missing_or_mismatched_sha"
+    assert review_summary_error(summary + "\nExtra trailing line", sha) == "missing_exact_final_verdict"
 
 
 def test_reviewer_model_is_explicitly_free():
