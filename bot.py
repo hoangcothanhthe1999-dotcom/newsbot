@@ -2750,12 +2750,12 @@ def is_routine_drug_enforcement(it):
 
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
-    "healthcare institutions", "public health policy",
+    "healthcare institutions",
 )
 TOURISM_PROMOTION_MARKERS = (
     "tourism potential", "tourism roadshow", "tourism promotion",
-    "travel trade representatives", "travel agents",
-    "attract chinese visitors", "visit cambodia",
+    "travel trade representatives",
+    "attract chinese visitors",
     "ctb, siem reap airport host roadshow", "700 chinese agents",
 )
 TOURISM_POLICY_EXCEPTIONS = (

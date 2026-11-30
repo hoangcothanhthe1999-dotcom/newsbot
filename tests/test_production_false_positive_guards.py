@@ -27,6 +27,58 @@ def test_sri_lanka_healthcare_models_are_out_of_scope():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
+def test_border_talks_visit_to_cambodia_is_not_misclassified_as_tourism():
+    story = _story(
+        "Thai Prime Minister to visit Cambodia for border talks",
+        "The Thai Prime Minister will meet Cambodian leaders to discuss the border situation.",
+        domain="thaigov.go.th",
+        source="Thai Government",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_hun_manet_invitation_for_vietnamese_prime_minister_is_preserved():
+    story = _story(
+        "Hun Manet invites Vietnamese PM to visit Cambodia",
+        "The invitation concerns bilateral relations and cooperation.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_un_secretary_general_official_visit_is_not_tourism_promotion():
+    story = _story(
+        "UN Secretary-General to visit Cambodia",
+        "The official visit will include meetings with senior Cambodian leaders.",
+        domain="un.org",
+        source="United Nations",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_travel_agent_restriction_during_border_row_is_preserved():
+    story = _story(
+        "Thailand bans Cambodian travel agents amid border row",
+        "The measure was announced amid Cambodia-Thailand border tensions.",
+        domain="thaigov.go.th",
+        source="Thai Government",
+        official=True,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_prime_minister_public_health_policy_announcement_is_preserved():
+    story = _story(
+        "Cambodia public health policy overhaul announced by PM Hun Manet",
+        "Prime Minister Hun Manet announced a nationwide policy overhaul.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
 def test_tourism_roadshow_for_chinese_agents_is_out_of_scope():
     story = _story(
         "CTB, Siem Reap airport host roadshow for 700 Chinese agents",
