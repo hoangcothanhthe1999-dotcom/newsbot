@@ -1,7 +1,9 @@
 """Test offline cho sửa lỗi audit 24/11/2026: Groq/Cloudflare dự phòng (không gọi mạng thật)."""
+import email.utils
 import importlib
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -215,3 +217,30 @@ def test_gemini_wrapper_preserves_daily_quota_when_groq_succeeds(bot, monkeypatc
     bot._gem_cool[0] = 0.0
     assert bot.gemini("p") == "groq-result"
     assert bot._gem_cool[0] > bot.time.time() + 80000
+
+
+def test_daily_quota_error_variants_are_recognized(bot):
+    assert bot._is_daily_quota_error("quota exhausted")
+    assert bot._is_daily_quota_error("daily cap reached")
+    assert bot._is_daily_quota_error({"error": {"message": "Daily cap exceeded"}})
+
+
+def test_retry_after_is_clamped_and_http_date_is_supported(bot):
+    assert bot._rate_limit_cooldown({"Retry-After": "172800"}) == 86400.0
+    retry_at = datetime.now(UTC) + timedelta(hours=2)
+    http_date = email.utils.format_datetime(retry_at, usegmt=True)
+    cooldown = bot._rate_limit_cooldown({"Retry-After": http_date})
+    assert 7190 <= cooldown <= 7200
+
+
+@pytest.mark.parametrize("status", [402, 403])
+def test_openrouter_unavailable_free_model_cools_down_and_fallback_can_continue(bot, monkeypatch, status):
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "fake-openrouter")
+    monkeypatch.setattr(bot, "OPENROUTER_MODEL", "provider/free-model:free")
+    calls = []
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (calls.append(True) or FakeResp(status, text="model no longer available")))
+    now = bot.time.time()
+    assert bot._openrouter_call("p") is None
+    assert bot._orr["off_until"] >= now + 3599
+    assert bot._openrouter_call("p") is None
+    assert calls == [True]

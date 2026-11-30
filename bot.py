@@ -1957,6 +1957,7 @@ def _is_daily_quota_error(body):
         "daily quota", "daily limit", "per day quota", "per-day quota",
         "quota per day", "requests per day", "tokens per day",
         "limit for the day", "day's quota", "daily usage limit",
+        "quota exhausted", "daily cap reached", "daily cap exceeded",
     ))
 
 
@@ -1969,7 +1970,13 @@ def _rate_limit_cooldown(headers, default=60.0, body=None):
         try:
             candidates.append(float(retry_after))
         except (TypeError, ValueError):
-            pass
+            try:
+                retry_at = email.utils.parsedate_to_datetime(str(retry_after))
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=UTC)
+                candidates.append((retry_at - datetime.now(UTC)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
     for key in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
         value = str(headers.get(key) or "").strip().lower()
         if not value:
