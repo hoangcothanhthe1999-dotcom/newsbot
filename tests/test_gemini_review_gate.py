@@ -1,13 +1,33 @@
 """Tests for fail-closed Gemini review verdict selection."""
+import json
+import textwrap
 from pathlib import Path
 
 from scripts.gemini_review_gate import (
     fallback_routing_is_valid,
     main,
+    openrouter_routing_is_valid,
+    openrouter_should_run,
     parse_verdict,
+    review_summary_error,
     select_summary,
     should_run_openrouter_fallback,
+    write_openrouter_route,
 )
+
+
+def _valid_summary(sha="a" * 40, verdict="PASS"):
+    return "\n".join((
+        f"SHA đã soát: {sha}",
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Lỗi nghiêm trọng: 0",
+        "Lỗi thông thường: 0",
+        "Test đối kháng đề xuất: Không có.",
+        "Test hồi quy đủ sức: Đã xem xét.",
+        "Phạm vi thay đổi: Đúng.",
+        f"KET_LUAN: {verdict}",
+    ))
+
 
 
 def test_two_failed_gemini_steps_cannot_pass_from_stale_summary():
@@ -72,6 +92,26 @@ def test_review_artifact_is_unique_per_run_attempt():
 
 def test_verdict_marker_must_be_the_final_nonempty_line():
     assert parse_verdict("KET_LUAN: PASS\nAdditional text") == "INCONCLUSIVE"
+
+
+
+def test_review_summary_rejects_empty_wrapped_section_body():
+    sha = "f" * 40
+    summary = _valid_summary(sha).replace(
+        "Test \u0111\u1ed1i kh\u00e1ng \u0111\u1ec1 xu\u1ea5t: Kh\u00f4ng c\u00f3.",
+        "Test \u0111\u1ed1i kh\u00e1ng \u0111\u1ec1 xu\u1ea5t:\nC\u1ea3nh b\u00e1o:",
+    )
+    assert review_summary_error(summary, sha) == "empty_required_section"
+
+
+def test_review_summary_accepts_wrapped_warning_line_inside_section():
+    sha = "d" * 40
+    summary = _valid_summary(sha).replace(
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t: Kh?ng c?.",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:\nKh?ng c?.",
+    )
+    assert review_summary_error(summary, sha) is None
+    assert review_summary_error(summary + "\nAdditional text", sha) == "missing_exact_final_verdict"
 
 
 
@@ -164,18 +204,46 @@ def test_gate_rejects_stale_gemini_pass_when_quota_fallback_was_skipped(
 
     assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
     result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
-    assert "fallback không khớp" in result
+    assert "fallback_routing_mismatch" in result
 
 
 def test_gate_accepts_fallback_after_quota_skips_gemini_retry(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "a" * 40)
     monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
     monkeypatch.setenv("GEMINI1_SUMMARY", "")
     monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
     monkeypatch.setenv("GEMINI2_SUMMARY", "")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
     monkeypatch.setenv("FALLBACK_OUTCOME", "success")
-    monkeypatch.setenv("FALLBACK_SUMMARY", "Review complete\nKET_LUAN: PASS")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary())
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_accepts_openrouter_summary_with_wrapped_warning_after_groq_failure(
+    tmp_path, monkeypatch
+):
+    sha = "e" * 40
+    summary = _valid_summary(sha).replace(
+        "L?i th?ng th??ng: 0\nTest ??i kh?ng ?? xu?t: Kh?ng c?.",
+        "L?i th?ng th??ng: 0\nC?nh b?o: 0\nTest ??i kh?ng ?? xu?t:\n1. Ki?m tra tr??ng h?p l?i m?ng.",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", summary)
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
@@ -234,7 +302,7 @@ def test_fallback_routing_outcome_must_match_decision_matrix():
 
 def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, monkeypatch):
     sha = "a" * 40
-    valid_summary = "\\n".join(
+    valid_summary = "\n".join(
         (
             f"SHA đã soát: {sha}",
             "Kiểm tra logic: Không phát hiện lỗi.",
@@ -256,6 +324,8 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     monkeypatch.setenv("FALLBACK_SUMMARY", valid_summary)
     monkeypatch.setenv("GEMINI_ERRORS", "")
     monkeypatch.setenv("FALLBACK_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
     main()
 
@@ -263,16 +333,299 @@ def test_gate_main_rejects_unexpected_fallback_after_gemini_success(tmp_path, mo
     assert "INCONCLUSIVE" in result
     assert "KET_LUAN: PASS" not in result
 
-def test_review_uses_pinned_latest_base_branch_commit_not_stale_pr_payload():
+def test_review_uses_trusted_base_checkout_and_fetches_pr_head_as_data():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "id: base" in workflow
-    assert 'BASE_REF: ${{ github.event.pull_request.base.ref }}' in workflow
-    assert 'python scripts/resolve_review_base.py --remote origin --branch "$BASE_REF" --github-output "$GITHUB_OUTPUT"' in workflow
-    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
-    assert "BASE_SHA: ${{ steps.base.outputs.sha }}" in workflow
+    assert "pull_request_target:" in workflow
+    assert "ref: ${{ github.event.pull_request.base.ref }}" in workflow
+    assert 'run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in workflow
+    assert 'fetch --no-tags origin "$PR_SHA"' in workflow
+    assert 'http.extraheader="AUTHORIZATION: basic $AUTH"' in workflow
+    assert "path: .pr-head" in workflow
+    assert "find .pr-head -type l -delete" in workflow
+    assert "rm -rf .pr-head/.gemini .pr-head/GEMINI.md" in workflow
+    assert workflow.index("rm -rf .pr-head/.gemini .pr-head/GEMINI.md") < workflow.index("- name: Gemini kiểm định")
+    assert "persist-credentials: false" in workflow
+    assert "persist-credentials: true" not in workflow
+    assert 'GH_TOKEN: ${{ github.token }}' in workflow
+    assert 'python scripts/build_review_diff.py --base "$BASE_SHA" --head "$SHA" --output .gemini-review/pr.diff' in workflow
     assert "github.event.pull_request.base.sha" not in workflow
+
+
+def test_summary_gate_requires_exact_sha_and_all_ordered_sections():
+    sha = "b" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary, sha) is None
+    assert review_summary_error(summary, "c" * 40) == "missing_or_mismatched_sha"
+    assert review_summary_error(summary.replace("Test đối kháng đề xuất: Không có.\n", ""), sha) == "missing_or_duplicate_required_section"
+    assert review_summary_error(summary.replace("Phạm vi thay đổi: Đúng.\n", ""), sha) == "missing_or_duplicate_required_section"
+
+
+def test_summary_gate_rejects_extra_lines_and_wrong_section_order():
+    sha = "d" * 40
+    summary = _valid_summary(sha)
+    assert review_summary_error(summary + "\nLời kết", sha) == "missing_exact_final_verdict"
+    lines = summary.splitlines()
+    lines[2], lines[3] = lines[3], lines[2]
+    assert review_summary_error("\n".join(lines), sha) == "required_sections_out_of_order"
+
+
+def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "e" * 40)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", _valid_summary("f" * 40))
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "skipped")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "missing_or_mismatched_sha" in result
+    assert "KET_LUAN: PASS" not in result
+
+
+
+def test_openrouter_runs_after_groq_failure_or_non_definitive_summary():
+    sha = "a" * 40
+    cases = (
+        ("failure", "", True),
+        ("success", _valid_summary(sha, "PASS"), False),
+        ("success", _valid_summary(sha, "FAIL"), False),
+        ("success", _valid_summary(sha, "INCONCLUSIVE"), True),
+        ("success", "", True),
+        ("success", "KET_LUAN: PASS", True),
+        ("success", _valid_summary("b" * 40, "PASS"), True),
+    )
+    for outcome, summary, expected in cases:
+        assert openrouter_should_run(
+            "failure", "failure", False, outcome, summary, sha
+        ) is expected
+    assert not openrouter_should_run("success", "skipped", False, "skipped")
+
+
+def test_workflow_route_helper_uses_full_summary_and_exact_sha(tmp_path, monkeypatch):
+    sha = "a" * 40
+    cases = (
+        (_valid_summary(sha, "PASS"), sha, "false"),
+        (_valid_summary(sha, "FAIL"), sha, "false"),
+        (_valid_summary(sha, "INCONCLUSIVE"), sha, "true"),
+        ("", sha, "true"),
+        ("KET_LUAN: PASS", sha, "true"),
+        (_valid_summary("b" * 40, "PASS"), sha, "true"),
+        (_valid_summary(sha, "PASS"), "", "true"),
+    )
+    for index, (summary, expected_sha, expected) in enumerate(cases):
+        output_path = tmp_path / f"route-{index}.txt"
+        monkeypatch.setenv("GROQ_SUMMARY", summary)
+        monkeypatch.setenv("EXPECTED_SHA", expected_sha)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        write_openrouter_route()
+        assert output_path.read_text(encoding="utf-8") == f"run={expected}\n"
+
+
+def test_openrouter_routing_must_match_validated_groq_summary():
+    sha = "a" * 40
+    cases = (
+        ("failure", "success", "", True),
+        ("success", "skipped", _valid_summary(sha, "PASS"), True),
+        ("success", "success", _valid_summary(sha, "PASS"), False),
+        ("success", "success", _valid_summary(sha, "INCONCLUSIVE"), True),
+        ("success", "skipped", _valid_summary(sha, "INCONCLUSIVE"), False),
+        ("skipped", "skipped", "", True),
+    )
+    for groq, openrouter, summary, expected in cases:
+        assert openrouter_routing_is_valid(
+            "failure", "failure", False, groq, openrouter, summary, sha
+        ) is expected
+
+
+def test_gate_accepts_openrouter_after_groq_inconclusive(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "INCONCLUSIVE"))
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_gate_rejects_openrouter_when_groq_has_definitive_fail(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "FAIL"))
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+
+def test_openrouter_fail_or_inconclusive_never_becomes_pass(tmp_path, monkeypatch):
+    sha = "a" * 40
+    for verdict in ("FAIL", "INCONCLUSIVE"):
+        case_dir = tmp_path / verdict
+        case_dir.mkdir()
+        monkeypatch.chdir(case_dir)
+        monkeypatch.setenv("EXPECTED_SHA", sha)
+        monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+        monkeypatch.setenv("GEMINI1_SUMMARY", "")
+        monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+        monkeypatch.setenv("GEMINI2_SUMMARY", "")
+        monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+        monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+        monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha, "INCONCLUSIVE"))
+        monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+        monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha, verdict))
+        monkeypatch.setenv("GEMINI_ERRORS", "")
+        monkeypatch.setenv("FALLBACK_ERRORS", "")
+        monkeypatch.setenv("OPENROUTER_ERRORS", "")
+        output_path = case_dir / "github-output.txt"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        main()
+        result = output_path.read_text(encoding="utf-8")
+        assert f"verdict={verdict}" in result
+        assert "verdict=PASS" not in result
+
+
+def test_groq_success_missing_verdict_routes_to_openrouter_pass(tmp_path, monkeypatch):
+    sha = "a" * 40
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "success")
+    monkeypatch.setenv("FALLBACK_SUMMARY", _valid_summary(sha).rsplit("KET_LUAN:", 1)[0])
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "success")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", _valid_summary(sha, "PASS"))
+    monkeypatch.setenv("GEMINI_ERRORS", "")
+    monkeypatch.setenv("FALLBACK_ERRORS", "")
+    monkeypatch.setenv("OPENROUTER_ERRORS", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+    main()
+    assert "verdict=PASS" in output_path.read_text(encoding="utf-8")
+
+
+def test_workflow_runs_verdict_gate_from_trusted_base_checkout():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "pull_request_target:" in workflow
+    assert "python scripts/gemini_review_gate.py" in workflow
+    assert "python .review-tools/scripts/gemini_review_gate.py" not in workflow
+
+
+def test_workflow_runs_groq_from_trusted_base_before_openrouter():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    groq_pos = workflow.index("- name: Groq kiểm định dự phòng")
+    openrouter_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
+    assert groq_pos < openrouter_pos
+    assert "python scripts/groq_review.py" in workflow
+    groq_block = workflow[groq_pos:openrouter_pos]
+    assert "timeout-minutes: 13" in groq_block
+    assert "PR_HEAD_ROOT: .pr-head" not in groq_block
+    assert ".groq-bootstrap" not in workflow
+    assert "python .review-tools/scripts/groq_review.py" not in workflow
+    assert "id: groq_route" in workflow
+    assert "python scripts/gemini_review_gate.py --check-openrouter" in workflow
+    assert "steps.groq_route.outputs.run == 'true'" in workflow
+
+def test_external_actions_are_pinned_to_verified_commit_shas():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    assert "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" in workflow
+    assert "google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51" in workflow
+    assert workflow.count("gemini_cli_version: '0.71.1'") == 2
+    assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
+    assert "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" in workflow
+
+
+
+def test_gemini_cli_settings_use_nested_read_only_allowlist():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    marker = "settings: |-"
+    settings_blocks = []
+    search_from = 0
+    while True:
+        try:
+            start = workflow.index(marker, search_from) + len(marker)
+        except ValueError:
+            break
+        start = workflow.index("\n", start) + 1
+        end = workflow.index("\n          prompt:", start)
+        settings_blocks.append(json.loads(textwrap.dedent(workflow[start:end])))
+        search_from = end
+
+    assert len(settings_blocks) == 2
+    for settings in settings_blocks:
+        assert settings["tools"]["core"] == [
+            "read_file",
+            "read_many_files",
+            "glob",
+            "grep_search",
+            "list_directory",
+        ]
+        assert settings["mcpServers"] == {}
+        assert "coreTools" not in settings
+        assert not {
+            "ShellTool", "WriteFileTool", "EditTool", "WebFetchTool",
+            "WebSearchTool", "MemoryTool", "McpTool",
+        }.intersection(settings["tools"]["core"])
+
+
+def test_pull_request_target_is_scoped_to_main():
+    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    trigger = workflow.split("pull_request_target:", 1)[1].split("permissions:", 1)[0]
+    assert "branches: [main]" in trigger
+    for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):
+        assert path in trigger
