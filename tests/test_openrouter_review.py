@@ -620,3 +620,54 @@ def test_openrouter_main_fails_closed_when_model_identity_is_missing(
     )
     assert openrouter_review.main() == 1
     assert "UNAPPROVED_MODEL" in output_path.read_text(encoding="utf-8")
+
+
+def test_openrouter_retries_once_when_summary_has_duplicate_or_missing_sections(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    valid = "\n".join((
+        f"SHA đã soát: {sha}",
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Lỗi nghiêm trọng: Không phát hiện.",
+        "Lỗi thông thường: Không phát hiện.",
+        "Test đối kháng đề xuất: Kiểm tra đầu vào.",
+        "Test hồi quy đủ sức: Đã xác định.",
+        "Phạm vi thay đổi: Đúng phạm vi.",
+        "KET_LUAN: PASS",
+    ))
+    malformed = valid.replace("Lỗi nghiêm trọng:", "Lỗi thông thường:")
+    responses = [malformed, valid]
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, summary):
+            self.summary = summary
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "model": DEFAULT_MODEL,
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": self.summary},
+                }],
+            }).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data.decode()))
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", fake_urlopen)
+    assert openrouter_review.main() == 0
+    assert len(requests) == 2
+    assert "FORMAT REPAIR" in requests[1]["messages"][0]["content"]
+    output = output_path.read_text(encoding="utf-8")
+    assert "KET_LUAN: PASS" in output
