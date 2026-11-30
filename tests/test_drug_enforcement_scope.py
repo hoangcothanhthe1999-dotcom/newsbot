@@ -93,13 +93,35 @@ def test_internet_and_network_substrings_are_not_enforcement_actions(bot, title)
     assert not bot.is_routine_drug_enforcement(_item(title))
 
 
-@pytest.mark.parametrize("title", [
-    "Government proposes new regulations on drug arrests",
-    "Cambodia reviews rules governing drug raids",
-    "Police seize narcotics as new guidelines on enforcement are announced",
-])
-def test_drug_law_and_procedure_articles_are_not_routine_busts(bot, title):
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Police dismantle drug syndicates in Phnom Penh, arrest 10 and seize 2kg of methamphetamine",
+        "Police arrest 12 and seize heroin in raids on drug cartels operating in Cambodia",
+        "Hun Manet launches national campaigns against drugs; police arrested 900 and seized 4 tonnes of meth",
+    ],
+)
+def test_plural_organized_crime_and_national_campaign_exceptions_are_preserved(bot, title):
     assert not bot.is_routine_drug_enforcement(_item(title))
+
+
+def test_amended_law_on_drug_control_is_preserved(bot):
+    story = _item("Police arrest suspects as amended Law on Drug Control takes effect")
+    assert not bot.is_routine_drug_enforcement(story)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "សូមអគុណគោលនយោបាយថ្មីស្តីពីការគ្រប់គ្រងគ្រឿងញៀនសម្រាប់សិស្ស",
+        "นโยบายยาเสพติดและการบำบัดยาเสพติดสำหรับผู้ป่วย",
+        "关于禁毒政策以及戒毒康复的最新措施",
+    ],
+)
+def test_non_english_policy_phrases_embedded_in_native_script_are_detected(bot, description):
+    story = _item("Police seize ketamine in a routine operation")
+    story["desc"] = description
+    assert not bot.is_routine_drug_enforcement(story)
 
 
 def test_law_enforcement_phrase_does_not_exempt_a_routine_drug_bust(bot):
