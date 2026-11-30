@@ -141,14 +141,14 @@ def test_split_review_diff_splits_one_large_hunk_without_losing_lines():
 def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_deletions():
     body = []
     for index in range(120):
-        body.append(f" context line {index:04d} " + ("c" * 35) + "\\n")
-        body.append(f"-old line {index:04d} " + ("o" * 35) + "\\n")
-        body.append(f"+new line {index:04d} " + ("n" * 35) + "\\n")
+        body.append(f" context line {index:04d} " + ("c" * 35) + "\n")
+        body.append(f"-old line {index:04d} " + ("o" * 35) + "\n")
+        body.append(f"+new line {index:04d} " + ("n" * 35) + "\n")
     diff = (
-        "diff --git a/mixed.py b/mixed.py\\n"
-        "index 1111111..2222222 100644\\n"
-        "--- a/mixed.py\\n+++ b/mixed.py\\n"
-        "@@ -10,240 +20,240 @@ def mixed():\\n"
+        "diff --git a/mixed.py b/mixed.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/mixed.py\n+++ b/mixed.py\n"
+        "@@ -10,240 +20,240 @@ def mixed():\n"
         + "".join(body)
     )
 
@@ -165,13 +165,13 @@ def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_d
     expected_new_start = 20
     for chunk in chunks:
         hunk_header = next(line for line in chunk.splitlines() if line.startswith("@@"))
-        match = re.match(r"^@@ -(\\d+),(\\d+) \\+(\\d+),(\\d+) @@", hunk_header)
+        match = re.match(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@", hunk_header)
         assert match is not None
         old_start, old_count = int(match.group(1)), int(match.group(2))
         new_start, new_count = int(match.group(3)), int(match.group(4))
         assert old_start == expected_old_start
         assert new_start == expected_new_start
-        hunk_body = chunk.split(hunk_header + "\\n", 1)[1].splitlines()
+        hunk_body = chunk.split(hunk_header + "\n", 1)[1].splitlines()
         actual_old = sum(1 for line in hunk_body if line.startswith((" ", "-")))
         actual_new = sum(1 for line in hunk_body if line.startswith((" ", "+")))
         assert old_count == actual_old
