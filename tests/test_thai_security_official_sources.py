@@ -14,7 +14,7 @@ SOURCES = [
     ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
     ("oncb.go.th", "https://www.oncb.go.th/information-news"),
 ]
-# These domains are trusted for search-result provenance only; no direct polling until robots/parser checks pass.
+# All five are trusted for search provenance; only the three in DIRECT_SOURCES are polled after robots/parser verification.
 
 
 @pytest.fixture()
