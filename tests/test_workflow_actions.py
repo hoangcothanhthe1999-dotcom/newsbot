@@ -28,3 +28,11 @@ def test_workflows_use_node24_compatible_action_majors_or_verified_pins():
     for action, accepted_pins in expected.items():
         if action in content:
             assert any(pin in content for pin in accepted_pins), action
+
+
+
+def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
+    content = (WORKFLOWS / "gemini-review.yml").read_text(encoding="utf-8")
+    assert "id: groq_route" in content
+    assert "python scripts/gemini_review_gate.py --check-openrouter" in content
+    assert "steps.groq_route.outputs.run == 'true'" in content

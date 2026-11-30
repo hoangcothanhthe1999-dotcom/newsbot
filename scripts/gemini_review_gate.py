@@ -1,5 +1,6 @@
 # Fail-closed verdict selection for the AI PR review workflow.
 import os
+import sys
 
 VALID_VERDICTS = {
     "KET_LUAN: PASS",
@@ -71,16 +72,48 @@ def select_summary(
     third_summary: str = "",
     fourth_outcome: str = "",
     fourth_summary: str = "",
+    expected_sha: str = "",
 ) -> str:
-    """Only accept output from a reviewer step that completed successfully."""
-    if first_outcome == "success":
-        return first_summary
-    if second_outcome == "success":
-        return second_summary
-    if third_outcome == "success":
-        return third_summary
-    if fourth_outcome == "success":
-        return fourth_summary
+    """Select only a successful reviewer summary bound to the exact PR SHA."""
+    candidates = (
+        (first_outcome, first_summary),
+        (second_outcome, second_summary),
+        (third_outcome, third_summary),
+        (fourth_outcome, fourth_summary),
+    )
+    if not expected_sha:
+        for outcome, summary in candidates:
+            if outcome == "success":
+                return summary
+        return ""
+
+    for outcome, summary in candidates[:2]:
+        if outcome == "success" and review_summary_error(summary, expected_sha) is None:
+            return summary
+
+    groq_outcome, groq_summary = candidates[2]
+    groq_valid = (
+        groq_outcome == "success"
+        and review_summary_error(groq_summary, expected_sha) is None
+    )
+    if groq_valid and parse_verdict(groq_summary) != "INCONCLUSIVE":
+        return groq_summary
+
+    openrouter_outcome, openrouter_summary = candidates[3]
+    if (
+        openrouter_outcome == "success"
+        and review_summary_error(openrouter_summary, expected_sha) is None
+    ):
+        return openrouter_summary
+
+    if groq_valid:
+        return groq_summary
+
+    # Preserve a successful but malformed summary for a precise validation error;
+    # failed/skipped steps are never allowed to contribute stale output.
+    for outcome, summary in candidates:
+        if outcome == "success":
+            return summary
     return ""
 
 
@@ -97,10 +130,21 @@ def openrouter_should_run(
     second_outcome: str,
     quota_exhausted: bool,
     groq_outcome: str,
+    groq_summary: str = "",
+    expected_sha: str = "",
 ) -> bool:
-    return should_run_openrouter_fallback(
+    if not should_run_openrouter_fallback(
         first_outcome, second_outcome, quota_exhausted
-    ) and groq_outcome == "failure"
+    ):
+        return False
+    if groq_outcome == "failure":
+        return True
+    if groq_outcome != "success":
+        return False
+    return (
+        review_summary_error(groq_summary, expected_sha) is not None
+        or parse_verdict(groq_summary) == "INCONCLUSIVE"
+    )
 
 
 def openrouter_routing_is_valid(
@@ -109,9 +153,16 @@ def openrouter_routing_is_valid(
     quota_exhausted: bool,
     groq_outcome: str,
     openrouter_outcome: str,
+    groq_summary: str = "",
+    expected_sha: str = "",
 ) -> bool:
     expected = openrouter_should_run(
-        first_outcome, second_outcome, quota_exhausted, groq_outcome
+        first_outcome,
+        second_outcome,
+        quota_exhausted,
+        groq_outcome,
+        groq_summary,
+        expected_sha,
     )
     actual = openrouter_outcome not in {"", "skipped"}
     return expected == actual
@@ -149,8 +200,15 @@ def main() -> None:
     groq_routing_valid = fallback_routing_is_valid(
         first_outcome, second_outcome, quota_exhausted, third_outcome
     )
+    groq_summary = os.environ.get("FALLBACK_SUMMARY", "")
     openrouter_routing_valid = openrouter_routing_is_valid(
-        first_outcome, second_outcome, quota_exhausted, third_outcome, fourth_outcome
+        first_outcome,
+        second_outcome,
+        quota_exhausted,
+        third_outcome,
+        fourth_outcome,
+        groq_summary,
+        expected_sha,
     )
     routing_valid = groq_routing_valid and openrouter_routing_valid
     summary = (
@@ -163,6 +221,7 @@ def main() -> None:
             os.environ.get("FALLBACK_SUMMARY", ""),
             fourth_outcome,
             os.environ.get("OPENROUTER_SUMMARY", ""),
+            expected_sha,
         )
         if routing_valid
         else ""
@@ -211,5 +270,23 @@ def main() -> None:
     print(f"Kết luận: {verdict}")
 
 
+def write_openrouter_route() -> None:
+    """Expose a fail-closed routing decision for the workflow before OpenRouter."""
+    summary = os.environ.get("GROQ_SUMMARY", "")
+    expected_sha = os.environ.get("EXPECTED_SHA", "").strip().lower()
+    run_fallback = (
+        review_summary_error(summary, expected_sha) is not None
+        or parse_verdict(summary) == "INCONCLUSIVE"
+    )
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        raise RuntimeError("GITHUB_OUTPUT is not set")
+    with open(output_path, "a", encoding="utf-8") as output:
+        output.write(f"run={'true' if run_fallback else 'false'}\n")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 2 and sys.argv[1] == "--check-openrouter":
+        write_openrouter_route()
+    else:
+        main()
