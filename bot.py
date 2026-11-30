@@ -2626,6 +2626,7 @@ HARD_WORDS = ["biên giới", "bien gioi", "cột mốc", "cửa khẩu", "thái
 
 
 THAI_GOV_SELF_DOMAINS = ["thailand.go.th", "thaigov.go.th", "prd.go.th"]
+THAI_MILITARY_DOMAINS = ("mod.go.th", "rta.mi.th", "navy.mi.th", "rtaf.mi.th", "rtarf.mi.th")
 
 
 def hard_official(it):
@@ -2637,7 +2638,7 @@ def hard_official(it):
     # Nguồn chính thức nước ngoài phải qua AI; "border/sanction/senate" đơn lẻ
     # không đủ chứng minh bài nói về Campuchia hoặc an ninh khu vực liên quan.
     if (domain_in(d, FOREIGN_OFFICIAL_DOMAINS) or domain_in(d, THAI_GOV_SELF_DOMAINS)
-            or domain_in(d, ["mod.go.th", "rta.mi.th"])):
+            or domain_in(d, THAI_MILITARY_DOMAINS)):
         return False
     text = (it["title"] + " " + it.get("desc", "")).lower()
     words = HARD_WORDS
@@ -2991,8 +2992,10 @@ THAI_MILITARY_FALLBACK_WORDS = (
     "fighter", "aircraft", "f-16", "f16", "gripen", "jas 39", "drone", "missile",
     "radar", "air defense", "air defence", "howitzer", "armored vehicle", "armoured vehicle",
     "troop", "troops", "deployment", "deploy", "border", "ceasefire",
-    "military exercise", "warship", "submarine",
+    "military exercise", "warship", "submarine", "frigate", "destroyer", "naval vessel",
     "อาวุธ", "รถถัง", "ชายแดน", "หยุดยิง", "ซ้อมรบ", "ฝึกซ้อม",
+    "เรือรบ", "เรือฟริเกต", "เรือดำน้ำ", "เครื่องบินขับไล่", "อากาศยาน", "เรดาร์",
+    "ขีปนาวุธ", "ระบบป้องกันภัยทางอากาศ", "อาวุธปล่อยนำวิถี", "ยุทโธปกรณ์",
 )
 
 
@@ -3012,7 +3015,7 @@ def fallback_ok(it):
 
     # Tin của quân đội Thái về vũ khí, lực lượng, triển khai và an ninh vẫn có giá trị khu vực
     # ngay cả khi tiêu đề không nhắc Campuchia; không mở rộng quy tắc này sang mọi cơ quan Thái.
-    if domain_in(domain, ("mod.go.th", "rta.mi.th")):
+    if domain_in(domain, THAI_MILITARY_DOMAINS):
         # Explicitly unrelated neighboring borders are outside this feed unless Cambodia is involved.
         if any(w in text for w in ("myanmar", "burma", "laos", "malaysia", "vietnam")) and not has_cambodia:
             return False

@@ -198,3 +198,123 @@ def test_thai_military_fighter_procurement_is_kept(bot):
         "www.mod.go.th",
     )
     assert bot.fallback_ok(story) is True
+
+
+@pytest.mark.parametrize("domain", [
+    "rta.mi.th",
+    "navy.mi.th",
+    "welcome-page.rtaf.mi.th",
+    "rtarf.mi.th",
+])
+def test_thai_service_official_sites_are_tier_one_and_trusted(bot, domain):
+    story = item(
+        "Royal Thai military announces procurement of new radar and fighter aircraft",
+        domain,
+    )
+    assert bot.item_tier(story) == 1
+    assert bot.hard_official(story) is False
+    story["gnews"] = True
+    assert bot.scope_ok(story, {"vn": True, "intl": True, "trusted": True}) is True
+
+
+@pytest.mark.parametrize("domain,title", [
+    ("navy.mi.th", "Royal Thai Navy announces procurement of new frigates and radar systems"),
+    ("navy.mi.th", "กองทัพเรือจัดซื้อเรือฟริเกตและระบบเรดาร์"),
+    ("rtaf.mi.th", "Royal Thai Air Force conducts combat aircraft exercise near the border"),
+    ("welcome-page.rtaf.mi.th", "กองทัพอากาศทดสอบเครื่องบินขับไล่และระบบเรดาร์"),
+    ("rtarf.mi.th", "Royal Thai Armed Forces deploy troops for border security operation"),
+])
+def test_thai_service_military_topics_survive_ai_fallback(bot, domain, title):
+    story = item(title, domain)
+    assert bot.fallback_ok(story) is True
+
+
+@pytest.mark.parametrize("domain,title", [
+    ("navy.mi.th", "Royal Thai Navy holds routine staff development workshop"),
+    ("rtaf.mi.th", "Royal Thai Air Force holds annual administrative training seminar"),
+])
+def test_thai_service_routine_administration_does_not_survive_ai_fallback(bot, domain, title):
+    story = item(title, domain)
+    assert bot.fallback_ok(story) is False
+
+
+def test_thai_service_unrelated_myanmar_border_story_is_dropped(bot):
+    story = item(
+        "Royal Thai Navy conducts patrol exercise near Myanmar border",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.navy.mi.th/",
+])
+def test_verified_thai_service_source_is_in_cambodia_topic(bot, url):
+    assert "src:" + url in bot.topic_feeds("campuchia")
+
+
+@pytest.mark.parametrize("url", [
+    "https://rta.mi.th/",
+    "https://welcome-page.rtaf.mi.th/",
+    "https://www.rtarf.mi.th/",
+])
+def test_unverified_thai_service_sites_are_search_only_not_directly_polled(bot, url):
+    assert "src:" + url not in bot.topic_feeds("campuchia")
+
+
+@pytest.mark.parametrize("domain", [
+    "rta.mi.th.attacker.com",
+    "attacker-rta.mi.th",
+    "fake.navy.mi.th.attacker.com",
+    "attacker-rtarf.mi.th",
+])
+def test_thai_military_domain_spoofing_is_not_official_or_trusted(bot, domain):
+    story = item(
+        "Royal Thai military announces procurement of new radar and fighter aircraft",
+        domain,
+    )
+    assert bot.item_tier(story) == 3
+    assert bot.hard_official(story) is False
+    assert bot.fallback_ok(story) is False
+
+
+@pytest.mark.parametrize("neighbor", ["Laos", "Malaysia", "Vietnam"])
+def test_thai_service_neighbor_border_story_is_dropped_without_cambodia_link(bot, neighbor):
+    story = item(
+        f"Royal Thai Navy conducts patrol exercise near {neighbor} border",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
+
+
+
+def test_thai_navy_maritime_patrol_aircraft_and_radar_procurement_is_kept(bot):
+    story = item(
+        "Royal Thai Navy procures new maritime patrol aircraft and defense radar systems",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is True
+
+
+def test_thai_air_force_internal_sports_and_cultural_day_is_dropped(bot):
+    story = item(
+        "Royal Thai Air Force organizes annual internal staff sports day and cultural celebration",
+        "rtaf.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
+
+
+def test_thai_navy_myanmar_border_story_is_kept_when_cambodia_is_also_involved(bot):
+    story = item(
+        "Royal Thai Navy conducts military exercise near Myanmar border and reports Cambodia-Thailand maritime security coordination",
+        "navy.mi.th",
+    )
+    assert bot.fallback_ok(story) is True
+
+
+def test_thai_army_internal_cultural_day_is_dropped(bot):
+    story = item(
+        "Royal Thai Army organizes annual internal cultural day",
+        "rta.mi.th",
+    )
+    assert bot.fallback_ok(story) is False
