@@ -22,7 +22,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
-from urllib.parse import quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qsl, quote_plus, unquote, urljoin, urlparse
 
 import feedparser
 import requests
@@ -261,6 +261,7 @@ def load_state():
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
+    st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
     st["requests"] = {}  # (cũ) kho yêu cầu truy cập: không còn dùng, xoá dữ liệu cũ (state.json công khai)
     return st
@@ -316,6 +317,19 @@ def prune_state():
         STATE["health"] = {u: h for u, h in STATE.get("health", {}).items()
                            if now - max(h.get("last_ok", 0), h.get("since", 0), h.get("skip_until", 0)) < 7 * 86400
                            and not is_vn(domain_of(u.removeprefix("src:")))}
+        # khóa ổn định của link có mã xoay vòng (xem page_link_signature): giữ 30 ngày kể từ lần cuối còn thấy trên trang
+        sigs = STATE.get("pg_sig")
+        if isinstance(sigs, dict):
+            kept = {}
+            for u, d in sigs.items():
+                if not isinstance(d, dict) or is_vn(domain_of(u)):
+                    continue
+                d = {k: r for k, r in d.items() if isinstance(r, (list, tuple)) and len(r) == 2 and now - r[1] < 30 * 86400}
+                if len(d) > 2000:
+                    d = dict(sorted(d.items(), key=lambda kv: kv[1][1], reverse=True)[:2000])
+                if d:
+                    kept[u] = d
+            STATE["pg_sig"] = kept
         # nguồn báo Việt Nam đã bỏ: xóa dấu vết cũ để bot không báo "nguồn lỗi" cho nguồn không còn đọc
         for k in ("resolved", "pg"):
             if isinstance(STATE.get(k), dict):
@@ -684,6 +698,37 @@ def _reader_links(url):
         return None, None
 
 
+# Một số CMS cơ quan nhà nước gắn mã phiên xoay vòng vào link bài: tax.gov.kh ?key=<chuỗi ngẫu nhiên đổi mỗi lần tải>,
+# acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
+# (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn (SỔ LỖI #2).
+_TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
+_TOKEN_VALUE_RE = re.compile(r"^(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}$")
+
+
+def page_link_signature(link, label=""):
+    """Khóa ổn định cho link có mã xoay vòng trong chuỗi truy vấn: tên miền + đường dẫn + tham số ổn định
+    (mã xoay vòng thay bằng *) + tiêu đề chuẩn hóa. Trả None nếu link không có mã như vậy (khi đó dùng chính link)."""
+    try:
+        p = urlparse(str(link or ""))
+        params = parse_qsl(p.query, keep_blank_values=True)
+    except ValueError:
+        return None
+    rotating, stable = False, []
+    for k, v in params:
+        if _TOKEN_NAME_RE.match(k):
+            rotating = True
+            stable.append(("*", v))
+        elif _TOKEN_VALUE_RE.match(v):
+            rotating = True
+            stable.append((k, "*"))
+        else:
+            stable.append((k, v))
+    if not rotating:
+        return None
+    query = "&".join(f"{k}={v}" for k, v in sorted(stable))
+    return f"{p.netloc.lower()}{p.path}?{query}#{norm(label)[:200]}"
+
+
 def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
     if not robots_allows(url):
@@ -710,9 +755,25 @@ def fetch_page(url, name=""):
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})
         first = not seen
-        for link in links:
-            if link not in seen:
+        sigs = STATE.setdefault("pg_sig", {}).setdefault(url, {})
+        migrate = bool(seen) and not sigs   # lần đầu có khóa ổn định trên trang đã theo dõi: không đổ lại bài đang hiển thị
+        for link, label in links.items():
+            sig = page_link_signature(link, label)
+            rec = sigs.get(sig) if sig is not None else None
+            if rec is not None:
+                rec[1] = now
+            if link in seen:
+                if sig is not None and rec is None:
+                    sigs[sig] = [seen[link], now]
+                continue
+            if sig is None:
                 seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+            elif rec is not None:
+                seen[link] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
+            else:
+                born = now - 3 * 86400 if (first or migrate) else now
+                sigs[sig] = [born, now]
+                seen[link] = born
         if len(seen) > 800:
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
