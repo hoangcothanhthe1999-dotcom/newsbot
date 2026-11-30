@@ -522,4 +522,3 @@ def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, m
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
     assert bot.health("tgreader:reader")["ok"] == 1
-
