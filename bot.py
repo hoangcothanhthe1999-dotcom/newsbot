@@ -700,7 +700,7 @@ def _reader_links(url):
 
 # Một số CMS cơ quan nhà nước gắn mã phiên xoay vòng vào link bài: tax.gov.kh ?key=<chuỗi ngẫu nhiên đổi mỗi lần tải>,
 # acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
-# (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn (SỔ LỖI #2).
+# (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn.
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
 _TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
 _HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng

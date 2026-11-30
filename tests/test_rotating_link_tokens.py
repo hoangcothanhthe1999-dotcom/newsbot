@@ -1,4 +1,4 @@
-"""Hồi quy SỔ LỖI #2: link trang cơ quan có mã xoay vòng (?key=<ngẫu nhiên>, ?<md5>=<số bài>) bị coi là tin mới
+"""Hồi quy: link trang cơ quan có mã xoay vòng (?key=<ngẫu nhiên>, ?<md5>=<số bài>) bị coi là tin mới
 mỗi lần mã đổi, nên thông báo cũ được gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn. Test offline, không gọi mạng."""
 import time
 
