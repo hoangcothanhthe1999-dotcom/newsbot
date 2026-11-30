@@ -1,4 +1,4 @@
-"""Reader fallback (r.jina.ai) must never be used to get around a source that refused access."""
+"""Reader fallback (r.jina.ai) must never bypass a refusal (BLOCK_CODES/robots), but stays available for non-block errors."""
 import importlib
 import os
 import sys
@@ -48,24 +48,52 @@ def test_blocked_status_does_not_use_reader(bot, monkeypatch, status):
 
 
 @pytest.mark.parametrize("status", [404, 500])
-def test_http_errors_outside_block_list_do_not_use_reader(bot, monkeypatch, status):
+def test_http_errors_outside_block_list_use_reader(bot, monkeypatch, status):
+    """Lỗi không phải mã chặn: vẫn thử đường bù Reader (quy tắc 'thử mọi đường bù')."""
     calls = []
+    links = {"https://example.com/a": "A", "https://example.com/b": "B", "https://example.com/c": "C"}
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(status))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
-    with pytest.raises(RuntimeError):
+    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or (links, "md"))
+    bot.fetch_page("https://example.com/", "Example")
+    assert calls == ["https://example.com/"]
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_http_error_reraised_when_reader_unavailable(bot, monkeypatch, status):
+    monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(status))
+    monkeypatch.setattr(bot, "_reader_links", lambda url: (None, None))
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
         bot.fetch_page("https://example.com/", "Example")
-    assert calls == []
 
 
-def test_network_timeout_does_not_use_reader(bot, monkeypatch):
+def test_network_timeout_uses_reader(bot, monkeypatch):
     calls = []
 
     def timeout(*_args, **_kwargs):
         raise bot.requests.Timeout("source timed out")
 
+    links = {"https://example.com/a": "A", "https://example.com/b": "B", "https://example.com/c": "C"}
     monkeypatch.setattr(bot.HTTP, "get", timeout)
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
+    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or (links, "md"))
+    bot.fetch_page("https://example.com/", "Example")
+    assert calls == ["https://example.com/"]
+
+
+def test_network_timeout_reraised_when_reader_unavailable(bot, monkeypatch):
+    def timeout(*_args, **_kwargs):
+        raise bot.requests.Timeout("source timed out")
+
+    monkeypatch.setattr(bot.HTTP, "get", timeout)
+    monkeypatch.setattr(bot, "_reader_links", lambda url: (None, None))
     with pytest.raises(bot.requests.Timeout):
+        bot.fetch_page("https://example.com/", "Example")
+
+
+def test_robots_disallow_does_not_use_reader(bot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bot, "robots_allows", lambda *_a, **_kw: False)
+    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
+    with pytest.raises(PermissionError):
         bot.fetch_page("https://example.com/", "Example")
     assert calls == []
 
