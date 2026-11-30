@@ -242,8 +242,8 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["model"] == "openai/gpt-oss-120b"
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
-    assert groq_review.MAX_TOTAL_BYTES == 22_000
-    assert groq_review.MAX_DIFF_CHUNK_BYTES == 12_000
+    assert groq_review.MAX_TOTAL_BYTES == 7_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 2_900
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
@@ -307,6 +307,19 @@ def test_groq_fails_closed_on_http_429_without_leaking_key(tmp_path, monkeypatch
 
 
 
+def test_groq_classifies_token_rate_limit_without_leaking_response():
+    body = json.dumps({
+        "error": {
+            "message": "Request too large for tokens per minute limit",
+            "type": "tokens",
+            "code": "tokens_rate_limit_exceeded",
+        }
+    }).encode()
+    code = groq_review.classify_http_error(429, body, "Too Many Requests")
+    assert code == "http_429_tokens_rate_limit_tokens_tokens_rate_limit_exceeded"
+    assert "Request too large" not in code
+
+
 
 def test_groq_fails_closed_on_non_object_api_response(tmp_path, monkeypatch):
     _, output = prepare_context(tmp_path, monkeypatch)
@@ -350,6 +363,7 @@ def test_groq_retries_once_when_review_template_has_an_empty_section(tmp_path, m
     invalid = valid_summary(sha).replace("Lỗi thông thường: 0", "Lỗi thông thường: ")
     responses = [invalid, valid_summary(sha)]
     prompts = []
+    waits = []
 
     class FakeResponse:
         def __init__(self, content):
@@ -376,8 +390,10 @@ def test_groq_retries_once_when_review_template_has_an_empty_section(tmp_path, m
         return FakeResponse(responses.pop(0))
 
     monkeypatch.setattr(groq_review.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(groq_review.time, "sleep", lambda seconds: waits.append(seconds))
     assert groq_review.main() == 0
     assert len(prompts) == 2
+    assert waits == [65]
     assert "YÊU CẦU SỬA ĐỊNH DẠNG" in prompts[1]
     assert "KET_LUAN: PASS" in output.read_text(encoding="utf-8")
 
@@ -387,4 +403,5 @@ def test_groq_prompt_explicitly_forbids_empty_sections():
 
     source = inspect.getsource(groq_review.main)
     assert "Mỗi mục trong 6 mục bắt buộc phải có nội dung cụ thể" in source
-    assert groq_review.MAX_COMPLETION_TOKENS == 1_536
+    assert groq_review.MAX_COMPLETION_TOKENS == 768
+    assert groq_review.MAX_TOTAL_BYTES + groq_review.MAX_COMPLETION_TOKENS <= 8_000

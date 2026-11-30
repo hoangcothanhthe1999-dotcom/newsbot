@@ -14,9 +14,9 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_TOTAL_BYTES = 22_000
-MAX_DIFF_CHUNK_BYTES = 12_000  # Leave room for trusted policy and PR metadata under MAX_TOTAL_BYTES.
-MAX_COMPLETION_TOKENS = 1_536
+MAX_TOTAL_BYTES = 7_000  # Conservative byte budget for the Free tier 8K TPM ceiling.
+MAX_DIFF_CHUNK_BYTES = 2_900  # Keep prompt + reserved completion tokens below 8K TPM.
+MAX_COMPLETION_TOKENS = 768
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
 )
@@ -492,6 +492,8 @@ def classify_http_error(status: int, body: bytes, reason_text: str = "") -> str:
         category = "auth"
     elif "daily" in message and any(term in message for term in ("quota", "limit")):
         category = "daily_quota"
+    elif "tokens_rate_limit_exceeded" in error_code.lower() or "tokens rate limit" in message:
+        category = "tokens_rate_limit"
     elif any(term in message for term in ("quota", "rate limit", "too many requests")):
         category = "quota_or_rate_limit"
     elif not message.strip():
@@ -571,6 +573,8 @@ def main() -> int:
         )
         # Thử lại một lần khi sai định dạng; không retry quota, xác thực hoặc mạng.
         if error and error.startswith("incomplete_or_invalid_review_summary_"):
+            # A format-repair call consumes the same TPM budget; let the window reset first.
+            time.sleep(65)
             repair_prompt = (
                 user_prompt
                 + "\n\nYÊU CẦU SỬA ĐỊNH DẠNG: Phản hồi trước đã bỏ sót hoặc để trống một mục bắt buộc."
