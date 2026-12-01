@@ -724,11 +724,9 @@ def fetch_page(url, name=""):
         # Nguồn từ chối (BLOCK_CODES) hoặc robots.txt cấm: tôn trọng, không đi vòng qua dịch vụ trung gian.
         raise
     except Exception:
-        # Lỗi không phải chặn (timeout, lỗi mạng, 404/5xx ngoài BLOCK_CODES…): thử đường bù Reader.
-        fallback_links, fallback_text = _reader_links(url)
-        if fallback_links is None:
-            raise
-        links, text, dom = fallback_links, fallback_text, domain_of(url)
+        # Lỗi HTTP/mạng không phải điều kiện cho Reader fallback; truyền lỗi về caller.
+        # Reader chỉ được dùng sau HTTP thành công khi parser thấy dưới 3 link.
+        raise
     else:
         final_url = getattr(r, "url", request_url) or request_url
         if final_url != request_url and not robots_allows(final_url):
