@@ -203,7 +203,7 @@ TRUSTED_DOMAINS = [
     "time.com", "newsweek.com", "usnews.com", "ukrinform.net", "tass.com",
     "globaltimes.cn", "xinhuanet.com", "news.cn",
     # Campuchia, Thái Lan, Lào, Đông Nam Á
-    "rfa.org", "khmertimeskh.com", "phnompenhpost.com", "freshnewsasia.com", "freshnews.com.kh", "akp.gov.kh", "cambodianess.com",
+    "rfa.org", "khmertimeskh.com", "phnompenhpost.com", "freshnewsasia.com", "freshnews.com.kh", "akp.gov.kh", "cambodianess.com", "ncct.gov.kh",
     "kohsantepheapdaily.com.kh", "postkhmer.com", "camboja.news", "bangkokpost.com", "nationthailand.com",
     "thaipbs.or.th", "thairath.co.th", "matichon.co.th", "khaosodenglish.com", "khaosod.co.th", "mfa.go.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "royalthaipolice.go.th", "oncb.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "rta.mi.th", "misti.gov.kh", "mef.gov.kh", "mpwt.gov.kh", "immigration.gov.kh", "interior.gov.kh",
     "laotiantimes.com", "kpl.gov.la", "vientianetimes.org.la", "irrawaddy.com", "inquirer.net", "rappler.com",
@@ -326,6 +326,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Ban Thư ký Nhà nước về Hàng không Dân dụng (SSCA)", "url": "https://civilaviation.gov.kh/"},
     {"name": "Cơ quan Hành động bom mìn Campuchia (CMAA)", "url": "https://www.cmaa.gov.kh/en"},
     {"name": "Trung tâm Hành động bom mìn Campuchia (CMAC)", "url": "https://cmac.gov.kh/news/"},
+    {"name": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "url": "https://www.ncct.gov.kh/"},
     {"name": "Chính phủ Thái Lan (thailand.go.th)", "url": "https://www.thailand.go.th/"},
     {"name": "Cục Quan hệ công chúng Thái Lan (PRD)", "url": "https://thailand.prd.go.th/en"},
     # RSS riêng của phía Thái (24/11): trang chủ không khai báo RSS nên bot không tự dò được; kênh 'useful' có tin biên giới/ngừng bắn/Hội đồng An ninh.
@@ -408,6 +409,7 @@ DEFAULT_CHANNELS = [
     {"u": "mmecambodiaofficial", "title": "Bộ Mỏ & Năng lượng Campuchia", "official": True},
     {"u": "GDIOfficial", "title": "Tổng cục Xuất nhập cảnh Campuchia (GDI)", "official": True},
     {"u": "mpwtnews", "title": "MPWT News – bản tin tổng hợp ngành giao thông", "official": False},
+    {"u": "ncctcambodia", "title": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "official": True},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
     {"u": "freshnewsinternational", "title": "Fresh News English", "official": False},
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},
