@@ -257,6 +257,17 @@ def load_state():
         st["channels"] = [dict(c) for c in DEFAULT_CHANNELS]   # nạp 1 lần danh sách kênh công khai mặc định
         st["meta"]["seed_channels"] = 1
     merge_default_channels(st)
+    # Migration one-time: add the verified Ministry of Information Telegram channel
+    # even when an older state has channels but predates seeded_ch bookkeeping.
+    if not st["meta"].get("seed_ministry_information_telegram"):
+        username = "ministryofinformation"
+        if not any(str(c.get("u", "")).lower() == username for c in st["channels"]):
+            st["channels"].append({
+                "u": username,
+                "title": "Bộ Thông tin Campuchia",
+                "official": True,
+            })
+        st["meta"]["seed_ministry_information_telegram"] = 1
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
