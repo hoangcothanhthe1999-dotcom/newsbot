@@ -312,6 +312,17 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Bưu chính & Viễn thông", "url": "https://mptc.gov.kh/"},
     {"name": "Bộ Quản lý đất đai", "url": "https://mlmupc.gov.kh/"},
     {"name": "Bộ Công nghiệp, Khoa học & Đổi mới", "url": "https://misti.gov.kh/"},
+
+    # Bổ sung 01/12/2026: cơ quan chiến lược còn thiếu trong bản đồ nguồn (đã kiểm tra endpoint).
+    {"name": "Bộ Tài nguyên nước & Khí tượng (MOWRAM)", "url": "https://mowram.gov.kh/"},
+    {"name": "Bộ Môi trường", "url": "https://moe.gov.kh/"},
+    {"name": "Bộ Phát triển nông thôn", "url": "https://www.mrd.gov.kh/"},
+    {"name": "Bộ Tư pháp – Thư viện pháp luật số", "url": "https://digitallibrary.moj.gov.kh/"},
+    {"name": "Tổng cục Ngân khố Quốc gia", "url": "https://www.treasury.gov.kh/"},
+    {"name": "Viện Thống kê Quốc gia (NIS)", "url": "https://nis.gov.kh/"},
+    {"name": "Ban Thư ký Nhà nước về Hàng không Dân dụng (SSCA)", "url": "https://civilaviation.gov.kh/"},
+    {"name": "Cơ quan Hành động bom mìn Campuchia (CMAA)", "url": "https://www.cmaa.gov.kh/en"},
+    {"name": "Trung tâm Hành động bom mìn Campuchia (CMAC)", "url": "https://cmac.gov.kh/news/"},
     {"name": "Chính phủ Thái Lan (thailand.go.th)", "url": "https://www.thailand.go.th/"},
     {"name": "Cục Quan hệ công chúng Thái Lan (PRD)", "url": "https://thailand.prd.go.th/en"},
     # RSS riêng của phía Thái (24/11): trang chủ không khai báo RSS nên bot không tự dò được; kênh 'useful' có tin biên giới/ngừng bắn/Hội đồng An ninh.
@@ -387,6 +398,11 @@ DEFAULT_CHANNELS = [
     {"u": "royalcambodianarmy", "title": "Lục quân Hoàng gia Campuchia", "official": True},
     {"u": "Dr_Hunmanetofcambodia", "title": "Thủ tướng Hun Manet", "official": True},
     {"u": "SarSokha_Speech", "title": "Phó Thủ tướng Sar Sokha", "official": True},
+
+    # Kênh cơ quan chính thức đã đối chiếu danh tính/nguồn liên kết; kiểm tra t.me/s ngày 01/12/2026.
+    {"u": "mcsgovkh", "title": "Bộ Mục vụ Công chức Campuchia", "official": True},
+    {"u": "mptcgovkh", "title": "Bộ Bưu chính & Viễn thông Campuchia", "official": True},
+    {"u": "mmecambodiaofficial", "title": "Bộ Mỏ & Năng lượng Campuchia", "official": True},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
     {"u": "freshnewsinternational", "title": "Fresh News English", "official": False},
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},
