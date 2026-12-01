@@ -272,7 +272,7 @@ def load_state():
     # Migration one-time: seed các kênh chính thức mới cho state cũ chưa có seeded_ch.
     if not st["meta"].get("seed_official_channels_20261201"):
         new_official_channels = [
-            {"u": "mcsgovkh", "title": "Bộ Mục vụ Công chức Campuchia", "official": True},
+            {"u": "mcsgovkh", "title": "Bộ Công vụ Campuchia", "official": True},
             {"u": "mptcgovkh", "title": "Bộ Bưu chính & Viễn thông Campuchia", "official": True},
             {"u": "mmecambodiaofficial", "title": "Bộ Mỏ & Năng lượng Campuchia", "official": True},
         ]
