@@ -35,9 +35,8 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     assert len(sent) == 2
     lst = sent[0]
     assert lst == (
-        "🌙 TIN BAN ĐÊM (16:00–06:00, giờ Việt Nam)\n\n"
-        "ITEM night1\nNguồn: s\nĐăng: 23/11/2026 22:00 (giờ VN)\nhttps://x/night1\n\n"
-        "ITEM night2\nNguồn: s\nĐăng: 24/11/2026 03:00 (giờ VN)\nhttps://x/night2"
+        "🌙 ITEM night1 (s 22:00)\nhttps://x/night1\n\n"
+        "🌙 ITEM night2 (s 03:00)\nhttps://x/night2"
     )
     assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst

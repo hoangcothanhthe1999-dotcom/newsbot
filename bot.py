@@ -3317,27 +3317,26 @@ def fmt_item(it, tags, want_summary):
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin; nhóm ban đêm có nhãn 🌙, nguồn và giờ đăng theo múi giờ Việt Nam (UTC+7)."""
-    header = "🌙 TIN BAN ĐÊM (16:00–06:00, giờ Việt Nam)" if night else ""
-    chunks, current = [], header
+    """Gộp tin; mỗi tin đêm có 🌙, nguồn và giờ đăng gọn trên cùng dòng tiêu đề."""
+    chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
             title, sep, link = item_text.partition("\n")
             source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
             try:
-                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%d/%m/%Y %H:%M")
+                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                published = "Không xác định"
-            item_text = (f"{title}\nNguồn: {html.escape(source)}\n"
-                         f"Đăng: {html.escape(published)} (giờ VN)\n{link if sep else ''}").rstrip()
+                published = "không rõ giờ"
+            title = f"🌙 {title} ({html.escape(source)} {html.escape(published)})"
+            item_text = f"{title}\n{link}" if sep else title
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
-            current = header
-            separator = "\n\n" if current else ""
+            current = ""
+            separator = ""
         current += separator + item_text
-    if current and (not night or current != header):
+    if current:
         chunks.append(current)
     return chunks
 
