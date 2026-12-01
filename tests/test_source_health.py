@@ -240,3 +240,18 @@ def test_source_skip_handles_partial_cache_records(bot):
     assert bot.fetch_source("https://partial-fresh.example/") == []
     assert bot.SESSION_STATS["src"][cache_key]["cache_hit"] == 1
 
+def test_partial_source_failure_is_reported_as_degraded(bot, monkeypatch, tmp_path, caplog):
+    key = "rss:https://partial.example/feed"
+    bot.stat_src(key, items=[{"id": "read-story"}])
+    bot.stat_src(key, err="temporary timeout")
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
+    monkeypatch.setattr(bot, "log_run_ledger", lambda: None)
+    monkeypatch.setattr(bot, "TRACE_COUNTS", {})
+    monkeypatch.setattr(bot, "STALE_DROPPED", {"n": 0})
+
+    with caplog.at_level("INFO"):
+        bot.log_session_summary()
+
+    assert "NGUỒN | SUY GIẢM | rss:https://partial.example/feed" in caplog.text
+    assert "bài=1 | ok=1 lỗi=1" in caplog.text
+

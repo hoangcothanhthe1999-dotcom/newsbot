@@ -917,10 +917,10 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        if d["n"] > 0:
+        if d["fail"] > 0:
+            tag = "SUY GIẢM" if d["n"] > 0 else "LỖI"
+        elif d["n"] > 0:
             tag = "ĐỌC ĐƯỢC"
-        elif d["fail"] > 0:
-            tag = "LỖI"
         elif d["ok"] > 0:
             tag = "TRANG TRỐNG"
         elif d.get("cache_hit", 0) or d.get("cooldown_skip", 0):
