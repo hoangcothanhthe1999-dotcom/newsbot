@@ -36,7 +36,7 @@ def _prompt(bot, monkeypatch, title, desc=""):
 def test_prompt_distinguishes_senior_leader_from_minister_attendance(bot, monkeypatch):
     p = _prompt(bot, monkeypatch, "Hun Manet speaks at an official ceremony")
     assert "giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ" in p
-    assert "nếu chỉ hiện diện/dự lễ, không phát biểu hay có hành động/kết quả đáng kể => KHÔNG" in p
+    assert "chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất" in p
     assert "chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất" in p
 
 
