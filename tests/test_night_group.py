@@ -20,7 +20,7 @@ def test_is_night_item_bounds():
 def test_deliver_groups_night_items_into_one_list(monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append(text) or {"message_id": 1})
-    monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: "ITEM " + it["id"])
+    monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: "ITEM " + it["id"] + "\nhttps://x/" + it["id"])
     monkeypatch.setattr(bot, "item_kb", lambda it: None)
     monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
     monkeypatch.setattr(bot, "remember_sent", lambda *a, **k: None)
@@ -34,10 +34,14 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, entries, 0.0)
     assert len(sent) == 2
     lst = sent[0]
-    assert lst == "ITEM night1\n\nITEM night2"
+    assert lst == (
+        "🌙 TIN BAN ĐÊM (16:00–06:00, giờ Việt Nam)\n\n"
+        "ITEM night1\nNguồn: s\nĐăng: 23/11/2026 22:00 (giờ VN)\nhttps://x/night1\n\n"
+        "ITEM night2\nNguồn: s\nĐăng: 24/11/2026 03:00 (giờ VN)\nhttps://x/night2"
+    )
     assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst
-    assert sent[1] == "ITEM day1"
+    assert sent[1] == "ITEM day1\nhttps://x/day1"
 
 
 def test_night_items_are_traced(monkeypatch):

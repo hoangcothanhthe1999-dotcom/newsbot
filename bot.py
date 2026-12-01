@@ -3316,18 +3316,28 @@ def fmt_item(it, tags, want_summary):
     return f"{mark}{e(title)}\n{e(link)}"
 
 
-def format_item_batch(entries, limit=3600):
-    """Gộp nhiều tin nhưng mỗi mục chỉ gồm tiêu đề và link gốc."""
-    chunks, current = [], ""
+def format_item_batch(entries, limit=3600, night=False):
+    """Gộp tin; nhóm ban đêm có nhãn 🌙, nguồn và giờ đăng theo múi giờ Việt Nam (UTC+7)."""
+    header = "🌙 TIN BAN ĐÊM (16:00–06:00, giờ Việt Nam)" if night else ""
+    chunks, current = [], header
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
+        if night:
+            title, sep, link = item_text.partition("\n")
+            source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
+            try:
+                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%d/%m/%Y %H:%M")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                published = "Không xác định"
+            item_text = (f"{title}\nNguồn: {html.escape(source)}\n"
+                         f"Đăng: {html.escape(published)} (giờ VN)\n{link if sep else ''}").rstrip()
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
-            current = ""
-            separator = ""
+            current = header
+            separator = "\n\n" if current else ""
         current += separator + item_text
-    if current:
+    if current and (not night or current != header):
         chunks.append(current)
     return chunks
 
@@ -3844,7 +3854,7 @@ def deliver(cid, cs, c, entries, now):
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         night_ok = True
-        for part in format_item_batch(night):
+        for part in format_item_batch(night, night=True):
             night_ok = bool(send(cid, part, silent=True)) and night_ok
         for pos, (it, tags) in enumerate(night, 1):
             trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
