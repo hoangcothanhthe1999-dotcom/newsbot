@@ -2527,14 +2527,14 @@ def ai_relevant(pairs):
                 "- Chỉ nhắc qua tên nước / địa danh / người nhưng nội dung chính hoàn toàn là chuyện khác (vd đang theo "
                 "dõi xung đột biên giới mà bài là showbiz, tội phạm vặt, du lịch) => KHÔNG.\n"
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
-                "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
+                "- Có liên quan thực chất dù chỉ một phần => CÓ. Nếu không chắc, KHÔNG tự động giữ: đối chiếu các quy tắc cụ thể bên dưới và đánh dấu c=lo khi nội dung còn lưng chừng.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
-                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
+                "- Với Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội và lãnh đạo cấp cao tương đương: giữ khi họ phát biểu, chủ trì, chỉ đạo, ký kết, gặp gỡ, thăm chính thức hoặc trực tiếp tham gia sự kiện có ý nghĩa; giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ. Chỉ bị nhắc tên thoáng qua trong chuyện không liên quan => KHÔNG.\n"
+                "- Với Bộ trưởng Campuchia: giữ khi có phát biểu mang nội dung thực chất về các mảng cần theo dõi (ví dụ đầu tư, kinh tế, ngoại giao, an ninh), công bố, chủ trì, chỉ đạo hoặc hành động/kết quả đáng kể; loại nếu chỉ hiện diện/dự lễ hoặc chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất, dù có phát biểu.\n"
+                "- Lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương không có kết quả thực chất => KHÔNG. Cuộc họp cấp tỉnh về hợp tác nhưng chưa rõ biện pháp/kết quả => đánh giá thận trọng; chỉ giữ khi có nội dung cụ thể, nếu chỉ nêu mong muốn chung chung thì KHÔNG (đánh dấu c=lo nếu còn lưng chừng).\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
-                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
-                "tập trận đa quốc gia xa biên giới, thể thao quân đội) => KHÔNG.\n"
+                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Ngoài ra, GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách. Chỉ loại hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính hoặc tập huấn nội bộ không phải cuộc tập trận thực chất.\n"
                 "- Tin chính phủ / báo của nước KHÁC (Lào, Thái, Myanmar, Việt Nam, ASEAN chung…) về kinh tế, hiệp định, dự án, "
                 "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
                 "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
@@ -2543,6 +2543,10 @@ def ai_relevant(pairs):
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
                 "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
                 "kể cả khi không chắc. Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
+                "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng biển, logistics, hạ tầng số/hạ tầng trọng yếu), kể cả không có lễ ký cấp Chính phủ. Loại đầu tư doanh nghiệp thông thường, quy mô vừa/nhỏ, không có ý nghĩa chiến lược.\n"
+                "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
+                "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
+                "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -2672,7 +2676,7 @@ CORE_WORDS = ["biên giới", "cửa khẩu", "ngừng bắn", "trừng phạt",
               "หยุดยิง", "边境", "制裁", "停火", "洪玛奈", "洪森"]
 THEME_WORDS = CORE_WORDS + ["kinh tế", "vốn vay", "viện trợ", "thương mại", "thuế", "hải quan", "quân sự", "quốc phòng",
                             "ngoại giao", "lừa đảo", "buôn người", "economy", "economic", "loan", "aid", "tariff",
-                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat",
+                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime",
                             "foreign minister", "scam", "trafficking", "politic", "election", "prime minister",
                             "เศรษฐกิจ", "ทหาร", "การทูต", "经济", "军事", "外交", "诈骗", "សេដ្ឋកិច្ច", "យោធា", "ការទូត"]
 JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุตบอล", "足球", "boxing", "muay thai", "miss grand",
@@ -2780,6 +2784,78 @@ def is_routine_drug_enforcement(it):
     if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
     return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
+
+
+TRAFFICKING_RESCUE_TERMS = (
+    "human trafficking", "trafficking victims", "trafficked victims", "trafficking survivor",
+    "buôn người", "buon nguoi", "ការជួញដូរមនុស្ស", "ค้ามนุษย์", "人口贩运",
+)
+TRAFFICKING_RESCUE_ACTIONS = (
+    "rescue", "rescues", "rescued", "rescuing", "freed", "liberated",
+    "repatriate", "repatriated", "ជួយសង្គ្រោះ", "សង្គ្រោះ", "ช่วยเหลือ", "解救",
+)
+TRAFFICKING_SYSTEMIC_EXCEPTIONS = (
+    "trafficking network", "human trafficking network", "organized trafficking",
+    "organised trafficking", "trafficking syndicate", "transnational trafficking network",
+    "large-scale trafficking", "large scale trafficking", "national campaign",
+    "national strategy", "anti-trafficking policy", "anti-trafficking law",
+    "high-level protection", "official protection", "high-level corruption",
+    "mass rescue", "dozens of victims", "hundreds of victims", "thousands of victims",
+    "ជាបណ្តាញជួញដូរមនុស្ស", "เครือข่ายค้ามนุษย์", "人口贩运团伙",
+)
+
+
+def is_routine_trafficking_rescue(it):
+    """Loại vụ giải cứu nạn nhân buôn người đơn lẻ; không loại mạng lưới/chiến dịch có tính hệ thống."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
+    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
+    return has_case and has_rescue and not systemic
+
+
+SCAM_ENFORCEMENT_TERMS = (
+    "online scam", "cyber scam", "scam centre", "scam center", "scam compound",
+    "fraud centre", "fraud center", "lừa đảo trực tuyến", "đường dây lừa đảo",
+    "ការឆបោកតាមអ៊ីនធឺណិត", "ศูนย์สแกม", "诈骗园区",
+)
+SCAM_ENFORCEMENT_ACTIONS = (
+    "arrest", "arrests", "arrested", "detain", "detained", "raid", "raided",
+    "dismantle", "dismantled", "bust", "busted", "shut down", "closed",
+    "បង្ក្រាប", "จับกุม", "ทลาย", "捣毁", "逮捕",
+)
+SCAM_SCALE_OR_SYSTEMIC_MARKERS = (
+    "dozens", "several dozen", "hundreds", "thousands", "large-scale", "large scale",
+    "large transnational scam network", "transnational scam network",
+    "cross-border scam network", "organized scam network", "organised scam network",
+    "major scam network", "high-level protection", "state protection",
+    "official protection", "national campaign", "national crackdown",
+    "mass rescue", "hàng chục", "vài chục", "hàng trăm", "hàng nghìn",
+    "រាប់សិប", "หลายสิบ", "数十", "数百",
+)
+
+
+def is_routine_scam_enforcement(it):
+    """Loại vụ bắt giữ scam nhỏ lẻ, thiếu dấu hiệu quy mô; giữ đột kích lớn/mạng lưới có tổ chức."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
+    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    # Không chặn tin mạng lưới scam liên quan Campuchia từ cơ quan an ninh Thái chính thức.
+    thai_official_network = (
+        (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
+         or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))
+        and any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
+        and any(w in text for w in ("network", "syndicate", "đường dây", "បណ្តាញ", "เครือข่าย", "团伙"))
+    )
+    if thai_official_network:
+        return False
+    significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
+    # Nhận diện số lượng cụ thể gắn với người bị bắt/giải cứu, tránh coi ngày tháng là quy mô.
+    significant = significant or bool(re.search(
+        r"\\b(?:[2-9]\\d|[1-9]\\d{2,})\\s+(?:suspects|people|workers|victims|persons)\\b",
+        text,
+    ))
+    return has_case and has_action and not significant
 
 
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
@@ -2943,7 +3019,8 @@ def pre_decide(tag, it):
         return False
     if is_greeting_only(it):
         return False
-    if is_routine_drug_enforcement(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
@@ -2978,7 +3055,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "sanction", "border", "military", "defense", "defence",
+    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
@@ -2998,7 +3075,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if is_routine_drug_enforcement(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
 
     text = _cambo_text(it)
@@ -3317,7 +3395,7 @@ def fmt_item(it, tags, want_summary):
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin; mỗi tin đêm có 🌙, nguồn và giờ đăng gọn trên cùng dòng tiêu đề."""
+    """Gộp tin; mỗi tin đêm có marker 🌙, vẫn chỉ hiển thị tiêu đề và link gốc."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
