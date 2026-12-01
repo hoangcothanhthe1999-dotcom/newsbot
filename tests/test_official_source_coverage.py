@@ -43,6 +43,7 @@ def test_search_only_official_agencies_are_trusted_without_direct_polling():
     domains = {"mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "rta.mi.th", "dsi.go.th"}
     for domain in domains:
         assert domain in sources.TRUSTED_DOMAINS
+    assert {"moi.go.th", "isoc.go.th"} <= set(sources.OFFICIAL_DOMAINS)
     direct = {row["url"] for row in sources.OFFICIAL_SITES}
     assert "https://mosvy.gov.kh/" not in direct
     assert "https://www.mcs.gov.kh/" not in direct
