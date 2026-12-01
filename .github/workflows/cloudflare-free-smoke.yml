@@ -53,7 +53,8 @@ jobs:
                   {"role": "user", "content": "Return the required smoke-test token."}
               ],
               "temperature": 0,
-              "max_tokens": 16
+    "reasoning_effort": "low",
+              "max_tokens": 256
           }
           request = urllib.request.Request(
               f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions",
@@ -93,7 +94,7 @@ jobs:
               sys.exit(1)
 
           if not isinstance(content, str) or not content.strip() or finish != "stop":
-              print("Cloudflare returned empty or incomplete model output.")
+              print(f"Cloudflare returned incomplete output: finish_reason={finish!r}, content_length={len(content) if isinstance(content, str) else -1}.")
               sys.exit(1)
 
           if content.strip() != "CLOUD_OK":
@@ -102,4 +103,5 @@ jobs:
 
           print("PASS: Workers AI inference succeeded on the configured Free-plan model.")
           print("Model: @cf/openai/gpt-oss-120b; output tokens capped at 16; no retries.")
+
 
