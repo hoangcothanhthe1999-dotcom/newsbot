@@ -26,6 +26,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "robots_allows", lambda _url: True)
     monkeypatch.setattr(mod, "save_state", lambda: None)
     mod.STATE["health"].clear()
     mod.STATE["channels"] = []
@@ -490,6 +491,7 @@ def test_resolve_source_discovers_valid_empty_rss_child(bot, monkeypatch):
 
     monkeypatch.setattr(bot.HTTP, "get", fake_get)
     monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
 
     resolved = bot.resolve_source(root)
 
