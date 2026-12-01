@@ -1,0 +1,66 @@
+# Source Health — kiểm toán và xử lý proxy endpoint
+
+**Ngày:** 01/12/2026  
+**Baseline main:** `f95da2d6c2b4f3998bd1dbaefbaf509243d856a8`  
+**Nhánh làm việc:** `fix/source-health-proxy-contract-20261201`  
+**Phạm vi:** chỉ mã bot, kiểm thử offline và tài liệu; không thay đổi Apps Script/Worker, secrets, lịch, state production hoặc gửi Telegram.
+
+## 1. Kết luận kiểm toán trên baseline
+
+- **F-01 Robots — FIXED trong mã hiện tại.** `fetch_page()` ném `PermissionError` khi robots từ chối; `fetch_source()` bắt lỗi và ghi `mark_fail`, không còn trả danh sách rỗng để caller đánh dấu OK. Regression test: `tests/test_source_health.py::test_robots_block_is_not_recorded_as_success`.
+- **F-02 RSS — FIXED trong mã hiện tại.** Health RSS endpoint được ghi riêng; `fetch_source()` kiểm tra lỗi endpoint trước khi đánh dấu homepage OK và giữ cache cũ khi endpoint lỗi. Có test endpoint HTTP lỗi, feed rỗng hợp lệ và HTTP 304: `tests/test_rss_endpoint_health.py`.
+- **F-03 Telegram channel — FIXED trong mã hiện tại.** `fetch_channel()` ghi success/failure/cache vào session stats; danh sách kênh cấu hình vẫn được kiểm kê khi reader không khả dụng. Regression tests ở `tests/test_source_health.py` và `tests/test_source_health_monitoring.py`.
+- **F-04 Apps Script proxy — PARTIALLY FIXED trên baseline.** Health cha/con đã tách, endpoint lỗi riêng được ghi nhận và health report đã kiểm kê nguồn proxy con. Tuy nhiên payload thiếu endpoint, payload rỗng hoặc payload sai cấu trúc vẫn có thể để lại health con cũ hoặc không biểu thị rõ endpoint không được báo cáo.
+
+## 2. Sửa đổi trên nhánh này
+
+- Thêm trạng thái `not_reported`: proxy có chu kỳ kiểm tra nhưng phản hồi không cung cấp kết quả riêng cho endpoint con. Trạng thái này không bị gộp thành OK hoặc lỗi endpoint.
+- Khi proxy timeout/HTTP/JSON lỗi, đánh dấu các endpoint con là `not_reported`; không giữ nguyên trạng thái khỏe cũ như thể vừa được kiểm tra.
+- Với payload dạng danh sách, chỉ ghi endpoint con thành công khi có ít nhất một bản ghi bài viết hợp lệ gắn đúng tên source đã cấu hình.
+- Endpoint có bản ghi lỗi được ghi fail độc lập. Nếu cùng endpoint vừa có bài hợp lệ vừa có bản ghi lỗi, session ghi cả success và failure; health hiển thị degraded.
+- Endpoint bị thiếu trong payload được ghi `not_reported`, không tự suy diễn thành endpoint lỗi.
+- Payload không phải danh sách, có phần tử không phải object, thiếu source hoặc chứa source ngoài cấu hình được ghi là lỗi payload ở cấp proxy. Các endpoint không có kết quả tương ứng vẫn là `not_reported`.
+- Health report và session summary bổ sung bộ đếm `not_reported`; thống kê proxy cha cũng được ghi vào session.
+
+## 3. Giới hạn hợp đồng proxy cần lưu ý
+
+Payload hiện có trong mã bot là danh sách bản ghi bài viết/lỗi theo trường `source`. Không có bằng chứng trong repo rằng Apps Script trả một bản ghi trạng thái riêng cho từng endpoint khi endpoint được gọi thành công nhưng không có bài.
+
+Vì vậy, với một endpoint không xuất hiện trong payload, bot **không thể phân biệt chắc chắn**:
+1. endpoint không được gọi;
+2. endpoint được gọi nhưng không có bài và Apps Script bỏ qua kết quả rỗng;
+3. kết quả endpoint bị mất khi tổng hợp payload.
+
+Nhánh này ghi `not_reported` thay vì bịa ra kết quả thành công hay lỗi. Để phân biệt triệt để, Apps Script cần trả envelope theo từng endpoint (ví dụ source, status, item_count, error), kể cả khi item_count bằng 0. **Không thay đổi Apps Script hoặc giao thức production trong nhiệm vụ này.**
+
+## 4. Kiểm thử
+
+Bổ sung kiểm thử offline/mock cho:
+- endpoint con bị thiếu trong payload;
+- payload rỗng hợp lệ ở cấp proxy nhưng không có bằng chứng health endpoint con;
+- payload sai kiểu;
+- phần tử payload sai cấu trúc;
+- nhiều endpoint cùng lỗi;
+- một endpoint có cả dữ liệu thành công và lỗi;
+- proxy request lỗi sau khi endpoint con từng khỏe;
+- session summary ghi riêng proxy cha và endpoint con thiếu báo cáo;
+- Telegram channel hợp lệ nhưng không có bài mới.
+
+Kết quả CI/local sẽ được ghi bổ sung sau khi workflow hoàn tất. Không dùng AI thật, không gọi Telegram thật, không polling nguồn thật.
+
+## 5. Tương thích và rủi ro
+
+- Không đổi schema payload phía Apps Script, không đổi URL, key, secrets hoặc lịch.
+- Parser nghiêm ngặt hơn với source lạ/thiếu source/phần tử sai kiểu. Nếu Apps Script thực tế trả source chưa có trong `PX_NEED`, proxy sẽ bị ghi lỗi payload; cần xác minh danh sách source thực tế trước khi mở rộng cấu hình.
+- `not_reported` là trạng thái quan sát được, không phải lỗi endpoint. Báo cáo không tính nó là hoạt động khỏe hoặc lỗi nguồn.
+- Dữ liệu bài viết hợp lệ từ các endpoint khác vẫn được giữ khi payload có một phần sai cấu trúc.
+
+## 6. Rollback
+
+- Đóng PR hoặc revert các commit trên nhánh này; không cần rollback dữ liệu production.
+- Chỉ có `bot.py`, test offline và tài liệu trên nhánh riêng bị tác động.
+- Không sửa state production, Apps Script, Cloudflare Worker, secrets, workflow production hoặc Telegram.
+
+## 7. Trạng thái nghiệm thu
+
+**Chưa PASS.** Chờ CI trên exact PR head và rà soát lại kết quả test. Kiểm chứng endpoint-level success-empty vẫn cần giao thức/quan sát Apps Script thực tế; không thể xác nhận chỉ bằng repo bot.
