@@ -150,6 +150,23 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        # Cloudflare documents 3036 as daily free Neurons exhausted (HTTP 429).
+        # 5035 means this model requires Workers Paid; never switch to a paid model.
+        # 3040 is temporary capacity pressure. No automatic retry is performed.
+        try:
+            error_body = json.loads(exc.read().decode("utf-8"))
+            errors = error_body.get("errors", [])
+            error_code = str(errors[0].get("code", "")) if errors and isinstance(errors[0], dict) else ""
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError):
+            error_code = ""
+        if error_code == "3036":
+            return fail("daily_free_neurons_quota_exhausted")
+        if error_code == "5035":
+            return fail("model_requires_workers_paid_plan")
+        if error_code == "3040":
+            return fail("workers_ai_capacity_unavailable")
+        if exc.code == 429:
+            return fail("workers_ai_rate_limited")
         return fail(f"http_{exc.code}")
     except (urllib.error.URLError, TimeoutError):
         return fail("network_or_timeout")
