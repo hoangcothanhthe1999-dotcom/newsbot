@@ -522,3 +522,160 @@ def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, m
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
     assert bot.health("tgreader:reader")["ok"] == 1
+
+def _proxy_response(payload):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return payload
+    return FakeResponse()
+
+
+def _prepare_proxy(bot, monkeypatch, payload):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: _proxy_response(payload))
+
+
+def test_proxy_omitted_child_is_not_reported_and_degrades_parent(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "healthy"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["last_status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "degraded"
+    assert bot.SESSION_STATS["src"]["px:ASEAN"]["not_reported"] == 1
+
+
+def test_proxy_valid_empty_list_does_not_claim_children_were_healthy(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert bot.health("px:docho")["last_status"] == "ok"
+    assert bot.health("px:docho")["last_items"] == 0
+    assert rows["px:docho"]["status"] == "degraded"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+
+
+def test_proxy_wrong_payload_shape_fails_parent_and_marks_children_unreported(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, {"data": []})
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert "không phải danh sách" in rows["px:docho"]["err"]
+
+
+def test_proxy_malformed_row_is_not_silently_discarded(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+        "malformed-row",
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "healthy"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "failed"
+
+
+def test_proxy_multiple_child_errors_remain_independent(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "error": "HTTP 502", "link": ""},
+        {"source": "ASEAN", "error": "timeout", "link": ""},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "failed"
+    assert rows["px:ASEAN"]["status"] == "failed"
+    assert rows["px:docho"]["status"] == "degraded"
+    assert bot.SESSION_STATS["src"]["px:ADB"]["fail"] == 1
+    assert bot.SESSION_STATS["src"]["px:ASEAN"]["fail"] == 1
+
+
+def test_proxy_child_partial_success_and_error_is_degraded(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+        {"source": "ADB", "error": "HTTP 502", "link": ""},
+        {"source": "ASEAN", "title": "Regional update", "link": "https://asean.example/story"},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 2
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "degraded"
+    assert rows["px:ADB"]["ok"] == 1
+    assert rows["px:ADB"]["fail"] == 1
+    assert rows["px:ASEAN"]["status"] == "healthy"
+
+
+def test_proxy_transport_failure_invalidates_stale_child_status(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    bot.mark_ok("px:ADB", item_count=5)
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: (_ for _ in ()).throw(TimeoutError("proxy timeout")))
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ADB"]["last_items"] == 5
+    assert rows["px:ADB"]["last_status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "failed"
+
+
+def test_proxy_session_summary_records_parent_and_missing_children(bot, monkeypatch, tmp_path):
+    from pathlib import Path
+    import json
+
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+    ])
+    bot.fetch_proxy("px:docho")
+    decisions = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(decisions))
+
+    bot.log_session_summary()
+
+    records = [json.loads(line) for line in Path(decisions).read_text(encoding="utf-8").splitlines()]
+    by_source = {row["src"]: row for row in records if row["stage"] == "source_stats"}
+    assert by_source["ADB"]["ok"] == 1
+    assert by_source["ASEAN"]["not_reported"] == 1
+    assert by_source["ASEAN"]["fail"] == 0
+    assert by_source["docho"]["ok"] == 1 or "px:docho" in by_source
+
+
+def test_telegram_channel_with_no_new_posts_is_successful_empty_poll(bot, monkeypatch):
+    username = "quiet_channel"
+    bot.STATE["channels"] = [{"u": username, "title": "Quiet Channel"}]
+    reader = SimpleNamespace(fetch=lambda _username, _limit: [])
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: reader))
+    monkeypatch.setattr(bot, "web_reader", None)
+
+    assert bot.fetch_channel(username) == []
+    assert bot.source_health_status({"key": "tgch:" + username, "kind": "telegram"}) == "no_new_items"
+    stats = bot.SESSION_STATS["src"]["tgch:" + username]
+    assert stats["ok"] == 1
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
