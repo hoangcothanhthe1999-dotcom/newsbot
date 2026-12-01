@@ -33,6 +33,8 @@ except ImportError:  # import trong test: scripts.cloudflare_review
 DEFAULT_MODEL = "@cf/openai/gpt-oss-120b"
 ALLOWED_MODELS = frozenset({DEFAULT_MODEL})
 MAX_TOTAL_BYTES = 60_000
+MAX_ERROR_BODY_BYTES = 8_192  # body lỗi Cloudflare rất ngắn; vượt ngưỡng ⇒ không parse, phân loại theo HTTP status
+MAX_RESPONSE_BYTES = 2_000_000  # trần cho phản hồi thành công
 DELIM = "CLOUDFLARE_REVIEW_END"
 
 
@@ -57,16 +59,33 @@ def fail(code: str) -> int:
     return 1
 
 
-def cloudflare_error_code(body: bytes) -> str:
-    """Read Cloudflare's internal error code without logging response details."""
+def cloudflare_error_code(body: bytes | None) -> str:
+    """Lấy mã lỗi nội bộ Cloudflare (số nguyên JSON) mà không log nội dung phản hồi.
+
+    Fail closed: chỉ int (không phải bool) mới được trả về dạng chuỗi. None, bool, float, chuỗi,
+    object, list, thiếu trường, body quá lớn (None) hoặc không phải UTF-8/JSON đều trả "".
+    """
+    if body is None:
+        return ""
     try:
         payload = json.loads(body.decode("utf-8"))
-        errors = payload.get("errors", [])
-        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
-            return str(errors[0].get("code", ""))
-    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError):
-        pass
-    return ""
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list) or not errors or not isinstance(errors[0], dict):
+        return ""
+    code = errors[0].get("code")
+    if isinstance(code, bool) or not isinstance(code, int):
+        return ""
+    return str(code)
+
+
+def read_bounded(stream: object, limit: int) -> bytes | None:
+    """Đọc tối đa limit+1 byte; vượt limit ⇒ None (không đọc tiếp, không parse phần cắt cụt)."""
+    data = stream.read(limit + 1)  # type: ignore[attr-defined]
+    if len(data) > limit:
+        return None
+    return data
 
 
 def extract_summary(result: object) -> tuple[str, str]:
@@ -160,12 +179,15 @@ def main() -> int:
     )
     try:
         with urllib.request.urlopen(request, timeout=180) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            raw = read_bounded(response, MAX_RESPONSE_BYTES)
+            if raw is None:
+                return fail("response_too_large")
+            result = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         # Cloudflare documents 3036 as daily free Neurons exhausted (HTTP 429).
         # 5035 means this model requires Workers Paid; never switch to a paid model.
         # 3040 is temporary capacity pressure. No automatic retry is performed.
-        error_code = cloudflare_error_code(exc.read())
+        error_code = cloudflare_error_code(read_bounded(exc, MAX_ERROR_BODY_BYTES))
         if error_code == "3036":
             return fail("daily_free_neurons_quota_exhausted")
         if error_code == "5035":
