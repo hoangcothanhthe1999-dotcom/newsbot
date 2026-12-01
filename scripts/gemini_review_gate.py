@@ -87,8 +87,13 @@ def select_summary(
                 return summary
         return ""
 
-    for outcome, summary in candidates[:2]:
-        if outcome == "success" and review_summary_error(summary, expected_sha) is None:
+    gemini_valid = [
+        summary
+        for outcome, summary in candidates[:2]
+        if outcome == "success" and review_summary_error(summary, expected_sha) is None
+    ]
+    for summary in gemini_valid:
+        if parse_verdict(summary) != "INCONCLUSIVE":
             return summary
 
     groq_outcome, groq_summary = candidates[2]
@@ -108,6 +113,8 @@ def select_summary(
 
     if groq_valid:
         return groq_summary
+    if gemini_valid:
+        return gemini_valid[0]
 
     # Preserve a successful but malformed summary for a precise validation error;
     # failed/skipped steps are never allowed to contribute stale output.
@@ -117,12 +124,35 @@ def select_summary(
     return ""
 
 
-def should_run_openrouter_fallback(
-    first_outcome: str, second_outcome: str, quota_exhausted: bool
-) -> bool:
-    return first_outcome == "failure" and (
-        second_outcome == "failure" or quota_exhausted
+def gemini_is_definitive(summary: str | None, expected_sha: str) -> bool:
+    """A Gemini summary ends the chain only when it is valid and PASS/FAIL."""
+    if summary is None:
+        # Legacy callers without summaries: a successful step counts as definitive.
+        return True
+    return (
+        review_summary_error(summary, expected_sha) is None
+        and parse_verdict(summary) != "INCONCLUSIVE"
     )
+
+
+def should_run_openrouter_fallback(
+    first_outcome: str,
+    second_outcome: str,
+    quota_exhausted: bool,
+    first_summary: str | None = None,
+    second_summary: str | None = None,
+    expected_sha: str = "",
+) -> bool:
+    """Groq runs when Gemini has no definitive verdict (error, quota, or INCONCLUSIVE)."""
+    if first_outcome == "success":
+        return not gemini_is_definitive(first_summary, expected_sha)
+    if first_outcome != "failure":
+        return False
+    if second_outcome == "failure" or quota_exhausted:
+        return True
+    if second_outcome == "success":
+        return not gemini_is_definitive(second_summary, expected_sha)
+    return False
 
 
 def openrouter_should_run(
@@ -132,9 +162,12 @@ def openrouter_should_run(
     groq_outcome: str,
     groq_summary: str = "",
     expected_sha: str = "",
+    first_summary: str | None = None,
+    second_summary: str | None = None,
 ) -> bool:
     if not should_run_openrouter_fallback(
-        first_outcome, second_outcome, quota_exhausted
+        first_outcome, second_outcome, quota_exhausted,
+        first_summary, second_summary, expected_sha,
     ):
         return False
     if groq_outcome == "failure":
@@ -155,6 +188,8 @@ def openrouter_routing_is_valid(
     openrouter_outcome: str,
     groq_summary: str = "",
     expected_sha: str = "",
+    first_summary: str | None = None,
+    second_summary: str | None = None,
 ) -> bool:
     expected = openrouter_should_run(
         first_outcome,
@@ -163,6 +198,8 @@ def openrouter_routing_is_valid(
         groq_outcome,
         groq_summary,
         expected_sha,
+        first_summary,
+        second_summary,
     )
     actual = openrouter_outcome not in {"", "skipped"}
     return expected == actual
@@ -173,9 +210,13 @@ def fallback_routing_is_valid(
     second_outcome: str,
     quota_exhausted: bool,
     fallback_outcome: str,
+    first_summary: str | None = None,
+    second_summary: str | None = None,
+    expected_sha: str = "",
 ) -> bool:
     expected = should_run_openrouter_fallback(
-        first_outcome, second_outcome, quota_exhausted
+        first_outcome, second_outcome, quota_exhausted,
+        first_summary, second_summary, expected_sha,
     )
     actual = fallback_outcome not in {"", "skipped"}
     return expected == actual
@@ -197,8 +238,11 @@ def main() -> None:
         os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true"
     )
     expected_sha = os.environ.get("EXPECTED_SHA", "").strip().lower()
+    first_summary = os.environ.get("GEMINI1_SUMMARY", "")
+    second_summary = os.environ.get("GEMINI2_SUMMARY", "")
     groq_routing_valid = fallback_routing_is_valid(
-        first_outcome, second_outcome, quota_exhausted, third_outcome
+        first_outcome, second_outcome, quota_exhausted, third_outcome,
+        first_summary, second_summary, expected_sha,
     )
     groq_summary = os.environ.get("FALLBACK_SUMMARY", "")
     openrouter_routing_valid = openrouter_routing_is_valid(
@@ -209,6 +253,8 @@ def main() -> None:
         fourth_outcome,
         groq_summary,
         expected_sha,
+        first_summary,
+        second_summary,
     )
     routing_valid = groq_routing_valid and openrouter_routing_valid
     summary = (
@@ -285,8 +331,27 @@ def write_openrouter_route() -> None:
         output.write(f"run={'true' if run_fallback else 'false'}\n")
 
 
+def write_groq_route() -> None:
+    """Expose whether Groq must run: Gemini gave no valid PASS/FAIL on the exact SHA."""
+    run_fallback = should_run_openrouter_fallback(
+        os.environ.get("GEMINI1_OUTCOME", ""),
+        os.environ.get("GEMINI2_OUTCOME", ""),
+        os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true",
+        os.environ.get("GEMINI1_SUMMARY", ""),
+        os.environ.get("GEMINI2_SUMMARY", ""),
+        os.environ.get("EXPECTED_SHA", "").strip().lower(),
+    )
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        raise RuntimeError("GITHUB_OUTPUT is not set")
+    with open(output_path, "a", encoding="utf-8") as output:
+        output.write(f"run={'true' if run_fallback else 'false'}\n")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--check-openrouter":
         write_openrouter_route()
+    elif len(sys.argv) == 2 and sys.argv[1] == "--check-groq":
+        write_groq_route()
     else:
         main()

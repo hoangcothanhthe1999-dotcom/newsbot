@@ -183,10 +183,22 @@ jobs:
             Phạm vi thay đổi: ...
             KET_LUAN: PASS hoặc FAIL hoặc INCONCLUSIVE. Không thêm dòng nào khác.
 
-      # Groq là reviewer độc lập đầu tiên sau khi Gemini lỗi; chỉ dùng mã reviewer từ base đáng tin cậy.
+      # Gemini chỉ kết thúc chuỗi khi trả PASS/FAIL hợp lệ đúng SHA; lỗi, hết quota hay INCONCLUSIVE đều chuyển Groq.
+      - name: Kiểm tra kết luận Gemini để định tuyến
+        id: gemini_route
+        env:
+          GEMINI1_OUTCOME: ${{ steps.gemini.outcome }}
+          GEMINI1_SUMMARY: ${{ steps.gemini.outputs.summary }}
+          GEMINI2_OUTCOME: ${{ steps.gemini2.outcome }}
+          GEMINI2_SUMMARY: ${{ steps.gemini2.outputs.summary }}
+          GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/gemini_review_gate.py --check-groq
+
+      # Groq là reviewer độc lập đầu tiên sau Gemini; chỉ dùng mã reviewer từ base đáng tin cậy.
       - name: Groq kiểm định dự phòng
         id: groq
-        if: steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' || steps.gemini_quota.outputs.exhausted == 'true')
+        if: steps.gemini_route.outputs.run == 'true'
         continue-on-error: true
         # Preserve time for the OpenRouter fallback within the 15-minute job limit.
         timeout-minutes: 13

@@ -12,6 +12,7 @@ from scripts.gemini_review_gate import (
     review_summary_error,
     select_summary,
     should_run_openrouter_fallback,
+    write_groq_route,
     write_openrouter_route,
 )
 
@@ -157,16 +158,13 @@ def test_review_workflow_skips_gemini_retry_when_daily_quota_is_exhausted():
     assert "GEMINI_ERROR: ${{ steps.gemini.outputs.error }}" in workflow
     assert "TerminalQuotaError|daily quota|quota exceeded|HTTP 429" in workflow
     assert "steps.gemini_quota.outputs.exhausted != 'true'" in workflow
-    assert "steps.gemini_quota.outputs.exhausted == 'true'" in workflow
     assert (
         "GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}"
         in workflow
     )
     assert "GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}" in workflow
-    assert (
-        "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
-        "|| steps.gemini_quota.outputs.exhausted == 'true')"
-    ) in workflow
+    assert "python scripts/gemini_review_gate.py --check-groq" in workflow
+    assert "if: steps.gemini_route.outputs.run == 'true'" in workflow
 
 
 def test_openrouter_fallback_routing_truth_table():
@@ -381,7 +379,9 @@ def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI1_SUMMARY", _valid_summary("f" * 40))
     monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
     monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
-    monkeypatch.setenv("FALLBACK_OUTCOME", "skipped")
+    # Gemini sai SHA không phải kết luận dứt khoát ⇒ Groq rồi OpenRouter phải chạy (ở đây đều lỗi).
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "failure")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
@@ -629,3 +629,105 @@ def test_pull_request_target_is_scoped_to_main():
     assert "branches: [main]" in trigger
     for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):
         assert path in trigger
+
+
+# --- Groq chạy cả khi Gemini trả INCONCLUSIVE hợp lệ (01/12/2026) ---
+
+def test_groq_runs_when_gemini_succeeds_with_inconclusive_or_malformed():
+    sha = "b" * 40
+    inconclusive = _valid_summary(sha, "INCONCLUSIVE")
+    assert should_run_openrouter_fallback("success", "skipped", False, inconclusive, "", sha)
+    assert should_run_openrouter_fallback("success", "skipped", False, "rác", "", sha)
+    assert should_run_openrouter_fallback(
+        "success", "skipped", False, _valid_summary("c" * 40, "PASS"), "", sha
+    )
+    assert not should_run_openrouter_fallback(
+        "success", "skipped", False, _valid_summary(sha, "PASS"), "", sha
+    )
+    assert not should_run_openrouter_fallback(
+        "success", "skipped", False, _valid_summary(sha, "FAIL"), "", sha
+    )
+    assert should_run_openrouter_fallback("failure", "success", False, "", inconclusive, sha)
+    assert not should_run_openrouter_fallback(
+        "failure", "success", False, "", _valid_summary(sha, "PASS"), sha
+    )
+
+
+def _gate_env(monkeypatch, tmp_path, sha, gemini, groq_outcome, groq, or_outcome="skipped", openrouter=""):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "success")
+    monkeypatch.setenv("GEMINI1_SUMMARY", gemini)
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "false")
+    monkeypatch.setenv("FALLBACK_OUTCOME", groq_outcome)
+    monkeypatch.setenv("FALLBACK_SUMMARY", groq)
+    monkeypatch.setenv("OPENROUTER_OUTCOME", or_outcome)
+    monkeypatch.setenv("OPENROUTER_SUMMARY", openrouter)
+    out = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    return out
+
+
+def test_gate_accepts_groq_pass_after_gemini_inconclusive(tmp_path, monkeypatch):
+    sha = "d" * 40
+    out = _gate_env(
+        monkeypatch, tmp_path, sha,
+        _valid_summary(sha, "INCONCLUSIVE"), "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=PASS" in out.read_text(encoding="utf-8")
+
+
+def test_gate_keeps_gemini_fail_and_rejects_unexpected_groq(tmp_path, monkeypatch):
+    sha = "e" * 40
+    out = _gate_env(
+        monkeypatch, tmp_path, sha,
+        _valid_summary(sha, "FAIL"), "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_gate_requires_groq_after_gemini_inconclusive(tmp_path, monkeypatch):
+    sha = "f" * 40
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, _valid_summary(sha, "INCONCLUSIVE"), "skipped", "",
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_gate_all_inconclusive_stays_inconclusive(tmp_path, monkeypatch):
+    sha = "1" * 40
+    out = _gate_env(
+        monkeypatch, tmp_path, sha,
+        _valid_summary(sha, "INCONCLUSIVE"), "success", _valid_summary(sha, "INCONCLUSIVE"),
+        "success", _valid_summary(sha, "INCONCLUSIVE"),
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_gate_openrouter_pass_after_gemini_and_groq_inconclusive(tmp_path, monkeypatch):
+    sha = "2" * 40
+    out = _gate_env(
+        monkeypatch, tmp_path, sha,
+        _valid_summary(sha, "INCONCLUSIVE"), "success", _valid_summary(sha, "INCONCLUSIVE"),
+        "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=PASS" in out.read_text(encoding="utf-8")
+
+
+def test_groq_route_helper_writes_run_flag(tmp_path, monkeypatch):
+    sha = "3" * 40
+    for gemini, expected in (
+        (_valid_summary(sha, "INCONCLUSIVE"), "true"),
+        (_valid_summary(sha, "PASS"), "false"),
+    ):
+        out = _gate_env(monkeypatch, tmp_path, sha, gemini, "skipped", "")
+        out.write_text("", encoding="utf-8")
+        write_groq_route()
+        assert out.read_text(encoding="utf-8").strip() == f"run={expected}"
