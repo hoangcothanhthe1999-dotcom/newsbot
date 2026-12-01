@@ -31,7 +31,7 @@
 - Bộ trưởng: giữ phát biểu có nội dung thực chất về lĩnh vực cần theo dõi, công bố/chủ trì/chỉ đạo hoặc hành động/kết quả đáng kể; loại chỉ dự lễ hoặc lời chúc mừng/xã giao ngắn không có nội dung thực chất.
 - Lãnh đạo cấp tỉnh: loại lễ hội/trao thưởng thuần túy; họp hợp tác chung chung phải đánh giá thận trọng, chỉ giữ khi có hành động/kết quả cụ thể.
 - Quân đội Thái: giữ tập trận thực chất, kể cả thường kỳ, đa quốc gia, xa biên giới; loại nghi lễ, thể thao, hành chính hoặc tập huấn nội bộ không phải tập trận.
-- Lừa đảo trực tuyến: giữ đột kích cơ sở scam có quy mô đáng kể; vài chục người bị bắt ngay tại cơ sở là ví dụ đủ điều kiện dù chưa chứng minh mạng lưới/bảo kê. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch nhiều nước có quy mô, giải cứu nhiều nạn nhân/bảo kê cấp cao. Loại vụ bắt vài nghi phạm nhỏ lẻ không xác định cơ sở/quy mô; phối hợp nước ngoài đơn thuần chưa đủ.
+- Lừa đảo trực tuyến: giữ đột kích cơ sở scam có quy mô đáng kể; vài chục người bị bắt ngay tại cơ sở là ví dụ đủ điều kiện dù chưa chứng minh mạng lưới/bảo kê. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch nhiều nước có quy mô, giải cứu nhiều nạn nhân/bảo kê cấp cao. Fallback loại vụ bắt vài nghi phạm nhỏ lẻ không xác định cơ sở/quy mô; phối hợp nước ngoài đơn thuần chưa đủ.
 - Buôn người: loại vụ giải cứu/bắt giữ đơn lẻ nếu không có mạng lưới có tổ chức, quy mô lớn, bảo kê cấp cao hoặc chiến dịch/chính sách lớn.
 - Đầu tư: giữ dự án lớn hoặc thuộc lĩnh vực chiến lược kể cả không có nghi thức cấp Chính phủ; loại đầu tư doanh nghiệp thông thường.
 - Rửa tiền: giữ báo cáo đáng tin cậy nêu Campuchia là nước có rủi ro AML/rửa tiền, kể cả trong danh sách nhiều nước; không yêu cầu có chương/khuyến nghị riêng cho Campuchia.
