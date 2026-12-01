@@ -75,8 +75,8 @@ def test_unverified_thai_security_sources_are_trusted_but_not_directly_polled(bo
     assert bot.item_tier(story) == 1
     assert bot.trusted(domain) is True
     assert bot.hard_official(story) is False
-    assert not any(source.get("url") == url for source in bot.OFFICIAL_SITES)
-    assert "src:" + url not in bot.topic_feeds("campuchia")
+    assert not any(domain in source.get("url", "") for source in bot.OFFICIAL_SITES)
+    assert not any(domain in feed for feed in bot.topic_feeds("campuchia"))
 
 
 def test_nsc_is_trusted_for_search_results_but_not_directly_polled_until_verified(bot):
@@ -84,7 +84,7 @@ def test_nsc_is_trusted_for_search_results_but_not_directly_polled_until_verifie
     assert bot.item_tier(story) == 1
     assert bot.trusted("nsc.go.th") is True
     assert bot.fallback_ok(story) is True
-    assert not any(source.get("url") == "https://www.nsc.go.th/" for source in bot.OFFICIAL_SITES)
+    assert not any("nsc.go.th" in source.get("url", "") for source in bot.OFFICIAL_SITES)
 
 
 @pytest.mark.parametrize(("domain", "title"), [
