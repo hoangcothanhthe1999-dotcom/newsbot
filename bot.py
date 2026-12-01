@@ -838,7 +838,7 @@ def stat_src(key, items=None, err=None):
 
 
 def stat_src_skip(key, kind):
-    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
+    """Đếm cache/cooldown/thiếu báo cáo riêng; không giả làm lần đọc thành công hoặc lỗi endpoint."""
     if kind not in ("cache_hit", "cooldown_skip", "not_reported"):
         raise ValueError("Loại bỏ qua nguồn không hợp lệ")
     with state_lock:
@@ -1292,7 +1292,7 @@ def fetch_proxy(url):
         link = str(row.get("link") or "").strip()
         title = strip_html(str(row.get("title") or "")).strip()
         if error or not link:
-            src_errors[source] = str(error or "endpoint trả bản ghi không có link")[:100]
+            src_errors[source] = _redact(error or "endpoint trả bản ghi không có link")[:100]
             continue
         if not title:
             src_errors[source] = "proxy trả bài thiếu tiêu đề"
