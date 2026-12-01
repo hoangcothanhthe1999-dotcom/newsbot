@@ -42,7 +42,7 @@ Bổ sung tín hiệu AML/rửa tiền (money laundering, anti-money laundering,
 ## 4. Điểm cần kiểm chứng
 - Các lựa chọn là nhãn của Boss trên tình huống giả lập; chưa phải bộ ngưỡng số liệu phổ quát. Cụm "vài chục người" là ví dụ tình huống, không được hiểu là ngưỡng cứng.
 - Tập trận Thái Lan cần phân biệt tập trận tác chiến thực chất với tập huấn nội bộ/hành chính; AI cần đọc ngữ cảnh.
-- Cần kiểm tra các trường hợp Khmer/Thái/Trung tương đương; bộ fallback hiện mới bổ sung thuật ngữ AML bằng tiếng Anh, chưa chứng minh phủ đa ngôn ngữ.
+- Cần kiểm tra các trường hợp Khmer/Thái/Trung tương đương; bộ fallback AML hiện mới bổ sung thuật ngữ tiếng Anh. Nhận diện buôn người đã có một số cụm Khmer/Thái/Trung nhưng chưa được xác minh bằng tập mẫu đa ngôn ngữ.
 - Chưa có replay trên dữ liệu thật, chưa đo precision/recall/false positive/false negative.
 - Chưa chạy CI/reviewer ở thời điểm tạo tài liệu.
 
