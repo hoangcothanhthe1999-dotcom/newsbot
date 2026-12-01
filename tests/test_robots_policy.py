@@ -99,3 +99,195 @@ def test_explicit_robots_disallow_keeps_24_hour_article_block(bot, monkeypatch):
 
     assert bot.fetch_text({"real_link": url}) == ""
     assert bot._article_block["disallowed-robots.example"] > bot.time.time() + 23 * 3600
+
+
+def test_resolve_source_does_not_fetch_homepage_when_robots_disallows_it(bot, monkeypatch):
+    root = "https://blocked-home.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    calls = []
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, "User-agent: *\nDisallow: /\n"))
+    monkeypatch.setattr(bot.HTTP, "get", lambda url, **_kw: calls.append(url) or SimpleNamespace(
+        status_code=200, content=b"<html><title>Blocked</title></html>",
+        text="<html><title>Blocked</title></html>", url=url,
+    ))
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["error"] == "robots.txt không cho phép theo dõi"
+    assert calls == []
+
+
+def test_resolve_source_does_not_probe_rss_endpoint_disallowed_by_robots(bot, monkeypatch):
+    root = "https://feed-policy.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    calls = []
+    rules = "User-agent: *\nDisallow: /feed.xml\n"
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, rules))
+
+    def fake_get(url, **_kw):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=200,
+            content=b"<html><link rel='alternate' type='application/rss+xml' href='/feed.xml'></html>",
+            text="<html><link rel='alternate' type='application/rss+xml' href='/feed.xml'></html>",
+            url=url,
+        )
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+    from contextlib import nullcontext
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["type"] == "page"
+    assert root in calls
+    assert "https://feed-policy.example/feed.xml" not in calls
+
+
+def test_fetch_source_does_not_fetch_cached_rss_endpoint_disallowed_by_robots(bot, monkeypatch):
+    home = "https://cached-feed-policy.example/"
+    feed = "https://cached-feed-policy.example/feed.xml"
+    bot.STATE["resolved"][home] = {"type": "rss", "url": feed, "name": "Cached Feed"}
+    calls = []
+    monkeypatch.setattr(
+        bot, "safe_get",
+        lambda *_a, **_kw: response(200, "User-agent: *\nDisallow: /feed.xml\n"),
+    )
+    monkeypatch.setattr(bot, "fetch_feed", lambda url: calls.append(url) or [])
+
+    assert bot.fetch_source(home) == []
+    assert calls == []
+    assert bot.health("src:" + home)["fail"] == 1
+
+
+def test_resolve_source_checks_robots_before_following_redirect(bot, monkeypatch):
+    root = "https://redirect-origin.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    target = "https://redirect-target.example/blocked"
+    calls = []
+
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != target)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=302,
+            headers={"Location": target},
+            url=url,
+        )
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["type"] == "page"
+    assert "robots.txt" in resolved["error"]
+    assert calls == [root]
+
+
+def test_robots_get_rechecks_public_address_after_redirect(bot, monkeypatch):
+    origin = "https://public-origin.example/story"
+    private_target = "http://127.0.0.1/admin"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda url: url != private_target)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=302, headers={"Location": private_target}, url=url
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="không công khai"):
+        bot.robots_get(origin)
+
+    assert calls == [origin]
+
+
+def test_fetch_text_checks_robots_on_article_redirect_target(bot, monkeypatch):
+    origin = "https://publisher.example/story"
+    blocked_target = "https://cdn.publisher.example/restricted/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "FETCH_FULLTEXT", True)
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != blocked_target)
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: pytest.fail("safe_get must not follow article redirects"))
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=302, headers={"Location": blocked_target}, url=url
+        ),
+    )
+
+    assert bot.fetch_text({"real_link": origin}) == ""
+    assert calls == [origin]
+
+
+
+def test_robots_get_stops_multihop_redirect_before_private_target(bot, monkeypatch):
+    origin = "https://public-a.example/story"
+    public_target = "https://public-b.example/story"
+    private_target = "http://10.0.0.8/admin"
+    redirects = {origin: public_target, public_target: private_target}
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda url: url != private_target)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=302, headers={"Location": redirects[url]}, url=url)
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    with pytest.raises(RuntimeError, match="không công khai"):
+        bot.robots_get(origin)
+
+    assert calls == [origin, public_target]
+
+
+def test_robots_get_checks_https_robots_after_scheme_redirect(bot, monkeypatch):
+    origin = "http://same-host.example/story"
+    https_target = "https://same-host.example/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != https_target)
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=301, headers={"Location": https_target}, url=url
+        ),
+    )
+
+    with pytest.raises(PermissionError, match="robots.txt"):
+        bot.robots_get(origin)
+
+    assert calls == [origin]
+
+
+def test_robots_get_stops_redirect_loop_at_hop_limit(bot, monkeypatch):
+    first = "https://loop-a.example/story"
+    second = "https://loop-b.example/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        target = second if url == first else first
+        return SimpleNamespace(status_code=302, headers={"Location": target}, url=url)
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    with pytest.raises(RuntimeError, match="quá nhiều chuyển hướng"):
+        bot.robots_get(first, hops=2)
+
+    assert calls == [first, second, first]

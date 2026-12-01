@@ -26,6 +26,8 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "robots_allows", lambda _url: True)
+    monkeypatch.setattr(mod, "public_url_ok", lambda _url: True)
     monkeypatch.setattr(mod, "save_state", lambda: None)
     mod.STATE["health"].clear()
     mod.STATE["channels"] = []
@@ -251,6 +253,7 @@ def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, mo
             "channel": "Public Fallback",
             "ts": 1_800_000_100,
             "photo": False,
+            "url": "https://kiripo.st/example-story",
         }]
 
     monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=broken_reader))
@@ -260,6 +263,8 @@ def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, mo
 
     assert len(items) == 1
     assert items[0]["title"] == "Fallback headline"
+    assert items[0]["link"] == "https://kiripo.st/example-story"
+    assert items[0]["domain"] == "kiripo.st"
     assert bot.health("tgch:" + username)["fail"] == 0
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
@@ -487,6 +492,7 @@ def test_resolve_source_discovers_valid_empty_rss_child(bot, monkeypatch):
 
     monkeypatch.setattr(bot.HTTP, "get", fake_get)
     monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
 
     resolved = bot.resolve_source(root)
 
@@ -518,6 +524,7 @@ def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, m
 
     assert len(items) == 1
     assert items[0]["title"] == "Public web headline"
+    assert items[0]["link"] == "https://t.me/web_only_channel/24"
     assert bot.health("tgch:" + username)["fail"] == 0
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
