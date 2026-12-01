@@ -35,8 +35,8 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     assert len(sent) == 2
     lst = sent[0]
     assert lst == (
-        "🌙 ITEM night1 (s 22:00)\\nhttps://x/night1\\n\\n"
-        "🌙 ITEM night2 (s 03:00)\\nhttps://x/night2"
+        "🌙 ITEM night1 (s 22:00)\nhttps://x/night1\n\n"
+        "🌙 ITEM night2 (s 03:00)\nhttps://x/night2"
     )
     assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst
