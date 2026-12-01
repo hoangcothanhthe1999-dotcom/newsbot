@@ -400,7 +400,7 @@ DEFAULT_CHANNELS = [
     {"u": "SarSokha_Speech", "title": "Phó Thủ tướng Sar Sokha", "official": True},
 
     # Kênh cơ quan chính thức đã đối chiếu danh tính/nguồn liên kết; kiểm tra t.me/s ngày 01/12/2026.
-    {"u": "mcsgovkh", "title": "Bộ Mục vụ Công chức Campuchia", "official": True},
+    {"u": "mcsgovkh", "title": "Bộ Công vụ Campuchia", "official": True},
     {"u": "mptcgovkh", "title": "Bộ Bưu chính & Viễn thông Campuchia", "official": True},
     {"u": "mmecambodiaofficial", "title": "Bộ Mỏ & Năng lượng Campuchia", "official": True},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
