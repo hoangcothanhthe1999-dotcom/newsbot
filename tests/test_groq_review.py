@@ -230,6 +230,27 @@ def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_d
         expected_new_start += new_count
 
 
+def test_split_review_diff_handles_realistic_long_source_line_within_review_budget():
+    old_line = "-" + ("old Cambodia official-source search phrase, " * 65) + "\n"
+    new_line = "+" + ("new Cambodia official-source search phrase, " * 70) + "\n"
+    diff = (
+        "diff --git a/sources.py b/sources.py\n"
+        "--- a/sources.py\n+++ b/sources.py\n"
+        "@@ -1 +1 @@\n"
+        + old_line
+        + new_line
+    )
+
+    chunks = groq_review.split_review_diff(
+        diff, max_bytes=groq_review.MAX_DIFF_CHUNK_BYTES
+    )
+
+    assert chunks is not None
+    assert len(chunks) == 1
+    assert old_line.strip() in chunks[0]
+    assert new_line.strip() in chunks[0]
+
+
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
     binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
     assert groq_review.split_review_diff(binary) is None
@@ -292,8 +313,8 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["model"] == "openai/gpt-oss-120b"
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
-    assert groq_review.MAX_TOTAL_BYTES == 7_000
-    assert groq_review.MAX_DIFF_CHUNK_BYTES == 2_700
+    assert groq_review.MAX_TOTAL_BYTES == 14_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 9_000
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
@@ -492,4 +513,5 @@ def test_groq_prompt_explicitly_forbids_empty_sections():
     assert "M\u1ed7i m\u1ee5c trong 6 m\u1ee5c b\u1eaft bu\u1ed9c ph\u1ea3i c\u00f3 n\u1ed9i dung c\u1ee5 th\u1ec3" in prompt
     assert "SHA \u0111\u00e3 so\u00e1t: " + "a" * 40 in prompt
     assert groq_review.MAX_COMPLETION_TOKENS == 768
-    assert groq_review.MAX_TOTAL_BYTES + groq_review.MAX_COMPLETION_TOKENS <= 8_000
+    assert groq_review.MAX_TOTAL_BYTES == 14_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 9_000

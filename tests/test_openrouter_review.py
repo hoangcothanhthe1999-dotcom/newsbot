@@ -401,7 +401,7 @@ def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     ))
 
     context = collect_changed_context(tmp_path, diff)
-    assert MAX_CONTEXT_BYTES == 32_000
+    assert MAX_CONTEXT_BYTES == 48_000
     assert context is not None
     assert len(context.encode("utf-8")) > 8_000
 

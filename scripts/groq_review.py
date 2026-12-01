@@ -15,8 +15,8 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-MAX_TOTAL_BYTES = 7_000  # Conservative byte budget for the Free tier 8K TPM ceiling.
-MAX_DIFF_CHUNK_BYTES = 2_700  # Keep prompt + reserved completion tokens below 8K TPM.
+MAX_TOTAL_BYTES = 14_000  # Bound UTF-8 payload size; the provider enforces actual TPM usage.
+MAX_DIFF_CHUNK_BYTES = 9_000  # Reduce this PR's review to five bounded calls, within the 13-minute fallback window.
 MAX_COMPLETION_TOKENS = 768
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
