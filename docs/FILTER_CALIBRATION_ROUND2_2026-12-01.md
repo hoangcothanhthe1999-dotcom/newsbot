@@ -53,7 +53,7 @@ Nhánh riêng: `calibrate/filter-rules-round2-20261201`. Không sửa `main`, kh
 
 ## 6. Kiểm thử hồi quy sau hiệu chỉnh
 - python -m py_compile bot.py sources.py: PASS trên bản clone của nhánh PR.
-- pytest tests/test_thai_military_filter.py tests/test_filter_calibration_round2.py: 6 PASS sau khi bổ sung kiểm tra AML fallback.
-- Toàn bộ bộ test trên Windows: 577 PASS, 1 test được chủ động loại khỏi lần chạy (test_collect_changed_context_rejects_symlinked_changed_file) do tài khoản Windows hiện tại không có quyền tạo symlink (WinError 1314). GitHub Actions CI chạy trên ubuntu-latest đã báo Pytest PASS, vì vậy kiểm thử symlink cũng đã được thực thi trong môi trường Linux.
+- pytest tests/test_thai_military_filter.py tests/test_filter_calibration_round2.py: 7 PASS, gồm kiểm tra AML fallback và phân biệt vụ scam nhỏ với đột kích quy mô lớn.
+- Toàn bộ bộ test trên Windows: 579 PASS, 1 test được chủ động loại khỏi lần chạy (test_collect_changed_context_rejects_symlinked_changed_file) do tài khoản Windows hiện tại không có quyền tạo symlink (WinError 1314). GitHub Actions CI chạy trên ubuntu-latest đã báo Pytest PASS, vì vậy kiểm thử symlink cũng đã được thực thi trong môi trường Linux.
 - Lần chạy toàn bộ đầu tiên đã phát hiện test tập trận Thái cũ mâu thuẫn với yêu cầu mới; đã cập nhật kỳ vọng test theo quy tắc Boss duyệt. Không sửa mã nghiệp vụ để chiều theo test cũ.
 - Đây là kiểm thử offline, không gọi AI thật, không dùng Secrets, không replay dữ liệu production và không gửi Telegram.
