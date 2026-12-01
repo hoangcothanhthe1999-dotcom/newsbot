@@ -7,7 +7,8 @@ name: AI review (Gemini + Groq + OpenRouter fallback)
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Tiết kiệm hạn mức: PR nháp chỉ được soát khi rời nháp (ready_for_review) hoặc gắn nhãn can-soat.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     # Hạn mức Gemini free rất nhỏ: chỉ soát PR đụng code Python hoặc thư viện.
     paths:
       - '**/*.py'
@@ -28,13 +29,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  # Sự kiện bị bỏ qua (nháp không nhãn can-soat, gắn nhãn khác) dùng nhóm riêng để không hủy lượt soát đang chạy.
+  group: ai-review-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'can-soat') || (github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'can-soat'))) && format('-bo-qua-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   review:
-    # PR từ fork không có Secrets; không chạy.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # PR từ fork không có Secrets; không chạy. PR nháp chỉ soát khi có nhãn can-soat;
+    # sự kiện "labeled" chỉ tính khi nhãn vừa gắn là can-soat.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action != 'labeled' || github.event.label.name == 'can-soat')
+      && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'can-soat'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
