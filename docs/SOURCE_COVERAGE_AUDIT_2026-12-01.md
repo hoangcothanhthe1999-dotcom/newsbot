@@ -63,3 +63,48 @@ Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 info
 - Bộ đọc Telegram nay lấy link bài gốc từ nội dung post cho @kiripostmedia, @kiripostkhmer và @thephnompenhpost; nếu post không có link thuộc domain xuất bản đã xác minh, bot giữ link t.me của bài gốc. Không hiển thị tóm tắt hay nội dung ngoài tiêu đề + link.
 - Bổ sung GNews site-search site:kiripost.com ở cả truy vấn tiếng Anh và tiếng Thái để có thêm đường dự phòng ngoài hai kênh Telegram.
 - Kiểm thử link extraction xác nhận ưu tiên kiripo.st và phnompenhpost.com, không lấy link mạng xã hội theo dõi kênh.
+
+
+## Runtime health follow-up ? 01/12/2026
+
+### B?ng ch?ng v? gi?i h?n th?i ?i?m
+
+- Latest available NewsBot production run: 46611319434, ch?y 08:54?09:15 UTC, tr?n commit 5aced20b59c484090681fd588213fadf9a60232e.
+- Main hi?n t?i: 9d611825a5a432a3f1457784ad27aa0ca25bab32, ?i tr??c commit runtime 11 commit. V? v?y log n?y l? baseline v?n h?nh g?n nh?t, **kh?ng ph?i nghi?m thu runtime c?a main hi?n t?i**.
+- State snapshot ri?ng t? ???c ??c ch? ? tr??ng health; commit snapshot 2708550 l?c 20:16 +07:00. Kh?ng s?a state, secrets, l?ch ho?c workflow production.
+
+### Th?ng k? phi?n runtime g?n nh?t
+
+Artifact decisions-46611319434 c? 128 d?ng source_stats:
+- 105 endpoint ch? c? l??t th?nh c?ng;
+- 4 endpoint c? c? th?nh c?ng v? l?i (degraded);
+- 2 proxy child ch? c? l?i;
+- 17 endpoint ch? ???c b? qua do cache/cooldown.
+
+Hai proxy child l?i l? px:Kiripost v? px:Nation Thailand, th?ng b?o 0 items. ??y kh?ng ph?i b?ng ch?ng website g?c c?a hai b?o b? h?ng: The Nation Thailand direct source c? 16 b?i trong phi?n; Kiripost ?? c? hai k?nh Telegram trong c?u h?nh m?i nh?ng ch?a c? l??t polling production tr?n main m?i.
+
+### Snapshot theo c?u h?nh main hi?n t?i
+
+Chu?n h?a kh?a RSS v? ??i chi?u v?i c?u h?nh main hi?n t?i cho 120 endpoint:
+- 98 healthy;
+- 4 no_new_items;
+- 2 degraded;
+- 13 failed;
+- 3 not_polled.
+
+C? 43 kh?a health l?ch s? kh?ng c?n thu?c c?u h?nh ?ang ho?t ??ng; kh?ng c?ng c?c kh?a n?y v?o m?u s? 120 endpoint hi?n t?i.
+
+Trong 13 endpoint failed ?ang c?u h?nh:
+- 8 b? robots.txt t? ch?i: mef.gov.kh, mpwt.gov.kh, mod.go.th, thaigov.go.th, kh.usembassy.gov, adb.org/where-we-work/cambodia, freshnewsasia.com, khmertimeskh.com;
+- 1 HTTP 403: www.interior.gov.kh/en;
+- 4 parser kh?ng tr?ch xu?t ?? li?n k?t: immigration.gov.kh, misti.gov.kh, www.thailand.go.th, www.ncct.gov.kh.
+
+Hai endpoint degraded l? trang ch? v? RSS c?a B? M?i tr??ng Campuchia; m?i endpoint c? m?t l?n ??c timeout nh?ng v?n ghi nh?n 10 b?i. Ba endpoint not_polled l? @thephnompenhpost, @kiripostmedia, @kiripostkhmer; kh?ng ???c t?nh l? healthy cho t?i khi c? polling th?c t?.
+
+### Quy?t ??nh v? fallback
+
+Kh?ng x?a c?c ngu?n ch?nh th?c kh?i OFFICIAL_SITES ch? v? direct polling b? robots ch?n ho?c parser kh?ng ??c ???c. official_gnews_fallback() d?ng tr?ng th?i health ?? t? th?m truy v?n site:<domain> sau khi ngu?n ch?nh th?c l?i ?? ng??ng. X?a URL kh?i danh m?c n?y s? l?m m?t c? ch? fallback t? ??ng.
+
+?? b? sung regression tests cho 7 ngu?n ch?nh th?c b? ch?n/kh?ng ??c ???c (MPWT, N?i v?, Xu?t nh?p c?nh, MISTI, MOD Th?i Lan, Thailand.go.th, ??i s? qu?n M?); c?c test x?c nh?n khi ngu?n l?i ?? ng??ng th? truy v?n site ???c th?m. Test MEF v? c?c ki?m tra hi?n c? ti?p t?c gi? nguy?n. Kh?ng bypass robots.txt, kh?ng scrape HTTP 403.
+
+Kh?ng ch?y production workflow, kh?ng g?i Telegram th? v? kh?ng thay ??i l?ch. C?n ch? phi?n polling t? ??ng ti?p theo tr?n main hi?n t?i ?? x?c nh?n ba k?nh m?i v? ??i chi?u l?i tr?ng th?i endpoint.
