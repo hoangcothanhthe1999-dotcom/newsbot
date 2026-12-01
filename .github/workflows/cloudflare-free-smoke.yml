@@ -24,9 +24,9 @@ jobs:
     steps:
       - name: Verify one small Workers AI request
         env:
-          CF_ACCOUNT_ID: \${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: \${{ secrets.CF_API_TOKEN }}
-          CF_REVIEW_ENABLED: \${{ vars.CF_REVIEW_ENABLED }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
         shell: python
         run: |
           import json
@@ -102,3 +102,4 @@ jobs:
 
           print("PASS: Workers AI inference succeeded on the configured Free-plan model.")
           print("Model: @cf/openai/gpt-oss-120b; output tokens capped at 16; no retries.")
+
