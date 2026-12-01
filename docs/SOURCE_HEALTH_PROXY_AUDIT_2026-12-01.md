@@ -19,7 +19,7 @@
 - Với payload dạng danh sách, chỉ ghi endpoint con thành công khi có ít nhất một bản ghi bài viết hợp lệ gắn đúng tên source đã cấu hình.
 - Endpoint có bản ghi lỗi được ghi fail độc lập. Nếu cùng endpoint vừa có bài hợp lệ vừa có bản ghi lỗi, session ghi cả success và failure; health hiển thị degraded.
 - Endpoint bị thiếu trong payload được ghi `not_reported`, không tự suy diễn thành endpoint lỗi.
-- Payload không phải danh sách, có phần tử không phải object, thiếu source hoặc chứa source ngoài cấu hình được ghi là lỗi payload ở cấp proxy. Các endpoint không có kết quả tương ứng vẫn là `not_reported`.
+- Payload không phải danh sách, có phần tử không phải object, thiếu source hoặc source sai kiểu (không phải chuỗi) được ghi là lỗi payload ở cấp proxy. Các endpoint không có kết quả tương ứng vẫn là `not_reported`.
 - Health report và session summary bổ sung bộ đếm `not_reported`; thống kê proxy cha cũng được ghi vào session.
 
 ## 3. Giới hạn hợp đồng proxy cần lưu ý
