@@ -3719,7 +3719,8 @@ def fmt_item(it, tags, want_summary):
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
-    if item_tier(it) != 1 and not source.casefold().startswith(("Báo ", "Hãng tin ", "News agency ")):
+    prefixes = ("B\u00e1o ", "H\u00e3ng tin ", "News agency ")
+    if item_tier(it) != 1 and not source.casefold().startswith(tuple(prefix.casefold() for prefix in prefixes)):
         source = "Báo " + source
     try:
         published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")

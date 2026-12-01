@@ -53,7 +53,7 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
         "id": "official-1",
         "title": "Official announcement",
         "link": "https://example.gov.kh/story",
-        "source": "B\u1ed9 Qu\u1ed1c ph\u00f2ng Campuchia",
+        "source": "B\u1ed9 Ngo\u1ea1i giao",
         "ts": datetime(2026, 11, 23, 13, 5, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
@@ -62,8 +62,65 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13:05 B\u1ed9 Qu\u1ed1c ph\u00f2ng Campuchia \u0111\u0103ng tin: Official announcement\n"
+        "13:05 B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
         "https://example.gov.kh/story"
+    )
+
+
+
+def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatch):
+    from datetime import datetime
+
+    item = {
+        "id": "prefixed-1",
+        "title": "Already prefixed source",
+        "link": "https://example.com/prefixed",
+        "source": "B\u00e1o Fresh News",
+        "ts": datetime(2026, 11, 23, 13, 10, tzinfo=bot.VN_TZ).timestamp(),
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+
+    assert bot.fmt_item(item, set(), False).startswith(
+        "13:10 B\u00e1o Fresh News \u0111\u0103ng tin: "
+    )
+
+
+@pytest.mark.parametrize("timestamp", [None, "", "not-a-timestamp", 1e100])
+def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, timestamp):
+    item = {
+        "id": "bad-time",
+        "title": "Headline with invalid timestamp",
+        "link": "https://example.com/bad-time",
+        "source": "Fresh News",
+        "ts": timestamp,
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+
+    assert bot.fmt_item(item, set(), False).startswith(
+        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
+    )
+
+
+def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
+    item = {
+        "id": "missing-time",
+        "title": "Headline without timestamp",
+        "link": "https://example.com/missing-time",
+        "source": "Fresh News",
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+
+    assert bot.fmt_item(item, set(), False).startswith(
+        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
     )
 
 
