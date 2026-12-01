@@ -41,6 +41,26 @@ def test_nguon_chinh_thuc_khoe_khong_them_truy_van(bot):
     assert not _site_queries(bot.topic_gnews("campuchia"), "mef.gov.kh")
 
 
+@pytest.mark.parametrize(
+    ("source", "domain"),
+    [
+        ("src:https://www.mpwt.gov.kh/", "mpwt.gov.kh"),
+        ("src:https://www.interior.gov.kh/en", "interior.gov.kh"),
+        ("src:https://immigration.gov.kh/", "immigration.gov.kh"),
+        ("src:https://misti.gov.kh/", "misti.gov.kh"),
+        ("src:https://www.mod.go.th/", "mod.go.th"),
+        ("src:https://www.thailand.go.th/", "thailand.go.th"),
+        ("src:https://kh.usembassy.gov/", "kh.usembassy.gov"),
+    ],
+)
+def test_blocked_official_sources_get_dynamic_site_fallback(bot, source, domain):
+    assert source in bot.official_urls()
+    bot.mark_fail(source, "robots blocked")
+    bot.mark_fail(source, "robots blocked")
+    assert bot.is_unhealthy(source)
+    assert _site_queries(bot.topic_gnews("campuchia"), domain)
+
+
 def test_nguon_chinh_thuc_loi_mot_lan_chua_them(bot):
     bot.mark_fail(MEF, "HTTP 403 (bị từ chối)")
     assert not bot.is_unhealthy(MEF)

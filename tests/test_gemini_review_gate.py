@@ -375,6 +375,7 @@ def test_summary_gate_rejects_extra_lines_and_wrong_section_order():
 
 def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CF_REVIEW_ENABLED", "true")
     monkeypatch.setenv("EXPECTED_SHA", "e" * 40)
     monkeypatch.setenv("GEMINI1_OUTCOME", "success")
     monkeypatch.setenv("GEMINI1_SUMMARY", _valid_summary("f" * 40))
@@ -658,6 +659,7 @@ def test_groq_runs_when_gemini_succeeds_with_inconclusive_or_malformed():
 def _gate_env(
     monkeypatch, tmp_path, sha, gemini, groq_outcome, groq,
     or_outcome="skipped", openrouter="", cf_outcome="skipped", cloudflare="",
+    cf_enabled="true",
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EXPECTED_SHA", sha)
@@ -672,6 +674,7 @@ def _gate_env(
     monkeypatch.setenv("OPENROUTER_SUMMARY", openrouter)
     monkeypatch.setenv("CLOUDFLARE_OUTCOME", cf_outcome)
     monkeypatch.setenv("CLOUDFLARE_SUMMARY", cloudflare)
+    monkeypatch.setenv("CF_REVIEW_ENABLED", cf_enabled)
     out = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     return out
@@ -785,6 +788,19 @@ def test_gate_requires_cloudflare_after_openrouter_inconclusive(tmp_path, monkey
     assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
 
 
+def test_gate_cloudflare_disabled_stays_inconclusive_without_routing_error(tmp_path, monkeypatch):
+    sha = "a" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "success", inc,
+        "success", inc, cf_enabled="false",
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+    error_text = (tmp_path / ".gemini-review" / "err.txt").read_text(encoding="utf-8")
+    assert "fallback_routing_mismatch" not in error_text
+
+
 def test_gate_cloudflare_wrong_sha_never_passes(tmp_path, monkeypatch):
     sha = "8" * 40
     inc = _valid_summary(sha, "INCONCLUSIVE")
@@ -801,6 +817,7 @@ def test_cloudflare_route_helper(tmp_path, monkeypatch):
     out = tmp_path / "o.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     monkeypatch.setenv("EXPECTED_SHA", sha)
+    monkeypatch.setenv("CF_REVIEW_ENABLED", "true")
     for outcome, summary, expected in (
         ("failure", "", "true"),
         ("success", _valid_summary(sha, "INCONCLUSIVE"), "true"),
@@ -812,6 +829,12 @@ def test_cloudflare_route_helper(tmp_path, monkeypatch):
         write_cloudflare_route()
         assert out.read_text(encoding="utf-8").strip() == f"run={expected}"
 
+    monkeypatch.setenv("CF_REVIEW_ENABLED", "false")
+    out.write_text("", encoding="utf-8")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "failure")
+    write_cloudflare_route()
+    assert out.read_text(encoding="utf-8").strip() == "run=false"
+
 
 def test_workflow_runs_cloudflare_after_openrouter_from_trusted_base():
     workflow = (
@@ -821,6 +844,7 @@ def test_workflow_runs_cloudflare_after_openrouter_from_trusted_base():
     cf_pos = workflow.index("- name: Cloudflare Workers AI kiểm định dự phòng")
     assert or_pos < cf_pos < workflow.index("- name: Rút kết luận")
     assert "python scripts/gemini_review_gate.py --check-cloudflare" in workflow
-    assert "if: steps.openrouter_route.outputs.run == 'true'" in workflow
+    assert "if: steps.openrouter_route.outputs.run == 'true' && vars.CF_REVIEW_ENABLED == 'true'" in workflow
+    assert "CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}" in workflow
     assert "python scripts/cloudflare_review.py" in workflow
     assert "CLOUDFLARE_OUTCOME: ${{ steps.cloudflare.outcome }}" in workflow

@@ -7,7 +7,8 @@ name: AI review (Gemini + Groq + OpenRouter + Cloudflare fallback)
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Tiết kiệm hạn mức: PR nháp chỉ được soát khi rời nháp (ready_for_review) hoặc gắn nhãn can-soat.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     # Hạn mức Gemini free rất nhỏ: chỉ soát PR đụng code Python hoặc thư viện.
     paths:
       - '**/*.py'
@@ -28,13 +29,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  # Sự kiện bị bỏ qua (nháp không nhãn can-soat, gắn nhãn khác) dùng nhóm riêng để không hủy lượt soát đang chạy.
+  group: ai-review-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'can-soat') || (github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'can-soat'))) && format('-bo-qua-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   review:
-    # PR từ fork không có Secrets; không chạy.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # PR từ fork không có Secrets; không chạy. PR nháp chỉ soát khi có nhãn can-soat;
+    # sự kiện "labeled" chỉ tính khi nhãn vừa gắn là can-soat.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action != 'labeled' || github.event.label.name == 'can-soat')
+      && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'can-soat'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -235,17 +241,19 @@ jobs:
           OPENROUTER_OUTCOME: ${{ steps.openrouter.outcome }}
           OPENROUTER_SUMMARY: ${{ steps.openrouter.outputs.summary }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
         run: python scripts/gemini_review_gate.py --check-cloudflare
 
       - name: Cloudflare Workers AI kiểm định dự phòng
         id: cloudflare
-        if: steps.openrouter_route.outputs.run == 'true'
+        if: steps.openrouter_route.outputs.run == 'true' && vars.CF_REVIEW_ENABLED == 'true'
         continue-on-error: true
         timeout-minutes: 4
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_REVIEW_MODEL: ${{ vars.CF_REVIEW_MODEL }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
           PR_HEAD_ROOT: .pr-head
         run: python scripts/cloudflare_review.py
 
@@ -264,6 +272,7 @@ jobs:
           CLOUDFLARE_OUTCOME: ${{ steps.cloudflare.outcome }}
           CLOUDFLARE_SUMMARY: ${{ steps.cloudflare.outputs.summary }}
           CLOUDFLARE_ERRORS: ${{ steps.cloudflare.outputs.error }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}
           FALLBACK_ERRORS: ${{ steps.groq.outputs.error }}
           OPENROUTER_ERRORS: ${{ steps.openrouter.outputs.error }}

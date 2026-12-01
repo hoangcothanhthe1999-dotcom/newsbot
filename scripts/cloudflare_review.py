@@ -31,6 +31,7 @@ except ImportError:  # import trong test: scripts.cloudflare_review
     )
 
 DEFAULT_MODEL = "@cf/openai/gpt-oss-120b"
+ALLOWED_MODELS = frozenset({DEFAULT_MODEL})
 MAX_TOTAL_BYTES = 60_000
 DELIM = "CLOUDFLARE_REVIEW_END"
 
@@ -71,6 +72,9 @@ def extract_summary(result: object) -> tuple[str, str]:
 
 
 def main() -> int:
+    if os.environ.get("CF_REVIEW_ENABLED", "").strip().lower() != "true":
+        return fail("cloudflare_review_disabled")
+
     account = os.environ.get("CF_ACCOUNT_ID", "").strip()
     token = os.environ.get("CF_API_TOKEN", "").strip()
     if not account or not token:
@@ -78,7 +82,7 @@ def main() -> int:
     if not re.fullmatch(r"[0-9a-f]{32}", account):
         return fail("invalid_cloudflare_account_id")
     model = os.environ.get("CF_REVIEW_MODEL", "").strip() or DEFAULT_MODEL
-    if not model.startswith("@cf/"):
+    if model not in ALLOWED_MODELS:
         return fail("unapproved_model")
 
     root = Path.cwd()

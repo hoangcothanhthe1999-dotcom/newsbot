@@ -219,13 +219,14 @@ def openrouter_routing_is_valid(
 
 
 def cloudflare_should_run(
+    enabled: bool,
     openrouter_expected: bool,
     openrouter_outcome: str,
     openrouter_summary: str = "",
     expected_sha: str = "",
 ) -> bool:
-    """Lớp thứ tư chạy khi OpenRouter đã phải chạy mà không ra PASS/FAIL hợp lệ."""
-    if not openrouter_expected:
+    """Run the fourth reviewer only after explicit opt-in and an inconclusive OpenRouter result."""
+    if not enabled or not openrouter_expected:
         return False
     if openrouter_outcome == "failure":
         return True
@@ -235,6 +236,7 @@ def cloudflare_should_run(
         review_summary_error(openrouter_summary, expected_sha) is not None
         or parse_verdict(openrouter_summary) == "INCONCLUSIVE"
     )
+
 
 
 def fallback_routing_is_valid(
@@ -301,7 +303,8 @@ def main() -> None:
         second_summary,
     )
     cloudflare_expected = cloudflare_should_run(
-        openrouter_expected, fourth_outcome, openrouter_summary, expected_sha
+        os.environ.get("CF_REVIEW_ENABLED", "").strip().lower() == "true",
+        openrouter_expected, fourth_outcome, openrouter_summary, expected_sha,
     )
     cloudflare_routing_valid = cloudflare_expected == (
         fifth_outcome not in {"", "skipped"}
@@ -406,6 +409,7 @@ def write_groq_route() -> None:
 def write_cloudflare_route() -> None:
     """Workflow: chạy Cloudflare khi OpenRouter không ra PASS/FAIL hợp lệ đúng SHA."""
     run_fallback = cloudflare_should_run(
+        os.environ.get("CF_REVIEW_ENABLED", "").strip().lower() == "true",
         True,
         os.environ.get("OPENROUTER_OUTCOME", ""),
         os.environ.get("OPENROUTER_SUMMARY", ""),
