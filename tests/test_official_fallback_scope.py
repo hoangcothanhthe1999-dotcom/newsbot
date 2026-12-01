@@ -285,3 +285,18 @@ def test_nacd_cross_border_narcotics_trafficking_is_kept_but_routine_awareness_i
     assert bot.fallback_ok(relevant) is True
     assert bot.pre_decide(bot.CAMBO_TAG, relevant) is not False
     assert bot.fallback_ok(routine) is False
+
+
+def test_verified_media_article_domains_are_trusted_for_border_news(bot):
+    for domain, source in (
+        ("kiripo.st", "Kiripost"),
+        ("phnompenhpost.com", "The Phnom Penh Post"),
+    ):
+        candidate = item(
+            "Cambodia and Thailand agree to resume border coordination talks",
+            domain,
+            source=source,
+            official=False,
+        )
+        assert bot.fallback_ok(candidate) is True
+        assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False

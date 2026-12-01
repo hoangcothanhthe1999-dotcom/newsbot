@@ -53,7 +53,7 @@ HTTP 200 không đồng nghĩa endpoint luôn có bài mới. Sau khi merge, tr�
 - Danh mục sau điều chỉnh: 59 direct website sources và 20 Telegram channels; kiểm tra không có URL/kênh trùng và không còn polling trực tiếp các endpoint MOWRAM, NACD, NSC đã bị robots chặn.
 - Không bypass robots.txt, không scrape trang 403, không đổi phạm vi lọc tin và không đổi định dạng Telegram.
 
-Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 598 passed, 1 deselected do Windows không cấp quyền tạo symlink (WinError 1314). CI/AI review của PR mới sẽ chạy sau khi push.
+Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 599 passed, 1 deselected do Windows không cấp quyền tạo symlink (WinError 1314). CI/AI review của PR mới sẽ chạy sau khi push.
 
 ## Kiripost: thay direct/proxy lỗi bằng hai kênh Telegram đọc được
 
