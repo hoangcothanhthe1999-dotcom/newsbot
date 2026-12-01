@@ -103,6 +103,7 @@ def test_explicit_robots_disallow_keeps_24_hour_article_block(bot, monkeypatch):
 
 def test_resolve_source_does_not_fetch_homepage_when_robots_disallows_it(bot, monkeypatch):
     root = "https://blocked-home.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
     calls = []
     monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, "User-agent: *\nDisallow: /\n"))
     monkeypatch.setattr(bot.HTTP, "get", lambda url, **_kw: calls.append(url) or SimpleNamespace(
@@ -118,6 +119,7 @@ def test_resolve_source_does_not_fetch_homepage_when_robots_disallows_it(bot, mo
 
 def test_resolve_source_does_not_probe_rss_endpoint_disallowed_by_robots(bot, monkeypatch):
     root = "https://feed-policy.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
     calls = []
     rules = "User-agent: *\nDisallow: /feed.xml\n"
     monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, rules))
@@ -160,6 +162,7 @@ def test_fetch_source_does_not_fetch_cached_rss_endpoint_disallowed_by_robots(bo
 
 def test_resolve_source_checks_robots_before_following_redirect(bot, monkeypatch):
     root = "https://redirect-origin.example/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
     target = "https://redirect-target.example/blocked"
     calls = []
 
@@ -180,3 +183,46 @@ def test_resolve_source_checks_robots_before_following_redirect(bot, monkeypatch
     assert resolved["type"] == "page"
     assert "robots.txt" in resolved["error"]
     assert calls == [root]
+
+
+def test_robots_get_rechecks_public_address_after_redirect(bot, monkeypatch):
+    origin = "https://public-origin.example/story"
+    private_target = "http://127.0.0.1/admin"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda url: url != private_target)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=302, headers={"Location": private_target}, url=url
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="không công khai"):
+        bot.robots_get(origin)
+
+    assert calls == [origin]
+
+
+def test_fetch_text_checks_robots_on_article_redirect_target(bot, monkeypatch):
+    origin = "https://publisher.example/story"
+    blocked_target = "https://cdn.publisher.example/restricted/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "FETCH_FULLTEXT", True)
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != blocked_target)
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: pytest.fail("safe_get must not follow article redirects"))
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=302, headers={"Location": blocked_target}, url=url
+        ),
+    )
+
+    assert bot.fetch_text({"real_link": origin}) == ""
+    assert calls == [origin]

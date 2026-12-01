@@ -93,6 +93,7 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
         calls["allow_redirects"] = allow_redirects
         return NotModifiedResponse()
 
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
     monkeypatch.setattr(bot.HTTP, "get", fake_get)
     monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
     monkeypatch.setattr(bot.time, "sleep", lambda *_args: None)

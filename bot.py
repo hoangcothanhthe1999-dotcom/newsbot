@@ -2084,6 +2084,8 @@ def robots_allows(url):
 def robots_get(url, hops=4, **kwargs):
     """GET từng chặng chuyển hướng, xác minh robots.txt trước khi tải từng URL."""
     for _ in range(hops + 1):
+        if not public_url_ok(url):
+            raise RuntimeError("Địa chỉ không công khai, bỏ qua")
         if not robots_allows(url):
             raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng")
         response = HTTP.get(url, allow_redirects=False, **kwargs)
@@ -2115,7 +2117,7 @@ def fetch_text(item):
             return ""
         import trafilatura
         with domain_slot(url):
-            r = safe_get(url, timeout=15, headers={"Accept": "text/html,*/*;q=0.8"})
+            r = robots_get(url, timeout=15, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
             _article_block[dom] = time.time() + 6 * 3600
             log.info("Báo %s không cho đọc toàn văn (HTTP %s) – dùng mô tả RSS", dom, r.status_code)
