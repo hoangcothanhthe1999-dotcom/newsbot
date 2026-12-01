@@ -73,3 +73,22 @@ def test_aml_report_in_multi_country_risk_list_survives_fallback(bot):
         "official": False,
     }
     assert bot.fallback_ok(item) is True
+
+
+def test_fallback_drops_small_scam_arrest_but_keeps_significant_compound_raid(bot):
+    small = {
+        "title": "Cambodia police arrest 5 online scam suspects in an apartment",
+        "desc": "No scam compound or larger network identified.",
+        "domain": "reuters.com",
+        "official": False,
+    }
+    large = {
+        "title": "Cambodia police raid an online scam compound and arrest dozens",
+        "desc": "A large-scale operation at a scam facility.",
+        "domain": "reuters.com",
+        "official": False,
+    }
+    assert bot.is_routine_scam_enforcement(small) is True
+    assert bot.fallback_ok(small) is False
+    assert bot.is_routine_scam_enforcement(large) is False
+    assert bot.fallback_ok(large) is True
