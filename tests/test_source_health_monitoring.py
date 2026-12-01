@@ -378,7 +378,7 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -452,7 +452,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.STATE["health"] = {
         "src:https://failed.example/": {
             "fail": 1, "ok": 0,
-            "last_attempt": bot.datetime(2026, 11, 29, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
+            "last_attempt": bot.datetime(2026, 12, 1, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
             "last_ok": 0, "last_items": None,
             "err": "HTTP 403 https://failed.example/?api_key=must-not-leak",
         }
@@ -465,7 +465,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.health_report()
 
     report = sent[0]
-    assert "failed: failed.example (HTTP 403; poll 29/11 16:45)." in report
+    assert "failed: failed.example (HTTP 403; poll 01/12 16:45)." in report
     assert "must-not-leak" not in report
 
 
@@ -771,3 +771,40 @@ def test_proxy_seen_history_is_capped_at_800_per_endpoint(bot, monkeypatch):
     assert len(seen) == 800
     assert new_link in seen
     assert "https://adb.example/old-0" not in seen
+
+
+def test_health_report_counts_stale_sources_and_shows_last_poll(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+
+    key = "src:https://stale.example/"
+    last_attempt = bot.time.time() - bot.SOURCE_HEALTH_STALE_SECONDS - 60
+    bot.STATE["health"][key] = {
+        "last_attempt": last_attempt,
+        "last_status": "ok",
+        "fail": 0,
+        "last_items": 3,
+        "err": "",
+    }
+    monkeypatch.setattr(bot, "source_health_snapshot", lambda: [{
+        "key": key,
+        "kind": "source",
+        "status": "stale",
+        "label": "Stale source",
+        "last_attempt": last_attempt,
+        "fail": 0,
+        "err": "",
+    }])
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda _cid, message, *a, **k: (sent.append(message) or {"message_id": 1}))
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    assert sent
+    assert "quá 24h chưa polling 1" in sent[0]
+    assert "stale: Stale source (lần poll cuối" in sent[0]

@@ -21,6 +21,8 @@
 - Endpoint bị thiếu trong payload được ghi `not_reported`, không tự suy diễn thành endpoint lỗi.
 - Payload không phải danh sách, có phần tử không phải object, thiếu source hoặc source sai kiểu (không phải chuỗi) được ghi là lỗi payload ở cấp proxy. Các endpoint không có kết quả tương ứng vẫn là `not_reported`.
 - Health report và session summary bổ sung bộ đếm `not_reported`; thống kê proxy cha cũng được ghi vào session.
+- Health status chuyển sang `stale` khi endpoint không có lần polling thực tế trong hơn 24 giờ; cache hit/cooldown không làm mới `last_attempt`. Health report không tính stale là nguồn hoạt động và hiển thị lần poll cuối.
+- Ngưỡng 24h được chọn theo lịch vận hành hiện tại: workflow chạy phiên 55 phút, quét mỗi 300 giây; ngoài cửa sổ chạy hằng ngày không coi là lỗi tức thời, nhưng quá 24h không có lần poll thì phải đánh dấu stale.
 - Snapshot danh sách endpoint proxy động được đọc dưới `state_lock`; cập nhật lịch sử link trong `STATE["pg"]` cũng được khóa để tránh tranh chấp giữa các luồng `fetch_many`.
 - Khôi phục giới hạn lịch sử tối đa 800 link cho mỗi endpoint proxy; loại các link cũ nhất sau mỗi lượt xử lý, tránh state tăng không giới hạn.
 - Nhiều bản ghi cùng một `source` trong một payload được gom vào cùng endpoint; health success được ghi một lần, `last_items` phản ánh tổng số bản ghi hợp lệ.
@@ -47,11 +49,12 @@ Bổ sung kiểm thử offline/mock cho:
 - một endpoint có cả dữ liệu thành công và lỗi;
 - nhiều bản ghi cùng source được gom đúng và chỉ tăng health success một lần;
 - lịch sử link proxy được khóa đồng bộ và giới hạn 800 mục/endpoint;
+- Nguồn thành công nhưng không được polling quá 24 giờ và endpoint proxy `not_reported` quá 24 giờ đều được chuyển sang stale.
 - proxy request lỗi sau khi endpoint con từng khỏe;
 - session summary ghi riêng proxy cha và endpoint con thiếu báo cáo;
 - Telegram channel hợp lệ nhưng không có bài mới.
 
-Kiểm thử local trên nhánh đã sửa: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 601 passed, 1 deselected (test symlink bị Windows từ chối WinError 1314). CI exact head và independent review vẫn phải chạy lại sau commit này. Không dùng AI thật, không gọi Telegram thật, không polling nguồn thật.
+Kiểm thử local trên nhánh đã sửa: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 606 passed, 1 deselected (test symlink bị Windows từ chối WinError 1314). CI exact head và independent review vẫn phải chạy lại sau commit này. Không dùng AI thật, không gọi Telegram thật, không polling nguồn thật.
 
 ## 5. Tương thích và rủi ro
 

@@ -1125,16 +1125,25 @@ def source_health_inventory():
     return inventory
 
 
+SOURCE_HEALTH_STALE_SECONDS = 24 * 3600  # quá 24h không polling thì không được báo là đang hoạt động
+
+
 def source_health_status(entry):
-    """Phân loại theo lần polling thực tế; cache không được tính là một lần polling mới."""
+    """Phân loại theo lần polling thực tế; cache không tính là poll mới, quá 24h là stale."""
     if entry.get("disabled"):
         return "disabled"
     key = entry["key"]
     if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
     h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
-    if not h.get("last_attempt"):
+    try:
+        last_attempt = float(h.get("last_attempt") or 0)
+    except (TypeError, ValueError, OverflowError):
         return "not_polled"
+    if not (0 < last_attempt < float("inf")):
+        return "not_polled"
+    if time.time() - last_attempt > SOURCE_HEALTH_STALE_SECONDS:
+        return "stale"
     if h.get("last_status") == "not_reported":
         return "not_reported"
     if h.get("fail", 0):
@@ -4280,7 +4289,7 @@ def health_report():
     dup = d["dup"] + S["ai_dup"]
     stale = d.get("stale", 0) + STALE_DROPPED["n"]
     rows = source_health_snapshot()
-    statuses = ("healthy", "no_new_items", "degraded", "failed", "not_reported",
+    statuses = ("healthy", "no_new_items", "degraded", "failed", "stale", "not_reported",
                 "not_configured", "not_polled", "disabled")
     counts = {status: sum(1 for row in rows if row["status"] == status) for status in statuses}
     active = counts["healthy"] + counts["no_new_items"]
@@ -4308,8 +4317,8 @@ def health_report():
             lines.append(f"Đang hỏng: {shown}.")
         lines.append("Lưu ý: 'Nguồn' chỉ tính bản ghi health đã phát sinh (ngưỡng lỗi 3 lần); 'Giám sát nguồn' kiểm kê toàn bộ cấu hình.")
     if rows:
-        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, thiếu báo cáo endpoint {counts['not_reported']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
-        for status in ("failed", "degraded", "not_reported", "not_configured", "not_polled"):
+        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, quá 24h chưa polling {counts['stale']}, thiếu báo cáo endpoint {counts['not_reported']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
+        for status in ("failed", "degraded", "stale", "not_reported", "not_configured", "not_polled"):
             selected = [row for row in rows if row["status"] == status]
             if selected:
                 details = []
@@ -4317,6 +4326,16 @@ def health_report():
                     detail = row["label"]
                     if status == "not_reported":
                         detail += " (proxy không báo kết quả endpoint)"
+                    elif status == "stale":
+                        if row.get("last_attempt"):
+                            try:
+                                polled = datetime.fromtimestamp(row["last_attempt"], VN_TZ).strftime("%d/%m %H:%M")
+                                detail += f" (lần poll cuối {polled}"
+                                if row.get("fail", 0):
+                                    detail += f"; lỗi {row['fail']} lần"
+                                detail += ")"
+                            except (OverflowError, OSError, TypeError, ValueError):
+                                pass
                     elif status in ("failed", "degraded"):
                         raw_error = str(row.get("err") or "").lower()
                         if re.search(r"\bhttp\s*429\b|\b429\b", raw_error):
