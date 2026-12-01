@@ -928,9 +928,9 @@ def log_session_summary():
             tag = "BỎ QUA (cache/cooldown)"
         else:
             tag = "CHƯA CÓ DỮ LIỆU"
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d thiếu báo cáo=%d %s",
                  tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
-                 d.get("cooldown_skip", 0), d["err"])
+                 d.get("cooldown_skip", 0), d.get("not_reported", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1256,7 +1256,7 @@ def fetch_proxy(url):
         if isinstance(data, dict) and data.get("error"):
             raise RuntimeError(f"web app từ chối: {str(data.get('error'))[:40]}")
         if not isinstance(data, list):
-            raise RuntimeError("web app trả về payload không phải danh sách")
+            raise TypeError("web app trả về payload không phải danh sách")
     except Exception as e:
         safe_error = _redact(e)
         mark_fail(url, safe_error)
