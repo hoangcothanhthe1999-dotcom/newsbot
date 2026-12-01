@@ -2842,7 +2842,8 @@ def is_routine_scam_enforcement(it):
     has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
     # Không chặn tin mạng lưới scam liên quan Campuchia từ cơ quan an ninh Thái chính thức.
     thai_official_network = (
-        domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
+        (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
+         or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))
         and any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
         and any(w in text for w in ("network", "syndicate", "đường dây", "បណ្តាញ", "เครือข่าย", "团伙"))
     )
