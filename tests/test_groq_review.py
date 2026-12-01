@@ -251,6 +251,23 @@ def test_split_review_diff_handles_realistic_long_source_line_within_review_budg
     assert new_line.strip() in chunks[0]
 
 
+def test_default_chunk_budget_handles_large_realistic_review_hunk():
+    changed_line = "+" + ("x" * 8_000) + "\n"
+    diff = (
+        "diff --git a/large.py b/large.py\n"
+        "--- a/large.py b/large.py\n"
+        "@@ -0,0 +1 @@\n"
+        + changed_line
+    )
+
+    chunks = groq_review.split_review_diff(diff)
+
+    assert chunks is not None
+    assert len(chunks) == 1
+    assert len(chunks[0].encode("utf-8")) <= groq_review.MAX_DIFF_CHUNK_BYTES
+    assert changed_line in chunks[0]
+
+
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
     binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
     assert groq_review.split_review_diff(binary) is None
@@ -514,4 +531,4 @@ def test_groq_prompt_explicitly_forbids_empty_sections():
     assert "SHA \u0111\u00e3 so\u00e1t: " + "a" * 40 in prompt
     assert groq_review.MAX_COMPLETION_TOKENS == 768
     assert groq_review.MAX_TOTAL_BYTES == 14_000
-    assert groq_review.MAX_DIFF_CHUNK_BYTES == 9_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 9_000  # Diff chunk budget is independently enforced.

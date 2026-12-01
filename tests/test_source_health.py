@@ -240,3 +240,67 @@ def test_source_skip_handles_partial_cache_records(bot):
     assert bot.fetch_source("https://partial-fresh.example/") == []
     assert bot.SESSION_STATS["src"][cache_key]["cache_hit"] == 1
 
+
+def test_source_health_marks_old_success_as_stale(bot):
+    key = "src:https://stale.example/"
+    bot.STATE["health"][key] = {
+        "last_attempt": bot.time.time() - bot.SOURCE_HEALTH_STALE_SECONDS - 1,
+        "last_status": "ok",
+        "fail": 0,
+        "last_items": 4,
+    }
+
+    assert bot.source_health_status({"key": key, "kind": "source"}) == "stale"
+
+
+def test_recent_not_reported_remains_distinct_from_stale(bot, monkeypatch):
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    key = "px:ADB"
+    bot.STATE["health"][key] = {
+        "last_attempt": bot.time.time() - 3600,
+        "last_status": "not_reported",
+        "fail": 0,
+        "last_items": 4,
+    }
+
+    assert bot.source_health_status({"key": key, "kind": "proxy_child"}) == "not_reported"
+
+
+def test_old_not_reported_becomes_stale(bot, monkeypatch):
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    key = "px:ADB"
+    bot.STATE["health"][key] = {
+        "last_attempt": bot.time.time() - bot.SOURCE_HEALTH_STALE_SECONDS - 1,
+        "last_status": "not_reported",
+        "fail": 0,
+        "last_items": 4,
+    }
+
+    assert bot.source_health_status({"key": key, "kind": "proxy_child"}) == "stale"
+
+
+def test_invalid_source_health_timestamp_is_not_polled(bot):
+    key = "src:https://bad-timestamp.example/"
+    bot.STATE["health"][key] = {
+        "last_attempt": "not-a-timestamp",
+        "last_status": "ok",
+        "fail": 0,
+        "last_items": 1,
+    }
+
+    assert bot.source_health_status({"key": key, "kind": "source"}) == "not_polled"
+
+def test_partial_source_failure_is_reported_as_degraded(bot, monkeypatch, tmp_path, caplog):
+    key = "rss:https://partial.example/feed"
+    bot.stat_src(key, items=[{"id": "read-story"}])
+    bot.stat_src(key, err="temporary timeout")
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
+    monkeypatch.setattr(bot, "log_run_ledger", lambda: None)
+    monkeypatch.setattr(bot, "TRACE_COUNTS", {})
+    monkeypatch.setattr(bot, "STALE_DROPPED", {"n": 0})
+
+    with caplog.at_level("INFO"):
+        bot.log_session_summary()
+
+    assert "NGUỒN | SUY GIẢM | rss:https://partial.example/feed" in caplog.text
+    assert "bài=1 | ok=1 lỗi=1" in caplog.text
