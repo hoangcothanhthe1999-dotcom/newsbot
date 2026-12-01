@@ -645,8 +645,8 @@ def test_proxy_transport_failure_invalidates_stale_child_status(bot, monkeypatch
 
 
 def test_proxy_session_summary_records_parent_and_missing_children(bot, monkeypatch, tmp_path):
-    from pathlib import Path
     import json
+    from pathlib import Path
 
     _prepare_proxy(bot, monkeypatch, [
         {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
@@ -659,10 +659,10 @@ def test_proxy_session_summary_records_parent_and_missing_children(bot, monkeypa
 
     records = [json.loads(line) for line in Path(decisions).read_text(encoding="utf-8").splitlines()]
     by_source = {row["src"]: row for row in records if row["stage"] == "source_stats"}
-    assert by_source["ADB"]["ok"] == 1
-    assert by_source["ASEAN"]["not_reported"] == 1
-    assert by_source["ASEAN"]["fail"] == 0
-    assert by_source["docho"]["ok"] == 1 or "px:docho" in by_source
+    assert by_source["px:ADB"]["ok"] == 1
+    assert by_source["px:ASEAN"]["not_reported"] == 1
+    assert by_source["px:ASEAN"]["fail"] == 0
+    assert by_source["px:docho"]["ok"] == 1
 
 
 def test_telegram_channel_with_no_new_posts_is_successful_empty_poll(bot, monkeypatch):
