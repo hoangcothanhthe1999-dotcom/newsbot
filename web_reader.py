@@ -42,7 +42,7 @@ def _preferred_article_link(text_html, username):
     for raw_url in _LINK.findall(text_html or ""):
         url = html.unescape(raw_url).strip()
         host = (urlparse(url).hostname or "").lower()
-        if any(host == domain or host.endswith("." + domain) for domain in domains):
+        if any(host == domain or host == "www." + domain for domain in domains):
             return url
     return None
 

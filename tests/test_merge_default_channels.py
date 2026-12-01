@@ -153,3 +153,8 @@ def test_legacy_state_migration_adds_verified_media_channels(bot, monkeypatch, t
     assert "mowramtelegram" not in usernames
     assert len(usernames) == len(set(usernames))
     assert st["meta"]["seed_media_channels_20261201"] == 1
+
+    st_again = bot.load_state()
+    usernames_again = [c["u"].lower() for c in st_again["channels"]]
+    assert expected <= set(usernames_again)
+    assert len(usernames_again) == len(set(usernames_again))

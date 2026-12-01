@@ -37,3 +37,20 @@ def test_unmapped_channel_keeps_telegram_post_as_fallback():
     fragment = '<a href="https://example.com/story">Article</a>'
 
     assert web_reader._preferred_article_link(fragment, "unmapped_channel") is None
+
+
+def test_publisher_link_rejects_unapproved_subdomains_and_lookalike_domains():
+    fragment = (
+        '<a href="https://cdn.kiripo.st/image.jpg">Image</a>'
+        '<a href="https://kiripo.st.evil.com/story">Lookalike</a>'
+    )
+
+    assert web_reader._preferred_article_link(fragment, "kiripostmedia") is None
+
+
+def test_publisher_link_accepts_publisher_www_host():
+    fragment = '<a href="https://www.phnompenhpost.com/national/story">Article</a>'
+
+    assert web_reader._preferred_article_link(fragment, "thephnompenhpost") == (
+        "https://www.phnompenhpost.com/national/story"
+    )
