@@ -726,3 +726,17 @@ def test_proxy_record_missing_source_field_is_payload_failure(bot, monkeypatch):
     assert rows["px:ADB"]["status"] == "not_reported"
     assert rows["px:ASEAN"]["status"] == "not_reported"
 
+def test_proxy_non_string_source_is_rejected_as_malformed_payload(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": 123, "title": "Unattributed story", "link": "https://example.org/story"},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert "px:123" not in rows
+
+
