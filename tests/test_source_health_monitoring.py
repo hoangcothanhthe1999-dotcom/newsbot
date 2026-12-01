@@ -679,3 +679,38 @@ def test_telegram_channel_with_no_new_posts_is_successful_empty_poll(bot, monkey
     assert stats["fail"] == 0
     assert stats["n"] == 0
 
+def test_proxy_child_error_is_redacted_before_health_state(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "error": "HTTP 403 fake-proxy-secret", "link": ""},
+    ])
+    monkeypatch.setattr(bot, "APPS_PROXY_KEY", "fake-proxy-secret")
+
+    bot.fetch_proxy("px:docho")
+
+    assert "fake-proxy-secret" not in bot.health("px:ADB")["err"]
+    assert "***" in bot.health("px:ADB")["err"]
+
+
+def test_health_report_exposes_proxy_children_without_endpoint_reports(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+
+    sent = []
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda _cid, message, *a, **k: (sent.append(message) or {"message_id": 1}))
+    bot.mark_ok("px:docho", item_count=0)
+    bot.mark_not_reported("px:ADB", "no endpoint row")
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    assert sent
+    assert "thiếu báo cáo endpoint 1" in sent[0]
+    assert "not_reported: ADB (proxy không báo kết quả endpoint)" in sent[0]
+
