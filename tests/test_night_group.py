@@ -20,7 +20,11 @@ def test_is_night_item_bounds():
 def test_deliver_groups_night_items_into_one_list(monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append(text) or {"message_id": 1})
-    monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: "ITEM " + it["id"] + "\nhttps://x/" + it["id"])
+    monkeypatch.setattr(
+        bot, "fmt_item",
+        lambda it, tags, summ: (("22:00 B\u00e1o s \u0111\u0103ng tin: " if it["id"] == "night1" else
+                                "03:00 B\u00e1o s \u0111\u0103ng tin: ") if it["id"].startswith("night") else "08:00 B\u00e1o s \u0111\u0103ng tin: ") + "ITEM " + it["id"] + "\nhttps://x/" + it["id"],
+    )
     monkeypatch.setattr(bot, "item_kb", lambda it: None)
     monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
     monkeypatch.setattr(bot, "remember_sent", lambda *a, **k: None)
@@ -35,12 +39,12 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     assert len(sent) == 2
     lst = sent[0]
     assert lst == (
-        "🌙 ITEM night1 (s 22:00)\nhttps://x/night1\n\n"
-        "🌙 ITEM night2 (s 03:00)\nhttps://x/night2"
+        "\U0001f319 22:00 B\u00e1o s \u0111\u0103ng tin: ITEM night1\nhttps://x/night1\n\n"
+        "\U0001f319 03:00 B\u00e1o s \u0111\u0103ng tin: ITEM night2\nhttps://x/night2"
     )
     assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst
-    assert sent[1] == "ITEM day1\nhttps://x/day1"
+    assert sent[1] == "08:00 B\u00e1o s \u0111\u0103ng tin: ITEM day1\nhttps://x/day1"
 
 
 def test_night_items_are_traced(monkeypatch):
