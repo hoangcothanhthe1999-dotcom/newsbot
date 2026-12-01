@@ -3137,18 +3137,24 @@ def pre_decide(tag, it):
 
 FALLBACK_CAMBODIA_MARKERS = (
     "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
+    "funan techo",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
     "international relations", "sovereignty", "territorial integrity",
+    "export", "exports", "import", "imports", "trade balance", "reserve requirement",
+    "canal", "hydropower", "waterway", "strategic infrastructure",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
     "birthday", "celebration", "goodwill", "courtesy call",
+    "tax filing", "electronic tax filing", "tax declaration", "tax return",
+    "monthly tax guide", "routine tax procedure", "hướng dẫn kê khai thuế",
+    "kê khai thuế điện tử", "hướng dẫn nộp thuế", "thủ tục kê khai thuế",
 )
 FALLBACK_PRIORITY_WORDS = (
     "new policy", "policy change", "new law", "draft law", "legislation",
@@ -3183,14 +3189,26 @@ def fallback_ok(it):
     title = str(it.get("title", "")).lower()
     domain = str(it.get("domain", "")).lower()
     source = str(it.get("source", "")).lower()
-    has_cambodia = any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
+    # Không coi câu phủ định liên hệ (ví dụ "unrelated to Cambodia") là tín hiệu liên quan.
+    cambodia_signal_text = re.sub(
+        r"\b(?:unrelated to|not related to|no link to|without (?:any )?link to|not involving)\s+(?:the )?cambodia\b",
+        " ",
+        text,
+    )
+    has_cambodia = any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
     has_topic = any(w in text for w in FALLBACK_TOPIC_WORDS)
     has_priority = any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
+    # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
+    # Chỉ giữ khi có chủ thể quân sự Thái rõ ràng và tín hiệu vũ khí/lực lượng/triển khai.
+    has_thai_military_context = any(w in text for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "royal thai navy", "thai air force",
+    ))
     # Tin của quân đội Thái về vũ khí, lực lượng, triển khai và an ninh vẫn có giá trị khu vực
     # ngay cả khi tiêu đề không nhắc Campuchia; không mở rộng quy tắc này sang mọi cơ quan Thái.
-    if domain_in(domain, ("mod.go.th", "rta.mi.th")):
+    if domain_in(domain, ("mod.go.th", "rta.mi.th")) or has_thai_military_context:
         # Explicitly unrelated neighboring borders are outside this feed unless Cambodia is involved.
         if any(w in text for w in ("myanmar", "burma", "laos", "malaysia", "vietnam")) and not has_cambodia:
             return False
@@ -3207,6 +3225,23 @@ def fallback_ok(it):
         if routine_admin and not has_priority:
             return False
         return has_cambodia and has_topic
+
+    # Báo chí Campuchia thường lược tên nước trong tiêu đề phát biểu của Bộ trưởng.
+    # Chỉ áp dụng cho Bộ trưởng Thương mại gắn với xuất khẩu/thương mại/đầu tư;
+    # loại trừ rõ các chủ thể nước ngoài để tránh giữ tin hội chợ của nước khác.
+    foreign_actor = any(w in text for w in (
+        "thailand", "thai minister", "laos", "vietnam", "china", "chinese",
+        "myanmar", "burma", "malaysia", "indonesia", "singapore", "philippines",
+        "japan", "korea", "united states", "u.s. minister", "american minister",
+    ))
+    cambodian_trade_minister = (
+        domain_in(domain, MAINSTREAM_KH)
+        and any(w in text for w in ("minister of commerce", "commerce minister"))
+        and any(w in text for w in ("export", "trade", "investment", "customs"))
+        and not foreign_actor
+    )
+    if cambodian_trade_minister:
+        return True
 
     # Nhận diện nguồn chính thức Campuchia và các kênh chính thức mặc định của Campuchia.
     cambodian_official_domain = domain_in(domain, ("gov.kh", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh"))
