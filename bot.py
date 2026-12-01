@@ -282,6 +282,19 @@ def load_state():
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_official_channels_20261201"] = 1
+
+    # Migration one-time: thêm kênh GDI và MPWT đã kiểm tra hoạt động để thay thế website khó đọc.
+    if not st["meta"].get("seed_gdi_mpwt_channels_20261201"):
+        fallback_channels = [
+            {"u": "GDIOfficial", "title": "Tổng cục Xuất nhập cảnh Campuchia (GDI)", "official": True},
+            {"u": "mpwtnews", "title": "MPWT News – bản tin tổng hợp ngành giao thông", "official": False},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_gdi_mpwt_channels_20261201"] = 1
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
