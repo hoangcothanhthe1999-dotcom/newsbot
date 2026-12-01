@@ -114,6 +114,10 @@ GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phú
 BOT_NAME = os.environ.get("BOT_NAME", "").strip() or "Hoang"
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
+# Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
+# (kiểm 01/12/2026 trên log 11 phiên: giờ VN của bài = giờ UTC lúc bài hiện trong feed), nên mọi bài AKP vừa được bot thấy
+# đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
+FEED_LAG_HOURS = {"akp.gov.kh": 8}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
@@ -1486,13 +1490,22 @@ def trace(stage, status, reason, it, **extra):
         pass
 
 
+def feed_lag_hours(item):
+    """Số giờ nguồn của tin hiện bài trễ trong feed (0 nếu không biết); khớp theo miền của link, kể cả tên miền con."""
+    dom = domain_of(str(item.get("link") or ""))
+    for key, hours in FEED_LAG_HOURS.items():
+        if dom == key or dom.endswith("." + key):
+            return hours
+    return 0
+
+
 def fresh(item, now, max_age=None):
     if item["ts"] is None:
         return True
     if item["ts"] > now + 600:
         return False
     age = now - item["ts"]
-    if age <= (max_age or MAX_AGE_HOURS) * 3600:
+    if age <= ((max_age or MAX_AGE_HOURS) + feed_lag_hours(item)) * 3600:
         return True
     # Tin đêm (Boss 24/11): phiên buổi sáng (trước 08h VN) nhận MỌI nguồn đăng trong lúc bot nghỉ (16h hôm trước – 06h), tối đa
     # NIGHT_MAX_HOURS giờ, để danh sách 🌙 phủ đủ cả đêm thay vì chỉ ~6 giờ cuối; các phiên ban ngày giữ nguyên giới hạn tuổi.
