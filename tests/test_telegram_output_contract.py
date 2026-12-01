@@ -86,8 +86,10 @@ def test_batch_messages_preserve_source_and_original_link(bot, monkeypatch):
     chunks = bot.format_item_batch(items)
 
     assert chunks == [
-        "[Biên giới] 4h06 (3p trước) Báo Source A đăng tin: First title.\nhttps://a.example/1\n\n"
-        "4h06 (3p trước) Báo Source B đăng tin: Second title.\nhttps://b.example/2"
+        (
+            "[Biên giới] 4h06 (3p trước) Báo Source A đăng tin: First title.\nhttps://a.example/1\n\n"
+            "4h06 (3p trước) Báo Source B đăng tin: Second title.\nhttps://b.example/2"
+        )
     ]
 
 
