@@ -41,3 +41,14 @@ def test_permissions_unchanged():
     assert content.count("permissions:") == 3
     assert "actions: write" not in content
     assert "contents: write" not in content
+
+
+def test_can_soat_label_event_triggers_even_if_pr_label_snapshot_lags():
+    cond = _review_if(_content())
+    direct_event_label = "github.event.action == 'labeled' && github.event.label.name == 'can-soat'"
+    assert direct_event_label in cond
+    assert "|| contains(github.event.pull_request.labels.*.name, 'can-soat')" in cond
+
+    group = next(line for line in _content().splitlines() if line.strip().startswith("group: ai-review-"))
+    assert direct_event_label in group
+    assert "!(contains(github.event.pull_request.labels.*.name, 'can-soat')" in group
