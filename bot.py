@@ -2529,12 +2529,12 @@ def ai_relevant(pairs):
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
                 "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
-                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
+                "- Với Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội và lãnh đạo cấp cao tương đương: giữ khi họ phát biểu, chủ trì, chỉ đạo, ký kết, gặp gỡ, thăm chính thức hoặc trực tiếp tham gia sự kiện có ý nghĩa; giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ. Chỉ bị nhắc tên thoáng qua trong chuyện không liên quan => KHÔNG.\n"
+                "- Với Bộ trưởng Campuchia: giữ khi phát biểu, công bố, chủ trì, chỉ đạo hoặc đưa ra thông tin/chính sách; nếu chỉ hiện diện/dự lễ, không phát biểu hay có hành động/kết quả đáng kể => KHÔNG.\n"
+                "- Lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương không có kết quả thực chất => KHÔNG. Cuộc họp cấp tỉnh về hợp tác nhưng chưa rõ biện pháp/kết quả => đánh giá thận trọng; chỉ giữ khi có nội dung cụ thể, nếu chỉ nêu mong muốn chung chung thì KHÔNG (đánh dấu c=lo nếu còn lưng chừng).\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
-                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
-                "tập trận đa quốc gia xa biên giới, thể thao quân đội) => KHÔNG.\n"
+                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Ngoài ra, GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách. Chỉ loại hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính hoặc tập huấn nội bộ không phải cuộc tập trận thực chất.\n"
                 "- Tin chính phủ / báo của nước KHÁC (Lào, Thái, Myanmar, Việt Nam, ASEAN chung…) về kinh tế, hiệp định, dự án, "
                 "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
                 "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
@@ -2543,6 +2543,10 @@ def ai_relevant(pairs):
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
                 "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
                 "kể cả khi không chắc. Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
+                "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng biển, logistics, hạ tầng số/hạ tầng trọng yếu), kể cả không có lễ ký cấp Chính phủ. Loại đầu tư doanh nghiệp thông thường, quy mô vừa/nhỏ, không có ý nghĩa chiến lược.\n"
+                "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
+                "- Lừa đảo trực tuyến: GIỮ chiến dịch đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể (ví dụ bắt giữ vài chục người), hoặc có bằng chứng mạng lưới xuyên quốc gia/quy mô lớn, phối hợp nhiều nước, giải cứu nạn nhân hay bảo kê cấp cao. Không giữ tin chỉ nói chung chung có nghi phạm bị bắt trong một vụ án nhỏ, không rõ quy mô/cơ sở/mạng lưới.\n"
+                "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -2672,7 +2676,7 @@ CORE_WORDS = ["biên giới", "cửa khẩu", "ngừng bắn", "trừng phạt",
               "หยุดยิง", "边境", "制裁", "停火", "洪玛奈", "洪森"]
 THEME_WORDS = CORE_WORDS + ["kinh tế", "vốn vay", "viện trợ", "thương mại", "thuế", "hải quan", "quân sự", "quốc phòng",
                             "ngoại giao", "lừa đảo", "buôn người", "economy", "economic", "loan", "aid", "tariff",
-                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat",
+                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime",
                             "foreign minister", "scam", "trafficking", "politic", "election", "prime minister",
                             "เศรษฐกิจ", "ทหาร", "การทูต", "经济", "军事", "外交", "诈骗", "សេដ្ឋកិច្ច", "យោធា", "ការទូត"]
 JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุตบอล", "足球", "boxing", "muay thai", "miss grand",
@@ -2978,7 +2982,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "sanction", "border", "military", "defense", "defence",
+    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
