@@ -490,6 +490,7 @@ def test_resolve_source_discovers_valid_empty_rss_child(bot, monkeypatch):
 
     monkeypatch.setattr(bot.HTTP, "get", fake_get)
     monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
 
     resolved = bot.resolve_source(root)
 

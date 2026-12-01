@@ -29,6 +29,7 @@ def test_rss_endpoint_failure_is_not_hidden_by_homepage_success(bot, monkeypatch
     monkeypatch.setattr(bot, "resolve_source", lambda *_a, **_k: {
         "type": "rss", "url": feed, "name": "RSS Failure"
     })
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
 
     def failed_feed(url):
         assert url == feed
@@ -52,6 +53,7 @@ def test_valid_empty_rss_is_not_misclassified_as_failure(bot, monkeypatch):
     monkeypatch.setattr(bot, "resolve_source", lambda *_a, **_k: {
         "type": "rss", "url": feed, "name": "Empty Feed"
     })
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
     monkeypatch.setattr(bot, "fetch_feed", lambda _url: [])
 
     assert bot.fetch_source(home, "Empty Feed") == []

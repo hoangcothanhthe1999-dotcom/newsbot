@@ -672,6 +672,8 @@ def resolve_source(url, force=False):
         return r
     res = {"type": "page", "url": url, "name": "", "at": time.time()}
     try:
+        if not robots_allows(url):
+            raise PermissionError("robots.txt không cho phép theo dõi")
         with domain_slot(url):
             resp = HTTP.get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
         body = resp.content
@@ -688,6 +690,8 @@ def resolve_source(url, force=False):
             tries += [urljoin(base, p) for p in FEED_PATHS]
             for t in list(dict.fromkeys(tries))[:14]:
                 try:
+                    if not robots_allows(t):
+                        continue
                     with domain_slot(t):
                         fr = HTTP.get(t, timeout=12)
                     if fr.status_code == 200 and looks_like_feed(fr.content):
@@ -950,6 +954,11 @@ def fetch_source(home, name=""):
     res = resolve_source(home)
     try:
         if res["type"] == "rss":
+            if not robots_allows(res["url"]):
+                error = "robots.txt không cho phép theo dõi RSS endpoint"
+                mark_fail(res["url"], error)
+                stat_src("rss:" + res["url"], err=error)
+                raise PermissionError(error)
             items = fetch_feed(res["url"])
             endpoint_health = health(res["url"])
             if endpoint_health.get("fail", 0):

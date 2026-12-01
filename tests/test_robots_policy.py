@@ -99,3 +99,60 @@ def test_explicit_robots_disallow_keeps_24_hour_article_block(bot, monkeypatch):
 
     assert bot.fetch_text({"real_link": url}) == ""
     assert bot._article_block["disallowed-robots.example"] > bot.time.time() + 23 * 3600
+
+
+def test_resolve_source_does_not_fetch_homepage_when_robots_disallows_it(bot, monkeypatch):
+    root = "https://blocked-home.example/"
+    calls = []
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, "User-agent: *\nDisallow: /\n"))
+    monkeypatch.setattr(bot.HTTP, "get", lambda url, **_kw: calls.append(url) or SimpleNamespace(
+        status_code=200, content=b"<html><title>Blocked</title></html>",
+        text="<html><title>Blocked</title></html>", url=url,
+    ))
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["error"] == "robots.txt không cho phép theo dõi"
+    assert calls == []
+
+
+def test_resolve_source_does_not_probe_rss_endpoint_disallowed_by_robots(bot, monkeypatch):
+    root = "https://feed-policy.example/"
+    calls = []
+    rules = "User-agent: *\nDisallow: /feed.xml\n"
+    monkeypatch.setattr(bot, "safe_get", lambda *_a, **_kw: response(200, rules))
+
+    def fake_get(url, **_kw):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=200,
+            content=b"<html><link rel='alternate' type='application/rss+xml' href='/feed.xml'></html>",
+            text="<html><link rel='alternate' type='application/rss+xml' href='/feed.xml'></html>",
+            url=url,
+        )
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+    from contextlib import nullcontext
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: nullcontext())
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["type"] == "page"
+    assert root in calls
+    assert "https://feed-policy.example/feed.xml" not in calls
+
+
+def test_fetch_source_does_not_fetch_cached_rss_endpoint_disallowed_by_robots(bot, monkeypatch):
+    home = "https://cached-feed-policy.example/"
+    feed = "https://cached-feed-policy.example/feed.xml"
+    bot.STATE["resolved"][home] = {"type": "rss", "url": feed, "name": "Cached Feed"}
+    calls = []
+    monkeypatch.setattr(
+        bot, "safe_get",
+        lambda *_a, **_kw: response(200, "User-agent: *\nDisallow: /feed.xml\n"),
+    )
+    monkeypatch.setattr(bot, "fetch_feed", lambda url: calls.append(url) or [])
+
+    assert bot.fetch_source(home) == []
+    assert calls == []
+    assert bot.health("src:" + home)["fail"] == 1
