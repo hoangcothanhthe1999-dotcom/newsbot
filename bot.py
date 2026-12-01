@@ -718,29 +718,20 @@ def _get_with_robots_redirects(url, max_redirects=5):
 
 def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
-    try:
-        r, request_url = _get_with_robots_redirects(url)
-    except (ReaderBlocked, PermissionError):
-        # Nguồn từ chối (BLOCK_CODES) hoặc robots.txt cấm: tôn trọng, không đi vòng qua dịch vụ trung gian.
-        raise
-    except Exception:
-        # Lỗi HTTP/mạng không phải điều kiện cho Reader fallback; truyền lỗi về caller.
-        # Reader chỉ được dùng sau HTTP thành công khi parser thấy dưới 3 link.
-        raise
-    else:
-        final_url = getattr(r, "url", request_url) or request_url
-        if final_url != request_url and not robots_allows(final_url):
-            raise PermissionError("robots.txt không cho phép theo dõi URL cuối")
-        text, dom = r.text, domain_of(final_url)
-        links = _page_links(text, final_url)
-        if len(links) < 3:
-            # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
-            fallback_links, fallback_text = _reader_links(final_url)
-            if fallback_links is None:
-                raise RuntimeError(
-                    f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
-                )
-            links, text = fallback_links, fallback_text
+    r, request_url = _get_with_robots_redirects(url)
+    final_url = getattr(r, "url", request_url) or request_url
+    if final_url != request_url and not robots_allows(final_url):
+        raise PermissionError("robots.txt không cho phép theo dõi URL cuối")
+    text, dom = r.text, domain_of(final_url)
+    links = _page_links(text, final_url)
+    if len(links) < 3:
+        # Chỉ dùng Reader khi HTTP thành công nhưng trang chủ không lộ đủ link (thường do JS).
+        fallback_links, fallback_text = _reader_links(final_url)
+        if fallback_links is None:
+            raise RuntimeError(
+                f"chỉ đọc được {len(links)} bài trên trang chủ; Reader fallback không khả dụng"
+            )
+        links, text = fallback_links, fallback_text
     now = time.time()
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})
