@@ -63,4 +63,4 @@ Kết quả CI/local sẽ được ghi bổ sung sau khi workflow hoàn tất. K
 
 ## 7. Trạng thái nghiệm thu
 
-**Chưa PASS.** Chờ CI trên exact PR head và rà soát lại kết quả test. Kiểm chứng endpoint-level success-empty vẫn cần giao thức/quan sát Apps Script thực tế; không thể xác nhận chỉ bằng repo bot.
+**CONDITIONAL PASS cho mã bot/test offline; chưa nghiệm thu Source Health production.** CI exact PR head PASS. F-04 vẫn còn giới hạn giao thức: success-empty của từng endpoint cần envelope từ Apps Script hoặc log Executions; không thể xác nhận chỉ bằng repo bot. PR giữ Draft, không merge.
