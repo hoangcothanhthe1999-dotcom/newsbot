@@ -1281,6 +1281,11 @@ def fetch_proxy(url):
         key[3:] for key in health_keys
         if key.startswith("px:") and key != url and key[3:]
     )
+    source_lookup = {
+        source.casefold(): source
+        for source in sorted(expected_sources, key=lambda value: (value.casefold(), value))
+    }
+    expected_sources = set(source_lookup.values())
     cache = _feed_cache.get(url, {})
     if time.time() < health(url)["skip_until"]:
         stat_src_skip(url, "cooldown_skip")
@@ -1330,6 +1335,8 @@ def fetch_proxy(url):
             payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
             continue
         source = source_value.strip()
+        # Normalize source labels case-insensitively to avoid duplicate child health keys.
+        source = source_lookup.setdefault(source.casefold(), source)
         # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
         # nguồn mới được kiểm kê động, còn bộ lọc PX_NEED chỉ áp dụng khi có cấu hình.
         expected_sources.add(source)

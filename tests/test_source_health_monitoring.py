@@ -763,6 +763,23 @@ def test_proxy_duplicate_source_rows_are_counted_once_and_keep_all_items(bot, mo
     assert stats["n"] == 2
 
 
+def test_proxy_source_names_are_grouped_case_insensitively(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "First ADB story", "link": "https://adb.example/one"},
+        {"source": "adb", "title": "Second ADB story", "link": "https://adb.example/two"},
+    ])
+
+    items = bot.fetch_proxy("px:docho")
+
+    assert len(items) == 2
+    assert bot.health("px:ADB")["ok"] == 1
+    assert bot.health("px:ADB")["last_items"] == 2
+    assert "px:adb" not in bot.STATE["health"]
+    stats = bot.SESSION_STATS["src"]["px:ADB"]
+    assert stats["ok"] == 1
+    assert stats["n"] == 2
+
+
 def test_proxy_seen_history_is_capped_at_800_per_endpoint(bot, monkeypatch):
     bot.STATE["pg"]["px:ADB"] = {
         f"https://adb.example/old-{i}": i for i in range(805)
