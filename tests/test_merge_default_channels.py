@@ -116,3 +116,21 @@ def test_legacy_state_migration_adds_ncct_channel(bot, monkeypatch, tmp_path):
     assert "ncctcambodia" in usernames
     assert len(usernames) == len(set(usernames))
     assert st["meta"]["seed_ncct_channel_20261201"] == 1
+
+
+def test_legacy_state_migration_adds_police_and_ncdm_channels(bot, monkeypatch, tmp_path):
+    import json
+
+    state_path = tmp_path / "legacy-police-ncdm-state.json"
+    state_path.write_text(
+        json.dumps({"channels": [{"u": "moi_news", "title": "MOI"}], "meta": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_path))
+
+    st = bot.load_state()
+    usernames = [c["u"].lower() for c in st["channels"]]
+    expected = {"gcnp_news", "ncdmcambodia"}
+    assert expected <= set(usernames)
+    assert len(usernames) == len(set(usernames))
+    assert st["meta"]["seed_police_ncdm_channels_20261201"] == 1

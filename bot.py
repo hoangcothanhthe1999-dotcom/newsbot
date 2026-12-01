@@ -303,6 +303,19 @@ def load_state():
         if channel["u"].lower() not in existing_channels:
             st["channels"].append(channel)
         st["meta"]["seed_ncct_channel_20261201"] = 1
+
+    # Migration one-time: thêm kênh Cảnh sát Quốc gia và NCDM để theo dõi an ninh/di dời dân cư biên giới.
+    if not st["meta"].get("seed_police_ncdm_channels_20261201"):
+        fallback_channels = [
+            {"u": "gcnp_news", "title": "Tổng cục Cảnh sát Quốc gia Campuchia (GCNP)", "official": True},
+            {"u": "ncdmcambodia", "title": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "official": True},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_police_ncdm_channels_20261201"] = 1
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}

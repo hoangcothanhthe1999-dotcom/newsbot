@@ -205,7 +205,7 @@ TRUSTED_DOMAINS = [
     # Campuchia, Thái Lan, Lào, Đông Nam Á
     "rfa.org", "khmertimeskh.com", "phnompenhpost.com", "freshnewsasia.com", "freshnews.com.kh", "akp.gov.kh", "cambodianess.com", "ncct.gov.kh",
     "kohsantepheapdaily.com.kh", "postkhmer.com", "camboja.news", "bangkokpost.com", "nationthailand.com",
-    "thaipbs.or.th", "thairath.co.th", "matichon.co.th", "khaosodenglish.com", "khaosod.co.th", "mfa.go.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "royalthaipolice.go.th", "oncb.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "rta.mi.th", "misti.gov.kh", "mef.gov.kh", "mpwt.gov.kh", "immigration.gov.kh", "interior.gov.kh",
+    "thaipbs.or.th", "thairath.co.th", "matichon.co.th", "khaosodenglish.com", "khaosod.co.th", "mfa.go.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "royalthaipolice.go.th", "oncb.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "rta.mi.th", "misti.gov.kh", "mef.gov.kh", "mpwt.gov.kh", "immigration.gov.kh", "interior.gov.kh", "police.gov.kh", "ncdm.gov.kh",
     "laotiantimes.com", "kpl.gov.la", "vientianetimes.org.la", "irrawaddy.com", "inquirer.net", "rappler.com",
     "kompas.com", "thejakartapost.com", "antaranews.com", "bernama.com", "thestar.com.my", "malaymail.com",
     "cnc.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com", "voakhmer.com", "cambojanews.com",
@@ -410,6 +410,8 @@ DEFAULT_CHANNELS = [
     {"u": "GDIOfficial", "title": "Tổng cục Xuất nhập cảnh Campuchia (GDI)", "official": True},
     {"u": "mpwtnews", "title": "MPWT News – bản tin tổng hợp ngành giao thông", "official": False},
     {"u": "ncctcambodia", "title": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "official": True},
+    {"u": "gcnp_news", "title": "Tổng cục Cảnh sát Quốc gia Campuchia (GCNP)", "official": True},
+    {"u": "ncdmcambodia", "title": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "official": True},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
     {"u": "freshnewsinternational", "title": "Fresh News English", "official": False},
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},
