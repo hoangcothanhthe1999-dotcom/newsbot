@@ -746,6 +746,20 @@ def test_groq_route_helper_writes_run_flag(tmp_path, monkeypatch):
 
 # --- Lớp thứ tư Cloudflare Workers AI (01/12/2026) ---
 
+def test_gate_openrouter_pass_skips_cloudflare_even_when_enabled(tmp_path, monkeypatch):
+    sha = "b" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    passed = _valid_summary(sha, "PASS")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "success", inc,
+        "success", passed, cf_outcome="skipped", cf_enabled="true",
+    )
+    main()
+    assert "verdict=PASS" in out.read_text(encoding="utf-8")
+    error_text = (tmp_path / ".gemini-review" / "err.txt").read_text(encoding="utf-8")
+    assert "fallback_routing_mismatch" not in error_text
+
+
 def test_gate_cloudflare_pass_after_all_three_inconclusive(tmp_path, monkeypatch):
     sha = "4" * 40
     inc = _valid_summary(sha, "INCONCLUSIVE")
