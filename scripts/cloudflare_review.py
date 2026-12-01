@@ -57,6 +57,18 @@ def fail(code: str) -> int:
     return 1
 
 
+def cloudflare_error_code(body: bytes) -> str:
+    """Read Cloudflare's internal error code without logging response details."""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+        errors = payload.get("errors", [])
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            return str(errors[0].get("code", ""))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError):
+        pass
+    return ""
+
+
 def extract_summary(result: object) -> tuple[str, str]:
     """Trả (nội dung, finish_reason) từ phản hồi kiểu OpenAI; thiếu ⇒ chuỗi rỗng."""
     if not isinstance(result, dict):
@@ -153,12 +165,7 @@ def main() -> int:
         # Cloudflare documents 3036 as daily free Neurons exhausted (HTTP 429).
         # 5035 means this model requires Workers Paid; never switch to a paid model.
         # 3040 is temporary capacity pressure. No automatic retry is performed.
-        try:
-            error_body = json.loads(exc.read().decode("utf-8"))
-            errors = error_body.get("errors", [])
-            error_code = str(errors[0].get("code", "")) if errors and isinstance(errors[0], dict) else ""
-        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError):
-            error_code = ""
+        error_code = cloudflare_error_code(exc.read())
         if error_code == "3036":
             return fail("daily_free_neurons_quota_exhausted")
         if error_code == "5035":
