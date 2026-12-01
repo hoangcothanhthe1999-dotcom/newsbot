@@ -2786,6 +2786,34 @@ def is_routine_drug_enforcement(it):
     return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
 
 
+TRAFFICKING_RESCUE_TERMS = (
+    "human trafficking", "trafficking victims", "trafficked victims", "trafficking survivor",
+    "buôn người", "buon nguoi", "ការជួញដូរមនុស្ស", "ค้ามนุษย์", "人口贩运",
+)
+TRAFFICKING_RESCUE_ACTIONS = (
+    "rescue", "rescues", "rescued", "rescuing", "free", "freed", "liberated",
+    "repatriate", "repatriated", "ជួយសង្គ្រោះ", "សង្គ្រោះ", "ช่วยเหลือ", "解救",
+)
+TRAFFICKING_SYSTEMIC_EXCEPTIONS = (
+    "trafficking network", "human trafficking network", "organized trafficking",
+    "organised trafficking", "trafficking syndicate", "transnational trafficking network",
+    "large-scale trafficking", "large scale trafficking", "national campaign",
+    "national strategy", "anti-trafficking policy", "anti-trafficking law",
+    "high-level protection", "official protection", "high-level corruption",
+    "mass rescue", "dozens of victims", "hundreds of victims", "thousands of victims",
+    "ជាបណ្តាញជួញដូរមនុស្ស", "เครือข่ายค้ามนุษย์", "人口贩运团伙",
+)
+
+
+def is_routine_trafficking_rescue(it):
+    """Loại vụ giải cứu nạn nhân buôn người đơn lẻ; không loại mạng lưới/chiến dịch có tính hệ thống."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
+    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
+    return has_case and has_rescue and not systemic
+
+
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
     "healthcare institutions",
@@ -2947,7 +2975,7 @@ def pre_decide(tag, it):
         return False
     if is_greeting_only(it):
         return False
-    if is_routine_drug_enforcement(it):
+    if is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
@@ -3002,7 +3030,7 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if is_routine_drug_enforcement(it):
+    if is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it):
         return False
 
     text = _cambo_text(it)
