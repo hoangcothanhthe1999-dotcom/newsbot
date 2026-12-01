@@ -92,3 +92,12 @@ def test_fallback_drops_small_scam_arrest_but_keeps_significant_compound_raid(bo
     assert bot.fallback_ok(small) is False
     assert bot.is_routine_scam_enforcement(large) is False
     assert bot.fallback_ok(large) is True
+
+    thai_official = {
+        "title": "Royal Thai Police dismantles Cambodia-linked online scam network",
+        "desc": "",
+        "domain": "royalthaipolice.go.th",
+        "official": True,
+    }
+    assert bot.is_routine_scam_enforcement(thai_official) is False
+    assert bot.fallback_ok(thai_official) is True
