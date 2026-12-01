@@ -41,7 +41,7 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     )
     assert lst.index("night1") < lst.index("night2")
     assert "day1" not in lst
-    assert sent[1] == "ITEM day1\\nhttps://x/day1"
+    assert sent[1] == "ITEM day1\nhttps://x/day1"
 
 
 def test_night_items_are_traced(monkeypatch):
