@@ -714,3 +714,15 @@ def test_health_report_exposes_proxy_children_without_endpoint_reports(bot, monk
     assert "thiếu báo cáo endpoint 1" in sent[0]
     assert "not_reported: ADB (proxy không báo kết quả endpoint)" in sent[0]
 
+def test_proxy_record_missing_source_field_is_payload_failure(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"title": "Unattributed story", "link": "https://example.org/story"},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+
