@@ -3066,7 +3066,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
 
     text = _cambo_text(it)
