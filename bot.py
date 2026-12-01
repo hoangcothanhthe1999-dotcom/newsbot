@@ -3395,7 +3395,7 @@ def fmt_item(it, tags, want_summary):
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin; mỗi tin đêm có 🌙, nguồn và giờ đăng gọn trên cùng dòng tiêu đề."""
+    """Gộp tin; mỗi tin đêm có marker 🌙, vẫn chỉ hiển thị tiêu đề và link gốc."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
