@@ -156,3 +156,27 @@ def test_fetch_source_does_not_fetch_cached_rss_endpoint_disallowed_by_robots(bo
     assert bot.fetch_source(home) == []
     assert calls == []
     assert bot.health("src:" + home)["fail"] == 1
+
+
+def test_resolve_source_checks_robots_before_following_redirect(bot, monkeypatch):
+    root = "https://redirect-origin.example/"
+    target = "https://redirect-target.example/blocked"
+    calls = []
+
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != target)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=302,
+            headers={"Location": target},
+            url=url,
+        )
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    resolved = bot.resolve_source(root, force=True)
+
+    assert resolved["type"] == "page"
+    assert "robots.txt" in resolved["error"]
+    assert calls == [root]

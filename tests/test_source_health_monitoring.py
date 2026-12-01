@@ -26,6 +26,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "robots_allows", lambda _url: True)
     monkeypatch.setattr(mod, "save_state", lambda: None)
     mod.STATE["health"].clear()
     mod.STATE["channels"] = []

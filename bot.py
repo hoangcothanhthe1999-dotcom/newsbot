@@ -675,7 +675,7 @@ def resolve_source(url, force=False):
         if not robots_allows(url):
             raise PermissionError("robots.txt không cho phép theo dõi")
         with domain_slot(url):
-            resp = HTTP.get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
+            resp = robots_get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
         body = resp.content
         if resp.status_code == 200 and looks_like_feed(body):
             f = feedparser.parse(body)
@@ -693,7 +693,7 @@ def resolve_source(url, force=False):
                     if not robots_allows(t):
                         continue
                     with domain_slot(t):
-                        fr = HTTP.get(t, timeout=12)
+                        fr = robots_get(t, timeout=12)
                     if fr.status_code == 200 and looks_like_feed(fr.content):
                         f = feedparser.parse(fr.content)
                         # RSS hợp lệ có thể đang rỗng; chỉ bỏ qua khi parser báo lỗi và không có entry.
@@ -773,7 +773,7 @@ def fetch_page(url, name=""):
     links, text, dom, err = None, "", domain_of(url), None
     try:
         with domain_slot(url):
-            r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
+            r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
             raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
         r.raise_for_status()
@@ -783,8 +783,8 @@ def fetch_page(url, name=""):
             raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
     except Exception as e:
         err = e
-        if isinstance(e, ReaderBlocked):
-            # Nguồn đã từ chối (401/403/429/451/503…): tôn trọng, không đi vòng qua dịch vụ trung gian.
+        if isinstance(e, (ReaderBlocked, PermissionError)):
+            # Nguồn từ chối hoặc robots chặn (kể cả đích redirect): không đi vòng qua dịch vụ trung gian.
             raise
         links, text = _reader_links(url)
         if links is None:
@@ -1333,7 +1333,7 @@ def _fetch_feed(url):
     try:
         with domain_slot(url):
             time.sleep(random.uniform(0.1, 0.6))
-            r = HTTP.get(url, headers=headers, timeout=12)
+            r = robots_get(url, headers=headers, timeout=12)
         if r.status_code == 304:
             mark_ok(url, item_count=len(cache.get("items", [])))
             cache["at"] = time.time()
@@ -2079,6 +2079,19 @@ def robots_allows(url):
                  dom, type(e).__name__)
         _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
         return False
+
+
+def robots_get(url, hops=4, **kwargs):
+    """GET từng chặng chuyển hướng, xác minh robots.txt trước khi tải từng URL."""
+    for _ in range(hops + 1):
+        if not robots_allows(url):
+            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng")
+        response = HTTP.get(url, allow_redirects=False, **kwargs)
+        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+            url = urljoin(url, response.headers["Location"])
+            continue
+        return response
+    raise RuntimeError("quá nhiều chuyển hướng")
 
 
 def fetch_text(item):

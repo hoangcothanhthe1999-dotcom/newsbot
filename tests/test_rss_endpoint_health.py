@@ -18,6 +18,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    monkeypatch.setattr(mod, "robots_allows", lambda _url: True)
     mod.SESSION_STATS["src"].clear()
     yield mod
     sys.path.remove(ROOT)
@@ -85,10 +86,11 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
 
     calls = {}
 
-    def fake_get(requested_url, headers, timeout):
+    def fake_get(requested_url, headers, timeout, allow_redirects):
         calls["url"] = requested_url
         calls["headers"] = headers
         calls["timeout"] = timeout
+        calls["allow_redirects"] = allow_redirects
         return NotModifiedResponse()
 
     monkeypatch.setattr(bot.HTTP, "get", fake_get)
@@ -103,6 +105,7 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
         "url": url,
         "headers": {"If-None-Match": '"v1"', "If-Modified-Since": modified},
         "timeout": 12,
+        "allow_redirects": False,
     }
     assert bot.health(url)["fail"] == 0
     assert bot.health(url)["ok"] == 1
