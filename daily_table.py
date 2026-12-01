@@ -10,9 +10,7 @@ Bảng chỉ nằm trong bộ nhớ/tệp tạm của phiên chạy lệnh: khô
 Không in khóa, nội dung bài hay phản hồi AI. Giờ đăng/giờ thấy không có trong log DEC nên không có cột giờ.
 """
 import hashlib
-import json
 import re
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -34,16 +32,9 @@ def window(day):
 
 
 def list_window_run_ids(day):
-    """Run đã xong có created_at trong cửa sổ của `day`, theo thứ tự thời gian."""
+    """Run NewsBot đã xong có created_at trong cửa sổ của `day`, theo thứ tự thời gian (xem check_run.list_newsbot_runs)."""
     start, end = window(day)
-    raw = subprocess.run(["gh", "api", f"repos/{check_run.REPO}/actions/runs?per_page=100&status=completed"],
-                         capture_output=True, check=True).stdout
-    found = []
-    for r in json.loads(raw).get("workflow_runs", []):
-        created = datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(VN)
-        if start <= created < end:
-            found.append((created, r["id"]))
-    return [rid for _, rid in sorted(found)]
+    return check_run.list_newsbot_runs(start, end)
 
 
 def _status_of(rows):

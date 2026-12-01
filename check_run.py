@@ -186,25 +186,43 @@ def summarize_day(day_runs):
     return out[:MAX_LINES]
 
 
+NEWSBOT_WORKFLOW = "newsbot.yml"
+RUNS_PAGE_SIZE = 100
+RUNS_MAX_PAGES = 10
+
+
+def list_newsbot_runs(start_utc, end_utc):
+    """Run đã xong của workflow NewsBot có created_at trong [start_utc, end_utc) (datetime có múi giờ), theo thứ tự thời gian.
+    Gọi riêng workflow newsbot.yml (không gọi actions/runs của mọi workflow: CI, review... đẩy run NewsBot cũ ra khỏi 100 mục đầu)
+    và phân trang, để ngày/cửa sổ cũ vẫn lấy được đủ run."""
+    rng = f"{start_utc.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}..{end_utc.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    found = []
+    for page in range(1, RUNS_MAX_PAGES + 1):
+        url = (f"repos/{REPO}/actions/workflows/{NEWSBOT_WORKFLOW}/runs"
+               f"?per_page={RUNS_PAGE_SIZE}&status=completed&created={rng}&page={page}")
+        raw = subprocess.run(["gh", "api", url], capture_output=True, check=True).stdout
+        payload = json.loads(raw)
+        runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+        if not isinstance(runs, list):
+            break
+        for r in runs:
+            if not isinstance(r, dict) or not isinstance(r.get("id"), int) or r.get("name", "NewsBot") != "NewsBot":
+                continue
+            try:
+                created = datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if start_utc <= created < end_utc:     # máy chủ đã lọc theo created=; kiểm lại phòng khi bị bỏ qua
+                found.append((created, r["id"]))
+        if len(runs) < RUNS_PAGE_SIZE:
+            break
+    return [rid for _, rid in sorted(found)]
+
+
 def list_day_run_ids(day):
     """Run đã xong của ngày `day` (YYYY-MM-DD, giờ VN) theo created_at UTC."""
-    raw = subprocess.run(["gh", "api", f"repos/{REPO}/actions/runs?per_page=100&status=completed"], capture_output=True, check=True).stdout
-    payload = json.loads(raw)
-    runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
-    if not isinstance(runs, list):
-        return []
-    ids = []
-    for r in runs:
-        if not isinstance(r, dict) or r.get("name") != "NewsBot":
-            continue
-        try:
-            created = datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) + timedelta(hours=7)
-        except (KeyError, TypeError, ValueError):
-            continue
-        run_id = r.get("id")
-        if created.strftime("%Y-%m-%d") == day and isinstance(run_id, int):
-            ids.append(run_id)
-    return sorted(ids)
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone(timedelta(hours=7)))
+    return list_newsbot_runs(start, start + timedelta(days=1))
 
 
 def main(argv):
