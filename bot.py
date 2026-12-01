@@ -316,10 +316,9 @@ def load_state():
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_police_ncdm_channels_20261201"] = 1
-    # Migration one-time: chuyển MOWRAM và Phnom Penh Post sang Telegram khi direct polling bị chặn.
-    if not st["meta"].get("seed_mowram_phnompenh_channels_20261201"):
+    # Migration one-time: chuyển Phnom Penh Post sang Telegram vì website trả HTTP 403.
+    if not st["meta"].get("seed_phnompenh_channel_20261201"):
         fallback_channels = [
-            {"u": "mowramtelegram", "title": "Bộ Tài nguyên nước & Khí tượng Campuchia (MOWRAM)", "official": True},
             {"u": "thephnompenhpost", "title": "The Phnom Penh Post", "official": False},
         ]
         existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
@@ -327,7 +326,7 @@ def load_state():
             if channel["u"].lower() not in existing_channels:
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
-        st["meta"]["seed_mowram_phnompenh_channels_20261201"] = 1
+        st["meta"]["seed_phnompenh_channel_20261201"] = 1
 
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)

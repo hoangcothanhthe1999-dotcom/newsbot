@@ -414,8 +414,6 @@ DEFAULT_CHANNELS = [
     {"u": "ncctcambodia", "title": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "official": True},
     {"u": "gcnp_news", "title": "Tổng cục Cảnh sát Quốc gia Campuchia (GCNP)", "official": True},
     {"u": "ncdmcambodia", "title": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "official": True},
-    # MOWRAM: direct polling bị robots chặn; dùng Telegram chính thức và tìm kiếm theo domain.
-    {"u": "mowramtelegram", "title": "Bộ Tài nguyên nước & Khí tượng Campuchia (MOWRAM)", "official": True},
     # Phnom Penh Post: website HTTP 403; dùng Telegram đã xác minh và tìm kiếm theo domain.
     {"u": "thephnompenhpost", "title": "The Phnom Penh Post", "official": False},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},

@@ -25,7 +25,8 @@ def test_priority_official_agency_sources_are_configured():
 
 def test_verified_official_telegram_channels_are_configured():
     usernames = {row["u"].lower() for row in sources.DEFAULT_CHANNELS}
-    assert {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial", "gdiofficial", "mpwtnews", "ncctcambodia", "gcnp_news", "ncdmcambodia", "mowramtelegram", "thephnompenhpost"} <= usernames
+    assert {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial", "gdiofficial", "mpwtnews", "ncctcambodia", "gcnp_news", "ncdmcambodia", "thephnompenhpost"} <= usernames
+    assert "mowramtelegram" not in usernames
 
 
 def test_official_google_news_fallback_covers_blocked_or_unavailable_thai_sources():

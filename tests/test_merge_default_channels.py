@@ -136,7 +136,7 @@ def test_legacy_state_migration_adds_police_and_ncdm_channels(bot, monkeypatch, 
     assert st["meta"]["seed_police_ncdm_channels_20261201"] == 1
 
 
-def test_legacy_state_migration_adds_mowram_and_phnompenh_channels(bot, monkeypatch, tmp_path):
+def test_legacy_state_migration_adds_phnompenh_channel(bot, monkeypatch, tmp_path):
     import json
 
     state_path = tmp_path / "legacy-mowram-phnompenh-state.json"
@@ -148,7 +148,8 @@ def test_legacy_state_migration_adds_mowram_and_phnompenh_channels(bot, monkeypa
 
     st = bot.load_state()
     usernames = [c["u"].lower() for c in st["channels"]]
-    expected = {"mowramtelegram", "thephnompenhpost"}
+    expected = {"thephnompenhpost"}
     assert expected <= set(usernames)
+    assert "mowramtelegram" not in usernames
     assert len(usernames) == len(set(usernames))
-    assert st["meta"]["seed_mowram_phnompenh_channels_20261201"] == 1
+    assert st["meta"]["seed_phnompenh_channel_20261201"] == 1

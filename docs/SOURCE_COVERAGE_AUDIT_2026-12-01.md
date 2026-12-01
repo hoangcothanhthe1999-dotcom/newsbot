@@ -44,13 +44,13 @@ HTTP 200 không đồng nghĩa endpoint luôn có bài mới. Sau khi merge, tr�
 
 ## Điều chỉnh theo log runtime phiên 46595113322
 
-- MOWRAM: robots.txt không cho polling trực tiếp; bỏ khỏi OFFICIAL_SITES, giữ domain trong trusted/search fallback và thêm Telegram @MowramTelegram. Trang Telegram trả HTTP 200, hiển thị 20 bài; tiêu đề là Ministry of Water Resources and Meteorology và được liên kết từ kênh YouTube chính thức của MOWRAM.
+- MOWRAM: robots.txt chặn direct polling. Telegram preview trả HTTP 200 và hiển thị 20 bài nhưng parser thực tế của bot trích xuất 0 bài vì không có phần văn bản hỗ trợ; không thêm kênh này vào nguồn hoạt động. Chỉ giữ domain trong trusted/search fallback.
 - NACD: robots.txt không cho polling trực tiếp; bỏ khỏi direct polling, giữ domain nacd.gov.kh trong trusted và tìm kiếm dự phòng cho tin buôn bán ma túy xuyên biên giới.
 - Thailand NSC: robots.txt không cho polling trực tiếp tại /en/; bỏ URL khỏi OFFICIAL_SITES, giữ là nguồn search-only theo domain nsc.go.th.
 - Phnom Penh Post: direct polling trả HTTP 403; bỏ feed trực tiếp, giữ tìm kiếm theo domain và thêm Telegram @thephnompenhpost. Kênh Telegram có dấu xác minh và khoảng 11.9K người đăng ký tại lần kiểm tra.
 - AMLO: giữ direct source do là đầu mối chống rửa tiền quan trọng; thêm search fallback theo amlo.go.th vì runtime ghi nhận timeout.
 - Không bỏ Kiripost hoặc The Nation Thailand khỏi hệ thống: chúng đã có direct sources riêng; lỗi/không có dữ liệu của proxy child được theo dõi độc lập, không được suy diễn thành direct source hỏng.
-- Danh mục sau điều chỉnh: 59 direct website sources và 21 Telegram channels; kiểm tra không có URL/kênh trùng và không còn polling trực tiếp các endpoint MOWRAM, NACD, NSC đã bị robots chặn.
+- Danh mục sau điều chỉnh: 59 direct website sources và 20 Telegram channels; kiểm tra không có URL/kênh trùng và không còn polling trực tiếp các endpoint MOWRAM, NACD, NSC đã bị robots chặn.
 - Không bypass robots.txt, không scrape trang 403, không đổi phạm vi lọc tin và không đổi định dạng Telegram.
 
 Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 594 passed, 1 deselected do Windows không cấp quyền tạo symlink (WinError 1314). CI/AI review của PR mới sẽ chạy sau khi push.
