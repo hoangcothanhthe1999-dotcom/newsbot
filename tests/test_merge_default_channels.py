@@ -53,3 +53,26 @@ def test_empty_defaults_is_noop(bot, monkeypatch):
     monkeypatch.setattr(bot, "DEFAULT_CHANNELS", [])
     st = _st([])
     assert bot.merge_default_channels(st) == []
+
+
+def test_legacy_state_migration_adds_new_official_channels(bot, monkeypatch, tmp_path):
+    import json
+
+    state_path = tmp_path / "legacy-state.json"
+    state_path.write_text(
+        json.dumps({"channels": [{"u": "moi_news", "title": "MOI"}], "meta": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_path))
+
+    st = bot.load_state()
+    usernames = [c["u"].lower() for c in st["channels"]]
+    expected = {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial"}
+    assert expected <= set(usernames)
+    assert len(usernames) == len(set(usernames))
+    assert st["meta"]["seed_official_channels_20261201"] == 1
+
+    st_again = bot.load_state()
+    usernames_again = [c["u"].lower() for c in st_again["channels"]]
+    assert expected <= set(usernames_again)
+    assert len(usernames_again) == len(set(usernames_again))
