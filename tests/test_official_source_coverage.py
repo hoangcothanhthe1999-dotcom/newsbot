@@ -18,6 +18,9 @@ def test_priority_official_agency_sources_are_configured():
         "https://www.customs.go.th/",
         "https://www.bot.or.th/",
         "https://www.ncct.gov.kh/",
+        "https://mowa.gov.kh/en/",
+        "https://inspection.gov.kh/",
+        "https://ncdm.gov.kh/public/news",
     }
     assert required <= urls
 
@@ -34,3 +37,19 @@ def test_official_google_news_fallback_covers_blocked_or_unavailable_thai_source
     assert any("site:moc.go.th" in q and "site:mof.go.th" in q for q in en)
     assert any("site:rta.mi.th" in q and "site:dsi.go.th" in q for q in th)
     assert any("site:moc.go.th" in q and "site:mof.go.th" in q for q in th)
+
+
+def test_search_only_official_agencies_are_trusted_without_direct_polling():
+    domains = {"mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "rta.mi.th", "dsi.go.th"}
+    for domain in domains:
+        assert domain in sources.TRUSTED_DOMAINS
+    assert {"moi.go.th", "isoc.go.th"} <= set(sources.OFFICIAL_DOMAINS)
+    direct = {row["url"] for row in sources.OFFICIAL_SITES}
+    assert "https://mosvy.gov.kh/" not in direct
+    assert "https://www.mcs.gov.kh/" not in direct
+    assert "https://fad-cmsmoi.moi.go.th/news" not in direct
+    en = sources.TOPICS["campuchia"]["gnews_en"]
+    th = sources.TOPICS["campuchia"]["gnews_th"]
+    assert any("site:mosvy.gov.kh" in q and "site:ncdm.gov.kh" in q for q in en)
+    assert any("site:moi.go.th" in q and "site:isoc.go.th" in q for q in en)
+    assert any("site:moi.go.th" in q and "site:isoc.go.th" in q for q in th)

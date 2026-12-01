@@ -198,3 +198,54 @@ def test_thai_military_fighter_procurement_is_kept(bot):
         "www.mod.go.th",
     )
     assert bot.fallback_ok(story) is True
+
+
+def test_ncdm_border_displacement_update_is_kept(bot):
+    story = item(
+        "NCDM reports 2,000 families displaced after Cambodia-Thailand border clashes",
+        "ncdm.gov.kh",
+        source="National Committee for Disaster Management",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mosvy_trafficking_victim_rehabilitation_is_kept(bot):
+    story = item(
+        "MOSVY coordinates repatriation and rehabilitation of trafficking victims from scam compounds",
+        "mosvy.gov.kh",
+        source="Ministry of Social Affairs",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mowa_national_trafficking_policy_is_kept_but_routine_training_is_dropped(bot):
+    relevant = item(
+        "Minister of Women's Affairs attends national meeting on human trafficking prevention",
+        "mowa.gov.kh",
+        source="Ministry of Women's Affairs",
+        official=True,
+    )
+    routine = item(
+        "Ministry of Women's Affairs holds routine provincial staff training workshop",
+        "mowa.gov.kh",
+        source="Ministry of Women's Affairs",
+        official=True,
+    )
+    assert bot.fallback_ok(relevant) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, relevant) is not False
+    assert bot.fallback_ok(routine) is False
+
+
+def test_ministry_of_inspection_cross_border_customs_corruption_is_kept(bot):
+    story = item(
+        "Ministry of Inspection launches national investigation into cross-border customs corruption",
+        "inspection.gov.kh",
+        source="Ministry of Inspection",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
