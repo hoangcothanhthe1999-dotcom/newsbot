@@ -12,6 +12,7 @@ from scripts.gemini_review_gate import (
     review_summary_error,
     select_summary,
     should_run_openrouter_fallback,
+    write_cloudflare_route,
     write_groq_route,
     write_openrouter_route,
 )
@@ -382,6 +383,7 @@ def test_main_rejects_successful_reviewer_with_wrong_sha(tmp_path, monkeypatch):
     # Gemini sai SHA không phải kết luận dứt khoát ⇒ Groq rồi OpenRouter phải chạy (ở đây đều lỗi).
     monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
     monkeypatch.setenv("OPENROUTER_OUTCOME", "failure")
+    monkeypatch.setenv("CLOUDFLARE_OUTCOME", "failure")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
@@ -653,7 +655,10 @@ def test_groq_runs_when_gemini_succeeds_with_inconclusive_or_malformed():
     )
 
 
-def _gate_env(monkeypatch, tmp_path, sha, gemini, groq_outcome, groq, or_outcome="skipped", openrouter=""):
+def _gate_env(
+    monkeypatch, tmp_path, sha, gemini, groq_outcome, groq,
+    or_outcome="skipped", openrouter="", cf_outcome="skipped", cloudflare="",
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EXPECTED_SHA", sha)
     monkeypatch.setenv("GEMINI1_OUTCOME", "success")
@@ -665,6 +670,8 @@ def _gate_env(monkeypatch, tmp_path, sha, gemini, groq_outcome, groq, or_outcome
     monkeypatch.setenv("FALLBACK_SUMMARY", groq)
     monkeypatch.setenv("OPENROUTER_OUTCOME", or_outcome)
     monkeypatch.setenv("OPENROUTER_SUMMARY", openrouter)
+    monkeypatch.setenv("CLOUDFLARE_OUTCOME", cf_outcome)
+    monkeypatch.setenv("CLOUDFLARE_SUMMARY", cloudflare)
     out = tmp_path / "github-output.txt"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     return out
@@ -705,6 +712,7 @@ def test_gate_all_inconclusive_stays_inconclusive(tmp_path, monkeypatch):
         monkeypatch, tmp_path, sha,
         _valid_summary(sha, "INCONCLUSIVE"), "success", _valid_summary(sha, "INCONCLUSIVE"),
         "success", _valid_summary(sha, "INCONCLUSIVE"),
+        "success", _valid_summary(sha, "INCONCLUSIVE"),
     )
     main()
     assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
@@ -731,3 +739,88 @@ def test_groq_route_helper_writes_run_flag(tmp_path, monkeypatch):
         out.write_text("", encoding="utf-8")
         write_groq_route()
         assert out.read_text(encoding="utf-8").strip() == f"run={expected}"
+
+
+# --- Lớp thứ tư Cloudflare Workers AI (01/12/2026) ---
+
+def test_gate_cloudflare_pass_after_all_three_inconclusive(tmp_path, monkeypatch):
+    sha = "4" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "success", inc, "success", inc,
+        "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=PASS" in out.read_text(encoding="utf-8")
+
+
+def test_gate_cloudflare_pass_after_openrouter_failure(tmp_path, monkeypatch):
+    sha = "5" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "failure", "", "failure", "",
+        "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=PASS" in out.read_text(encoding="utf-8")
+
+
+def test_gate_rejects_cloudflare_when_openrouter_was_definitive(tmp_path, monkeypatch):
+    sha = "6" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "success", inc,
+        "success", _valid_summary(sha, "FAIL"),
+        "success", _valid_summary(sha, "PASS"),
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_gate_requires_cloudflare_after_openrouter_inconclusive(tmp_path, monkeypatch):
+    sha = "7" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(monkeypatch, tmp_path, sha, inc, "success", inc, "success", inc)
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_gate_cloudflare_wrong_sha_never_passes(tmp_path, monkeypatch):
+    sha = "8" * 40
+    inc = _valid_summary(sha, "INCONCLUSIVE")
+    out = _gate_env(
+        monkeypatch, tmp_path, sha, inc, "success", inc, "success", inc,
+        "success", _valid_summary("9" * 40, "PASS"),
+    )
+    main()
+    assert "verdict=INCONCLUSIVE" in out.read_text(encoding="utf-8")
+
+
+def test_cloudflare_route_helper(tmp_path, monkeypatch):
+    sha = "0" * 40
+    out = tmp_path / "o.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("EXPECTED_SHA", sha)
+    for outcome, summary, expected in (
+        ("failure", "", "true"),
+        ("success", _valid_summary(sha, "INCONCLUSIVE"), "true"),
+        ("success", _valid_summary(sha, "PASS"), "false"),
+    ):
+        out.write_text("", encoding="utf-8")
+        monkeypatch.setenv("OPENROUTER_OUTCOME", outcome)
+        monkeypatch.setenv("OPENROUTER_SUMMARY", summary)
+        write_cloudflare_route()
+        assert out.read_text(encoding="utf-8").strip() == f"run={expected}"
+
+
+def test_workflow_runs_cloudflare_after_openrouter_from_trusted_base():
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github" / "workflows" / "gemini-review.yml"
+    ).read_text(encoding="utf-8")
+    or_pos = workflow.index("- name: OpenRouter free kiểm định dự phòng")
+    cf_pos = workflow.index("- name: Cloudflare Workers AI kiểm định dự phòng")
+    assert or_pos < cf_pos < workflow.index("- name: Rút kết luận")
+    assert "python scripts/gemini_review_gate.py --check-cloudflare" in workflow
+    assert "if: steps.openrouter_route.outputs.run == 'true'" in workflow
+    assert "python scripts/cloudflare_review.py" in workflow
+    assert "CLOUDFLARE_OUTCOME: ${{ steps.cloudflare.outcome }}" in workflow

@@ -73,6 +73,8 @@ def select_summary(
     fourth_outcome: str = "",
     fourth_summary: str = "",
     expected_sha: str = "",
+    fifth_outcome: str = "",
+    fifth_summary: str = "",
 ) -> str:
     """Select only a successful reviewer summary bound to the exact PR SHA."""
     candidates = (
@@ -80,6 +82,7 @@ def select_summary(
         (second_outcome, second_summary),
         (third_outcome, third_summary),
         (fourth_outcome, fourth_summary),
+        (fifth_outcome, fifth_summary),
     )
     if not expected_sha:
         for outcome, summary in candidates:
@@ -105,12 +108,22 @@ def select_summary(
         return groq_summary
 
     openrouter_outcome, openrouter_summary = candidates[3]
-    if (
+    openrouter_valid = (
         openrouter_outcome == "success"
         and review_summary_error(openrouter_summary, expected_sha) is None
-    ):
+    )
+    if openrouter_valid and parse_verdict(openrouter_summary) != "INCONCLUSIVE":
         return openrouter_summary
 
+    cloudflare_outcome, cloudflare_summary = candidates[4]
+    if (
+        cloudflare_outcome == "success"
+        and review_summary_error(cloudflare_summary, expected_sha) is None
+    ):
+        return cloudflare_summary
+
+    if openrouter_valid:
+        return openrouter_summary
     if groq_valid:
         return groq_summary
     if gemini_valid:
@@ -205,6 +218,25 @@ def openrouter_routing_is_valid(
     return expected == actual
 
 
+def cloudflare_should_run(
+    openrouter_expected: bool,
+    openrouter_outcome: str,
+    openrouter_summary: str = "",
+    expected_sha: str = "",
+) -> bool:
+    """Lớp thứ tư chạy khi OpenRouter đã phải chạy mà không ra PASS/FAIL hợp lệ."""
+    if not openrouter_expected:
+        return False
+    if openrouter_outcome == "failure":
+        return True
+    if openrouter_outcome != "success":
+        return False
+    return (
+        review_summary_error(openrouter_summary, expected_sha) is not None
+        or parse_verdict(openrouter_summary) == "INCONCLUSIVE"
+    )
+
+
 def fallback_routing_is_valid(
     first_outcome: str,
     second_outcome: str,
@@ -234,6 +266,8 @@ def main() -> None:
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
     third_outcome = os.environ.get("FALLBACK_OUTCOME", "")
     fourth_outcome = os.environ.get("OPENROUTER_OUTCOME", "")
+    fifth_outcome = os.environ.get("CLOUDFLARE_OUTCOME", "")
+    openrouter_summary = os.environ.get("OPENROUTER_SUMMARY", "")
     quota_exhausted = (
         os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true"
     )
@@ -256,7 +290,25 @@ def main() -> None:
         first_summary,
         second_summary,
     )
-    routing_valid = groq_routing_valid and openrouter_routing_valid
+    openrouter_expected = openrouter_should_run(
+        first_outcome,
+        second_outcome,
+        quota_exhausted,
+        third_outcome,
+        groq_summary,
+        expected_sha,
+        first_summary,
+        second_summary,
+    )
+    cloudflare_expected = cloudflare_should_run(
+        openrouter_expected, fourth_outcome, openrouter_summary, expected_sha
+    )
+    cloudflare_routing_valid = cloudflare_expected == (
+        fifth_outcome not in {"", "skipped"}
+    )
+    routing_valid = (
+        groq_routing_valid and openrouter_routing_valid and cloudflare_routing_valid
+    )
     summary = (
         select_summary(
             first_outcome,
@@ -266,8 +318,10 @@ def main() -> None:
             third_outcome,
             os.environ.get("FALLBACK_SUMMARY", ""),
             fourth_outcome,
-            os.environ.get("OPENROUTER_SUMMARY", ""),
+            openrouter_summary,
             expected_sha,
+            fifth_outcome,
+            os.environ.get("CLOUDFLARE_SUMMARY", ""),
         )
         if routing_valid
         else ""
@@ -300,12 +354,13 @@ def main() -> None:
     errors = os.environ.get("GEMINI_ERRORS", "")
     groq_errors = os.environ.get("FALLBACK_ERRORS", "")
     openrouter_errors = os.environ.get("OPENROUTER_ERRORS", "")
+    cloudflare_errors = os.environ.get("CLOUDFLARE_ERRORS", "")
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
-            f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}; OpenRouter: {fourth_outcome}\n"
-            f"Groq routing valid={groq_routing_valid}; OpenRouter routing valid={openrouter_routing_valid}; quota_exhausted={quota_exhausted}\n"
+            f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}; OpenRouter: {fourth_outcome}; Cloudflare: {fifth_outcome}\n"
+            f"Groq routing valid={groq_routing_valid}; OpenRouter routing valid={openrouter_routing_valid}; Cloudflare routing valid={cloudflare_routing_valid}; quota_exhausted={quota_exhausted}\n"
             f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\n"
-            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}\nOpenRouter errors: {openrouter_errors[:800]}"
+            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}\nOpenRouter errors: {openrouter_errors[:800]}\nCloudflare errors: {cloudflare_errors[:800]}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")
@@ -348,10 +403,27 @@ def write_groq_route() -> None:
         output.write(f"run={'true' if run_fallback else 'false'}\n")
 
 
+def write_cloudflare_route() -> None:
+    """Workflow: chạy Cloudflare khi OpenRouter không ra PASS/FAIL hợp lệ đúng SHA."""
+    run_fallback = cloudflare_should_run(
+        True,
+        os.environ.get("OPENROUTER_OUTCOME", ""),
+        os.environ.get("OPENROUTER_SUMMARY", ""),
+        os.environ.get("EXPECTED_SHA", "").strip().lower(),
+    )
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        raise RuntimeError("GITHUB_OUTPUT is not set")
+    with open(output_path, "a", encoding="utf-8") as output:
+        output.write(f"run={'true' if run_fallback else 'false'}\n")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--check-openrouter":
         write_openrouter_route()
     elif len(sys.argv) == 2 and sys.argv[1] == "--check-groq":
         write_groq_route()
+    elif len(sys.argv) == 2 and sys.argv[1] == "--check-cloudflare":
+        write_cloudflare_route()
     else:
         main()

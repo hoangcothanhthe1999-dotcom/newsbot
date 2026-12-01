@@ -1,0 +1,26 @@
+"""Tests for the fail-closed Cloudflare Workers AI reviewer."""
+from scripts import cloudflare_review as cf
+
+
+def test_missing_credentials_fail_closed(monkeypatch, tmp_path):
+    monkeypatch.delenv("CF_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("CF_API_TOKEN", raising=False)
+    out = tmp_path / "o.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    assert cf.main() == 1
+    assert "MISSING_CLOUDFLARE_CREDENTIALS" in out.read_text(encoding="utf-8")
+
+
+def test_non_workers_ai_model_rejected(monkeypatch, tmp_path):
+    monkeypatch.setenv("CF_ACCOUNT_ID", "a" * 32)
+    monkeypatch.setenv("CF_API_TOKEN", "x")
+    monkeypatch.setenv("CF_REVIEW_MODEL", "openai/gpt-5")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "o.txt"))
+    assert cf.main() == 1
+
+
+def test_extract_summary_shapes():
+    ok = {"choices": [{"message": {"content": "abc"}, "finish_reason": "stop"}]}
+    assert cf.extract_summary(ok) == ("abc", "stop")
+    assert cf.extract_summary({"result": {}}) == ("", "missing")
+    assert cf.extract_summary(None) == ("", "invalid")
