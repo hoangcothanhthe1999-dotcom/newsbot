@@ -21,7 +21,7 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
-def test_single_item_restores_source_time_and_original_link(bot, monkeypatch):
+def test_single_item_contains_only_title_and_original_link(bot, monkeypatch):
     item = {
         "id": "item-1",
         "title": "Original Khmer headline",
@@ -33,16 +33,14 @@ def test_single_item_restores_source_time_and_original_link(bot, monkeypatch):
     }
     monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-    monkeypatch.setattr(bot, "is_statement", lambda _item: False)
-    monkeypatch.setattr(bot, "short_ago", lambda _ts: "3p trước")
 
     rendered = bot.fmt_item(item, {"campuchia"}, True)
 
-    assert rendered == (
-        "[Biên giới] 4h06 (3p trước) Báo Fresh News đăng tin: "
-        "Tiêu đề tiếng Việt.\nhttps://example.com/story?a=1&amp;b=2"
-    )
+    assert rendered == "[Biên giới] Tiêu đề tiếng Việt\nhttps://example.com/story?a=1&amp;b=2"
+    assert "Fresh News" not in rendered
+    assert "1795900000" not in rendered
+    assert "đăng tin" not in rendered
+    assert "tóm tắt" not in rendered
 
 
 def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
@@ -57,40 +55,35 @@ def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
         "desc": "",
     }
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-    monkeypatch.setattr(bot, "is_statement", lambda _item: False)
-    monkeypatch.setattr(bot, "short_ago", lambda _ts: "1p trước")
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "🌙 23h15 (1p trước) Báo Fresh News đăng tin: Night headline.\n"
+        "🌙 Night headline (Fresh News 23:15)\n"
         "https://example.com/night"
     )
 
 
-def test_batch_messages_preserve_source_and_original_link(bot, monkeypatch):
+def test_batch_messages_use_the_same_title_link_contract(bot, monkeypatch):
     items = [
         ({"id": "1", "title": "First title", "link": "https://a.example/1",
-          "real_link": "https://a.example/1", "source": "Source A", "ts": 1795900000,
-          "desc": "border Cambodia Thailand"}, {"campuchia"}),
+          "real_link": "https://a.example/1", "source": "Source A", "desc": "border Cambodia Thailand"},
+         {"campuchia"}),
         ({"id": "2", "title": "Second title", "link": "https://b.example/2",
-          "real_link": "https://b.example/2", "source": "Source B", "ts": 1795900000,
-          "desc": "ordinary policy"}, {"campuchia"}),
+          "real_link": "https://b.example/2", "source": "Source B", "desc": "ordinary policy"},
+         {"campuchia"}),
     ]
     monkeypatch.setattr(bot, "item_info", lambda item: {})
     monkeypatch.setattr(bot, "is_border_news", lambda item: item["id"] == "1")
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-    monkeypatch.setattr(bot, "is_statement", lambda _item: False)
-    monkeypatch.setattr(bot, "short_ago", lambda _ts: "3p trước")
 
     chunks = bot.format_item_batch(items)
 
     assert chunks == [
-        (
-            "[Biên giới] 4h06 (3p trước) Báo Source A đăng tin: First title.\nhttps://a.example/1\n\n"
-            "4h06 (3p trước) Báo Source B đăng tin: Second title.\nhttps://b.example/2"
-        )
+        "[Biên giới] First title\nhttps://a.example/1\n\nSecond title\nhttps://b.example/2"
     ]
+    assert "Source A" not in chunks[0]
+    assert "Source B" not in chunks[0]
+    assert "TIN ĐÊM" not in chunks[0]
+    assert "tin khác" not in chunks[0]
 
 
 def test_only_bat_and_tat_change_pause_state(bot, monkeypatch):

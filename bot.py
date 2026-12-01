@@ -3307,21 +3307,13 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Khôi phục định dạng cũ: giờ đăng, nguồn/tác giả, loại tin, tiêu đề và link gốc."""
+    """Telegram chỉ hiển thị tiêu đề và link gốc; tin biên giới có nhãn."""
     e = html.escape
     info = item_info(it)
-    title = (info.get("title_vi") or it["title"]).strip().rstrip(".")
-    when = ""
-    if it.get("ts"):
-        dt = datetime.fromtimestamp(it["ts"], VN_TZ)
-        when = f"{dt.hour}h{dt.minute:02d} ({short_ago(it['ts'])}) "
-    src = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
-    official = item_tier(it) == 1 or is_statement(it)
-    who = src if official else ("Báo " + src if not src.lower().startswith(("báo", "bao")) else src)
-    kind = "đăng thông cáo" if is_statement(it) else "đăng tin"
+    title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f"{mark}{e(when)}{e(who)} {kind}: {e(title)}.\n{e(link)}"
+    return f"{mark}{e(title)}\n{e(link)}"
 
 
 def format_item_batch(entries, limit=3600, night=False):
@@ -3331,7 +3323,12 @@ def format_item_batch(entries, limit=3600, night=False):
         item_text = fmt_item(it, tags, False)
         if night:
             title, sep, link = item_text.partition("\n")
-            title = f"🌙 {title}"
+            source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
+            try:
+                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                published = "không rõ giờ"
+            title = f"🌙 {title} ({html.escape(source)} {html.escape(published)})"
             item_text = f"{title}\n{link}" if sep else title
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
