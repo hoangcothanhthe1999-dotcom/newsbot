@@ -37,6 +37,7 @@ def test_prompt_distinguishes_senior_leader_from_minister_attendance(bot, monkey
     p = _prompt(bot, monkeypatch, "Hun Manet speaks at an official ceremony")
     assert "giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ" in p
     assert "nếu chỉ hiện diện/dự lễ, không phát biểu hay có hành động/kết quả đáng kể => KHÔNG" in p
+    assert "chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất" in p
 
 
 def test_prompt_keeps_strategic_private_investment_and_aml_risk_reports(bot, monkeypatch):
@@ -50,6 +51,8 @@ def test_prompt_requires_scale_for_online_scam_enforcement(bot, monkeypatch):
     p = _prompt(bot, monkeypatch, "Police raid an online scam compound and arrest dozens")
     assert "cơ sở scam thực tế có quy mô đáng kể" in p
     assert "việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ" in p
+    assert "bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô" in p
+    assert "mạng lưới xuyên quốc gia có tổ chức và quy mô lớn" in p
 
 
 def test_routine_human_trafficking_rescue_is_dropped_but_systemic_case_is_not(bot):
@@ -60,3 +63,13 @@ def test_routine_human_trafficking_rescue_is_dropped_but_systemic_case_is_not(bo
     assert bot.is_routine_trafficking_rescue(network) is False
     assert bot.is_routine_trafficking_rescue(campaign) is False
     assert bot.fallback_ok(routine) is False
+
+
+def test_aml_report_in_multi_country_risk_list_survives_fallback(bot):
+    item = {
+        "title": "FATF lists Cambodia among high-risk jurisdictions for money laundering",
+        "desc": "Cambodia appears in a multi-country AML risk list.",
+        "domain": "reuters.com",
+        "official": False,
+    }
+    assert bot.fallback_ok(item) is True
