@@ -28,10 +28,10 @@
 
 ## 2. Quy tắc đã hiệu chỉnh trong prompt AI
 - Lãnh đạo cấp cao: giữ khi có phát biểu, chủ trì, chỉ đạo, ký kết, gặp gỡ, thăm chính thức hoặc trực tiếp tham gia sự kiện có ý nghĩa; không giữ chỉ vì bị nhắc tên thoáng qua.
-- Bộ trưởng: giữ khi phát biểu/công bố/chủ trì/chỉ đạo; loại nếu chỉ hiện diện tại sự kiện.
+- Bộ trưởng: giữ phát biểu có nội dung thực chất về lĩnh vực cần theo dõi, công bố/chủ trì/chỉ đạo hoặc hành động/kết quả đáng kể; loại chỉ dự lễ hoặc lời chúc mừng/xã giao ngắn không có nội dung thực chất.
 - Lãnh đạo cấp tỉnh: loại lễ hội/trao thưởng thuần túy; họp hợp tác chung chung phải đánh giá thận trọng, chỉ giữ khi có hành động/kết quả cụ thể.
 - Quân đội Thái: giữ tập trận thực chất, kể cả thường kỳ, đa quốc gia, xa biên giới; loại nghi lễ, thể thao, hành chính hoặc tập huấn nội bộ không phải tập trận.
-- Lừa đảo trực tuyến: giữ đột kích cơ sở scam có quy mô đáng kể (ví dụ vài chục người bị bắt) hoặc mạng lưới lớn/xuyên quốc gia, chiến dịch nhiều nước, giải cứu nạn nhân/bảo kê cấp cao. Không tự động giữ một vụ bắt nghi phạm nhỏ, thiếu thông tin quy mô.
+- Lừa đảo trực tuyến: giữ đột kích cơ sở scam có quy mô đáng kể; vài chục người bị bắt ngay tại cơ sở là ví dụ đủ điều kiện dù chưa chứng minh mạng lưới/bảo kê. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch nhiều nước có quy mô, giải cứu nhiều nạn nhân/bảo kê cấp cao. Loại vụ bắt vài nghi phạm nhỏ lẻ không xác định cơ sở/quy mô; phối hợp nước ngoài đơn thuần chưa đủ.
 - Buôn người: loại vụ giải cứu/bắt giữ đơn lẻ nếu không có mạng lưới có tổ chức, quy mô lớn, bảo kê cấp cao hoặc chiến dịch/chính sách lớn.
 - Đầu tư: giữ dự án lớn hoặc thuộc lĩnh vực chiến lược kể cả không có nghi thức cấp Chính phủ; loại đầu tư doanh nghiệp thông thường.
 - Rửa tiền: giữ báo cáo đáng tin cậy nêu Campuchia là nước có rủi ro AML/rửa tiền, kể cả trong danh sách nhiều nước; không yêu cầu có chương/khuyến nghị riêng cho Campuchia.
@@ -53,7 +53,7 @@ Nhánh riêng: `calibrate/filter-rules-round2-20261201`. Không sửa `main`, kh
 
 ## 6. Kiểm thử hồi quy sau hiệu chỉnh
 - python -m py_compile bot.py sources.py: PASS trên bản clone của nhánh PR.
-- pytest tests/test_thai_military_filter.py tests/test_filter_calibration_round2.py: 5 PASS.
+- pytest tests/test_thai_military_filter.py tests/test_filter_calibration_round2.py: 6 PASS sau khi bổ sung kiểm tra AML fallback.
 - Toàn bộ bộ test trên Windows: 577 PASS, 1 test được chủ động loại khỏi lần chạy (test_collect_changed_context_rejects_symlinked_changed_file) do tài khoản Windows hiện tại không có quyền tạo symlink (WinError 1314). GitHub Actions CI chạy trên ubuntu-latest đã báo Pytest PASS, vì vậy kiểm thử symlink cũng đã được thực thi trong môi trường Linux.
 - Lần chạy toàn bộ đầu tiên đã phát hiện test tập trận Thái cũ mâu thuẫn với yêu cầu mới; đã cập nhật kỳ vọng test theo quy tắc Boss duyệt. Không sửa mã nghiệp vụ để chiều theo test cũ.
 - Đây là kiểm thử offline, không gọi AI thật, không dùng Secrets, không replay dữ liệu production và không gửi Telegram.
