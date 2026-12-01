@@ -3323,19 +3323,19 @@ def format_item_batch(entries, limit=3600, night=False):
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
-            title, sep, link = item_text.partition("\\n")
+            title, sep, link = item_text.partition("\n")
             source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
             try:
                 published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%d/%m/%Y %H:%M")
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 published = "Không xác định"
-            item_text = (f"{title}\\nNguồn: {html.escape(source)}\\n"
-                         f"Đăng: {html.escape(published)} (giờ VN)\\n{link if sep else ''}").rstrip()
-        separator = "\\n\\n" if current else ""
+            item_text = (f"{title}\nNguồn: {html.escape(source)}\n"
+                         f"Đăng: {html.escape(published)} (giờ VN)\n{link if sep else ''}").rstrip()
+        separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
             current = header
-            separator = "\\n\\n" if current else ""
+            separator = "\n\n" if current else ""
         current += separator + item_text
     if current and (not night or current != header):
         chunks.append(current)
