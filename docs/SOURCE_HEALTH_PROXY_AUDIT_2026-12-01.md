@@ -51,7 +51,7 @@ Kết quả CI/local sẽ được ghi bổ sung sau khi workflow hoàn tất. K
 ## 5. Tương thích và rủi ro
 
 - Không đổi schema payload phía Apps Script, không đổi URL, key, secrets hoặc lịch.
-- Parser nghiêm ngặt hơn với source lạ/thiếu source/phần tử sai kiểu. Nếu Apps Script thực tế trả source chưa có trong `PX_NEED`, proxy sẽ bị ghi lỗi payload; cần xác minh danh sách source thực tế trước khi mở rộng cấu hình.
+- Parser nghiêm ngặt với bản ghi thiếu source/phần tử sai kiểu, nhưng vẫn chấp nhận source hợp lệ ngoài `PX_NEED` để giữ tương thích; các source đã từng xuất hiện được kiểm kê động. Bộ lọc từ khóa chỉ áp dụng cho source có cấu hình trong `PX_NEED`.
 - `not_reported` là trạng thái quan sát được, không phải lỗi endpoint. Báo cáo không tính nó là hoạt động khỏe hoặc lỗi nguồn.
 - Dữ liệu bài viết hợp lệ từ các endpoint khác vẫn được giữ khi payload có một phần sai cấu trúc.
 
