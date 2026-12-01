@@ -99,3 +99,20 @@ def test_legacy_state_migration_adds_gdi_and_mpwt_fallback_channels(bot, monkeyp
     usernames_again = [c["u"].lower() for c in st_again["channels"]]
     assert expected <= set(usernames_again)
     assert len(usernames_again) == len(set(usernames_again))
+
+
+def test_legacy_state_migration_adds_ncct_channel(bot, monkeypatch, tmp_path):
+    import json
+
+    state_path = tmp_path / "legacy-ncct-state.json"
+    state_path.write_text(
+        json.dumps({"channels": [{"u": "moi_news", "title": "MOI"}], "meta": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_path))
+
+    st = bot.load_state()
+    usernames = [c["u"].lower() for c in st["channels"]]
+    assert "ncctcambodia" in usernames
+    assert len(usernames) == len(set(usernames))
+    assert st["meta"]["seed_ncct_channel_20261201"] == 1

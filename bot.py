@@ -295,6 +295,14 @@ def load_state():
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_gdi_mpwt_channels_20261201"] = 1
+
+    # Migration one-time: thêm kênh NCCT chính thức về mua bán người và tội phạm xuyên quốc gia.
+    if not st["meta"].get("seed_ncct_channel_20261201"):
+        channel = {"u": "ncctcambodia", "title": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "official": True}
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        if channel["u"].lower() not in existing_channels:
+            st["channels"].append(channel)
+        st["meta"]["seed_ncct_channel_20261201"] = 1
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
