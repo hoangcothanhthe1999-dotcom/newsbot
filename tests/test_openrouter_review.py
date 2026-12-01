@@ -176,10 +176,8 @@ def test_review_workflow_uses_trusted_base_scripts_and_target_event():
     assert "persist-credentials: false" in workflow
     assert "id: groq_route" in workflow
     assert "steps.groq_route.outputs.run == 'true'" in workflow
-    assert (
-        "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
-        "|| steps.gemini_quota.outputs.exhausted == 'true')"
-    ) in workflow
+    assert "id: gemini_route" in workflow
+    assert "steps.gemini_route.outputs.run == 'true'" in workflow
 
 
 def test_openrouter_review_requires_sha_sections_and_final_verdict():

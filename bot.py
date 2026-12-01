@@ -802,24 +802,36 @@ def _get_with_robots_redirects(url, max_redirects=5):
     for hop in range(max_redirects + 1):
         if not robots_allows(current_url):
             raise PermissionError(f"robots.txt kh?ng cho ph?p theo d?i: {current_url}")
-        with domain_slot(current_url):
-            response = HTTP.get(
-                current_url,
-                timeout=20,
-                headers={"Accept": "text/html,*/*;q=0.8"},
-                allow_redirects=False,
-            )
+        try:
+            with domain_slot(current_url):
+                response = HTTP.get(
+                    current_url,
+                    timeout=20,
+                    headers={"Accept": "text/html,*/*;q=0.8"},
+                    allow_redirects=False,
+                )
+        except Exception as exc:
+            exc.__dict__["_newsbot_url"] = current_url
+            raise
         if response.status_code in BLOCK_CODES:
             raise ReaderBlocked(f"HTTP {response.status_code} (b? t? ch?i)")
         if response.status_code in {301, 302, 303, 307, 308}:
             location = response.headers.get("Location")
             if not location:
-                raise RuntimeError("HTTP redirect thi?u Location")
+                error = RuntimeError("HTTP redirect thi?u Location")
+                error.__dict__["_newsbot_url"] = current_url
+                raise error
             if hop >= max_redirects:
-                raise RuntimeError("Qu? s? l?n chuy?n h??ng cho ph?p")
+                error = RuntimeError("Qu? s? l?n chuy?n h??ng cho ph?p")
+                error.__dict__["_newsbot_url"] = current_url
+                raise error
             current_url = urljoin(current_url, location)
             continue
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except Exception as exc:
+            exc.__dict__["_newsbot_url"] = current_url
+            raise
         return response, current_url
     raise RuntimeError("Qu? s? l?n chuy?n h??ng cho ph?p")
 
@@ -867,21 +879,30 @@ def page_link_signature(link, label=""):
 
 
 def fetch_page(url, name=""):
-    """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
-    r, request_url = _get_with_robots_redirects(url)
-    final_url = getattr(r, "url", request_url) or request_url
-    if final_url != request_url and not robots_allows(final_url):
-        raise PermissionError("robots.txt kh?ng cho ph?p theo d?i URL cu?i")
-    text, dom = r.text, domain_of(final_url)
-    links = _page_links(text, final_url)
-    if len(links) < 3:
-        # Ch? d?ng Reader khi HTTP th?nh c?ng nh?ng trang ch? kh?ng l? ?? link (th??ng do JS).
-        fallback_links, fallback_text = _reader_links(final_url)
-        if fallback_links is None:
+    """Theo d?i trang ch?; Reader ch? b? c?m khi ngu?n/robots ch? ??ng t? ch?i."""
+    fallback_url = url
+    try:
+        r, request_url = _get_with_robots_redirects(url)
+        final_url = getattr(r, "url", request_url) or request_url
+        if final_url != request_url and not robots_allows(final_url):
+            raise PermissionError("robots.txt kh?ng cho ph?p theo d?i URL cu?i")
+        fallback_url = final_url
+        text, dom = r.text, domain_of(final_url)
+        links = _page_links(text, final_url)
+        if len(links) < 3:
             raise RuntimeError(
-                f"ch? ??c ???c {len(links)} b?i tr?n trang ch?; Reader fallback kh?ng kh? d?ng"
+                f"ch? ??c ???c {len(links)} b?i tr?n trang ch? (trang d?ng JavaScript ho?c thi?u li?n k?t)"
             )
-        links, text = fallback_links, fallback_text
+    except Exception as exc:
+        if isinstance(exc, (ReaderBlocked, PermissionError)):
+            raise
+        # L?i kh?ng ph?i t? ch?i (404/5xx, timeout, l?i m?ng/parser, ?t link) v?n th? ???ng b?.
+        # _get_with_robots_redirects ?? ki?m tra robots tr??c t?ng hop chuy?n h??ng.
+        fallback_url = exc.__dict__.get("_newsbot_url", fallback_url)
+        links, text = _reader_links(fallback_url)
+        if links is None:
+            raise
+        dom = domain_of(fallback_url)
     now = time.time()
     born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
@@ -3732,7 +3753,11 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Telegram chỉ hiển thị tiêu đề và link gốc; tin biên giới có nhãn."""
+    """Hợp đồng Telegram (Boss): chỉ tiêu đề + link gốc; tin biên giới có nhãn [Biên giới].
+
+    Không thêm giờ, tên nguồn hay chữ "đăng tin". Test bất biến:
+    tests/test_telegram_contract_invariant.py.
+    """
     e = html.escape
     info = item_info(it)
     title = (info.get("title_vi") or it["title"]).strip()
@@ -3742,19 +3767,13 @@ def fmt_item(it, tags, want_summary):
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin; mỗi tin đêm có marker 🌙, vẫn chỉ hiển thị tiêu đề và link gốc."""
+    """Gộp tin theo hợp đồng tiêu đề + link; tin đêm thêm 🌙 đầu dòng, không thêm giờ/nguồn."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
-            title, sep, link = item_text.partition("\n")
-            source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
-            try:
-                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
-            except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                published = "không rõ giờ"
-            title = f"🌙 {title} ({html.escape(source)} {html.escape(published)})"
-            item_text = f"{title}\n{link}" if sep else title
+            header, sep, link = item_text.partition("\n")
+            item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)

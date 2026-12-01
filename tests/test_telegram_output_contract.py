@@ -43,7 +43,7 @@ def test_single_item_contains_only_title_and_original_link(bot, monkeypatch):
     assert "tóm tắt" not in rendered
 
 
-def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
+def test_night_batch_shows_only_moon_title_and_link(bot, monkeypatch):
     from datetime import datetime
 
     item = {
@@ -58,9 +58,11 @@ def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "🌙 Night headline (Fresh News 23:15)\n"
+        "🌙 Night headline\n"
         "https://example.com/night"
     )
+    assert "Fresh News" not in rendered
+    assert "23:15" not in rendered
 
 
 def test_batch_messages_use_the_same_title_link_contract(bot, monkeypatch):

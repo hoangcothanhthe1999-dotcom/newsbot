@@ -1,13 +1,14 @@
-name: AI review (Gemini + Groq + OpenRouter fallback)
+name: AI review (Gemini + Groq + OpenRouter + Cloudflare fallback)
 
       # OpenRouter runs after a Groq failure or a missing definitive PASS/FAIL verdict.
 # Job "review" chỉ có quyền ĐỌC. Job "comment" chỉ có quyền ghi bình luận PR.
 # Không có quyền merge, sửa Secrets, sửa workflow hay đẩy mã. Chỉ PASS mới làm check xanh.
-# Secrets: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY. Groq dùng GPT-OSS 120B; OpenRouter giữ model free.
+# Secrets: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, CF_ACCOUNT_ID, CF_API_TOKEN. Groq dùng GPT-OSS 120B; OpenRouter giữ model free.
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Tiết kiệm hạn mức: PR nháp chỉ được soát khi rời nháp (ready_for_review) hoặc gắn nhãn can-soat.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     # Hạn mức Gemini free rất nhỏ: chỉ soát PR đụng code Python hoặc thư viện.
     paths:
       - '**/*.py'
@@ -28,15 +29,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  # Sự kiện bị bỏ qua (nháp không nhãn can-soat, gắn nhãn khác) dùng nhóm riêng để không hủy lượt soát đang chạy.
+  group: ai-review-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'can-soat') || (github.event.pull_request.draft && !(contains(github.event.pull_request.labels.*.name, 'can-soat') || (github.event.action == 'labeled' && github.event.label.name == 'can-soat')))) && format('-bo-qua-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   review:
-    # PR từ fork không có Secrets; không chạy.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # PR từ fork không có Secrets; không chạy. PR nháp chỉ soát khi có nhãn can-soat;
+    # sự kiện "labeled" chỉ tính khi nhãn vừa gắn là can-soat.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action != 'labeled' || github.event.label.name == 'can-soat')
+      && (
+        !github.event.pull_request.draft
+        || (github.event.action == 'labeled' && github.event.label.name == 'can-soat')
+        || contains(github.event.pull_request.labels.*.name, 'can-soat')
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -183,10 +193,22 @@ jobs:
             Phạm vi thay đổi: ...
             KET_LUAN: PASS hoặc FAIL hoặc INCONCLUSIVE. Không thêm dòng nào khác.
 
-      # Groq là reviewer độc lập đầu tiên sau khi Gemini lỗi; chỉ dùng mã reviewer từ base đáng tin cậy.
+      # Gemini chỉ kết thúc chuỗi khi trả PASS/FAIL hợp lệ đúng SHA; lỗi, hết quota hay INCONCLUSIVE đều chuyển Groq.
+      - name: Kiểm tra kết luận Gemini để định tuyến
+        id: gemini_route
+        env:
+          GEMINI1_OUTCOME: ${{ steps.gemini.outcome }}
+          GEMINI1_SUMMARY: ${{ steps.gemini.outputs.summary }}
+          GEMINI2_OUTCOME: ${{ steps.gemini2.outcome }}
+          GEMINI2_SUMMARY: ${{ steps.gemini2.outputs.summary }}
+          GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/gemini_review_gate.py --check-groq
+
+      # Groq là reviewer độc lập đầu tiên sau Gemini; chỉ dùng mã reviewer từ base đáng tin cậy.
       - name: Groq kiểm định dự phòng
         id: groq
-        if: steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' || steps.gemini_quota.outputs.exhausted == 'true')
+        if: steps.gemini_route.outputs.run == 'true'
         continue-on-error: true
         # Preserve time for the OpenRouter fallback within the 15-minute job limit.
         timeout-minutes: 13
@@ -215,6 +237,30 @@ jobs:
           PR_HEAD_ROOT: .pr-head
         run: python scripts/openrouter_review.py
 
+      # Lớp thứ tư: Cloudflare Workers AI khi OpenRouter lỗi hoặc không ra PASS/FAIL hợp lệ đúng SHA.
+      - name: Kiểm tra summary OpenRouter để định tuyến
+        id: openrouter_route
+        if: steps.openrouter.outcome == 'success' || steps.openrouter.outcome == 'failure'
+        env:
+          OPENROUTER_OUTCOME: ${{ steps.openrouter.outcome }}
+          OPENROUTER_SUMMARY: ${{ steps.openrouter.outputs.summary }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
+        run: python scripts/gemini_review_gate.py --check-cloudflare
+
+      - name: Cloudflare Workers AI kiểm định dự phòng
+        id: cloudflare
+        if: steps.openrouter_route.outputs.run == 'true' && vars.CF_REVIEW_ENABLED == 'true'
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_REVIEW_MODEL: ${{ vars.CF_REVIEW_MODEL }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
+          PR_HEAD_ROOT: .pr-head
+        run: python scripts/cloudflare_review.py
+
       - name: Rút kết luận
         id: verdict
         env:
@@ -227,6 +273,10 @@ jobs:
           FALLBACK_SUMMARY: ${{ steps.groq.outputs.summary }}
           OPENROUTER_OUTCOME: ${{ steps.openrouter.outcome }}
           OPENROUTER_SUMMARY: ${{ steps.openrouter.outputs.summary }}
+          CLOUDFLARE_OUTCOME: ${{ steps.cloudflare.outcome }}
+          CLOUDFLARE_SUMMARY: ${{ steps.cloudflare.outputs.summary }}
+          CLOUDFLARE_ERRORS: ${{ steps.cloudflare.outputs.error }}
+          CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}
           FALLBACK_ERRORS: ${{ steps.groq.outputs.error }}
           OPENROUTER_ERRORS: ${{ steps.openrouter.outputs.error }}
@@ -275,7 +325,7 @@ jobs:
             if [ -f result/result.md ] && grep -q '[^[:space:]]' result/result.md; then
               head -c 60000 result/result.md
             else
-              echo "Gemini/Groq/OpenRouter không trả kết quả hợp lệ (lỗi chạy, hết hạn mức hoặc thiếu khóa). Coi là INCONCLUSIVE: không merge."
+              echo "Gemini/Groq/OpenRouter/Cloudflare không trả kết quả hợp lệ (lỗi chạy, hết hạn mức hoặc thiếu khóa). Coi là INCONCLUSIVE: không merge."
               [ -f result/err.txt ] && { echo; echo '```'; cat result/err.txt; echo '```'; }
             fi
           } > body.md
