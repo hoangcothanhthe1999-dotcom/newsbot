@@ -1284,10 +1284,11 @@ def fetch_proxy(url):
         if not isinstance(row, dict):
             payload_errors.append("payload chứa phần tử không phải object")
             continue
-        source = str(row.get("source") or "").strip()
-        if not source:
-            payload_errors.append("payload có bản ghi thiếu source")
+        source_value = row.get("source")
+        if not isinstance(source_value, str) or not source_value.strip():
+            payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
             continue
+        source = source_value.strip()
         # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
         # nguồn mới được kiểm kê động, còn bộ lọc PX_NEED chỉ áp dụng khi có cấu hình.
         expected_sources.add(source)
