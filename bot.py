@@ -2527,7 +2527,7 @@ def ai_relevant(pairs):
                 "- Chỉ nhắc qua tên nước / địa danh / người nhưng nội dung chính hoàn toàn là chuyện khác (vd đang theo "
                 "dõi xung đột biên giới mà bài là showbiz, tội phạm vặt, du lịch) => KHÔNG.\n"
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
-                "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
+                "- Có liên quan thực chất dù chỉ một phần => CÓ. Nếu không chắc, KHÔNG tự động giữ: đối chiếu các quy tắc cụ thể bên dưới và đánh dấu c=lo khi nội dung còn lưng chừng.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
                 "- Với Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội và lãnh đạo cấp cao tương đương: giữ khi họ phát biểu, chủ trì, chỉ đạo, ký kết, gặp gỡ, thăm chính thức hoặc trực tiếp tham gia sự kiện có ý nghĩa; giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ. Chỉ bị nhắc tên thoáng qua trong chuyện không liên quan => KHÔNG.\n"
                 "- Với Bộ trưởng Campuchia: giữ khi phát biểu, công bố, chủ trì, chỉ đạo hoặc đưa ra thông tin/chính sách; nếu chỉ hiện diện/dự lễ, không phát biểu hay có hành động/kết quả đáng kể => KHÔNG.\n"
