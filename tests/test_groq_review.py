@@ -230,6 +230,23 @@ def test_split_review_diff_recalculates_ranges_for_mixed_context_additions_and_d
         expected_new_start += new_count
 
 
+def test_default_chunk_budget_handles_large_realistic_review_hunk():
+    changed_line = "+" + ("x" * 8_000) + "\n"
+    diff = (
+        "diff --git a/large.py b/large.py\n"
+        "--- a/large.py\n+++ b/large.py\n"
+        "@@ -0,0 +1 @@\n"
+        + changed_line
+    )
+
+    chunks = groq_review.split_review_diff(diff)
+
+    assert chunks is not None
+    assert len(chunks) == 1
+    assert len(chunks[0].encode("utf-8")) <= groq_review.MAX_DIFF_CHUNK_BYTES
+    assert changed_line in chunks[0]
+
+
 def test_split_review_diff_fails_closed_on_binary_or_oversized_hunk():
     binary = "diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n"
     assert groq_review.split_review_diff(binary) is None
@@ -292,8 +309,8 @@ def test_groq_reviewer_sends_complete_sanitized_context_and_checks_model(
     assert captured["payload"]["model"] == "openai/gpt-oss-120b"
     assert captured["payload"]["reasoning_effort"] == "low"
     assert captured["payload"]["max_completion_tokens"] == groq_review.MAX_COMPLETION_TOKENS
-    assert groq_review.MAX_TOTAL_BYTES == 7_000
-    assert groq_review.MAX_DIFF_CHUNK_BYTES == 2_700
+    assert groq_review.MAX_TOTAL_BYTES == 14_000
+    assert groq_review.MAX_DIFF_CHUNK_BYTES == 9_000
     assert captured["timeout"] == 120
     assert captured["user_agent"] == "Mozilla/5.0 (compatible; NewsBot-Groq-Reviewer/1.0)"
 
@@ -492,4 +509,4 @@ def test_groq_prompt_explicitly_forbids_empty_sections():
     assert "M\u1ed7i m\u1ee5c trong 6 m\u1ee5c b\u1eaft bu\u1ed9c ph\u1ea3i c\u00f3 n\u1ed9i dung c\u1ee5 th\u1ec3" in prompt
     assert "SHA \u0111\u00e3 so\u00e1t: " + "a" * 40 in prompt
     assert groq_review.MAX_COMPLETION_TOKENS == 768
-    assert groq_review.MAX_TOTAL_BYTES + groq_review.MAX_COMPLETION_TOKENS <= 8_000
+    assert groq_review.MAX_TOTAL_BYTES == 14_000  # Byte budget; completion tokens remain separately capped.

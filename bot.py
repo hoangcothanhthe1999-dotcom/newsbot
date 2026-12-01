@@ -22,7 +22,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
-from urllib.parse import quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qsl, quote_plus, unquote, urlencode, urljoin, urlparse
 
 import feedparser
 import requests
@@ -114,6 +114,10 @@ GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phú
 BOT_NAME = os.environ.get("BOT_NAME", "").strip() or "Hoang"
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
+# Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
+# (kiểm 01/12/2026 trên log 11 phiên: giờ VN của bài = giờ UTC lúc bài hiện trong feed), nên mọi bài AKP vừa được bot thấy
+# đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
+FEED_LAG_HOURS = {"akp.gov.kh": 8}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
@@ -257,10 +261,84 @@ def load_state():
         st["channels"] = [dict(c) for c in DEFAULT_CHANNELS]   # nạp 1 lần danh sách kênh công khai mặc định
         st["meta"]["seed_channels"] = 1
     merge_default_channels(st)
+    # Migration one-time: add the verified Ministry of Information Telegram channel
+    # even when an older state has channels but predates seeded_ch bookkeeping.
+    if not st["meta"].get("seed_ministry_information_telegram"):
+        username = "ministryofinformation"
+        if not any(str(c.get("u", "")).lower() == username for c in st["channels"]):
+            st["channels"].append({
+                "u": username,
+                "title": "Bộ Thông tin Campuchia",
+                "official": True,
+            })
+        st["meta"]["seed_ministry_information_telegram"] = 1
+
+    # Migration one-time: seed các kênh chính thức mới cho state cũ chưa có seeded_ch.
+    if not st["meta"].get("seed_official_channels_20261201"):
+        new_official_channels = [
+            {"u": "mcsgovkh", "title": "Bộ Công vụ Campuchia", "official": True},
+            {"u": "mptcgovkh", "title": "Bộ Bưu chính & Viễn thông Campuchia", "official": True},
+            {"u": "mmecambodiaofficial", "title": "Bộ Mỏ & Năng lượng Campuchia", "official": True},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in new_official_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_official_channels_20261201"] = 1
+
+    # Migration one-time: thêm kênh GDI và MPWT đã kiểm tra hoạt động để thay thế website khó đọc.
+    if not st["meta"].get("seed_gdi_mpwt_channels_20261201"):
+        fallback_channels = [
+            {"u": "GDIOfficial", "title": "Tổng cục Xuất nhập cảnh Campuchia (GDI)", "official": True},
+            {"u": "mpwtnews", "title": "MPWT News – bản tin tổng hợp ngành giao thông", "official": False},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_gdi_mpwt_channels_20261201"] = 1
+
+    # Migration one-time: thêm kênh NCCT chính thức về mua bán người và tội phạm xuyên quốc gia.
+    if not st["meta"].get("seed_ncct_channel_20261201"):
+        channel = {"u": "ncctcambodia", "title": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "official": True}
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        if channel["u"].lower() not in existing_channels:
+            st["channels"].append(channel)
+        st["meta"]["seed_ncct_channel_20261201"] = 1
+
+    # Migration one-time: thêm kênh Cảnh sát Quốc gia và NCDM để theo dõi an ninh/di dời dân cư biên giới.
+    if not st["meta"].get("seed_police_ncdm_channels_20261201"):
+        fallback_channels = [
+            {"u": "gcnp_news", "title": "Tổng cục Cảnh sát Quốc gia Campuchia (GCNP)", "official": True},
+            {"u": "ncdmcambodia", "title": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "official": True},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_police_ncdm_channels_20261201"] = 1
+    # Migration one-time: chuyển Phnom Penh Post/Kiripost sang Telegram khi direct polling không hiệu quả.
+    if not st["meta"].get("seed_media_channels_20261201"):
+        fallback_channels = [
+            {"u": "thephnompenhpost", "title": "The Phnom Penh Post", "official": False},
+            {"u": "kiripostmedia", "title": "Kiripost", "official": False},
+            {"u": "kiripostkhmer", "title": "Kiripost Khmer", "official": False},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_media_channels_20261201"] = 1
+
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
+    st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
     st["requests"] = {}  # (cũ) kho yêu cầu truy cập: không còn dùng, xoá dữ liệu cũ (state.json công khai)
     return st
@@ -316,6 +394,19 @@ def prune_state():
         STATE["health"] = {u: h for u, h in STATE.get("health", {}).items()
                            if now - max(h.get("last_ok", 0), h.get("since", 0), h.get("skip_until", 0)) < 7 * 86400
                            and not is_vn(domain_of(u.removeprefix("src:")))}
+        # khóa ổn định của link có mã xoay vòng (xem page_link_signature): giữ 30 ngày kể từ lần cuối còn thấy trên trang
+        sigs = STATE.get("pg_sig")
+        if isinstance(sigs, dict):
+            kept = {}
+            for u, d in sigs.items():
+                if not isinstance(d, dict) or is_vn(domain_of(u)):
+                    continue
+                d = {k: r for k, r in d.items() if isinstance(r, (list, tuple)) and len(r) == 2 and now - r[1] < 30 * 86400}
+                if len(d) > 2000:
+                    d = dict(sorted(d.items(), key=lambda kv: kv[1][1], reverse=True)[:2000])
+                if d:
+                    kept[u] = d
+            STATE["pg_sig"] = kept
         # nguồn báo Việt Nam đã bỏ: xóa dấu vết cũ để bot không báo "nguồn lỗi" cho nguồn không còn đọc
         for k in ("resolved", "pg"):
             if isinstance(STATE.get(k), dict):
@@ -543,14 +634,16 @@ def health(url):
     with state_lock:
         return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
                                                 "last_items": None, "err": "", "skip_until": 0,
-                                                "since": 0, "alerted": False})
+                                                "since": 0, "alerted": False, "last_status": "not_polled",
+                                                "last_note": ""})
 
 
 def mark_ok(url, item_count=None):
     with state_lock:
         h = health(url)
         now = time.time()
-        h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False)
+        h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False,
+                 last_status="ok", last_note="")
         if item_count is not None:
             h["last_items"] = max(0, int(item_count))
         h["ok"] = h.get("ok", 0) + 1
@@ -560,6 +653,8 @@ def mark_fail(url, err, retry_after=None):
     with state_lock:
         h = health(url)
         h["last_attempt"] = time.time()
+        h["last_status"] = "failed"
+        h["last_note"] = ""
         h["fail"] += 1
         h["err"] = str(err)[:120]
         if not h["since"]:
@@ -569,6 +664,15 @@ def mark_fail(url, err, retry_after=None):
         if retry_after:
             wait = max(wait, retry_after)
         h["skip_until"] = time.time() + wait
+
+
+def mark_not_reported(url, reason):
+    """Ghi nhận endpoint không có kết quả riêng trong phản hồi proxy; không giả thành OK hoặc lỗi endpoint."""
+    with state_lock:
+        h = health(url)
+        h["last_attempt"] = time.time()
+        h["last_status"] = "not_reported"
+        h["last_note"] = str(reason)[:120]
 
 
 def is_unhealthy(url):
@@ -599,8 +703,10 @@ def resolve_source(url, force=False):
         return r
     res = {"type": "page", "url": url, "name": "", "at": time.time()}
     try:
+        if not robots_allows(url):
+            raise PermissionError("robots.txt không cho phép theo dõi")
         with domain_slot(url):
-            resp = HTTP.get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
+            resp = robots_get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
         body = resp.content
         if resp.status_code == 200 and looks_like_feed(body):
             f = feedparser.parse(body)
@@ -615,8 +721,10 @@ def resolve_source(url, force=False):
             tries += [urljoin(base, p) for p in FEED_PATHS]
             for t in list(dict.fromkeys(tries))[:14]:
                 try:
+                    if not robots_allows(t):
+                        continue
                     with domain_slot(t):
-                        fr = HTTP.get(t, timeout=12)
+                        fr = robots_get(t, timeout=12)
                     if fr.status_code == 200 and looks_like_feed(fr.content):
                         f = feedparser.parse(fr.content)
                         # RSS hợp lệ có thể đang rỗng; chỉ bỏ qua khi parser báo lỗi và không có entry.
@@ -688,6 +796,47 @@ def _reader_links(url):
         return None, None
 
 
+# Một số CMS cơ quan nhà nước gắn mã phiên xoay vòng vào link bài: tax.gov.kh ?key=<chuỗi ngẫu nhiên đổi mỗi lần tải>,
+# acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
+# (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn.
+_TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
+_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
+_HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng
+_TRACKING_QUERY_KEYS = frozenset({
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "gclid", "fbclid", "dclid", "msclkid",
+})
+
+
+def page_link_signature(link, label=""):
+    """Khóa ổn định cho hai CMS đã xác minh mã phiên xoay vòng: tax.gov.kh và acu.gov.kh.
+    Không áp dụng heuristic chuỗi ngẫu nhiên lên domain khác vì có thể là ID bài viết ổn định."""
+    try:
+        p = urlparse(str(link or ""))
+        params = parse_qsl(p.query, keep_blank_values=True)
+    except ValueError:
+        return None
+    host = (p.hostname or "").lower().rstrip(".")
+    is_tax = host == "tax.gov.kh" or host.endswith(".tax.gov.kh")
+    is_acu = host == "acu.gov.kh" or host.endswith(".acu.gov.kh")
+    rotating, stable = False, []
+    for k, v in params:
+        if k.lower() in _TRACKING_QUERY_KEYS:
+            continue
+        if is_acu and _TOKEN_NAME_RE.match(k):
+            rotating = True
+            stable.append(("*", v))
+        elif is_tax and k.lower() == "key" and _TOKEN_VALUE_RE.match(v) and not _HEX_ONLY_RE.match(v):
+            rotating = True
+            stable.append((k, "*"))
+        else:
+            stable.append((k, v))
+    if not rotating:
+        return None
+    query = urlencode(sorted(stable))
+    return f"{p.netloc.lower()}{p.path}?{query}#{norm(label)[:200]}"
+
+
 def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
     if not robots_allows(url):
@@ -696,7 +845,7 @@ def fetch_page(url, name=""):
     links, text, dom, err = None, "", domain_of(url), None
     try:
         with domain_slot(url):
-            r = HTTP.get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
+            r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
             raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
         r.raise_for_status()
@@ -706,26 +855,46 @@ def fetch_page(url, name=""):
             raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
     except Exception as e:
         err = e
-        if isinstance(e, ReaderBlocked):
-            # Nguồn đã từ chối (401/403/429/451/503…): tôn trọng, không đi vòng qua dịch vụ trung gian.
+        if isinstance(e, (ReaderBlocked, PermissionError)):
+            # Nguồn từ chối hoặc robots chặn (kể cả đích redirect): không đi vòng qua dịch vụ trung gian.
             raise
         links, text = _reader_links(url)
         if links is None:
             raise err
         dom = domain_of(url)
     now = time.time()
+    born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
         seen = STATE["pg"].setdefault(url, {})
         first = not seen
-        for link in links:
-            if link not in seen:
+        sigs = STATE.setdefault("pg_sig", {}).setdefault(url, {})
+        # lần đầu có khóa ổn định trên trang đã theo dõi (và trang đã có link mang mã xoay vòng): không đổ lại bài đang hiển thị
+        migrate = bool(seen) and not sigs and any(page_link_signature(k) is not None for k in seen)
+        for link, label in links.items():
+            sig = page_link_signature(link, label)
+            rec = sigs.get(sig) if sig is not None else None
+            if rec is not None:
+                rec[1] = now
+            if link in seen:
+                if sig is not None and rec is None:
+                    sigs[sig] = [seen[link], now]
+                born_of[link] = seen[link]
+                continue
+            if sig is None:
                 seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+            elif rec is not None:
+                seen[link] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
+            else:
+                born = now - 3 * 86400 if (first or migrate) else now
+                sigs[sig] = [born, now]
+                seen[link] = born
+            born_of[link] = seen[link]
         if len(seen) > 800:
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
     source = name or page_title(text) or dom
     return [{"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": label, "link": link, "desc": "",
-             "source": source, "domain": dom, "ts": int(STATE["pg"][url].get(link, now)), "gnews": False,
+             "source": source, "domain": dom, "ts": int(born_of.get(link, now)), "gnews": False,
              "vn": is_vn(dom), "lang": detect_lang(label)} for link, label in list(links.items())[:120]]
 
 
@@ -751,10 +920,12 @@ def stat_src(key, items=None, err=None):
     """Ghi số bài đọc được / số lần lỗi của từng nguồn trong phiên (để in tổng kết cuối phiên)."""
     with state_lock:
         d = SESSION_STATS["src"].setdefault(
-            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0,
+                  "not_reported": 0, "err": ""}
         )
         d.setdefault("cache_hit", 0)
         d.setdefault("cooldown_skip", 0)
+        d.setdefault("not_reported", 0)
         if err is None:
             d["ok"] += 1
             d["n"] = max(d["n"], len(items or []))
@@ -764,12 +935,13 @@ def stat_src(key, items=None, err=None):
 
 
 def stat_src_skip(key, kind):
-    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
-    if kind not in ("cache_hit", "cooldown_skip"):
+    """Đếm cache/cooldown/thiếu báo cáo riêng; không giả làm lần đọc thành công hoặc lỗi endpoint."""
+    if kind not in ("cache_hit", "cooldown_skip", "not_reported"):
         raise ValueError("Loại bỏ qua nguồn không hợp lệ")
     with state_lock:
         d = SESSION_STATS["src"].setdefault(
-            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0,
+                  "not_reported": 0, "err": ""}
         )
         d[kind] = d.get(kind, 0) + 1
 
@@ -809,6 +981,7 @@ def log_run_ledger():
                   "fetched": sum(d["n"] for d in S["src"].values()),
                   "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
@@ -836,19 +1009,25 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        if d["n"] > 0:
-            tag = "ĐỌC ĐƯỢC"
+        if d["fail"] > 0 and (d["ok"] > 0 or d["n"] > 0):
+            tag = "SUY GI\u1ea2M"
         elif d["fail"] > 0:
-            tag = "LỖI"
+            tag = "L\u1ed6I"
+        elif d.get("not_reported", 0) and (d["ok"] > 0 or d["n"] > 0):
+            tag = "THI\u1ebeU B\u00c1O C\u00c1O"
+        elif d.get("not_reported", 0):
+            tag = "KH\u00d4NG \u0110\u01af\u1ee2C B\u00c1O C\u00c1O"
+        elif d["n"] > 0:
+            tag = "ĐỌC ĐƯỢC"
         elif d["ok"] > 0:
             tag = "TRANG TRỐNG"
         elif d.get("cache_hit", 0) or d.get("cooldown_skip", 0):
             tag = "BỎ QUA (cache/cooldown)"
         else:
             tag = "CHƯA CÓ DỮ LIỆU"
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d thiếu báo cáo=%d %s",
                  tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
-                 d.get("cooldown_skip", 0), d["err"])
+                 d.get("cooldown_skip", 0), d.get("not_reported", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -856,6 +1035,7 @@ def log_session_summary():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
                                     "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
                                     "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
+                                    "not_reported": d.get("not_reported", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
     except Exception:
@@ -877,6 +1057,11 @@ def fetch_source(home, name=""):
     res = resolve_source(home)
     try:
         if res["type"] == "rss":
+            if not robots_allows(res["url"]):
+                error = "robots.txt không cho phép theo dõi RSS endpoint"
+                mark_fail(res["url"], error)
+                stat_src("rss:" + res["url"], err=error)
+                raise PermissionError(error)
             items = fetch_feed(res["url"])
             endpoint_health = health(res["url"])
             if endpoint_health.get("fail", 0):
@@ -908,10 +1093,13 @@ def fetch_source(home, name=""):
 
 SRC_NAMES = {"src:" + s["url"]: s["name"] for pack in LANG_SOURCES.values() for s in pack}
 SRC_NAMES.update({"src:" + s["url"]: s["name"] for s in OFFICIAL_SITES})
-SRC_NAMES.update({"src:https://www.khmertimeskh.com/": "Khmer Times", "src:https://www.phnompenhpost.com/": "Phnom Penh Post",
+SRC_NAMES.update({"src:https://www.khmertimeskh.com/": "Khmer Times", "src:https://www.phnompenhpost.com/": "Phnom Penh Post (Telegram/search)",
                   "src:https://freshnews.com.kh/": "Fresh News", "src:https://cambodianess.com/": "Cambodianess", "src:https://cambojanews.com/": "CamboJA News",
                   "src:https://kiripost.com/": "Kiripost", "src:https://www.cc-times.com/": "柬中时报",
-                  "src:https://jianhuadaily.com/": "柬华日报"})
+                  "src:https://jianhuadaily.com/": "柬华日报",
+                   "src:https://mowram.gov.kh/": "MOWRAM (search-only)",
+                   "src:https://nacd.gov.kh/": "NACD (search-only)",
+                   "src:https://www.nsc.go.th/en/": "Thailand NSC (search-only)"})
 
 
 _url_locks = {}
@@ -964,10 +1152,10 @@ def fetch_channel(username):
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
         title = lines[0][:200] if lines else m["text"][:200]
-        link = f"https://t.me/{username}/{m['id']}"
+        link = m.get("url") or f"https://t.me/{username}/{m['id']}"
         items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
                       "desc": " ".join(lines[1:])[:900], "source": conf.get("title") or m["channel"],
-                      "domain": "t.me", "ts": m["ts"], "gnews": False, "vn": False,
+                      "domain": domain_of(link), "ts": m["ts"], "gnews": False, "vn": False,
                       "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
                       "photo": m["photo"]})
     _feed_cache[key] = {"items": items, "at": time.time()}
@@ -1042,16 +1230,27 @@ def source_health_inventory():
     return inventory
 
 
+SOURCE_HEALTH_STALE_SECONDS = 24 * 3600  # quá 24h không polling thì không được báo là đang hoạt động
+
+
 def source_health_status(entry):
-    """Phân loại theo lần polling thực tế; cache không được tính là một lần polling mới."""
+    """Phân loại theo lần polling thực tế; cache không tính là poll mới, quá 24h là stale."""
     if entry.get("disabled"):
         return "disabled"
     key = entry["key"]
     if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
     h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
-    if not h.get("last_attempt"):
+    try:
+        last_attempt = float(h.get("last_attempt") or 0)
+    except (TypeError, ValueError, OverflowError):
         return "not_polled"
+    if not (0 < last_attempt < float("inf")):
+        return "not_polled"
+    if time.time() - last_attempt > SOURCE_HEALTH_STALE_SECONDS:
+        return "stale"
+    if h.get("last_status") == "not_reported":
+        return "not_reported"
     if h.get("fail", 0):
         last_ok = h.get("last_ok", 0)
         if last_ok and h["last_attempt"] - last_ok <= 86400:
@@ -1070,12 +1269,13 @@ def source_health_snapshot():
         rows.append({**entry, "status": source_health_status(entry),
                      "ok": h.get("ok", 0), "fail": h.get("fail", 0),
                      "last_attempt": h.get("last_attempt", 0), "last_ok": h.get("last_ok", 0),
-                     "last_items": h.get("last_items"), "err": h.get("err", "")})
+                     "last_items": h.get("last_items"), "last_status": h.get("last_status", ""),
+                     "last_note": h.get("last_note", ""), "err": h.get("err", "")})
     by_key = {row["key"]: row for row in rows}
     proxy_parent = by_key.get("px:docho")
     if proxy_parent:
         child_issues = [row for row in rows if row["kind"] == "proxy_child"
-                        and row["status"] in ("failed", "degraded")]
+                        and row["status"] in ("failed", "degraded", "not_reported")]
         if child_issues and proxy_parent["status"] in ("healthy", "no_new_items"):
             proxy_parent["status"] = "degraded"
     return sorted(rows, key=lambda row: (row["kind"], row["key"]))
@@ -1146,15 +1346,33 @@ PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodi
 
 
 def fetch_proxy(url):
-    """Nguồn 'px:docho': hỏi web app Apps Script đọc hộ vài trang bị chặn IP Actions, trả về danh sách (nguồn, tiêu đề, link).
-    Mỗi trang là một nguồn riêng; trang nào lỗi thì chỉ ghi log, các trang khác vẫn dùng bình thường."""
+    """Nguồn proxy tổng; chỉ coi endpoint con là đã kiểm tra khi payload có kết quả gắn rõ source."""
     if not APPS_PROXY_URL:
         return []
+    expected_sources = {str(source).strip() for source in PX_NEED if str(source).strip()}
+    with state_lock:
+        health_keys = tuple(STATE.get("health", {}))
+    expected_sources.update(
+        key[3:] for key in health_keys
+        if key.startswith("px:") and key != url and key[3:]
+    )
+    source_lookup = {
+        source.casefold(): source
+        for source in sorted(expected_sources, key=lambda value: (value.casefold(), value))
+    }
+    expected_sources = set(source_lookup.values())
     cache = _feed_cache.get(url, {})
     if time.time() < health(url)["skip_until"]:
+        stat_src_skip(url, "cooldown_skip")
+        for source in expected_sources:
+            stat_src_skip("px:" + source, "cooldown_skip")
         return cache.get("items", [])
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
+        stat_src_skip(url, "cache_hit")
+        for source in expected_sources:
+            stat_src_skip("px:" + source, "cache_hit")
         return cache.get("items", [])
+
     try:
         with domain_slot("https://script.google.com/"):
             r = _proxy_fetch(APPS_PROXY_URL)
@@ -1163,62 +1381,112 @@ def fetch_proxy(url):
         if isinstance(data, dict) and data.get("error"):
             raise RuntimeError(f"web app từ chối: {str(data.get('error'))[:40]}")
         if not isinstance(data, list):
-            raise RuntimeError("web app trả về dữ liệu lạ")  # noqa: TRY004
+            raise TypeError("web app trả về payload không phải danh sách")
     except Exception as e:
-        mark_fail(url, _redact(e))
-        log.warning("Đọc hộ qua Apps Script lỗi: %s", _redact(e))
+        safe_error = _redact(e)
+        mark_fail(url, safe_error)
+        stat_src(url, err=safe_error)
+        note = "Proxy request/payload lỗi; không có kết quả endpoint con trong lượt này."
+        for source in expected_sources:
+            key = "px:" + source
+            mark_not_reported(key, note)
+            stat_src_skip(key, "not_reported")
+        log.warning("Đọc hộ qua Apps Script lỗi: %s", safe_error)
         return cache.get("items", [])
+
     now = time.time()
     items = []
-    data = [d for d in data if isinstance(d, dict)]   # phần tử lạ trong JSON web app: bỏ qua, không làm hỏng cả nguồn
+    reported_sources = set()
     src_errors = {}
-    src_success = set()
-    with state_lock:
-        for d in data:
-            src = str(d.get("source", ""))
-            if d.get("error") or not d.get("link"):
-                src_errors[src] = str(d.get("error") or "không có bài")[:100]
-                continue
-            link = d["link"]
-            seen = STATE["pg"].setdefault("px:" + src, {})
+    raw_items_by_source = {}
+    payload_errors = []
+
+    for row in data:
+        if not isinstance(row, dict):
+            payload_errors.append("payload chứa phần tử không phải object")
+            continue
+        source_value = row.get("source")
+        if not isinstance(source_value, str) or not source_value.strip():
+            payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
+            continue
+        source = source_value.strip()
+        # Normalize source labels case-insensitively to avoid duplicate child health keys.
+        source = source_lookup.setdefault(source.casefold(), source)
+        # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
+        # nguồn mới được kiểm kê động, còn bộ lọc PX_NEED chỉ áp dụng khi có cấu hình.
+        expected_sources.add(source)
+        reported_sources.add(source)
+        error = row.get("error")
+        link = str(row.get("link") or "").strip()
+        title = strip_html(str(row.get("title") or "")).strip()
+        if error or not link:
+            src_errors[source] = _redact(error or "endpoint trả bản ghi không có link")[:100]
+            continue
+        if not title:
+            src_errors[source] = "proxy trả bài thiếu tiêu đề"
+            continue
+
+        raw_items_by_source.setdefault(source, []).append(row)
+        with state_lock:
+            seen = STATE["pg"].setdefault("px:" + source, {})
             first = not seen
             if link not in seen:
-                seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+                seen[link] = now - 3 * 86400 if first else now
             ts = int(seen[link])
-            if d.get("pub"):
-                try:
-                    ts = int(email.utils.parsedate_to_datetime(d["pub"]).timestamp())
-                except Exception:
-                    pass
-            dom = domain_of(link)
-            title = strip_html(str(d.get("title", ""))).strip()
-            if not title:
-                src_errors[src] = "proxy trả bài thiếu tiêu đề"
-                continue
-            src_success.add(src)
-            need = PX_NEED.get(src)
-            if need and not any(w in title.lower() for w in need):
-                continue   # nguồn đọc rộng (ADB, ASEAN, Quốc phòng Thái): chỉ giữ bài có nhắc Campuchia/biên giới
-            items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
-                          "source": src, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom), "lang": detect_lang(title)})
-        for src in {str(d.get("source", "")) for d in data}:
-            seen = STATE["pg"].get("px:" + src)
+        if row.get("pub"):
+            try:
+                ts = int(email.utils.parsedate_to_datetime(row["pub"]).timestamp())
+            except Exception:
+                pass
+        dom = domain_of(link)
+        need = PX_NEED.get(source)
+        if need and not any(word in title.lower() for word in need):
+            continue
+        items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
+                      "source": source, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom),
+                      "lang": detect_lang(title)})
+
+    # Giữ lịch sử link theo endpoint ở mức hữu hạn, như hành vi trước khi tách health cha/con.
+    # Việc đọc/ghi/prune STATE["pg"] phải nằm trong state_lock vì fetch_many chạy đa luồng.
+    with state_lock:
+        for source in reported_sources:
+            seen = STATE["pg"].get("px:" + source)
             if seen and len(seen) > 800:
-                for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
-                    seen.pop(k)
-    for src, err in src_errors.items():
-        mark_fail("px:" + src, err)
-        stat_src("px:" + src, err=err)
-    successful_items = 0
-    for src in src_success - src_errors.keys():
-        child_items = [i for i in items if i["source"] == src]
-        successful_items += len(child_items)
-        mark_ok("px:" + src, item_count=len(child_items))
-        stat_src("px:" + src, items=child_items)
-    mark_ok(url, item_count=successful_items)
+                for old_link in sorted(seen, key=seen.get)[:len(seen) - 800]:
+                    seen.pop(old_link, None)
+
+    # Ghi trạng thái từng endpoint độc lập. Một phản hồi thiếu source không chứng minh endpoint đó khỏe,
+    # cũng không đủ bằng chứng để kết luận endpoint đã được gọi nhưng không có tin.
+    for source in sorted(expected_sources):
+        key = "px:" + source
+        if source not in reported_sources:
+            mark_not_reported(key, "Proxy không trả bản ghi cho endpoint; không phân biệt được bị bỏ gọi hay kết quả rỗng.")
+            stat_src_skip(key, "not_reported")
+            continue
+        raw_rows = raw_items_by_source.get(source, [])
+        if raw_rows:
+            mark_ok(key, item_count=len(raw_rows))
+            stat_src(key, items=raw_rows)
+        if source in src_errors:
+            mark_fail(key, src_errors[source])
+            stat_src(key, err=src_errors[source])
+        elif not raw_rows:
+            # Có bản ghi source nhưng không có bài hợp lệ: chỉ coi là lỗi nếu record nêu lỗi/thiếu link.
+            # Trường hợp này đã được đưa vào src_errors ở trên; guard giữ an toàn khi payload thay đổi.
+            mark_not_reported(key, "Có bản ghi source nhưng không có kết quả bài viết hợp lệ.")
+            stat_src_skip(key, "not_reported")
+
+    parent_item_count = sum(len(rows) for rows in raw_items_by_source.values())
+    if payload_errors:
+        payload_error = "; ".join(sorted(set(payload_errors)))[:120]
+        mark_fail(url, payload_error)
+        stat_src(url, err=payload_error)
+    else:
+        mark_ok(url, item_count=parent_item_count)
+        stat_src(url, items=[row for rows in raw_items_by_source.values() for row in rows])
+
     _feed_cache[url] = {"items": items, "at": now}
     return items
-
 
 def _fetch_feed(url):
     if url.startswith("tgch:"):
@@ -1248,7 +1516,7 @@ def _fetch_feed(url):
     try:
         with domain_slot(url):
             time.sleep(random.uniform(0.1, 0.6))
-            r = HTTP.get(url, headers=headers, timeout=12)
+            r = robots_get(url, headers=headers, timeout=12)
         if r.status_code == 304:
             mark_ok(url, item_count=len(cache.get("items", [])))
             cache["at"] = time.time()
@@ -1401,13 +1669,22 @@ def trace(stage, status, reason, it, **extra):
         pass
 
 
+def feed_lag_hours(item):
+    """Số giờ nguồn của tin hiện bài trễ trong feed (0 nếu không biết); khớp theo miền của link, kể cả tên miền con."""
+    dom = domain_of(str(item.get("link") or ""))
+    for key, hours in FEED_LAG_HOURS.items():
+        if dom == key or dom.endswith("." + key):
+            return hours
+    return 0
+
+
 def fresh(item, now, max_age=None):
     if item["ts"] is None:
         return True
     if item["ts"] > now + 600:
         return False
     age = now - item["ts"]
-    if age <= (max_age or MAX_AGE_HOURS) * 3600:
+    if age <= ((max_age or MAX_AGE_HOURS) + feed_lag_hours(item)) * 3600:
         return True
     # Tin đêm (Boss 24/11): phiên buổi sáng (trước 08h VN) nhận MỌI nguồn đăng trong lúc bot nghỉ (16h hôm trước – 06h), tối đa
     # NIGHT_MAX_HOURS giờ, để danh sách 🌙 phủ đủ cả đêm thay vì chỉ ~6 giờ cuối; các phiên ban ngày giữ nguyên giới hạn tuổi.
@@ -1996,6 +2273,21 @@ def robots_allows(url):
         return False
 
 
+def robots_get(url, hops=4, **kwargs):
+    """GET từng chặng chuyển hướng, xác minh robots.txt trước khi tải từng URL."""
+    for _ in range(hops + 1):
+        if not public_url_ok(url):
+            raise RuntimeError("Địa chỉ không công khai, bỏ qua")
+        if not robots_allows(url):
+            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng")
+        response = HTTP.get(url, allow_redirects=False, **kwargs)
+        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+            url = urljoin(url, response.headers["Location"])
+            continue
+        return response
+    raise RuntimeError("quá nhiều chuyển hướng")
+
+
 def fetch_text(item):
     """Đọc toàn văn để AI tóm tắt chính xác. Báo nào chặn / không cho phép thì
     bỏ qua lặng lẽ và tóm tắt từ phần mô tả trong RSS – tin vẫn được gửi đầy đủ."""
@@ -2017,7 +2309,7 @@ def fetch_text(item):
             return ""
         import trafilatura
         with domain_slot(url):
-            r = safe_get(url, timeout=15, headers={"Accept": "text/html,*/*;q=0.8"})
+            r = robots_get(url, timeout=15, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
             _article_block[dom] = time.time() + 6 * 3600
             log.info("Báo %s không cho đọc toàn văn (HTTP %s) – dùng mô tả RSS", dom, r.status_code)
@@ -2527,14 +2819,14 @@ def ai_relevant(pairs):
                 "- Chỉ nhắc qua tên nước / địa danh / người nhưng nội dung chính hoàn toàn là chuyện khác (vd đang theo "
                 "dõi xung đột biên giới mà bài là showbiz, tội phạm vặt, du lịch) => KHÔNG.\n"
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
-                "- Có liên quan dù một phần, hoặc không chắc => CÓ.\n"
+                "- Có liên quan thực chất dù chỉ một phần => CÓ. Nếu không chắc, KHÔNG tự động giữ: đối chiếu các quy tắc cụ thể bên dưới và đánh dấu c=lo khi nội dung còn lưng chừng.\n"
                 "Bài có thể bằng tiếng Khmer, Thái, Trung, Anh… – hãy đọc hiểu nội dung.\n"
-                "- Mọi tin có nhân vật lãnh đạo cấp cao (Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội, lãnh đạo Thái Lan đề cập Campuchia) phát biểu, gặp gỡ, đi thăm, chỉ đạo hoặc được nhắc tới => CÓ; cả Bộ trưởng Campuchia phát biểu hoặc tuyên bố => CÓ, kể cả khi diễn ra ở hội chợ, lễ khai mạc, hội nghị.\n"
-                "- Tin chỉ ghi nhận lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương, không có ký kết, thỏa thuận, quyết sách hoặc kết quả thương mại thực chất => KHÔNG.\n"
+                "- Với Quốc vương, Thủ tướng, Phó Thủ tướng, Chủ tịch Thượng viện / Quốc hội, Tổng tư lệnh quân đội và lãnh đạo cấp cao tương đương: giữ khi họ phát biểu, chủ trì, chỉ đạo, ký kết, gặp gỡ, thăm chính thức hoặc trực tiếp tham gia sự kiện có ý nghĩa; giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ. Chỉ bị nhắc tên thoáng qua trong chuyện không liên quan => KHÔNG.\n"
+                "- Với Bộ trưởng Campuchia: giữ khi có phát biểu mang nội dung thực chất về các mảng cần theo dõi (ví dụ đầu tư, kinh tế, ngoại giao, an ninh), công bố, chủ trì, chỉ đạo hoặc hành động/kết quả đáng kể; loại nếu chỉ hiện diện/dự lễ hoặc chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất, dù có phát biểu.\n"
+                "- Lãnh đạo cấp tỉnh dự hội chợ/lễ hội địa phương không có kết quả thực chất => KHÔNG. Cuộc họp cấp tỉnh về hợp tác nhưng chưa rõ biện pháp/kết quả => đánh giá thận trọng; chỉ giữ khi có nội dung cụ thể, nếu chỉ nêu mong muốn chung chung thì KHÔNG (đánh dấu c=lo nếu còn lưng chừng).\n"
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
-                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Tin quân đội Thái hoàn toàn không dính an ninh khu vực (nhân sự, lễ nghi, "
-                "tập trận đa quốc gia xa biên giới, thể thao quân đội) => KHÔNG.\n"
+                "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Ngoài ra, GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách. Chỉ loại hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính hoặc tập huấn nội bộ không phải cuộc tập trận thực chất.\n"
                 "- Tin chính phủ / báo của nước KHÁC (Lào, Thái, Myanmar, Việt Nam, ASEAN chung…) về kinh tế, hiệp định, dự án, "
                 "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
                 "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
@@ -2543,6 +2835,10 @@ def ai_relevant(pairs):
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
                 "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
                 "kể cả khi không chắc. Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
+                "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng biển, logistics, hạ tầng số/hạ tầng trọng yếu), kể cả không có lễ ký cấp Chính phủ. Loại đầu tư doanh nghiệp thông thường, quy mô vừa/nhỏ, không có ý nghĩa chiến lược.\n"
+                "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
+                "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
+                "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -2673,7 +2969,7 @@ CORE_WORDS = ["biên giới", "cửa khẩu", "ngừng bắn", "trừng phạt",
               "หยุดยิง", "边境", "制裁", "停火", "洪玛奈", "洪森"]
 THEME_WORDS = CORE_WORDS + ["kinh tế", "vốn vay", "viện trợ", "thương mại", "thuế", "hải quan", "quân sự", "quốc phòng",
                             "ngoại giao", "lừa đảo", "buôn người", "economy", "economic", "loan", "aid", "tariff",
-                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat",
+                            "trade", "investment", "gdp", "bond", "central bank", "borrow", "debt", "budget", "currency", "tax", "customs", "military", "army", "defense", "defence", "diplomat", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime",
                             "foreign minister", "scam", "trafficking", "politic", "election", "prime minister",
                             "เศรษฐกิจ", "ทหาร", "การทูต", "经济", "军事", "外交", "诈骗", "សេដ្ឋកិច្ច", "យោធា", "ការទូត"]
 JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุตบอล", "足球", "boxing", "muay thai", "miss grand",
@@ -2781,6 +3077,78 @@ def is_routine_drug_enforcement(it):
     if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
     return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
+
+
+TRAFFICKING_RESCUE_TERMS = (
+    "human trafficking", "trafficking victims", "trafficked victims", "trafficking survivor",
+    "buôn người", "buon nguoi", "ការជួញដូរមនុស្ស", "ค้ามนุษย์", "人口贩运",
+)
+TRAFFICKING_RESCUE_ACTIONS = (
+    "rescue", "rescues", "rescued", "rescuing", "freed", "liberated",
+    "repatriate", "repatriated", "ជួយសង្គ្រោះ", "សង្គ្រោះ", "ช่วยเหลือ", "解救",
+)
+TRAFFICKING_SYSTEMIC_EXCEPTIONS = (
+    "trafficking network", "human trafficking network", "organized trafficking",
+    "organised trafficking", "trafficking syndicate", "transnational trafficking network",
+    "large-scale trafficking", "large scale trafficking", "national campaign",
+    "national strategy", "anti-trafficking policy", "anti-trafficking law",
+    "high-level protection", "official protection", "high-level corruption",
+    "mass rescue", "dozens of victims", "hundreds of victims", "thousands of victims",
+    "ជាបណ្តាញជួញដូរមនុស្ស", "เครือข่ายค้ามนุษย์", "人口贩运团伙",
+)
+
+
+def is_routine_trafficking_rescue(it):
+    """Loại vụ giải cứu nạn nhân buôn người đơn lẻ; không loại mạng lưới/chiến dịch có tính hệ thống."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
+    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
+    return has_case and has_rescue and not systemic
+
+
+SCAM_ENFORCEMENT_TERMS = (
+    "online scam", "cyber scam", "scam centre", "scam center", "scam compound",
+    "fraud centre", "fraud center", "lừa đảo trực tuyến", "đường dây lừa đảo",
+    "ការឆបោកតាមអ៊ីនធឺណិត", "ศูนย์สแกม", "诈骗园区",
+)
+SCAM_ENFORCEMENT_ACTIONS = (
+    "arrest", "arrests", "arrested", "detain", "detained", "raid", "raided",
+    "dismantle", "dismantled", "bust", "busted", "shut down", "closed",
+    "បង្ក្រាប", "จับกุม", "ทลาย", "捣毁", "逮捕",
+)
+SCAM_SCALE_OR_SYSTEMIC_MARKERS = (
+    "dozens", "several dozen", "hundreds", "thousands", "large-scale", "large scale",
+    "large transnational scam network", "transnational scam network",
+    "cross-border scam network", "organized scam network", "organised scam network",
+    "major scam network", "high-level protection", "state protection",
+    "official protection", "national campaign", "national crackdown",
+    "mass rescue", "hàng chục", "vài chục", "hàng trăm", "hàng nghìn",
+    "រាប់សិប", "หลายสิบ", "数十", "数百",
+)
+
+
+def is_routine_scam_enforcement(it):
+    """Loại vụ bắt giữ scam nhỏ lẻ, thiếu dấu hiệu quy mô; giữ đột kích lớn/mạng lưới có tổ chức."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
+    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    # Không chặn tin mạng lưới scam liên quan Campuchia từ cơ quan an ninh Thái chính thức.
+    thai_official_network = (
+        (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
+         or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))
+        and any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
+        and any(w in text for w in ("network", "syndicate", "đường dây", "បណ្តាញ", "เครือข่าย", "团伙"))
+    )
+    if thai_official_network:
+        return False
+    significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
+    # Nhận diện số lượng cụ thể gắn với người bị bắt/giải cứu, tránh coi ngày tháng là quy mô.
+    significant = significant or bool(re.search(
+        r"\\b(?:[2-9]\\d|[1-9]\\d{2,})\\s+(?:suspects|people|workers|victims|persons)\\b",
+        text,
+    ))
+    return has_case and has_action and not significant
 
 
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
@@ -2944,7 +3312,8 @@ def pre_decide(tag, it):
         return False
     if is_greeting_only(it):
         return False
-    if is_routine_drug_enforcement(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
@@ -2961,25 +3330,31 @@ def pre_decide(tag, it):
 
 FALLBACK_CAMBODIA_MARKERS = (
     "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
+    "funan techo",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
     "international relations", "sovereignty", "territorial integrity",
+    "export", "exports", "import", "imports", "trade balance", "reserve requirement",
+    "canal", "hydropower", "waterway", "strategic infrastructure",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
     "birthday", "celebration", "goodwill", "courtesy call",
+    "tax filing", "electronic tax filing", "tax declaration", "tax return",
+    "monthly tax guide", "routine tax procedure", "hướng dẫn kê khai thuế",
+    "kê khai thuế điện tử", "hướng dẫn nộp thuế", "thủ tục kê khai thuế",
 )
 FALLBACK_PRIORITY_WORDS = (
     "new policy", "policy change", "new law", "draft law", "legislation",
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "sanction", "border", "military", "defense", "defence",
+    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
@@ -3001,21 +3376,34 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if is_routine_drug_enforcement(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
 
     text = _cambo_text(it)
     title = str(it.get("title", "")).lower()
     domain = str(it.get("domain", "")).lower()
     source = str(it.get("source", "")).lower()
-    has_cambodia = any(w in text for w in FALLBACK_CAMBODIA_MARKERS)
+    # Không coi câu phủ định liên hệ (ví dụ "unrelated to Cambodia") là tín hiệu liên quan.
+    cambodia_signal_text = re.sub(
+        r"\b(?:unrelated to|not related to|no link to|without (?:any )?link to|not involving)\s+(?:the )?cambodia\b",
+        " ",
+        text,
+    )
+    has_cambodia = any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
     has_topic = any(w in text for w in FALLBACK_TOPIC_WORDS)
     has_priority = any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
+    # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
+    # Chỉ giữ khi có chủ thể quân sự Thái rõ ràng và tín hiệu vũ khí/lực lượng/triển khai.
+    has_thai_military_context = any(w in text for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "royal thai navy", "thai air force",
+    ))
     # Tin của quân đội Thái về vũ khí, lực lượng, triển khai và an ninh vẫn có giá trị khu vực
     # ngay cả khi tiêu đề không nhắc Campuchia; không mở rộng quy tắc này sang mọi cơ quan Thái.
-    if domain_in(domain, THAI_MILITARY_DOMAINS):
+    if domain_in(domain, THAI_MILITARY_DOMAINS) or (has_thai_military_context and domain_in(domain, TRUSTED_DOMAINS)):
         # Explicitly unrelated neighboring borders are outside this feed unless Cambodia is involved.
         if any(w in text for w in ("myanmar", "burma", "laos", "malaysia", "vietnam")) and not has_cambodia:
             return False
@@ -3032,6 +3420,23 @@ def fallback_ok(it):
         if routine_admin and not has_priority:
             return False
         return has_cambodia and has_topic
+
+    # Báo chí Campuchia thường lược tên nước trong tiêu đề phát biểu của Bộ trưởng.
+    # Chỉ áp dụng cho Bộ trưởng Thương mại gắn với xuất khẩu/thương mại/đầu tư;
+    # loại trừ rõ các chủ thể nước ngoài để tránh giữ tin hội chợ của nước khác.
+    foreign_actor = any(w in text for w in (
+        "thailand", "thai minister", "laos", "vietnam", "china", "chinese",
+        "myanmar", "burma", "malaysia", "indonesia", "singapore", "philippines",
+        "japan", "korea", "united states", "u.s. minister", "american minister",
+    ))
+    cambodian_trade_minister = (
+        domain_in(domain, MAINSTREAM_KH)
+        and any(w in text for w in ("minister of commerce", "commerce minister"))
+        and any(w in text for w in ("export", "trade", "investment", "customs"))
+        and not foreign_actor
+    )
+    if cambodian_trade_minister:
+        return True
 
     # Nhận diện nguồn chính thức Campuchia và các kênh chính thức mặc định của Campuchia.
     cambodian_official_domain = domain_in(domain, ("gov.kh", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh"))
@@ -3319,11 +3724,20 @@ def fmt_item(it, tags, want_summary):
     return f"{mark}{e(title)}\n{e(link)}"
 
 
-def format_item_batch(entries, limit=3600):
-    """Gộp nhiều tin nhưng mỗi mục chỉ gồm tiêu đề và link gốc."""
+def format_item_batch(entries, limit=3600, night=False):
+    """Gộp tin; mỗi tin đêm có marker 🌙, vẫn chỉ hiển thị tiêu đề và link gốc."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
+        if night:
+            title, sep, link = item_text.partition("\n")
+            source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
+            try:
+                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                published = "không rõ giờ"
+            title = f"🌙 {title} ({html.escape(source)} {html.escape(published)})"
+            item_text = f"{title}\n{link}" if sep else title
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
@@ -3847,7 +4261,7 @@ def deliver(cid, cs, c, entries, now):
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         night_ok = True
-        for part in format_item_batch(night):
+        for part in format_item_batch(night, night=True):
             night_ok = bool(send(cid, part, silent=True)) and night_ok
         for pos, (it, tags) in enumerate(night, 1):
             trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
@@ -4049,7 +4463,8 @@ def health_report():
     dup = d["dup"] + S["ai_dup"]
     stale = d.get("stale", 0) + STALE_DROPPED["n"]
     rows = source_health_snapshot()
-    statuses = ("healthy", "no_new_items", "degraded", "failed", "not_configured", "not_polled", "disabled")
+    statuses = ("healthy", "no_new_items", "degraded", "failed", "stale", "not_reported",
+                "not_configured", "not_polled", "disabled")
     counts = {status: sum(1 for row in rows if row["status"] == status) for status in statuses}
     active = counts["healthy"] + counts["no_new_items"]
     lines = [f"{now.strftime('%H:%M')} Tổng kết hôm nay: gửi {sent} tin; AI loại {off} lạc đề, {dup} trùng, {stale} quá tuổi.",
@@ -4076,14 +4491,26 @@ def health_report():
             lines.append(f"Đang hỏng: {shown}.")
         lines.append("Lưu ý: 'Nguồn' chỉ tính bản ghi health đã phát sinh (ngưỡng lỗi 3 lần); 'Giám sát nguồn' kiểm kê toàn bộ cấu hình.")
     if rows:
-        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
-        for status in ("failed", "degraded", "not_configured", "not_polled"):
+        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, quá 24h chưa polling {counts['stale']}, thiếu báo cáo endpoint {counts['not_reported']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
+        for status in ("failed", "degraded", "stale", "not_reported", "not_configured", "not_polled"):
             selected = [row for row in rows if row["status"] == status]
             if selected:
                 details = []
                 for row in selected[:5]:
                     detail = row["label"]
-                    if status in ("failed", "degraded"):
+                    if status == "not_reported":
+                        detail += " (proxy không báo kết quả endpoint)"
+                    elif status == "stale":
+                        if row.get("last_attempt"):
+                            try:
+                                polled = datetime.fromtimestamp(row["last_attempt"], VN_TZ).strftime("%d/%m %H:%M")
+                                detail += f" (lần poll cuối {polled}"
+                                if row.get("fail", 0):
+                                    detail += f"; lỗi {row['fail']} lần"
+                                detail += ")"
+                            except (OverflowError, OSError, TypeError, ValueError):
+                                pass
+                    elif status in ("failed", "degraded"):
                         raw_error = str(row.get("err") or "").lower()
                         if re.search(r"\bhttp\s*429\b|\b429\b", raw_error):
                             error = "HTTP 429"

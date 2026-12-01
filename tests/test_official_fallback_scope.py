@@ -262,6 +262,15 @@ def test_unverified_thai_service_sites_are_search_only_not_directly_polled(bot, 
     assert "src:" + url not in bot.topic_feeds("campuchia")
 
 
+@pytest.mark.parametrize("domain", ["reuters.com", "bangkokpost.com", "thaipbs.or.th"])
+def test_trusted_regional_press_thai_military_story_survives_fallback(bot, domain):
+    story = item(
+        "Royal Thai Navy procures new maritime patrol aircraft and defense radar systems",
+        domain,
+    )
+    assert bot.fallback_ok(story) is True
+
+
 @pytest.mark.parametrize("domain", [
     "rta.mi.th.attacker.com",
     "attacker-rta.mi.th",
@@ -318,3 +327,105 @@ def test_thai_army_internal_cultural_day_is_dropped(bot):
         "rta.mi.th",
     )
     assert bot.fallback_ok(story) is False
+
+
+def test_ncdm_border_displacement_update_is_kept(bot):
+    story = item(
+        "NCDM reports 2,000 families displaced after Cambodia-Thailand border clashes",
+        "ncdm.gov.kh",
+        source="National Committee for Disaster Management",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mosvy_trafficking_victim_rehabilitation_is_kept(bot):
+    story = item(
+        "MOSVY coordinates repatriation and rehabilitation of trafficking victims from scam compounds",
+        "mosvy.gov.kh",
+        source="Ministry of Social Affairs",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mowa_national_trafficking_policy_is_kept_but_routine_training_is_dropped(bot):
+    relevant = item(
+        "Minister of Women's Affairs attends national meeting on human trafficking prevention",
+        "mowa.gov.kh",
+        source="Ministry of Women's Affairs",
+        official=True,
+    )
+    routine = item(
+        "Ministry of Women's Affairs holds routine provincial staff training workshop",
+        "mowa.gov.kh",
+        source="Ministry of Women's Affairs",
+        official=True,
+    )
+    assert bot.fallback_ok(relevant) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, relevant) is not False
+    assert bot.fallback_ok(routine) is False
+
+
+def test_ministry_of_inspection_cross_border_customs_corruption_is_kept(bot):
+    story = item(
+        "Ministry of Inspection launches national investigation into cross-border customs corruption",
+        "inspection.gov.kh",
+        source="Ministry of Inspection",
+        official=True,
+    )
+    assert bot.fallback_ok(story) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_mowram_transboundary_water_security_is_kept_but_weather_forecast_is_dropped(bot):
+    relevant = item(
+        "MOWRAM minister signs cross-border hydropower cooperation agreement with Mekong partners",
+        "mowram.gov.kh",
+        source="Ministry of Water Resources and Meteorology",
+        official=True,
+    )
+    weather = item(
+        "MOWRAM publishes routine daily weather forecast for provinces",
+        "mowram.gov.kh",
+        source="Ministry of Water Resources and Meteorology",
+        official=True,
+    )
+    assert bot.fallback_ok(relevant) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, relevant) is not False
+    assert bot.fallback_ok(weather) is False
+
+
+def test_nacd_cross_border_narcotics_trafficking_is_kept_but_routine_awareness_is_dropped(bot):
+    relevant = item(
+        "NACD and Thai police coordinate on cross-border narcotics trafficking and precursor smuggling",
+        "nacd.gov.kh",
+        source="National Authority for Combating Drugs",
+        official=True,
+    )
+    routine = item(
+        "NACD launches routine school drug awareness campaign in a local district",
+        "nacd.gov.kh",
+        source="National Authority for Combating Drugs",
+        official=True,
+    )
+    assert bot.fallback_ok(relevant) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, relevant) is not False
+    assert bot.fallback_ok(routine) is False
+
+
+def test_verified_media_article_domains_are_trusted_for_border_news(bot):
+    for domain, source in (
+        ("kiripo.st", "Kiripost"),
+        ("phnompenhpost.com", "The Phnom Penh Post"),
+    ):
+        candidate = item(
+            "Cambodia and Thailand agree to resume border coordination talks",
+            domain,
+            source=source,
+            official=False,
+        )
+        assert bot.fallback_ok(candidate) is True
+        assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
