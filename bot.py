@@ -1275,7 +1275,6 @@ def fetch_proxy(url):
     src_errors = {}
     raw_items_by_source = {}
     payload_errors = []
-    data_sources = set()
 
     for row in data:
         if not isinstance(row, dict):
@@ -1299,7 +1298,6 @@ def fetch_proxy(url):
             src_errors[source] = "proxy trả bài thiếu tiêu đề"
             continue
 
-        data_sources.add(source)
         raw_items_by_source.setdefault(source, []).append(row)
         seen = STATE["pg"].setdefault("px:" + source, {})
         first = not seen
