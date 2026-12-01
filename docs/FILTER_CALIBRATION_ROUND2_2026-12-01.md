@@ -43,6 +43,7 @@ Bổ sung tín hiệu AML/rửa tiền (money laundering, anti-money laundering,
 - Các lựa chọn là nhãn của Boss trên tình huống giả lập; chưa phải bộ ngưỡng số liệu phổ quát. Cụm "vài chục người" là ví dụ tình huống, không được hiểu là ngưỡng cứng.
 - Tập trận Thái Lan cần phân biệt tập trận tác chiến thực chất với tập huấn nội bộ/hành chính; AI cần đọc ngữ cảnh.
 - Cần kiểm tra các trường hợp Khmer/Thái/Trung tương đương; bộ fallback AML hiện mới bổ sung thuật ngữ tiếng Anh. Nhận diện buôn người đã có một số cụm Khmer/Thái/Trung nhưng chưa được xác minh bằng tập mẫu đa ngôn ngữ.
+- Fallback hiện có quy tắc loại vụ giải cứu buôn người đơn lẻ; tuy nhiên chưa có bộ nhận diện tương đương để phân biệt vụ bắt giữ scam đơn lẻ với đột kích cơ sở quy mô. Khi AI hoàn toàn không khả dụng, nhánh fallback vẫn có thể giữ một số tin scam mơ hồ; cần replay dữ liệu thật trước khi thêm hard-drop để tránh bỏ sót chiến dịch lớn.
 - Chưa có replay trên dữ liệu thật, chưa đo precision/recall/false positive/false negative.
 - Chưa chạy CI/reviewer ở thời điểm tạo tài liệu.
 
