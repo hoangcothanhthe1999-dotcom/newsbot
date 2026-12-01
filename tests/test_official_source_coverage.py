@@ -26,10 +26,10 @@ def test_verified_official_telegram_channels_are_configured():
     assert {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial", "gdiofficial", "mpwtnews"} <= usernames
 
 
-def test_official_google_news_fallback_covers_blocked_or_js_sources():
+def test_official_google_news_fallback_covers_blocked_or_unavailable_thai_sources():
     en = sources.TOPICS["campuchia"]["gnews_en"]
     th = sources.TOPICS["campuchia"]["gnews_th"]
-    assert any("site:immigration.gov.kh" in q and "site:misti.gov.kh" in q for q in en)
-    assert any("site:nsc.go.th" in q and "site:dsi.go.th" in q for q in en)
-    assert any("site:customs.go.th" in q and "site:bot.or.th" in q for q in en)
-    assert any("site:nsc.go.th" in q and "site:rta.mi.th" in q for q in th)
+    assert any("site:rta.mi.th" in q and "site:dsi.go.th" in q for q in en)
+    assert any("site:moc.go.th" in q and "site:mof.go.th" in q for q in en)
+    assert any("site:rta.mi.th" in q and "site:dsi.go.th" in q for q in th)
+    assert any("site:moc.go.th" in q and "site:mof.go.th" in q for q in th)
