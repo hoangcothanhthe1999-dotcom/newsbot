@@ -88,6 +88,27 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
     )
 
 
+@pytest.mark.parametrize("source", ["H\u00e3ng tin Reuters", "News Agency X"])
+def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
+    from datetime import datetime
+
+    item = {
+        "id": "agency-1",
+        "title": "Agency headline",
+        "link": "https://example.com/agency",
+        "source": source,
+        "ts": datetime(2026, 11, 23, 13, 20, tzinfo=bot.VN_TZ).timestamp(),
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+
+    assert bot.fmt_item(item, set(), False).startswith(
+        f"13:20 {source} \u0111\u0103ng tin: "
+    )
+
+
 @pytest.mark.parametrize("timestamp", [None, "", "not-a-timestamp", 1e100])
 def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, timestamp):
     item = {
