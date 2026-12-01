@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Pin a free model and require the provider response to identify that exact model.
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
-MAX_CONTEXT_BYTES = 32_000
+MAX_CONTEXT_BYTES = 48_000
 MAX_TOTAL_BYTES = 100_000
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"

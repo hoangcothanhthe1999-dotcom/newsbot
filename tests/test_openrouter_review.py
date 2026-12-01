@@ -17,7 +17,7 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_context_limits_cover_pr125_review_payload():
-    assert MAX_CONTEXT_BYTES >= 24_000
+    assert MAX_CONTEXT_BYTES >= 48_000
     assert MAX_TOTAL_BYTES >= 90_000
 
 
@@ -389,7 +389,7 @@ def test_collect_changed_context_detects_binary_patch_line_not_source_literal(tm
 def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     from scripts.openrouter_review import MAX_CONTEXT_BYTES, collect_changed_context
 
-    long_line = "x" * 9_000
+    long_line = "x" * 42_000
     (tmp_path / "reviewed.py").write_text(long_line + "\n", encoding="utf-8")
     diff = "\n".join((
         "diff --git a/reviewed.py b/reviewed.py",
@@ -401,9 +401,9 @@ def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     ))
 
     context = collect_changed_context(tmp_path, diff)
-    assert MAX_CONTEXT_BYTES == 32_000
+    assert MAX_CONTEXT_BYTES == 48_000
     assert context is not None
-    assert len(context.encode("utf-8")) > 8_000
+    assert 32_000 < len(context.encode("utf-8")) <= MAX_CONTEXT_BYTES
 
 
 def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
