@@ -3715,7 +3715,11 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Telegram chỉ hiển thị tiêu đề và link gốc; tin biên giới có nhãn."""
+    """Hợp đồng Telegram (Boss): chỉ tiêu đề + link gốc; tin biên giới có nhãn [Biên giới].
+
+    Không thêm giờ, tên nguồn hay chữ "đăng tin". Test bất biến:
+    tests/test_telegram_contract_invariant.py.
+    """
     e = html.escape
     info = item_info(it)
     title = (info.get("title_vi") or it["title"]).strip()
@@ -3725,19 +3729,13 @@ def fmt_item(it, tags, want_summary):
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin; mỗi tin đêm có marker 🌙, vẫn chỉ hiển thị tiêu đề và link gốc."""
+    """Gộp tin theo hợp đồng tiêu đề + link; tin đêm thêm 🌙 đầu dòng, không thêm giờ/nguồn."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
-            title, sep, link = item_text.partition("\n")
-            source = str(it.get("source") or it.get("domain") or "Không xác định").strip()
-            try:
-                published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
-            except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                published = "không rõ giờ"
-            title = f"🌙 {title} ({html.escape(source)} {html.escape(published)})"
-            item_text = f"{title}\n{link}" if sep else title
+            header, sep, link = item_text.partition("\n")
+            item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
