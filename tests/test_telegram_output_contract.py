@@ -57,11 +57,10 @@ def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
-    assert rendered.startswith("🌙 TIN BAN ĐÊM (16:00–06:00, giờ Việt Nam)")
-    assert "Night headline" in rendered
-    assert "Nguồn: Fresh News" in rendered
-    assert "Đăng: 23/11/2026 23:15 (giờ VN)" in rendered
-    assert "https://example.com/night" in rendered
+    assert rendered == (
+        "🌙 Night headline (Fresh News 23:15)\\n"
+        "https://example.com/night"
+    )
 
 
 def test_batch_messages_use_the_same_title_link_contract(bot, monkeypatch):
