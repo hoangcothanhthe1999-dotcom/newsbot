@@ -2814,6 +2814,41 @@ def is_routine_trafficking_rescue(it):
     return has_case and has_rescue and not systemic
 
 
+SCAM_ENFORCEMENT_TERMS = (
+    "online scam", "cyber scam", "scam centre", "scam center", "scam compound",
+    "fraud centre", "fraud center", "lừa đảo trực tuyến", "đường dây lừa đảo",
+    "ការឆបោកតាមអ៊ីនធឺណិត", "ศูนย์สแกม", "诈骗园区",
+)
+SCAM_ENFORCEMENT_ACTIONS = (
+    "arrest", "arrests", "arrested", "detain", "detained", "raid", "raided",
+    "dismantle", "dismantled", "bust", "busted", "shut down", "closed",
+    "បង្ក្រាប", "จับกุม", "ทลาย", "捣毁", "逮捕",
+)
+SCAM_SCALE_OR_SYSTEMIC_MARKERS = (
+    "dozens", "several dozen", "hundreds", "thousands", "large-scale", "large scale",
+    "large transnational scam network", "transnational scam network",
+    "cross-border scam network", "organized scam network", "organised scam network",
+    "major scam network", "high-level protection", "state protection",
+    "official protection", "national campaign", "national crackdown",
+    "mass rescue", "hàng chục", "vài chục", "hàng trăm", "hàng nghìn",
+    "រាប់សិប", "หลายสิบ", "数十", "数百",
+)
+
+
+def is_routine_scam_enforcement(it):
+    """Loại vụ bắt giữ scam nhỏ lẻ, thiếu dấu hiệu quy mô; giữ đột kích lớn/mạng lưới có tổ chức."""
+    text = _cambo_text(it)
+    has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
+    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
+    # Nhận diện số lượng cụ thể gắn với người bị bắt/giải cứu, tránh coi ngày tháng là quy mô.
+    significant = significant or bool(re.search(
+        r"\\b(?:[2-9]\\d|[1-9]\\d{2,})\\s+(?:suspects|people|workers|victims|persons)\\b",
+        text,
+    ))
+    return has_case and has_action and not significant
+
+
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
     "healthcare institutions",
@@ -2975,7 +3010,8 @@ def pre_decide(tag, it):
         return False
     if is_greeting_only(it):
         return False
-    if is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it):
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
