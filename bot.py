@@ -802,6 +802,10 @@ def _reader_links(url):
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
 _TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
 _HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng
+_TRACKING_QUERY_KEYS = frozenset({
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "gclid", "fbclid", "dclid", "msclkid",
+})
 
 
 def page_link_signature(link, label=""):
@@ -817,6 +821,8 @@ def page_link_signature(link, label=""):
     is_acu = host == "acu.gov.kh" or host.endswith(".acu.gov.kh")
     rotating, stable = False, []
     for k, v in params:
+        if k.lower() in _TRACKING_QUERY_KEYS:
+            continue
         if is_acu and _TOKEN_NAME_RE.match(k):
             rotating = True
             stable.append(("*", v))

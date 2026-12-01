@@ -78,6 +78,19 @@ def test_signature_ignores_rotating_parameter_name_but_keeps_article_number():
     assert a != c   # số bài khác nhau là bài khác nhau
 
 
+def test_signature_ignores_tracking_params_alongside_rotating_token():
+    first = bot.page_link_signature(
+        "https://acu.gov.kh/index.php?02e74f10e0327ad868d138f2b4fdd6f0=2186&utm_source=facebook",
+        LABEL_A,
+    )
+    second = bot.page_link_signature(
+        "https://acu.gov.kh/index.php?utm_source=telegram&34173cb38f07f89ddbebc2ac9128303f=2186",
+        LABEL_A,
+    )
+    assert first is not None
+    assert first == second
+
+
 @pytest.mark.parametrize("link", [
     "https://www.khmertimeskh.com/502063469/cambodia-maintains-2029-ldc-graduation-target/",
     "https://example.gov.kh/news?id=2186",
@@ -139,6 +152,27 @@ def test_existing_page_memory_is_migrated_without_flooding_old_articles(page):
     got = _ts_by_label(bot.fetch_page(PAGE))
     assert got[LABEL_A] == int(now - 86400)                              # link đã thấy: giữ giờ cũ
     assert got[LABEL_B] <= now - 2 * 86400 and got[LABEL_C] <= now - 2 * 86400   # mã đổi lần đầu sau khi triển khai: không đổ tin
+
+
+def test_title_change_on_rotating_link_is_a_new_candidate(page, monkeypatch):
+    page.html = _html([
+        (f"/kh/article?key={tok(1)}", LABEL_A),
+        (f"/kh/article?key={tok(10)}", "Filler article one"),
+        (f"/kh/article?key={tok(11)}", "Filler article two"),
+    ])
+    bot.fetch_page(PAGE)
+
+    now = time.time() + 3600
+    monkeypatch.setattr(bot.time, "time", lambda: now)
+    updated_title = "Thong bao cap nhat noi dung chinh sach thue moi"
+    page.html = _html([
+        (f"/kh/article?key={tok(2)}", updated_title),
+        (f"/kh/article?key={tok(10)}", "Filler article one"),
+        (f"/kh/article?key={tok(11)}", "Filler article two"),
+    ])
+
+    got = _ts_by_label(bot.fetch_page(PAGE))
+    assert got[updated_title] == int(now)
 
 
 def test_ordinary_links_behave_as_before(page, monkeypatch):
@@ -231,6 +265,46 @@ def test_first_run_after_deploy_with_full_seen_does_not_flood(page, monkeypatch)
     labels = [f"Thong bao dang hien thi so {i:02d} cua co quan thue" for i in range(25)]
     got = _rotating_page(page, labels, 5)
     assert all(ts <= t0 - 2 * 86400 for ts in got.values()), "triển khai lên trạng thái đã đầy không được đổ tin cũ"
+
+
+def test_full_legacy_memory_migrates_mixed_links_without_flooding(page, monkeypatch):
+    t0 = time.time()
+    monkeypatch.setattr(bot.time, "time", lambda: t0)
+    acu_page = "https://acu.gov.kh/"
+    page.url = acu_page
+    legacy = {
+        f"https://acu.gov.kh/?{900 + i:032x}={900 + i}": t0 - 86400 - i
+        for i in range(790)
+    }
+    legacy.update({f"https://acu.gov.kh/news/{i}": t0 - 2 * 86400 - i for i in range(10)})
+    bot.STATE["pg"][acu_page] = legacy
+
+    new_ordinary = "Bai thuong moi tren trang co quan thue"
+    page.html = _html([
+        (f"/?{900:032x}=900", LABEL_A),
+        (f"/?{9000:032x}=9000", LABEL_B),
+        ("/news/0", LABEL_C),
+        ("/news/new", new_ordinary),
+    ])
+    first = _ts_by_label(bot.fetch_page(acu_page))
+    assert first[LABEL_A] == int(t0 - 86400)
+    assert first[LABEL_B] <= t0 - 2 * 86400  # conservative one-time migration avoids flooding
+    assert first[LABEL_C] == int(t0 - 2 * 86400)
+    assert first[new_ordinary] == int(t0)
+
+    t1 = t0 + 3600
+    monkeypatch.setattr(bot.time, "time", lambda: t1)
+    new_rotating = "Thong bao xoay ma moi sau khi da migrate"
+    page.html = _html([
+        (f"/?{9001:032x}=900", LABEL_A),
+        (f"/?{9002:032x}=9000", LABEL_B),
+        ("/news/0", LABEL_C),
+        (f"/?{9003:032x}=9999", new_rotating),
+    ])
+    second = _ts_by_label(bot.fetch_page(acu_page))
+    assert second[LABEL_A] == int(t0 - 86400)
+    assert second[LABEL_B] <= t0 - 2 * 86400
+    assert second[new_rotating] == int(t1)
 
 
 def test_first_token_link_on_page_with_ordinary_links_is_genuinely_new(page, monkeypatch):
