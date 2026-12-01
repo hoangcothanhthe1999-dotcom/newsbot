@@ -53,4 +53,13 @@ HTTP 200 không đồng nghĩa endpoint luôn có bài mới. Sau khi merge, tr�
 - Danh mục sau điều chỉnh: 59 direct website sources và 20 Telegram channels; kiểm tra không có URL/kênh trùng và không còn polling trực tiếp các endpoint MOWRAM, NACD, NSC đã bị robots chặn.
 - Không bypass robots.txt, không scrape trang 403, không đổi phạm vi lọc tin và không đổi định dạng Telegram.
 
-Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 594 passed, 1 deselected do Windows không cấp quyền tạo symlink (WinError 1314). CI/AI review của PR mới sẽ chạy sau khi push.
+Kiểm thử nhánh sửa nguồn: Ruff PASS; Pyright 0 errors/0 warnings/0 informations; Pytest 598 passed, 1 deselected do Windows không cấp quyền tạo symlink (WinError 1314). CI/AI review của PR mới sẽ chạy sau khi push.
+
+## Kiripost: thay direct/proxy lỗi bằng hai kênh Telegram đọc được
+
+- Direct homepage https://kiripost.com/ được bot thử thực tế nhưng chỉ trích xuất 2 liên kết trang chủ, sau đó báo trang JavaScript/không đủ bài; proxy child px:Kiripost cũng trả 0 items trong runtime.
+- Kênh tiếng Anh @kiripostmedia: bộ đọc t.me/s trích xuất 7 bài, fail=0. Kênh Khmer @kiripostkhmer: trích xuất 11 bài, fail=0. Hai kênh tự nhận diện là Kiripost/Kiripost Khmer và liên kết chéo tới website/kênh chính thức.
+- Bỏ direct homepage khỏi TOPICS feeds; thêm hai kênh Telegram và migration cho state cũ. Giữ kiripost.com và kiripo.st trong trusted domains.
+- Bộ đọc Telegram nay lấy link bài gốc từ nội dung post cho @kiripostmedia, @kiripostkhmer và @thephnompenhpost; nếu post không có link thuộc domain xuất bản đã xác minh, bot giữ link t.me của bài gốc. Không hiển thị tóm tắt hay nội dung ngoài tiêu đề + link.
+- Bổ sung GNews site-search site:kiripost.com ở cả truy vấn tiếng Anh và tiếng Thái để có thêm đường dự phòng ngoài hai kênh Telegram.
+- Kiểm thử link extraction xác nhận ưu tiên kiripo.st và phnompenhpost.com, không lấy link mạng xã hội theo dõi kênh.

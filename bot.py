@@ -316,17 +316,19 @@ def load_state():
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_police_ncdm_channels_20261201"] = 1
-    # Migration one-time: chuyển Phnom Penh Post sang Telegram vì website trả HTTP 403.
-    if not st["meta"].get("seed_phnompenh_channel_20261201"):
+    # Migration one-time: chuyển Phnom Penh Post/Kiripost sang Telegram khi direct polling không hiệu quả.
+    if not st["meta"].get("seed_media_channels_20261201"):
         fallback_channels = [
             {"u": "thephnompenhpost", "title": "The Phnom Penh Post", "official": False},
+            {"u": "kiripostmedia", "title": "Kiripost", "official": False},
+            {"u": "kiripostkhmer", "title": "Kiripost Khmer", "official": False},
         ]
         existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
         for channel in fallback_channels:
             if channel["u"].lower() not in existing_channels:
                 st["channels"].append(channel)
                 existing_channels.add(channel["u"].lower())
-        st["meta"]["seed_phnompenh_channel_20261201"] = 1
+        st["meta"]["seed_media_channels_20261201"] = 1
 
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
@@ -1038,10 +1040,10 @@ def fetch_channel(username):
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
         title = lines[0][:200] if lines else m["text"][:200]
-        link = f"https://t.me/{username}/{m['id']}"
+        link = m.get("url") or f"https://t.me/{username}/{m['id']}"
         items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
                       "desc": " ".join(lines[1:])[:900], "source": conf.get("title") or m["channel"],
-                      "domain": "t.me", "ts": m["ts"], "gnews": False, "vn": False,
+                      "domain": domain_of(link), "ts": m["ts"], "gnews": False, "vn": False,
                       "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
                       "photo": m["photo"]})
     _feed_cache[key] = {"items": items, "at": time.time()}

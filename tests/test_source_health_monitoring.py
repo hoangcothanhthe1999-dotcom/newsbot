@@ -251,6 +251,7 @@ def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, mo
             "channel": "Public Fallback",
             "ts": 1_800_000_100,
             "photo": False,
+            "url": "https://kiripo.st/example-story",
         }]
 
     monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=broken_reader))
@@ -260,6 +261,8 @@ def test_web_reader_fallback_is_used_when_telethon_initialization_raises(bot, mo
 
     assert len(items) == 1
     assert items[0]["title"] == "Fallback headline"
+    assert items[0]["link"] == "https://kiripo.st/example-story"
+    assert items[0]["domain"] == "kiripo.st"
     assert bot.health("tgch:" + username)["fail"] == 0
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
@@ -518,6 +521,7 @@ def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, m
 
     assert len(items) == 1
     assert items[0]["title"] == "Public web headline"
+    assert items[0]["link"] == "https://t.me/web_only_channel/24"
     assert bot.health("tgch:" + username)["fail"] == 0
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0

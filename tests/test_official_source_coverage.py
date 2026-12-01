@@ -25,7 +25,7 @@ def test_priority_official_agency_sources_are_configured():
 
 def test_verified_official_telegram_channels_are_configured():
     usernames = {row["u"].lower() for row in sources.DEFAULT_CHANNELS}
-    assert {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial", "gdiofficial", "mpwtnews", "ncctcambodia", "gcnp_news", "ncdmcambodia", "thephnompenhpost"} <= usernames
+    assert {"mcsgovkh", "mptcgovkh", "mmecambodiaofficial", "gdiofficial", "mpwtnews", "ncctcambodia", "gcnp_news", "ncdmcambodia", "thephnompenhpost", "kiripostmedia", "kiripostkhmer"} <= usernames
     assert "mowramtelegram" not in usernames
 
 
@@ -43,7 +43,7 @@ def test_official_google_news_fallback_covers_blocked_or_unavailable_thai_source
 
 
 def test_search_only_official_agencies_are_trusted_without_direct_polling():
-    domains = {"mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "rta.mi.th", "dsi.go.th", "mowram.gov.kh", "nacd.gov.kh", "nsc.go.th", "phnompenhpost.com"}
+    domains = {"mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "rta.mi.th", "dsi.go.th", "mowram.gov.kh", "nacd.gov.kh", "nsc.go.th", "phnompenhpost.com", "kiripo.st"}
     for domain in domains:
         assert domain in sources.TRUSTED_DOMAINS
     assert {"moi.go.th", "isoc.go.th"} <= set(sources.OFFICIAL_DOMAINS)
@@ -53,11 +53,14 @@ def test_search_only_official_agencies_are_trusted_without_direct_polling():
     assert "https://fad-cmsmoi.moi.go.th/news" not in direct
     assert not any(any(domain in url for domain in ("mowram.gov.kh", "nacd.gov.kh", "nsc.go.th")) for url in direct)
     assert "src:https://www.phnompenhpost.com/" not in sources.TOPICS["campuchia"]["feeds"]
+    assert "src:https://kiripost.com/" not in sources.TOPICS["campuchia"]["feeds"]
     en = sources.TOPICS["campuchia"]["gnews_en"]
     th = sources.TOPICS["campuchia"]["gnews_th"]
     assert any("site:mowram.gov.kh" in q for q in en)
     assert any("site:nacd.gov.kh" in q for q in en)
     assert any("site:phnompenhpost.com" in q for q in en)
+    assert any("site:kiripost.com" in q for q in en)
+    assert any("site:kiripost.com" in q for q in th)
     assert any("site:mowram.gov.kh" in q for q in th)
     assert any("site:nacd.gov.kh" in q for q in th)
     assert any("site:mosvy.gov.kh" in q and "site:ncdm.gov.kh" in q for q in en)

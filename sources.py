@@ -24,7 +24,7 @@ TOPICS = {
                   "src:https://thmeythmey.com/", "src:https://kohsantepheapdaily.com.kh/",
                   "src:https://www.postkhmer.com/", "src:https://www.cnc.com.kh/",
                   "src:https://www.khmertimeskh.com/",
-                  "src:https://cambodianess.com/", "src:https://cambojanews.com/", "src:https://kiripost.com/",
+                  "src:https://cambodianess.com/", "src:https://cambojanews.com/",
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
         # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
@@ -42,7 +42,7 @@ TOPICS = {
                      "GBC RBC JBC กัมพูชา", "กองทัพภาคที่ 2 กัมพูชา", "ช่องบก ด่านชายแดน", "ทุ่นระเบิด ชายแดน", "โผทหาร", "แต่งตั้ง ผบ.ทบ.", "โยกย้ายนายพล",
                      "กัมพูชา (site:thairath.co.th OR site:matichon.co.th OR site:khaosod.co.th OR site:thaipbs.or.th OR site:dailynews.co.th OR site:bangkokbiznews.com)",
                      "อธิปไตย ชายแดน กัมพูชา (site:khaosod.co.th OR site:thairath.co.th OR site:matichon.co.th)",
-                     "กัมพูชา (site:posttoday.com OR site:prachachat.net OR site:thansettakij.com OR site:tnnthailand.com OR site:mgronline.com OR site:komchadluek.net)", "ชายแดนไทยกัมพูชา (site:rta.mi.th OR site:dsi.go.th)", "การค้าไทยกัมพูชา (site:moc.go.th OR site:mof.go.th)", "ชายแดนไทยกัมพูชา (site:moi.go.th OR site:isoc.go.th OR site:rta.mi.th)", "การค้ามนุษย์ กัมพูชา (site:mosvy.gov.kh OR site:ncct.gov.kh)", "Thailand Cambodia border national security (site:nsc.go.th)", "Thailand Cambodia money laundering scam centers (site:amlo.go.th)", "Cambodia water resources Mekong (site:mowram.gov.kh)", "Cambodia anti-drug trafficking (site:nacd.gov.kh)"],
+                     "กัมพูชา (site:posttoday.com OR site:prachachat.net OR site:thansettakij.com OR site:tnnthailand.com OR site:mgronline.com OR site:komchadluek.net)", "ชายแดนไทยกัมพูชา (site:rta.mi.th OR site:dsi.go.th)", "การค้าไทยกัมพูชา (site:moc.go.th OR site:mof.go.th)", "ชายแดนไทยกัมพูชา (site:moi.go.th OR site:isoc.go.th OR site:rta.mi.th)", "การค้ามนุษย์ กัมพูชา (site:mosvy.gov.kh OR site:ncct.gov.kh)", "Thailand Cambodia border national security (site:nsc.go.th)", "Thailand Cambodia money laundering scam centers (site:amlo.go.th)", "Cambodia water resources Mekong (site:mowram.gov.kh)", "Cambodia anti-drug trafficking (site:nacd.gov.kh)", "Cambodia (site:kiripost.com)" ],
         "gnews_zh": ["柬埔寨", "洪玛奈", "洪森", "柬泰边境", "柬埔寨 经济",
                      "柬埔寨 (site:xinhuanet.com OR site:news.cn OR site:globaltimes.cn OR site:zaobao.com.sg OR site:cctv.com)", "柬埔寨 (site:people.com.cn OR site:chinadaily.com.cn OR site:cgtn.com OR site:thepaper.cn OR site:guancha.cn OR site:caixin.com)"],
         "ai_desc": "tin CẤP QUỐC GIA về chính trị, quân sự – quốc phòng – an ninh biên giới (Campuchia–Thái Lan, "
@@ -209,7 +209,7 @@ TRUSTED_DOMAINS = [
     "laotiantimes.com", "kpl.gov.la", "vientianetimes.org.la", "irrawaddy.com", "inquirer.net", "rappler.com",
     "kompas.com", "thejakartapost.com", "antaranews.com", "bernama.com", "thestar.com.my", "malaymail.com",
     "cnc.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com", "voakhmer.com", "cambojanews.com",
-    "kiripost.com", "btv.com.kh", "tvk.gov.kh", "thehill.com", "foxnews.com", "usatoday.com", "peopledaily.com.cn", "ecns.cn", "caixin.com", "thethaiger.com", "thaienquirer.com", "thaipbsworld.com", "pattayamail.com", "voanews.com", "southeastasiaglobe.com", "vodhotnews.com", "rasmeinews.com", "cc-times.com", "jianhuadaily.com", "sabay.com.kh",
+    "kiripost.com", "kiripo.st", "btv.com.kh", "tvk.gov.kh", "thehill.com", "foxnews.com", "usatoday.com", "peopledaily.com.cn", "ecns.cn", "caixin.com", "thethaiger.com", "thaienquirer.com", "thaipbsworld.com", "pattayamail.com", "voanews.com", "southeastasiaglobe.com", "vodhotnews.com", "rasmeinews.com", "cc-times.com", "jianhuadaily.com", "sabay.com.kh",
     "dailynews.co.th", "bangkokbiznews.com", "posttoday.com", "prachachat.net", "thansettakij.com",
     "tnnthailand.com", "ch3plus.com", "amarintv.com", "pptvhd36.com", "mgronline.com", "naewna.com",
     "springnews.co.th", "workpointtoday.com", "thestandard.co", "thaipost.net", "nationtv.tv", "komchadluek.net",
@@ -416,6 +416,8 @@ DEFAULT_CHANNELS = [
     {"u": "ncdmcambodia", "title": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "official": True},
     # Phnom Penh Post: website HTTP 403; dùng Telegram đã xác minh và tìm kiếm theo domain.
     {"u": "thephnompenhpost", "title": "The Phnom Penh Post", "official": False},
+    {"u": "kiripostmedia", "title": "Kiripost", "official": False},
+    {"u": "kiripostkhmer", "title": "Kiripost Khmer", "official": False},
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
     {"u": "freshnewsinternational", "title": "Fresh News English", "official": False},
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},

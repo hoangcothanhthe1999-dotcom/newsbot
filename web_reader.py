@@ -10,6 +10,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from urllib.parse import urlparse
 
 import requests
 
@@ -24,6 +25,27 @@ _TEXT = re.compile(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>
 _TIME = re.compile(r'<time[^>]*datetime="([^"]+)"')
 _TITLE = re.compile(r'<div class="tgme_channel_info_header_title"[^>]*>(.*?)</div>', re.DOTALL)
 _MEDIA = re.compile(r'tgme_widget_message_(?:photo_wrap|video|document|roundvideo)')
+
+_LINK = re.compile(r'<a\b[^>]*href=["\'](https?://[^"\']+)["\']', re.IGNORECASE)
+_PREFERRED_LINK_DOMAINS = {
+    "kiripostmedia": ("kiripo.st", "kiripost.com"),
+    "kiripostkhmer": ("kiripo.st", "kiripost.com"),
+    "thephnompenhpost": ("phnompenhpost.com",),
+}
+
+
+def _preferred_article_link(text_html, username):
+    """Return a publisher article link from the Telegram post, not the t.me post URL."""
+    domains = _PREFERRED_LINK_DOMAINS.get(username.lower(), ())
+    if not domains:
+        return None
+    for raw_url in _LINK.findall(text_html or ""):
+        url = html.unescape(raw_url).strip()
+        host = (urlparse(url).hostname or "").lower()
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return url
+    return None
+
 
 
 def _clean(frag):
@@ -60,6 +82,10 @@ def fetch(username, limit=25, timeout=20):
             ts = datetime.fromisoformat(t.group(1)).timestamp() if t else time.time()
         except ValueError:
             ts = time.time()
-        out.append({"id": int(pm.group(2)), "ts": ts, "text": text, "photo": bool(_MEDIA.search(block)),
-                    "channel": channel, "verified": False})
+        item = {"id": int(pm.group(2)), "ts": ts, "text": text, "photo": bool(_MEDIA.search(block)),
+                "channel": channel, "verified": False}
+        article_url = _preferred_article_link(tm.group(1), username) if tm else None
+        if article_url:
+            item["url"] = article_url
+        out.append(item)
     return out[-limit:]
