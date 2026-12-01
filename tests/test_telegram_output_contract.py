@@ -58,7 +58,7 @@ def test_night_batch_shows_marker_source_and_publication_time(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "🌙 Night headline (Fresh News 23:15)\\n"
+        "🌙 Night headline (Fresh News 23:15)\n"
         "https://example.com/night"
     )
 
