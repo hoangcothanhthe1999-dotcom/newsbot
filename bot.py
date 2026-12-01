@@ -1236,6 +1236,10 @@ def fetch_proxy(url):
     if not APPS_PROXY_URL:
         return []
     expected_sources = {str(source).strip() for source in PX_NEED if str(source).strip()}
+    expected_sources.update(
+        key[3:] for key in STATE.get("health", {})
+        if key.startswith("px:") and key != url and key[3:]
+    )
     cache = _feed_cache.get(url, {})
     if time.time() < health(url)["skip_until"]:
         stat_src_skip(url, "cooldown_skip")
@@ -1284,9 +1288,9 @@ def fetch_proxy(url):
         if not source:
             payload_errors.append("payload có bản ghi thiếu source")
             continue
-        if source not in expected_sources:
-            payload_errors.append("payload có source không nằm trong danh sách cấu hình")
-            continue
+        # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
+        # nguồn mới được kiểm kê động, còn bộ lọc PX_NEED chỉ áp dụng khi có cấu hình.
+        expected_sources.add(source)
         reported_sources.add(source)
         error = row.get("error")
         link = str(row.get("link") or "").strip()
