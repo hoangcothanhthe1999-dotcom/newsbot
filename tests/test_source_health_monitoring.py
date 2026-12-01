@@ -740,3 +740,34 @@ def test_proxy_non_string_source_is_rejected_as_malformed_payload(bot, monkeypat
     assert "px:123" not in rows
 
 
+def test_proxy_duplicate_source_rows_are_counted_once_and_keep_all_items(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "First ADB story", "link": "https://adb.example/one"},
+        {"source": "ADB", "title": "Second ADB story", "link": "https://adb.example/two"},
+    ])
+
+    items = bot.fetch_proxy("px:docho")
+
+    assert len(items) == 2
+    assert bot.health("px:ADB")["ok"] == 1
+    assert bot.health("px:ADB")["last_items"] == 2
+    stats = bot.SESSION_STATS["src"]["px:ADB"]
+    assert stats["ok"] == 1
+    assert stats["n"] == 2
+
+
+def test_proxy_seen_history_is_capped_at_800_per_endpoint(bot, monkeypatch):
+    bot.STATE["pg"]["px:ADB"] = {
+        f"https://adb.example/old-{i}": i for i in range(805)
+    }
+    new_link = "https://adb.example/new-story"
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "New ADB story", "link": new_link},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+
+    seen = bot.STATE["pg"]["px:ADB"]
+    assert len(seen) == 800
+    assert new_link in seen
+    assert "https://adb.example/old-0" not in seen

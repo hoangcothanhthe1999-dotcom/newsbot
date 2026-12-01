@@ -1236,8 +1236,10 @@ def fetch_proxy(url):
     if not APPS_PROXY_URL:
         return []
     expected_sources = {str(source).strip() for source in PX_NEED if str(source).strip()}
+    with state_lock:
+        health_keys = tuple(STATE.get("health", {}))
     expected_sources.update(
-        key[3:] for key in STATE.get("health", {})
+        key[3:] for key in health_keys
         if key.startswith("px:") and key != url and key[3:]
     )
     cache = _feed_cache.get(url, {})
@@ -1304,11 +1306,12 @@ def fetch_proxy(url):
             continue
 
         raw_items_by_source.setdefault(source, []).append(row)
-        seen = STATE["pg"].setdefault("px:" + source, {})
-        first = not seen
-        if link not in seen:
-            seen[link] = now - 3 * 86400 if first else now
-        ts = int(seen[link])
+        with state_lock:
+            seen = STATE["pg"].setdefault("px:" + source, {})
+            first = not seen
+            if link not in seen:
+                seen[link] = now - 3 * 86400 if first else now
+            ts = int(seen[link])
         if row.get("pub"):
             try:
                 ts = int(email.utils.parsedate_to_datetime(row["pub"]).timestamp())
@@ -1321,6 +1324,15 @@ def fetch_proxy(url):
         items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
                       "source": source, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom),
                       "lang": detect_lang(title)})
+
+    # Giữ lịch sử link theo endpoint ở mức hữu hạn, như hành vi trước khi tách health cha/con.
+    # Việc đọc/ghi/prune STATE["pg"] phải nằm trong state_lock vì fetch_many chạy đa luồng.
+    with state_lock:
+        for source in reported_sources:
+            seen = STATE["pg"].get("px:" + source)
+            if seen and len(seen) > 800:
+                for old_link in sorted(seen, key=seen.get)[:len(seen) - 800]:
+                    seen.pop(old_link, None)
 
     # Ghi trạng thái từng endpoint độc lập. Một phản hồi thiếu source không chứng minh endpoint đó khỏe,
     # cũng không đủ bằng chứng để kết luận endpoint đã được gọi nhưng không có tin.
