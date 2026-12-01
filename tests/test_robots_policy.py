@@ -226,3 +226,68 @@ def test_fetch_text_checks_robots_on_article_redirect_target(bot, monkeypatch):
 
     assert bot.fetch_text({"real_link": origin}) == ""
     assert calls == [origin]
+
+
+
+def test_robots_get_stops_multihop_redirect_before_private_target(bot, monkeypatch):
+    origin = "https://public-a.example/story"
+    public_target = "https://public-b.example/story"
+    private_target = "http://10.0.0.8/admin"
+    redirects = {origin: public_target, public_target: private_target}
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda url: url != private_target)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=302, headers={"Location": redirects[url]}, url=url)
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    with pytest.raises(RuntimeError, match="không công khai"):
+        bot.robots_get(origin)
+
+    assert calls == [origin, public_target]
+
+
+def test_robots_get_checks_https_robots_after_scheme_redirect(bot, monkeypatch):
+    origin = "http://same-host.example/story"
+    https_target = "https://same-host.example/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda url: url != https_target)
+    monkeypatch.setattr(
+        bot.HTTP,
+        "get",
+        lambda url, **_kwargs: calls.append(url) or SimpleNamespace(
+            status_code=301, headers={"Location": https_target}, url=url
+        ),
+    )
+
+    with pytest.raises(PermissionError, match="robots.txt"):
+        bot.robots_get(origin)
+
+    assert calls == [origin]
+
+
+def test_robots_get_stops_redirect_loop_at_hop_limit(bot, monkeypatch):
+    first = "https://loop-a.example/story"
+    second = "https://loop-b.example/story"
+    calls = []
+
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def fake_get(url, **_kwargs):
+        calls.append(url)
+        target = second if url == first else first
+        return SimpleNamespace(status_code=302, headers={"Location": target}, url=url)
+
+    monkeypatch.setattr(bot.HTTP, "get", fake_get)
+
+    with pytest.raises(RuntimeError, match="quá nhiều chuyển hướng"):
+        bot.robots_get(first, hops=2)
+
+    assert calls == [first, second, first]
