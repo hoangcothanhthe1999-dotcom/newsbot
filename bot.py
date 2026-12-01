@@ -620,14 +620,16 @@ def health(url):
     with state_lock:
         return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
                                                 "last_items": None, "err": "", "skip_until": 0,
-                                                "since": 0, "alerted": False})
+                                                "since": 0, "alerted": False, "last_status": "not_polled",
+                                                "last_note": ""})
 
 
 def mark_ok(url, item_count=None):
     with state_lock:
         h = health(url)
         now = time.time()
-        h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False)
+        h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False,
+                 last_status="ok", last_note="")
         if item_count is not None:
             h["last_items"] = max(0, int(item_count))
         h["ok"] = h.get("ok", 0) + 1
@@ -637,6 +639,8 @@ def mark_fail(url, err, retry_after=None):
     with state_lock:
         h = health(url)
         h["last_attempt"] = time.time()
+        h["last_status"] = "failed"
+        h["last_note"] = ""
         h["fail"] += 1
         h["err"] = str(err)[:120]
         if not h["since"]:
@@ -646,6 +650,15 @@ def mark_fail(url, err, retry_after=None):
         if retry_after:
             wait = max(wait, retry_after)
         h["skip_until"] = time.time() + wait
+
+
+def mark_not_reported(url, reason):
+    """Ghi nhận endpoint không có kết quả riêng trong phản hồi proxy; không giả thành OK hoặc lỗi endpoint."""
+    with state_lock:
+        h = health(url)
+        h["last_attempt"] = time.time()
+        h["last_status"] = "not_reported"
+        h["last_note"] = str(reason)[:120]
 
 
 def is_unhealthy(url):
@@ -832,10 +845,12 @@ def stat_src(key, items=None, err=None):
     """Ghi số bài đọc được / số lần lỗi của từng nguồn trong phiên (để in tổng kết cuối phiên)."""
     with state_lock:
         d = SESSION_STATS["src"].setdefault(
-            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0,
+                  "not_reported": 0, "err": ""}
         )
         d.setdefault("cache_hit", 0)
         d.setdefault("cooldown_skip", 0)
+        d.setdefault("not_reported", 0)
         if err is None:
             d["ok"] += 1
             d["n"] = max(d["n"], len(items or []))
@@ -845,12 +860,13 @@ def stat_src(key, items=None, err=None):
 
 
 def stat_src_skip(key, kind):
-    """Đếm cache/cooldown riêng; không giả làm một lần đọc thành công hay lỗi mới."""
-    if kind not in ("cache_hit", "cooldown_skip"):
+    """Đếm cache/cooldown/thiếu báo cáo riêng; không giả làm lần đọc thành công hoặc lỗi endpoint."""
+    if kind not in ("cache_hit", "cooldown_skip", "not_reported"):
         raise ValueError("Loại bỏ qua nguồn không hợp lệ")
     with state_lock:
         d = SESSION_STATS["src"].setdefault(
-            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0, "err": ""}
+            key, {"n": 0, "ok": 0, "fail": 0, "cache_hit": 0, "cooldown_skip": 0,
+                  "not_reported": 0, "err": ""}
         )
         d[kind] = d.get(kind, 0) + 1
 
@@ -890,6 +906,7 @@ def log_run_ledger():
                   "fetched": sum(d["n"] for d in S["src"].values()),
                   "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
@@ -917,8 +934,14 @@ def log_session_summary():
     rows = sorted(S["src"].items(), key=lambda kv: (kv[1]["n"] > 0, kv[1]["ok"] == 0, kv[0]))
     for k, d in rows:
         name = SRC_NAMES.get(k) or k
-        if d["fail"] > 0:
-            tag = "SUY GIẢM" if d["n"] > 0 else "LỖI"
+        if d["fail"] > 0 and (d["ok"] > 0 or d["n"] > 0):
+            tag = "SUY GI\u1ea2M"
+        elif d["fail"] > 0:
+            tag = "L\u1ed6I"
+        elif d.get("not_reported", 0) and (d["ok"] > 0 or d["n"] > 0):
+            tag = "THI\u1ebeU B\u00c1O C\u00c1O"
+        elif d.get("not_reported", 0):
+            tag = "KH\u00d4NG \u0110\u01af\u1ee2C B\u00c1O C\u00c1O"
         elif d["n"] > 0:
             tag = "ĐỌC ĐƯỢC"
         elif d["ok"] > 0:
@@ -927,9 +950,9 @@ def log_session_summary():
             tag = "BỎ QUA (cache/cooldown)"
         else:
             tag = "CHƯA CÓ DỮ LIỆU"
-        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d %s",
+        log.info("NGUỒN | %s | %s | bài=%d | ok=%d lỗi=%d cache=%d cooldown=%d thiếu báo cáo=%d %s",
                  tag, name[:40], d["n"], d["ok"], d["fail"], d.get("cache_hit", 0),
-                 d.get("cooldown_skip", 0), d["err"])
+                 d.get("cooldown_skip", 0), d.get("not_reported", 0), d["err"])
     try:   # số liệu theo nguồn của phiên vào sổ quyết định (để so sánh giữa các ngày)
         with _trace_lock, open(DECISIONS_FILE, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -937,6 +960,7 @@ def log_session_summary():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
                                     "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
                                     "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
+                                    "not_reported": d.get("not_reported", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
     except Exception:
@@ -1131,16 +1155,27 @@ def source_health_inventory():
     return inventory
 
 
+SOURCE_HEALTH_STALE_SECONDS = 24 * 3600  # quá 24h không polling thì không được báo là đang hoạt động
+
+
 def source_health_status(entry):
-    """Phân loại theo lần polling thực tế; cache không được tính là một lần polling mới."""
+    """Phân loại theo lần polling thực tế; cache không tính là poll mới, quá 24h là stale."""
     if entry.get("disabled"):
         return "disabled"
     key = entry["key"]
     if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
     h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
-    if not h.get("last_attempt"):
+    try:
+        last_attempt = float(h.get("last_attempt") or 0)
+    except (TypeError, ValueError, OverflowError):
         return "not_polled"
+    if not (0 < last_attempt < float("inf")):
+        return "not_polled"
+    if time.time() - last_attempt > SOURCE_HEALTH_STALE_SECONDS:
+        return "stale"
+    if h.get("last_status") == "not_reported":
+        return "not_reported"
     if h.get("fail", 0):
         last_ok = h.get("last_ok", 0)
         if last_ok and h["last_attempt"] - last_ok <= 86400:
@@ -1159,12 +1194,13 @@ def source_health_snapshot():
         rows.append({**entry, "status": source_health_status(entry),
                      "ok": h.get("ok", 0), "fail": h.get("fail", 0),
                      "last_attempt": h.get("last_attempt", 0), "last_ok": h.get("last_ok", 0),
-                     "last_items": h.get("last_items"), "err": h.get("err", "")})
+                     "last_items": h.get("last_items"), "last_status": h.get("last_status", ""),
+                     "last_note": h.get("last_note", ""), "err": h.get("err", "")})
     by_key = {row["key"]: row for row in rows}
     proxy_parent = by_key.get("px:docho")
     if proxy_parent:
         child_issues = [row for row in rows if row["kind"] == "proxy_child"
-                        and row["status"] in ("failed", "degraded")]
+                        and row["status"] in ("failed", "degraded", "not_reported")]
         if child_issues and proxy_parent["status"] in ("healthy", "no_new_items"):
             proxy_parent["status"] = "degraded"
     return sorted(rows, key=lambda row: (row["kind"], row["key"]))
@@ -1235,15 +1271,33 @@ PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodi
 
 
 def fetch_proxy(url):
-    """Nguồn 'px:docho': hỏi web app Apps Script đọc hộ vài trang bị chặn IP Actions, trả về danh sách (nguồn, tiêu đề, link).
-    Mỗi trang là một nguồn riêng; trang nào lỗi thì chỉ ghi log, các trang khác vẫn dùng bình thường."""
+    """Nguồn proxy tổng; chỉ coi endpoint con là đã kiểm tra khi payload có kết quả gắn rõ source."""
     if not APPS_PROXY_URL:
         return []
+    expected_sources = {str(source).strip() for source in PX_NEED if str(source).strip()}
+    with state_lock:
+        health_keys = tuple(STATE.get("health", {}))
+    expected_sources.update(
+        key[3:] for key in health_keys
+        if key.startswith("px:") and key != url and key[3:]
+    )
+    source_lookup = {
+        source.casefold(): source
+        for source in sorted(expected_sources, key=lambda value: (value.casefold(), value))
+    }
+    expected_sources = set(source_lookup.values())
     cache = _feed_cache.get(url, {})
     if time.time() < health(url)["skip_until"]:
+        stat_src_skip(url, "cooldown_skip")
+        for source in expected_sources:
+            stat_src_skip("px:" + source, "cooldown_skip")
         return cache.get("items", [])
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
+        stat_src_skip(url, "cache_hit")
+        for source in expected_sources:
+            stat_src_skip("px:" + source, "cache_hit")
         return cache.get("items", [])
+
     try:
         with domain_slot("https://script.google.com/"):
             r = _proxy_fetch(APPS_PROXY_URL)
@@ -1252,62 +1306,112 @@ def fetch_proxy(url):
         if isinstance(data, dict) and data.get("error"):
             raise RuntimeError(f"web app từ chối: {str(data.get('error'))[:40]}")
         if not isinstance(data, list):
-            raise RuntimeError("web app trả về dữ liệu lạ")  # noqa: TRY004
+            raise TypeError("web app trả về payload không phải danh sách")
     except Exception as e:
-        mark_fail(url, _redact(e))
-        log.warning("Đọc hộ qua Apps Script lỗi: %s", _redact(e))
+        safe_error = _redact(e)
+        mark_fail(url, safe_error)
+        stat_src(url, err=safe_error)
+        note = "Proxy request/payload lỗi; không có kết quả endpoint con trong lượt này."
+        for source in expected_sources:
+            key = "px:" + source
+            mark_not_reported(key, note)
+            stat_src_skip(key, "not_reported")
+        log.warning("Đọc hộ qua Apps Script lỗi: %s", safe_error)
         return cache.get("items", [])
+
     now = time.time()
     items = []
-    data = [d for d in data if isinstance(d, dict)]   # phần tử lạ trong JSON web app: bỏ qua, không làm hỏng cả nguồn
+    reported_sources = set()
     src_errors = {}
-    src_success = set()
-    with state_lock:
-        for d in data:
-            src = str(d.get("source", ""))
-            if d.get("error") or not d.get("link"):
-                src_errors[src] = str(d.get("error") or "không có bài")[:100]
-                continue
-            link = d["link"]
-            seen = STATE["pg"].setdefault("px:" + src, {})
+    raw_items_by_source = {}
+    payload_errors = []
+
+    for row in data:
+        if not isinstance(row, dict):
+            payload_errors.append("payload chứa phần tử không phải object")
+            continue
+        source_value = row.get("source")
+        if not isinstance(source_value, str) or not source_value.strip():
+            payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
+            continue
+        source = source_value.strip()
+        # Normalize source labels case-insensitively to avoid duplicate child health keys.
+        source = source_lookup.setdefault(source.casefold(), source)
+        # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
+        # nguồn mới được kiểm kê động, còn bộ lọc PX_NEED chỉ áp dụng khi có cấu hình.
+        expected_sources.add(source)
+        reported_sources.add(source)
+        error = row.get("error")
+        link = str(row.get("link") or "").strip()
+        title = strip_html(str(row.get("title") or "")).strip()
+        if error or not link:
+            src_errors[source] = _redact(error or "endpoint trả bản ghi không có link")[:100]
+            continue
+        if not title:
+            src_errors[source] = "proxy trả bài thiếu tiêu đề"
+            continue
+
+        raw_items_by_source.setdefault(source, []).append(row)
+        with state_lock:
+            seen = STATE["pg"].setdefault("px:" + source, {})
             first = not seen
             if link not in seen:
-                seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+                seen[link] = now - 3 * 86400 if first else now
             ts = int(seen[link])
-            if d.get("pub"):
-                try:
-                    ts = int(email.utils.parsedate_to_datetime(d["pub"]).timestamp())
-                except Exception:
-                    pass
-            dom = domain_of(link)
-            title = strip_html(str(d.get("title", ""))).strip()
-            if not title:
-                src_errors[src] = "proxy trả bài thiếu tiêu đề"
-                continue
-            src_success.add(src)
-            need = PX_NEED.get(src)
-            if need and not any(w in title.lower() for w in need):
-                continue   # nguồn đọc rộng (ADB, ASEAN, Quốc phòng Thái): chỉ giữ bài có nhắc Campuchia/biên giới
-            items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
-                          "source": src, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom), "lang": detect_lang(title)})
-        for src in {str(d.get("source", "")) for d in data}:
-            seen = STATE["pg"].get("px:" + src)
+        if row.get("pub"):
+            try:
+                ts = int(email.utils.parsedate_to_datetime(row["pub"]).timestamp())
+            except Exception:
+                pass
+        dom = domain_of(link)
+        need = PX_NEED.get(source)
+        if need and not any(word in title.lower() for word in need):
+            continue
+        items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
+                      "source": source, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom),
+                      "lang": detect_lang(title)})
+
+    # Giữ lịch sử link theo endpoint ở mức hữu hạn, như hành vi trước khi tách health cha/con.
+    # Việc đọc/ghi/prune STATE["pg"] phải nằm trong state_lock vì fetch_many chạy đa luồng.
+    with state_lock:
+        for source in reported_sources:
+            seen = STATE["pg"].get("px:" + source)
             if seen and len(seen) > 800:
-                for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
-                    seen.pop(k)
-    for src, err in src_errors.items():
-        mark_fail("px:" + src, err)
-        stat_src("px:" + src, err=err)
-    successful_items = 0
-    for src in src_success - src_errors.keys():
-        child_items = [i for i in items if i["source"] == src]
-        successful_items += len(child_items)
-        mark_ok("px:" + src, item_count=len(child_items))
-        stat_src("px:" + src, items=child_items)
-    mark_ok(url, item_count=successful_items)
+                for old_link in sorted(seen, key=seen.get)[:len(seen) - 800]:
+                    seen.pop(old_link, None)
+
+    # Ghi trạng thái từng endpoint độc lập. Một phản hồi thiếu source không chứng minh endpoint đó khỏe,
+    # cũng không đủ bằng chứng để kết luận endpoint đã được gọi nhưng không có tin.
+    for source in sorted(expected_sources):
+        key = "px:" + source
+        if source not in reported_sources:
+            mark_not_reported(key, "Proxy không trả bản ghi cho endpoint; không phân biệt được bị bỏ gọi hay kết quả rỗng.")
+            stat_src_skip(key, "not_reported")
+            continue
+        raw_rows = raw_items_by_source.get(source, [])
+        if raw_rows:
+            mark_ok(key, item_count=len(raw_rows))
+            stat_src(key, items=raw_rows)
+        if source in src_errors:
+            mark_fail(key, src_errors[source])
+            stat_src(key, err=src_errors[source])
+        elif not raw_rows:
+            # Có bản ghi source nhưng không có bài hợp lệ: chỉ coi là lỗi nếu record nêu lỗi/thiếu link.
+            # Trường hợp này đã được đưa vào src_errors ở trên; guard giữ an toàn khi payload thay đổi.
+            mark_not_reported(key, "Có bản ghi source nhưng không có kết quả bài viết hợp lệ.")
+            stat_src_skip(key, "not_reported")
+
+    parent_item_count = sum(len(rows) for rows in raw_items_by_source.values())
+    if payload_errors:
+        payload_error = "; ".join(sorted(set(payload_errors)))[:120]
+        mark_fail(url, payload_error)
+        stat_src(url, err=payload_error)
+    else:
+        mark_ok(url, item_count=parent_item_count)
+        stat_src(url, items=[row for rows in raw_items_by_source.values() for row in rows])
+
     _feed_cache[url] = {"items": items, "at": now}
     return items
-
 
 def _fetch_feed(url):
     if url.startswith("tgch:"):
@@ -4281,7 +4385,8 @@ def health_report():
     dup = d["dup"] + S["ai_dup"]
     stale = d.get("stale", 0) + STALE_DROPPED["n"]
     rows = source_health_snapshot()
-    statuses = ("healthy", "no_new_items", "degraded", "failed", "not_configured", "not_polled", "disabled")
+    statuses = ("healthy", "no_new_items", "degraded", "failed", "stale", "not_reported",
+                "not_configured", "not_polled", "disabled")
     counts = {status: sum(1 for row in rows if row["status"] == status) for status in statuses}
     active = counts["healthy"] + counts["no_new_items"]
     lines = [f"{now.strftime('%H:%M')} Tổng kết hôm nay: gửi {sent} tin; AI loại {off} lạc đề, {dup} trùng, {stale} quá tuổi.",
@@ -4308,14 +4413,26 @@ def health_report():
             lines.append(f"Đang hỏng: {shown}.")
         lines.append("Lưu ý: 'Nguồn' chỉ tính bản ghi health đã phát sinh (ngưỡng lỗi 3 lần); 'Giám sát nguồn' kiểm kê toàn bộ cấu hình.")
     if rows:
-        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
-        for status in ("failed", "degraded", "not_configured", "not_polled"):
+        lines.append(f"Giám sát nguồn: {active}/{len(rows)} hoạt động; mới {counts['healthy']}, không có tin mới {counts['no_new_items']}, suy giảm {counts['degraded']}, lỗi {counts['failed']}, quá 24h chưa polling {counts['stale']}, thiếu báo cáo endpoint {counts['not_reported']}, chưa cấu hình {counts['not_configured']}, chưa polling {counts['not_polled']}, tắt {counts['disabled']}.")
+        for status in ("failed", "degraded", "stale", "not_reported", "not_configured", "not_polled"):
             selected = [row for row in rows if row["status"] == status]
             if selected:
                 details = []
                 for row in selected[:5]:
                     detail = row["label"]
-                    if status in ("failed", "degraded"):
+                    if status == "not_reported":
+                        detail += " (proxy không báo kết quả endpoint)"
+                    elif status == "stale":
+                        if row.get("last_attempt"):
+                            try:
+                                polled = datetime.fromtimestamp(row["last_attempt"], VN_TZ).strftime("%d/%m %H:%M")
+                                detail += f" (lần poll cuối {polled}"
+                                if row.get("fail", 0):
+                                    detail += f"; lỗi {row['fail']} lần"
+                                detail += ")"
+                            except (OverflowError, OSError, TypeError, ValueError):
+                                pass
+                    elif status in ("failed", "degraded"):
                         raw_error = str(row.get("err") or "").lower()
                         if re.search(r"\bhttp\s*429\b|\b429\b", raw_error):
                             error = "HTTP 429"

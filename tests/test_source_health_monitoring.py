@@ -383,7 +383,7 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -457,7 +457,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.STATE["health"] = {
         "src:https://failed.example/": {
             "fail": 1, "ok": 0,
-            "last_attempt": bot.datetime(2026, 11, 29, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
+            "last_attempt": bot.datetime(2026, 12, 1, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
             "last_ok": 0, "last_items": None,
             "err": "HTTP 403 https://failed.example/?api_key=must-not-leak",
         }
@@ -470,7 +470,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.health_report()
 
     report = sent[0]
-    assert "failed: failed.example (HTTP 403; poll 29/11 16:45)." in report
+    assert "failed: failed.example (HTTP 403; poll 01/12 16:45)." in report
     assert "must-not-leak" not in report
 
 
@@ -529,3 +529,306 @@ def test_public_web_reader_is_used_when_telethon_reader_is_not_configured(bot, m
     assert bot.health("tgch:" + username)["last_items"] == 1
     assert bot.health("tgreader:reader")["fail"] == 0
     assert bot.health("tgreader:reader")["ok"] == 1
+
+def _proxy_response(payload):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return payload
+    return FakeResponse()
+
+
+def _prepare_proxy(bot, monkeypatch, payload):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: _proxy_response(payload))
+
+
+def test_proxy_omitted_child_is_not_reported_and_degrades_parent(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "healthy"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["last_status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "degraded"
+    assert bot.SESSION_STATS["src"]["px:ASEAN"]["not_reported"] == 1
+
+
+def test_proxy_valid_empty_list_does_not_claim_children_were_healthy(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert bot.health("px:docho")["last_status"] == "ok"
+    assert bot.health("px:docho")["last_items"] == 0
+    assert rows["px:docho"]["status"] == "degraded"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+
+
+def test_proxy_wrong_payload_shape_fails_parent_and_marks_children_unreported(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, {"data": []})
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert "không phải danh sách" in rows["px:docho"]["err"]
+
+
+def test_proxy_malformed_row_is_not_silently_discarded(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+        "malformed-row",
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "healthy"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "failed"
+
+
+def test_proxy_multiple_child_errors_remain_independent(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "error": "HTTP 502", "link": ""},
+        {"source": "ASEAN", "error": "timeout", "link": ""},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "failed"
+    assert rows["px:ASEAN"]["status"] == "failed"
+    assert rows["px:docho"]["status"] == "degraded"
+    assert bot.SESSION_STATS["src"]["px:ADB"]["fail"] == 1
+    assert bot.SESSION_STATS["src"]["px:ASEAN"]["fail"] == 1
+
+
+def test_proxy_child_partial_success_and_error_is_degraded(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+        {"source": "ADB", "error": "HTTP 502", "link": ""},
+        {"source": "ASEAN", "title": "Regional update", "link": "https://asean.example/story"},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 2
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "degraded"
+    assert rows["px:ADB"]["ok"] == 1
+    assert rows["px:ADB"]["fail"] == 1
+    assert rows["px:ASEAN"]["status"] == "healthy"
+
+
+def test_proxy_transport_failure_invalidates_stale_child_status(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "domain_slot", lambda _url: _NullContext())
+    bot.mark_ok("px:ADB", item_count=5)
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: (_ for _ in ()).throw(TimeoutError("proxy timeout")))
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ADB"]["last_items"] == 5
+    assert rows["px:ADB"]["last_status"] == "not_reported"
+    assert rows["px:docho"]["status"] == "failed"
+
+
+def test_proxy_session_summary_records_parent_and_missing_children(bot, monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+    ])
+    bot.fetch_proxy("px:docho")
+    decisions = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(decisions))
+
+    bot.log_session_summary()
+
+    records = [json.loads(line) for line in Path(decisions).read_text(encoding="utf-8").splitlines()]
+    by_source = {row["src"]: row for row in records if row["stage"] == "source_stats"}
+    assert by_source["px:ADB"]["ok"] == 1
+    assert by_source["px:ASEAN"]["not_reported"] == 1
+    assert by_source["px:ASEAN"]["fail"] == 0
+    assert by_source["px:docho"]["ok"] == 1
+
+
+def test_telegram_channel_with_no_new_posts_is_successful_empty_poll(bot, monkeypatch):
+    username = "quiet_channel"
+    bot.STATE["channels"] = [{"u": username, "title": "Quiet Channel"}]
+    reader = SimpleNamespace(fetch=lambda _username, _limit: [])
+    monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: reader))
+    monkeypatch.setattr(bot, "web_reader", None)
+
+    assert bot.fetch_channel(username) == []
+    assert bot.source_health_status({"key": "tgch:" + username, "kind": "telegram"}) == "no_new_items"
+    stats = bot.SESSION_STATS["src"]["tgch:" + username]
+    assert stats["ok"] == 1
+    assert stats["fail"] == 0
+    assert stats["n"] == 0
+
+def test_proxy_child_error_is_redacted_before_health_state(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "error": "HTTP 403 fake-proxy-secret", "link": ""},
+    ])
+    monkeypatch.setattr(bot, "APPS_PROXY_KEY", "fake-proxy-secret")
+
+    bot.fetch_proxy("px:docho")
+
+    assert "fake-proxy-secret" not in bot.health("px:ADB")["err"]
+    assert "***" in bot.health("px:ADB")["err"]
+
+
+def test_health_report_exposes_proxy_children_without_endpoint_reports(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+
+    sent = []
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": [], "ASEAN": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    monkeypatch.setattr(bot, "send", lambda _cid, message, *a, **k: (sent.append(message) or {"message_id": 1}))
+    bot.mark_ok("px:docho", item_count=0)
+    bot.mark_not_reported("px:ADB", "no endpoint row")
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    assert sent
+    assert "thiếu báo cáo endpoint 1" in sent[0]
+    assert "not_reported: ADB (proxy không báo kết quả endpoint)" in sent[0]
+
+def test_proxy_record_missing_source_field_is_payload_failure(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"title": "Unattributed story", "link": "https://example.org/story"},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+
+def test_proxy_non_string_source_is_rejected_as_malformed_payload(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": 123, "title": "Unattributed story", "link": "https://example.org/story"},
+    ])
+
+    assert bot.fetch_proxy("px:docho") == []
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert rows["px:docho"]["status"] == "failed"
+    assert rows["px:ADB"]["status"] == "not_reported"
+    assert rows["px:ASEAN"]["status"] == "not_reported"
+    assert "px:123" not in rows
+
+
+def test_proxy_duplicate_source_rows_are_counted_once_and_keep_all_items(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "First ADB story", "link": "https://adb.example/one"},
+        {"source": "ADB", "title": "Second ADB story", "link": "https://adb.example/two"},
+    ])
+
+    items = bot.fetch_proxy("px:docho")
+
+    assert len(items) == 2
+    assert bot.health("px:ADB")["ok"] == 1
+    assert bot.health("px:ADB")["last_items"] == 2
+    stats = bot.SESSION_STATS["src"]["px:ADB"]
+    assert stats["ok"] == 1
+    assert stats["n"] == 2
+
+
+def test_proxy_source_names_are_grouped_case_insensitively(bot, monkeypatch):
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "First ADB story", "link": "https://adb.example/one"},
+        {"source": "adb", "title": "Second ADB story", "link": "https://adb.example/two"},
+    ])
+
+    items = bot.fetch_proxy("px:docho")
+
+    assert len(items) == 2
+    assert bot.health("px:ADB")["ok"] == 1
+    assert bot.health("px:ADB")["last_items"] == 2
+    assert "px:adb" not in bot.STATE["health"]
+    stats = bot.SESSION_STATS["src"]["px:ADB"]
+    assert stats["ok"] == 1
+    assert stats["n"] == 2
+
+
+def test_proxy_seen_history_is_capped_at_800_per_endpoint(bot, monkeypatch):
+    bot.STATE["pg"]["px:ADB"] = {
+        f"https://adb.example/old-{i}": i for i in range(805)
+    }
+    new_link = "https://adb.example/new-story"
+    _prepare_proxy(bot, monkeypatch, [
+        {"source": "ADB", "title": "New ADB story", "link": new_link},
+    ])
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+
+    seen = bot.STATE["pg"]["px:ADB"]
+    assert len(seen) == 800
+    assert new_link in seen
+    assert "https://adb.example/old-0" not in seen
+
+
+def test_health_report_counts_stale_sources_and_shows_last_poll(bot, monkeypatch):
+    class FixedDateTime(bot.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+
+    key = "src:https://stale.example/"
+    last_attempt = bot.time.time() - bot.SOURCE_HEALTH_STALE_SECONDS - 60
+    bot.STATE["health"][key] = {
+        "last_attempt": last_attempt,
+        "last_status": "ok",
+        "fail": 0,
+        "last_items": 3,
+        "err": "",
+    }
+    monkeypatch.setattr(bot, "source_health_snapshot", lambda: [{
+        "key": key,
+        "kind": "source",
+        "status": "stale",
+        "label": "Stale source",
+        "last_attempt": last_attempt,
+        "fail": 0,
+        "err": "",
+    }])
+    monkeypatch.setattr(bot, "datetime", FixedDateTime)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "111")
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda _cid, message, *a, **k: (sent.append(message) or {"message_id": 1}))
+    bot.STATE["hr_day"] = ""
+
+    bot.health_report()
+
+    assert sent
+    assert "quá 24h chưa polling 1" in sent[0]
+    assert "stale: Stale source (lần poll cuối" in sent[0]
