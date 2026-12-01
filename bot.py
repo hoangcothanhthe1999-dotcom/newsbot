@@ -2545,7 +2545,7 @@ def ai_relevant(pairs):
                 "kể cả khi không chắc. Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
                 "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng biển, logistics, hạ tầng số/hạ tầng trọng yếu), kể cả không có lễ ký cấp Chính phủ. Loại đầu tư doanh nghiệp thông thường, quy mô vừa/nhỏ, không có ý nghĩa chiến lược.\n"
                 "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
-                "- Lừa đảo trực tuyến: GIỮ chiến dịch đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể (ví dụ bắt giữ vài chục người), hoặc có bằng chứng mạng lưới xuyên quốc gia/quy mô lớn, phối hợp nhiều nước, giải cứu nạn nhân hay bảo kê cấp cao. Không giữ tin chỉ nói chung chung có nghi phạm bị bắt trong một vụ án nhỏ, không rõ quy mô/cơ sở/mạng lưới.\n"
+                "- Lừa đảo trực tuyến: GIỮ chiến dịch đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể (ví dụ bắt giữ vài chục người), hoặc có bằng chứng mạng lưới xuyên quốc gia/quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. Không giữ tin chỉ nói chung chung có nghi phạm bị bắt trong một vụ án nhỏ, không rõ quy mô/cơ sở/mạng lưới; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
                 "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
@@ -2791,7 +2791,7 @@ TRAFFICKING_RESCUE_TERMS = (
     "buôn người", "buon nguoi", "ការជួញដូរមនុស្ស", "ค้ามนุษย์", "人口贩运",
 )
 TRAFFICKING_RESCUE_ACTIONS = (
-    "rescue", "rescues", "rescued", "rescuing", "free", "freed", "liberated",
+    "rescue", "rescues", "rescued", "rescuing", "freed", "liberated",
     "repatriate", "repatriated", "ជួយសង្គ្រោះ", "សង្គ្រោះ", "ช่วยเหลือ", "解救",
 )
 TRAFFICKING_SYSTEMIC_EXCEPTIONS = (
