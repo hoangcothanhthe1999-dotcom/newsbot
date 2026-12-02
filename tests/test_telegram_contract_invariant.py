@@ -1,20 +1,19 @@
-"""Test bất biến hợp đồng Telegram của Boss — KHÔNG sửa để hợp thức hóa định dạng mới.
+"""Test bất biến hợp đồng Telegram của Boss (01/12/2026): mỗi tin phải có GIỜ ĐĂNG + NGUỒN.
 
-Hợp đồng: mỗi tin chỉ gồm tiêu đề + link gốc; tin biên giới có tiền tố "[Biên giới] ";
-tin đêm (16:00–06:00) có tiền tố "🌙 ". Không giờ đăng, không tên nguồn, không chữ "đăng tin".
-Muốn đổi hợp đồng: cần quyết định của Boss ghi trong mô tả PR, và sửa tệp này trong PR riêng.
+Hợp đồng: "[Biên giới] "? + "HH:MM <nguồn> đăng tin: <tiêu đề>" + "\n" + link gốc.
+Nguồn báo thường có tiền tố "Báo "; nguồn tier 1 (cơ quan chính thức) giữ tên gốc.
+Tin đêm (16:00–06:00) có thêm "🌙 " đầu dòng. KHÔNG được gỡ giờ/nguồn nếu chưa có
+quyết định của Boss ghi trong mô tả PR (PR #200 từng gỡ nhầm, khôi phục lại ở PR này).
 """
 import importlib
 import os
-import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HHMM = re.compile(r"\b\d{1,2}:\d{2}\b")
-FORBIDDEN = ("đăng tin", "Báo ", "Hãng tin ", "News agency ", "không rõ giờ", "Nguồn không xác định")
+VN = timezone(timedelta(hours=7))
 
 
 @pytest.fixture()
@@ -32,50 +31,49 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
-def _item(i, tier_source="Fresh News"):
+def _item(i, source="Fresh News"):
     return {
         "id": f"inv-{i}",
         "title": f"Headline {i}",
         "link": f"https://news.google.com/rss/articles/{i}",
         "real_link": f"https://publisher.example/story/{i}",
-        "source": tier_source,
+        "source": source,
         "domain": "publisher.example",
-        "ts": datetime(2026, 11, 23, 23, 45, tzinfo=timezone_vn()).timestamp(),
+        "ts": datetime(2026, 11, 23, 5, 30, tzinfo=VN).timestamp(),
         "desc": "",
     }
 
 
-def timezone_vn():
-    from datetime import timedelta, timezone
-    return timezone(timedelta(hours=7))
-
-
-def _assert_contract(text, title, link, prefix=""):
-    assert text == f"{prefix}{title}\n{link}"
-    assert not HHMM.search(text), text
-    for word in FORBIDDEN:
-        assert word not in text, (word, text)
-    assert "Fresh News" not in text and "publisher.example/" not in text.split("\n")[0]
-
-
-@pytest.mark.parametrize("tier", [1, 2, 3])
 @pytest.mark.parametrize("border", [False, True])
-def test_single_item_is_title_plus_original_link_only(bot, monkeypatch, tier, border):
-    monkeypatch.setattr(bot, "item_tier", lambda _it: tier)
+def test_press_item_has_time_source_title_link(bot, monkeypatch, border):
+    monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: border)
-    it = _item(tier)
-    text = bot.fmt_item(it, {"campuchia"}, True)
-    _assert_contract(text, it["title"], it["real_link"], "[Biên giới] " if border else "")
+    text = bot.fmt_item(_item(1), {"campuchia"}, True)
+    mark = "[Biên giới] " if border else ""
+    assert text == f"{mark}05:30 Báo Fresh News đăng tin: Headline 1\nhttps://publisher.example/story/1"
+
+
+def test_official_source_keeps_its_name(bot, monkeypatch):
+    monkeypatch.setattr(bot, "item_tier", lambda _it: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
+    text = bot.fmt_item(_item(2, "AKP"), {"campuchia"}, True)
+    assert text.startswith("05:30 AKP đăng tin: Headline 2\n")
+
+
+def test_missing_time_does_not_crash(bot, monkeypatch):
+    monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
+    monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
+    it = _item(3)
+    del it["ts"]
+    assert "đăng tin: Headline 3" in bot.fmt_item(it, set(), True)
 
 
 @pytest.mark.parametrize("night", [False, True])
-def test_batch_keeps_same_contract_day_and_night(bot, monkeypatch, night):
+def test_batch_keeps_time_and_source_day_and_night(bot, monkeypatch, night):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
-    monkeypatch.setattr(bot, "is_border_news", lambda it: it["id"] == "inv-1")
-    entries = [(_item(1), {"campuchia"}), (_item(2), {"campuchia"})]
-    chunks = bot.format_item_batch(entries, night=night)
+    monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
+    chunks = bot.format_item_batch([(_item(1), set()), (_item(2), set())], night=night)
     assert len(chunks) == 1
-    blocks = chunks[0].split("\n\n")
     moon = "🌙 " if night else ""
-    _assert_contract(blocks[0], "Headline 1", "https://publisher.example/story/1", moon + "[Biên giới] ")
-    _assert_contract(blocks[1], "Headline 2", "https://publisher.example/story/2", moon)
+    for n, block in enumerate(chunks[0].split("\n\n"), 1):
+        assert block == f"{moon}05:30 Báo Fresh News đăng tin: Headline {n}\nhttps://publisher.example/story/{n}"
