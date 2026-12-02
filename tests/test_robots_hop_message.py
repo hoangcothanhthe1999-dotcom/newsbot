@@ -1,0 +1,30 @@
+"""robots_get ghi chặng và miền bị chặn trong thông báo lỗi để chẩn đoán (chính URL hay đích chuyển hướng)."""
+import os
+
+import pytest
+
+os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:test")
+import bot
+
+
+class Resp:
+    def __init__(self, status, location=None):
+        self.status_code = status
+        self.headers = {"Location": location} if location else {}
+
+
+def test_blocked_redirect_target_is_named(monkeypatch):
+    monkeypatch.setattr(bot, "public_url_ok", lambda u: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda u: "blocked.example" not in u)
+    monkeypatch.setattr(bot.HTTP, "get", lambda url, **kw: Resp(302, "https://blocked.example/consent"))
+    with pytest.raises(PermissionError) as e:
+        bot.robots_get("https://news.example/rss/search?q=x")
+    assert "chặng 1" in str(e.value) and "blocked.example" in str(e.value)
+
+
+def test_blocked_first_url_is_hop_zero(monkeypatch):
+    monkeypatch.setattr(bot, "public_url_ok", lambda u: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda u: False)
+    with pytest.raises(PermissionError) as e:
+        bot.robots_get("https://news.example/rss")
+    assert "chặng 0" in str(e.value) and "news.example" in str(e.value)
