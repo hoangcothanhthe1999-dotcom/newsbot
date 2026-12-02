@@ -448,6 +448,12 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
         def now(cls, tz=None):
             return cls(2026, 11, 29, 17, 0, tzinfo=tz)
 
+    import datetime as _dt
+    import time as _time
+
+    # Giờ poll tính theo đồng hồ thật (cách đây 10 phút), không cố định ngày: test cố định 01/12 16:45 từng đỏ khi quá 24 giờ (stale).
+    last_attempt = _time.time() - 600
+    expected_poll = _dt.datetime.fromtimestamp(last_attempt, bot.VN_TZ).strftime("%d/%m %H:%M")
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
     monkeypatch.setattr(bot, "_owner_target", lambda: "111")
@@ -457,7 +463,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.STATE["health"] = {
         "src:https://failed.example/": {
             "fail": 1, "ok": 0,
-            "last_attempt": bot.datetime(2026, 12, 1, 16, 45, tzinfo=bot.VN_TZ).timestamp(),
+            "last_attempt": last_attempt,
             "last_ok": 0, "last_items": None,
             "err": "HTTP 403 https://failed.example/?api_key=must-not-leak",
         }
@@ -470,7 +476,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     bot.health_report()
 
     report = sent[0]
-    assert "failed: failed.example (HTTP 403; poll 01/12 16:45)." in report
+    assert f"failed: failed.example (HTTP 403; poll {expected_poll})." in report
     assert "must-not-leak" not in report
 
 

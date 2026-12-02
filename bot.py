@@ -39,6 +39,8 @@ except ImportError:
 try:
     from sources import (
         BLOCK_DOMAINS,
+        CAMBODIA_EN_CHANNELS,
+        CAMBODIA_EN_OUTLETS,
         DEFAULT_CHANNELS,
         FOREIGN_OFFICIAL_DOMAINS,
         GLOSSARY,
@@ -56,6 +58,7 @@ except ImportError:
     FOREIGN_OFFICIAL_DOMAINS = []
     BLOCK_DOMAINS, TG_PRESET_SEARCHES, GLOSSARY = [], [], {}
     DEFAULT_CHANNELS = []
+    CAMBODIA_EN_OUTLETS, CAMBODIA_EN_CHANNELS = [], []
 try:
     import tg_reader
 except Exception:
@@ -2092,6 +2095,20 @@ def en_anchors(en_terms):
     return list(CAMBODIA_ANCHORS) if a == "cambodia" else [a]
 
 
+_TG_CHANNEL_RE = re.compile(r"^https?://t\.me/(?:s/)?([A-Za-z0-9_]+)/", re.IGNORECASE)
+
+
+def cambodia_en_outlet(it):
+    """Báo/kênh tiếng Anh chuyên về Campuchia (sources.CAMBODIA_EN_OUTLETS / CAMBODIA_EN_CHANNELS): tin của họ
+    không bị cổng từ khóa chặn chỉ vì tiêu đề thiếu chữ 'Cambodia'; AI ai_relevant vẫn quyết định giữ hay bỏ."""
+    if it.get("vn") or it.get("lang") != "en":
+        return False
+    if domain_in(it.get("domain", ""), CAMBODIA_EN_OUTLETS):
+        return True
+    m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
+    return bool(m and m.group(1).lower() in CAMBODIA_EN_CHANNELS)
+
+
 def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
     res = []
     x = kw_expansion(kw)
@@ -2106,6 +2123,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
         for it in items:
             text = it["title"] + " " + it["desc"]
             if (item_tier(it) == 1      # nguồn chính thức: không chặn bằng chữ, để AI (ai_relevant) quyết định
+                    or (x.get("smart") and cambodia_en_outlet(it))   # báo Anh ngữ chuyên Campuchia: chỉ với từ khóa 'smart' (cụm chủ đề do AI mở rộng), từ khóa thường vẫn phải khớp chữ
                     or any(keyword_match(v, text) for v in vi_all)
                     or (not it["vn"] and en and keyword_match(en, text))
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))

@@ -349,6 +349,12 @@ MAINSTREAM_KH = ["freshnewsasia.com", "freshnews.com.kh", "dap-news.com", "kampu
                  "phnompenhpost.com", "cambodianess.com", "cambojanews.com", "kiripost.com", "tvk.gov.kh",
                  "cc-times.com", "jianhuadaily.com", "sabay.com.kh", "vodhotnews.com", "voakhmer.com", "rasmeinews.com"]
 
+# Báo / kênh Telegram TIẾNG ANH chuyên về Campuchia. Cổng từ khóa của collect_keyword đòi tiêu đề có chữ
+# "Cambodia/Khmer/Phnom Penh/Hun…" nên tin đúng chủ đề mà tiêu đề không có chữ đó (Funan Techo, biên giới,
+# "20,000 yet to return home"…) bị loại trước AI (SỔ LỖI #27). Với các nguồn này cổng chữ bị bỏ qua, AI ai_relevant quyết định.
+CAMBODIA_EN_OUTLETS = ["cambodianess.com", "khmertimeskh.com", "phnompenhpost.com", "kiripost.com", "kiripo.st", "cambojanews.com"]
+CAMBODIA_EN_CHANNELS = ["khmertimesbreakingnews", "freshnewsinternational", "thephnompenhpost", "kiripostmedia"]
+
 # Dấu hiệu THÔNG CÁO CHÍNH THỨC trong tiêu đề / nội dung
 STATEMENT_WORDS = ["សេចក្តីថ្លែងការណ៍", "សេចក្ដីថ្លែងការណ៍", "សេចក្តីប្រកាសព័ត៌មាន", "សេចក្ដីប្រកាសព័ត៌មាន",
                    "សេចក្តីជូនដំណឹង", "សេចក្ដីជូនដំណឹង", "ព្រឹត្តិបត្រព័ត៌មាន", "សេចក្តីប្រកាស", "សារលិខិត",
