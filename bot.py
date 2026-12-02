@@ -2123,7 +2123,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
         for it in items:
             text = it["title"] + " " + it["desc"]
             if (item_tier(it) == 1      # nguồn chính thức: không chặn bằng chữ, để AI (ai_relevant) quyết định
-                    or cambodia_en_outlet(it)   # báo Anh ngữ chuyên Campuchia: tiêu đề thiếu chữ 'Cambodia' vẫn qua cổng
+                    or (x.get("smart") and cambodia_en_outlet(it))   # báo Anh ngữ chuyên Campuchia: chỉ với từ khóa 'smart' (cụm chủ đề do AI mở rộng), từ khóa thường vẫn phải khớp chữ
                     or any(keyword_match(v, text) for v in vi_all)
                     or (not it["vn"] and en and keyword_match(en, text))
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))

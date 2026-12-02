@@ -78,3 +78,19 @@ def test_vietnamese_press_never_bypassed(bot):
 def test_keyword_match_still_works_for_other_outlets(bot):
     got = run(bot, [("Cambodia politics heat up", "straitstimes.com", "https://www.straitstimes.com/a")])
     assert got == ["Cambodia politics heat up"]
+
+
+def test_plain_keyword_does_not_bypass_gate_for_listed_outlets(bot):
+    """Từ khóa thường (không 'smart') của chat khác: tin báo Anh ngữ chuyên Campuchia vẫn phải khớp chữ."""
+    kw = "Bitcoin"
+    bot.STATE["kx"][kw] = {"smart": False, "title": "t", "vi": [], "gq": [], "en": [], "desc": "d", "lang": "en",
+                           "native": [], "v": 2}
+    now = 1_000_000.0
+    its = [item(now, "Girl wins national chess title", "khmertimeskh.com", "https://khmertimeskh.com/x"),
+           item(now, "Dengue cases rise in Phnom Penh", "t.me", "https://t.me/khmertimesbreakingnews/1")]
+    assert bot.collect_keyword(kw, {"tgch:x": its}, now) == []
+
+
+def test_kiripost_short_domain_is_listed(bot):
+    got = run(bot, [("Funan Techo canal works advance", "kiripo.st", "https://kiripo.st/abc")])
+    assert got == ["Funan Techo canal works advance"]
