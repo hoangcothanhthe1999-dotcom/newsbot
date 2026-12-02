@@ -3723,7 +3723,8 @@ def fmt_item(it, tags, want_summary):
     if item_tier(it) != 1 and not source.casefold().startswith(tuple(prefix.casefold() for prefix in prefixes)):
         source = "Báo " + source
     try:
-        published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
+        _dt = datetime.fromtimestamp(float(it["ts"]), VN_TZ)
+        published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago(float(it['ts']))})"
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
