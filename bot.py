@@ -3017,6 +3017,19 @@ def is_greeting_only(it):
     return any(w in t for w in GREETING_TITLE_WORDS) and not any(w in t for w in GREETING_SAFE_WORDS)
 
 
+# Boss chốt 01/12: thư cảm ơn / thư chúc mừng xã giao của lãnh đạo = LOẠI HẾT (kể cả cấp cao gửi người đồng cấp nước ngoài).
+COURTESY_LETTER_WORDS = ["letter of thanks", "letter of thank", "thank-you letter", "thank you letter",
+                         "letter of appreciation", "congratulatory letter", "congratulatory message",
+                         "letter of congratulation", "message of congratulation", "congratulates", "congratulate ",
+                         "លិខិតថ្លែងអំណរគុណ", "លិខិតអបអរសាទរ", "សារអបអរសាទរ", "thư cảm ơn", "thư chúc mừng"]
+
+
+def is_courtesy_letter_only(it):
+    """Thư cảm ơn/chúc mừng xã giao mà tiêu đề không gắn an ninh/biên giới (dùng chung danh sách chữ an toàn với lời chúc sinh nhật)."""
+    t = it["title"].lower()
+    return any(w in t for w in COURTESY_LETTER_WORDS) and not any(w in t for w in GREETING_SAFE_WORDS)
+
+
 DRUG_ACTION_WORDS = (
     # Require an action verb; noun phrases such as "drug bust policy" are not enforcement events.
     "seize", "seizes", "seized", "seizing",
@@ -3327,7 +3340,7 @@ def pre_decide(tag, it):
         return None
     if is_out_of_scope_cambo_content(it):
         return False
-    if is_greeting_only(it):
+    if is_greeting_only(it) or is_courtesy_letter_only(it):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -3356,8 +3369,10 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "international relations", "sovereignty", "territorial integrity",
     "export", "exports", "import", "imports", "trade balance", "reserve requirement",
     "canal", "hydropower", "waterway", "strategic infrastructure",
+    "fuel price", "tourist arrivals",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
+    "red cross", "កាកបាទក្រហម",
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
@@ -3371,7 +3386,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
+    "tourist arrivals", "fuel price", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
@@ -3392,7 +3407,7 @@ THAI_MILITARY_FALLBACK_WORDS = (
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
-            or is_routine_scam_enforcement(it)):
+            or is_routine_scam_enforcement(it) or is_courtesy_letter_only(it)):
         return False
 
     text = _cambo_text(it)
