@@ -3712,21 +3712,26 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Hợp đồng Telegram (Boss): chỉ tiêu đề + link gốc; tin biên giới có nhãn [Biên giới].
-
-    Không thêm giờ, tên nguồn hay chữ "đăng tin". Test bất biến:
-    tests/test_telegram_contract_invariant.py.
-    """
+    """Render publication time, publisher, title, and original link."""
     e = html.escape
     info = item_info(it)
     title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
+    source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
+    # Keep official institution names; prefix press publishers with "Bao".
+    prefixes = ("B\u00e1o ", "H\u00e3ng tin ", "News agency ")
+    if item_tier(it) != 1 and not source.casefold().startswith(tuple(prefix.casefold() for prefix in prefixes)):
+        source = "Báo " + source
+    try:
+        published = datetime.fromtimestamp(float(it["ts"]), VN_TZ).strftime("%H:%M")
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f"{mark}{e(title)}\n{e(link)}"
+    return f"{mark}{published} {e(source)} đăng tin: {e(title)}\n{e(link)}"
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Gộp tin theo hợp đồng tiêu đề + link; tin đêm thêm 🌙 đầu dòng, không thêm giờ/nguồn."""
+    """Batch items in the common format; prepend a moon to each night item."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
