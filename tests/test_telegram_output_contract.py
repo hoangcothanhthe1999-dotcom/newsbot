@@ -17,6 +17,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    monkeypatch.setattr(mod, "short_ago", lambda _ts: "3p trước")
     yield mod
     sys.path.remove(ROOT)
 
@@ -40,7 +41,7 @@ def test_single_item_includes_time_source_title_and_original_link(bot, monkeypat
     rendered = bot.fmt_item(item, {"campuchia"}, True)
 
     assert rendered == (
-        "[Bi\u00ean gi\u1edbi] 13:00 B\u00e1o Fresh News \u0111\u0103ng tin: "
+        "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
         "Ti\u00eau \u0111\u1ec1 ti\u1ebfng Vi\u1ec7t\n"
         "https://example.com/story?a=1&amp;b=2"
     )
@@ -62,7 +63,7 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13:05 B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
+        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
         "https://example.gov.kh/story"
     )
 
@@ -84,7 +85,7 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "13:10 B\u00e1o Fresh News \u0111\u0103ng tin: "
+        "13h10 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
     )
 
 
@@ -105,7 +106,7 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        f"13:20 {source} \u0111\u0103ng tin: "
+        f"13h20 (3p trước) {source} \u0111\u0103ng tin: "
     )
 
 
@@ -163,7 +164,7 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "\U0001f319 23:15 B\u00e1o Fresh News \u0111\u0103ng tin: Night headline\n"
+        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Night headline\n"
         "https://example.com/night"
     )
 
@@ -187,8 +188,8 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
 
     assert chunks == [
         (
-            "[Bi\u00ean gi\u1edbi] 13:00 B\u00e1o Source A \u0111\u0103ng tin: First title\nhttps://a.example/1\n\n"
-            "13:00 B\u00e1o Source B \u0111\u0103ng tin: Second title\nhttps://b.example/2"
+            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: First title\nhttps://a.example/1\n\n"
+            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Second title\nhttps://b.example/2"
         )
     ]
 
