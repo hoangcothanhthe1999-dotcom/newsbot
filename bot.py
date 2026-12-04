@@ -3374,6 +3374,7 @@ RED_CROSS_ROUTINE_ACTIONS = (
     "charity event", "charity campaign", "distributes relief supplies", "relief distribution",
     "hands over relief supplies", "donates supplies", "donation of supplies",
     "marks its anniversary", "celebrates its anniversary", "anniversary ceremony",
+    "បរិច្ចាគឈាម", "បរិច្ចាគ", "កម្មវិធីសប្បុរសធម៌",
 )
 RED_CROSS_PROTECTED_CONTEXT = (
     "border", "prisoner of war", "prisoners of war", "pow", "military", "army",
