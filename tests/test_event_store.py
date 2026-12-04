@@ -290,17 +290,17 @@ def test_event_operation_rejects_unknown_event_references(tmp_path):
         EventStore(tmp_path / "events.sqlite") as store,
         pytest.raises(ValueError, match="unknown event ID"),
     ):
-            store.append(
-                "event_operation",
-                {
-                    "operation_id": "OP-BAD",
-                    "operation_type": "merge",
-                    "source_event_ids_json": ["EVT-MISSING"],
-                    "resulting_event_ids_json": ["EVT-ALSO-MISSING"],
-                    "rationale": "Must fail closed.",
-                    "created_at": "2026-12-01T12:00:00Z",
-                },
-            )
+        store.append(
+            "event_operation",
+            {
+                "operation_id": "OP-BAD",
+                "operation_type": "merge",
+                "source_event_ids_json": ["EVT-MISSING"],
+                "resulting_event_ids_json": ["EVT-ALSO-MISSING"],
+                "rationale": "Must fail closed.",
+                "created_at": "2026-12-01T12:00:00Z",
+            },
+        )
 
 
 def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
