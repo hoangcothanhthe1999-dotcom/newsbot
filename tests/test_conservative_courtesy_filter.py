@@ -139,3 +139,4 @@ def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title)
     it = item(title)
     assert bot.is_routine_red_cross_activity(it) is False
     assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
+    assert bot.fallback_ok(it) is True
