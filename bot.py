@@ -3072,6 +3072,24 @@ def is_courtesy_letter_only(it):
     return courtesy and not substantive
 
 
+RED_CROSS_MARKERS = ("red cross", "កាកបាទក្រហម")
+RED_CROSS_SUBSTANTIVE_CONTEXT = (
+    "border", "ceasefire", "military", "army", "security", "defense", "defence",
+    "scam", "human trafficking", "transnational", "treaty", "agreement",
+    "sanction", "national emergency", "cross-border", "displaced people",
+    "evacuation", "border conflict", "sovereignty",
+    "ព្រំដែន", "កងទ័ព", "សន្តិសុខ", "ឈប់បាញ់",
+)
+
+
+def is_routine_red_cross_activity(it):
+    """Loại hoạt động xã hội/y tế thường lệ của Hội Chữ thập đỏ; giữ ca gắn trực tiếp an ninh/biên giới."""
+    text = _cambo_text(it)
+    if not any(marker in text for marker in RED_CROSS_MARKERS):
+        return False
+    return not any(marker in text for marker in RED_CROSS_SUBSTANTIVE_CONTEXT)
+
+
 DRUG_ACTION_WORDS = (
     # Require an action verb; noun phrases such as "drug bust policy" are not enforcement events.
     "seize", "seizes", "seized", "seizing",
@@ -3388,6 +3406,8 @@ def pre_decide(tag, it):
         return False
     if is_greeting_only(it) or is_courtesy_letter_only(it):
         return False
+    if (is_routine_red_cross_activity(it)):
+        return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
         return False
@@ -3452,8 +3472,9 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
-            or is_routine_scam_enforcement(it) or is_courtesy_letter_only(it)):
+    if (is_routine_red_cross_activity(it) or is_routine_drug_enforcement(it)
+            or is_routine_trafficking_rescue(it) or is_routine_scam_enforcement(it)
+            or is_courtesy_letter_only(it)):
         return False
 
     text = _cambo_text(it)
