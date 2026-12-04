@@ -52,9 +52,9 @@ Do not make canonical_url globally unique: live blogs and evolving pages may pub
 
 ### 3.3 EVENT identity and EVENT projection
 
-`EVENT` is the immutable event-identity table only: `event_id` primary key; `created_at`; `ledger_seq` FK to LEDGER_ENTRY. No mutable status, last-updated timestamp or current-assessment pointer is stored on this base table.
+`EVENT_IDENTITY` is the immutable event-identity table only: `event_id` primary key; `created_at`; `ledger_seq` FK to LEDGER_ENTRY. All foreign keys that refer to the immutable event identity target `EVENT_IDENTITY.event_id`. No mutable status, last-updated timestamp or current-assessment pointer is stored on this base table.
 
-The logical v0.1 §4.8 EVENT record is exposed as the `EVENT` read model/view (or equivalently named `EVENT_PROJECTION` if the database cannot expose a view under that name): `event_id`; `canonical_title`; `topic`; `event_type`; `status` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id`. These fields are derived deterministically from immutable identity, article/claim/update/operation/assessment facts and their decisions at the requested `as_of_ledger_seq`. The view is not directly writable; changes append facts/decisions and rebuild the projection.
+The logical v0.1 §4.8 `EVENT` record is exposed as the `EVENT` read-only view: `event_id`; `canonical_title`; `topic`; `event_type`; `status` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id`. These fields are derived deterministically from immutable identity, article/claim/update/operation/assessment facts and their decisions at the requested `as_of_ledger_seq`. The view is not directly writable; changes append facts/decisions and rebuild the projection.
 
 ### 3.4 EVENT_CANDIDATE_DECISION
 
