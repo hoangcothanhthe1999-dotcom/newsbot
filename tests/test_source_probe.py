@@ -1,14 +1,28 @@
-from http.client import HTTPMessage
-from io import BytesIO
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import Request
+import socket
 
 import pytest
 
 from scripts import source_probe as probe
 
 WF = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "source-probe.yml"
+
+
+class FakeResponse:
+    def __init__(self, status=200, body=b"<rss><channel><item/></channel></rss>", headers=None):
+        self.status = status
+        self.body = body
+        self.headers = headers or {}
+
+    def getheader(self, name):
+        return self.headers.get(name)
+
+    def read(self, _size=-1):
+        return self.body
+
+
+def public_dns(_host, port, **_kwargs):
+    return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
 
 
 def test_parse_urls_splits_dedupes_and_drops_non_http():
@@ -32,10 +46,18 @@ def test_workflow_is_manual_readonly_without_secrets():
     assert "${{ inputs.urls }}" not in content.split("run:", 1)[1]
 
 
-def test_private_ip_is_rejected_without_network():
+def test_private_and_link_local_ip_are_rejected():
     assert probe._public_url_ok("http://127.0.0.1/feed") is False
     assert probe._public_url_ok("http://169.254.169.254/latest/meta-data") is False
     assert probe._public_url_ok("http://10.0.0.1/feed") is False
+
+
+def test_mixed_public_and_private_dns_answers_fail_closed(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", lambda *_a, **_k: [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 443)),
+    ])
+    assert probe._public_url_ok("https://rebind.example/feed") is False
 
 
 def test_userinfo_is_rejected_and_never_displayed():
@@ -44,21 +66,72 @@ def test_userinfo_is_rejected_and_never_displayed():
     assert probe.safe_display_url(url) == "https://example.com"
 
 
-def test_display_url_drops_query_and_path():
+def test_display_url_drops_query_and_path_and_brackets_ipv6():
     assert probe.safe_display_url("https://example.com/rss?key=secret") == "https://example.com"
+    assert probe.safe_display_url("https://[2606:4700:4700::1111]:8443/feed") == "https://[2606:4700:4700::1111]:8443"
 
 
-def test_probe_blocks_private_target_before_request(monkeypatch):
-    monkeypatch.setattr(probe, "_public_url_ok", lambda _url: False)
-    monkeypatch.setattr(probe.urllib.request, "build_opener", lambda *_a, **_k: pytest.fail("must not build opener"))
-    assert probe.probe("http://127.0.0.1/") == ("BLOCKED", "URL không hợp lệ hoặc không phải địa chỉ công khai")
+def test_probe_uses_pinned_ip_and_preserves_host_header(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", public_dns)
+    seen = {}
+
+    class FakeConnection:
+        def __init__(self, host, port, connect_ip, timeout):
+            seen.update(host=host, port=port, connect_ip=connect_ip, timeout=timeout)
+
+        def request(self, method, path, headers):
+            seen.update(method=method, path=path, headers=headers)
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", FakeConnection)
+    assert probe.probe("https://rebind.example/feed?q=1", timeout=7) == ("200", "1")
+    assert seen["connect_ip"] == "93.184.216.34"
+    assert seen["host"] == "rebind.example"
+    assert seen["headers"]["Host"] == "rebind.example"
+    assert seen["path"] == "/feed?q=1"
+    assert seen["timeout"] == 7
 
 
-def test_redirect_handler_rejects_private_destination(monkeypatch):
-    monkeypatch.setattr(probe, "_public_url_ok", lambda url: not url.startswith("http://127.0.0.1"))
-    handler = probe.PublicRedirectHandler()
-    with pytest.raises(URLError, match="not a public"):
-        handler.redirect_request(Request("https://public.example/"), BytesIO(), 302, "Found", HTTPMessage(), "http://127.0.0.1/metadata")
+def test_probe_blocks_private_dns_before_opening_connection(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", lambda *_a, **_k: [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("10.0.0.8", 443))
+    ])
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", lambda *_a, **_k: pytest.fail("private target must not connect"))
+    assert probe.probe("https://internal.example/") == (
+        "BLOCKED", "URL hoặc đích chuyển hướng không phải địa chỉ công khai"
+    )
+
+
+def test_redirect_to_private_ip_is_blocked(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", public_dns)
+    calls = []
+
+    class FakeConnection:
+        def __init__(self, host, port, connect_ip, timeout):
+            calls.append((host, connect_ip))
+
+        def request(self, *_a, **_k):
+            pass
+
+        def getresponse(self):
+            return FakeResponse(status=302, headers={"Location": "http://127.0.0.1/metadata"})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", FakeConnection)
+    assert probe.probe("https://public.example/start")[0] == "BLOCKED"
+    assert calls == [("public.example", "93.184.216.34")]
+
+
+def test_host_header_includes_non_default_port_and_ipv6_brackets():
+    assert probe._host_header("example.com", 8443, "https") == "example.com:8443"
+    assert probe._host_header("2606:4700:4700::1111", 443, "https") == "[2606:4700:4700::1111]"
 
 
 def test_parse_urls_caps_input_count():
