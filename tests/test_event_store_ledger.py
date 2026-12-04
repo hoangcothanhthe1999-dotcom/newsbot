@@ -129,3 +129,31 @@ def test_domain_decision_without_common_fk_fails_closed_and_rolls_back(tmp_path)
         assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
     finally:
         connection.close()
+
+def test_common_decision_record_contains_full_section_4_contract(tmp_path):
+    connection = _db(tmp_path / "common-decision.sqlite")
+    try:
+        append_batch(
+            connection, batch_id="B1", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+            decisions=[DecisionIdentity(
+                "D1", "sample_decision", "fact", "F1",
+                decision_type="sample", decision_action="assert",
+                decided_by_actor_id="human-1", decided_at="2026-12-04T10:00:00Z",
+                rationale="verified", method_version="test-v1", payload_json='{"value":"yes"}'
+            )],
+            write=lambda db, seq: (
+                db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+            ),
+        )
+        row = connection.execute("SELECT * FROM decision_record WHERE decision_id='D1'").fetchone()
+        assert row["decision_action"] == "assert"
+        assert row["previous_decision_id"] is None
+        assert row["revokes_decision_id"] is None
+        assert row["decided_by_actor_id"] == "human-1"
+        assert row["rationale"] == "verified"
+        assert row["method_version"] == "test-v1"
+        assert row["payload_json"] == '{"value":"yes"}'
+    finally:
+        connection.close()

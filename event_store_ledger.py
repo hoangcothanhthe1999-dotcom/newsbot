@@ -34,12 +34,25 @@ CREATE TABLE IF NOT EXISTS ledger_entry_object (
 );
 CREATE TABLE IF NOT EXISTS decision_record (
     decision_id TEXT PRIMARY KEY,
-    decision_table TEXT NOT NULL,
+    decision_type TEXT NOT NULL,
     subject_type TEXT NOT NULL,
     subject_id TEXT NOT NULL,
+    decision_action TEXT NOT NULL CHECK (decision_action IN ('assert','supersede','revoke')),
+    previous_decision_id TEXT REFERENCES decision_record(decision_id),
+    revokes_decision_id TEXT REFERENCES decision_record(decision_id),
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
-    UNIQUE(decision_id, ledger_seq, subject_type, subject_id)
+    decided_by_actor_id TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    method_version TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    UNIQUE(decision_id, ledger_seq, subject_type, subject_id),
+    CHECK ((decision_action = 'revoke' AND revokes_decision_id IS NOT NULL) OR (decision_action != 'revoke' AND revokes_decision_id IS NULL))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS decision_record_one_root_per_subject
+ON decision_record(subject_type, subject_id) WHERE previous_decision_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS decision_record_one_child_per_parent
+ON decision_record(previous_decision_id) WHERE previous_decision_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS decision_subject_seq (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     subject_type TEXT NOT NULL,
@@ -87,6 +100,15 @@ class DecisionIdentity:
     decision_table: str
     subject_type: str
     subject_id: str
+    decision_type: str = "generic"
+    decision_action: str = "assert"
+    previous_decision_id: str | None = None
+    revokes_decision_id: str | None = None
+    decided_by_actor_id: str = "system"
+    decided_at: str = "unspecified"
+    rationale: str = "prototype"
+    method_version: str = "prototype-v1"
+    payload_json: str = "{}"
 
 
 @dataclass(frozen=True)
@@ -146,7 +168,7 @@ def append_batch(
         raise ValueError("duplicate decision_id in batch")
     payload = {
         "objects": sorted((x.object_type, x.object_id, x.entry_role) for x in object_rows),
-        "decisions": sorted((x.decision_id, x.decision_table, x.subject_type, x.subject_id) for x in decision_rows),
+        "decisions": sorted((x.decision_id, x.decision_type, x.subject_type, x.subject_id, x.decision_action, x.previous_decision_id, x.revokes_decision_id, x.payload_json) for x in decision_rows),
     }
     payload_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     connection.execute("PRAGMA foreign_keys = ON")
@@ -164,9 +186,49 @@ def append_batch(
             (seq, batch_id, entry_type, recorded_at, actor_id, payload_hash),
         )
         for item in decision_rows:
+            if item.decision_action == "assert":
+                if item.previous_decision_id is not None or item.revokes_decision_id is not None:
+                    raise sqlite3.IntegrityError("root assertion cannot have predecessor or revoke target")
+                prior = connection.execute(
+                    "SELECT 1 FROM decision_record WHERE subject_type=? AND subject_id=?",
+                    (item.subject_type, item.subject_id),
+                ).fetchone()
+                if prior is not None:
+                    raise sqlite3.IntegrityError("decision subject already has a root")
+            else:
+                if item.previous_decision_id is None:
+                    raise sqlite3.IntegrityError("non-root decision requires previous_decision_id")
+                previous = connection.execute(
+                    "SELECT subject_type,subject_id,ledger_seq FROM decision_record WHERE decision_id=?",
+                    (item.previous_decision_id,),
+                ).fetchone()
+                if previous is None or (previous[0], previous[1]) != (item.subject_type, item.subject_id):
+                    raise sqlite3.IntegrityError("previous decision missing or belongs to another subject")
+                if int(previous[2]) >= seq:
+                    raise sqlite3.IntegrityError("decision sequence must increase")
+                has_child = connection.execute(
+                    "SELECT 1 FROM decision_record WHERE previous_decision_id=?",
+                    (item.previous_decision_id,),
+                ).fetchone()
+                if has_child is not None:
+                    raise sqlite3.IntegrityError("previous decision is not the current chain head")
+                if item.decision_action == "revoke":
+                    if item.revokes_decision_id is None:
+                        raise sqlite3.IntegrityError("revoke requires revokes_decision_id")
+                    target = connection.execute(
+                        "SELECT subject_type,subject_id,decision_action,revokes_decision_id FROM decision_record WHERE decision_id=?",
+                        (item.revokes_decision_id,),
+                    ).fetchone()
+                    if target is None or (target[0], target[1]) != (item.subject_type, item.subject_id):
+                        raise sqlite3.IntegrityError("revoke target missing or belongs to another subject")
+                    if target[2] == "revoke":
+                        raise sqlite3.IntegrityError("cannot revoke a revoke record")
+                elif item.revokes_decision_id is not None:
+                    raise sqlite3.IntegrityError("only revoke decisions may name a revoke target")
+        for item in decision_rows:
             connection.execute(
-                "INSERT INTO decision_record(decision_id,decision_table,subject_type,subject_id,ledger_seq) VALUES (?,?,?,?,?)",
-                (item.decision_id, item.decision_table, item.subject_type, item.subject_id, seq),
+                "INSERT INTO decision_record(decision_id,decision_type,subject_type,subject_id,decision_action,previous_decision_id,revokes_decision_id,ledger_seq,decided_by_actor_id,decided_at,rationale,method_version,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (item.decision_id,item.decision_type,item.subject_type,item.subject_id,item.decision_action,item.previous_decision_id,item.revokes_decision_id,seq,item.decided_by_actor_id,item.decided_at,item.rationale,item.method_version,item.payload_json),
             )
         write(connection, seq)
         for item in decision_rows:
