@@ -28,3 +28,15 @@ def test_blocked_first_url_is_hop_zero(monkeypatch):
     with pytest.raises(PermissionError) as e:
         bot.robots_get("https://news.example/rss")
     assert "chặng 0" in str(e.value) and "news.example" in str(e.value)
+
+
+def test_blocked_url_diagnostic_uses_hostname_only(monkeypatch):
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: False)
+    with pytest.raises(PermissionError) as e:
+        bot.robots_get("https://user:password@news.example:8443/rss")
+    message = str(e.value)
+    assert "news.example" in message
+    assert "user" not in message
+    assert "password" not in message
+    assert "8443" not in message
