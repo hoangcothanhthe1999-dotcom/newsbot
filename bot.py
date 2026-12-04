@@ -3352,7 +3352,7 @@ COURTESY_SUBSTANTIVE_MARKERS = (
 def is_pure_courtesy_title(it):
     """Hard-drop only standalone ceremonial courtesy headlines, never mixed factual developments."""
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
-    title = title.replace("\\u200b", "").replace("\\u2060", "").replace("\\ufeff", "")
+    title = title.replace("\u200b", "").replace("\u2060", "").replace("\ufeff", "")
     title = re.sub(r"\s+", " ", title).strip()
     if not title:
         return False
