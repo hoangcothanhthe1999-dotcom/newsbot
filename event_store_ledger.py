@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS ledger_entry_object (
     entry_role TEXT NOT NULL,
     PRIMARY KEY (ledger_seq, object_type, object_id, entry_role)
 );
-CREATE TABLE IF NOT EXISTS decision_identity (
+CREATE TABLE IF NOT EXISTS decision_record (
     decision_id TEXT PRIMARY KEY,
     decision_table TEXT NOT NULL,
     subject_type TEXT NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS decision_subject_seq (
     decision_id TEXT NOT NULL UNIQUE,
     PRIMARY KEY (ledger_seq, subject_type, subject_id),
     FOREIGN KEY (decision_id, ledger_seq, subject_type, subject_id)
-      REFERENCES decision_identity(decision_id, ledger_seq, subject_type, subject_id)
+      REFERENCES decision_record(decision_id, ledger_seq, subject_type, subject_id)
 );
 CREATE TRIGGER IF NOT EXISTS ledger_entry_no_update
 BEFORE UPDATE ON ledger_entry BEGIN SELECT RAISE(ABORT, "ledger_entry is immutable"); END;
@@ -57,10 +57,16 @@ CREATE TRIGGER IF NOT EXISTS ledger_entry_object_no_update
 BEFORE UPDATE ON ledger_entry_object BEGIN SELECT RAISE(ABORT, "ledger_entry_object is immutable"); END;
 CREATE TRIGGER IF NOT EXISTS ledger_entry_object_no_delete
 BEFORE DELETE ON ledger_entry_object BEGIN SELECT RAISE(ABORT, "ledger_entry_object is immutable"); END;
-CREATE TRIGGER IF NOT EXISTS decision_identity_no_update
-BEFORE UPDATE ON decision_identity BEGIN SELECT RAISE(ABORT, "decision_identity is immutable"); END;
-CREATE TRIGGER IF NOT EXISTS decision_identity_no_delete
-BEFORE DELETE ON decision_identity BEGIN SELECT RAISE(ABORT, "decision_identity is immutable"); END;
+CREATE TRIGGER IF NOT EXISTS decision_record_add_subject_guard
+AFTER INSERT ON decision_record
+BEGIN
+    INSERT INTO decision_subject_seq(ledger_seq, subject_type, subject_id, decision_id)
+    VALUES (NEW.ledger_seq, NEW.subject_type, NEW.subject_id, NEW.decision_id);
+END;
+CREATE TRIGGER IF NOT EXISTS decision_record_no_update
+BEFORE UPDATE ON decision_record BEGIN SELECT RAISE(ABORT, "decision_record is immutable"); END;
+CREATE TRIGGER IF NOT EXISTS decision_record_no_delete
+BEFORE DELETE ON decision_record BEGIN SELECT RAISE(ABORT, "decision_record is immutable"); END;
 CREATE TRIGGER IF NOT EXISTS decision_subject_seq_no_update
 BEFORE UPDATE ON decision_subject_seq BEGIN SELECT RAISE(ABORT, "decision_subject_seq is immutable"); END;
 CREATE TRIGGER IF NOT EXISTS decision_subject_seq_no_delete
@@ -124,7 +130,7 @@ def append_batch(
 
     `write` receives the allocated sequence; caller data cannot choose it.
     Decision rows must be inserted by `write` into their domain table and
-    registered in decision_identity/decision_subject_seq in this transaction.
+    registered in decision_record/decision_subject_seq in this transaction.
     """
     if connection.in_transaction:
         raise RuntimeError("append_batch requires an idle connection")
@@ -157,6 +163,11 @@ def append_batch(
             "INSERT INTO ledger_entry(ledger_seq,batch_id,entry_type,recorded_at,actor_id,payload_hash) VALUES (?,?,?,?,?,?)",
             (seq, batch_id, entry_type, recorded_at, actor_id, payload_hash),
         )
+        for item in decision_rows:
+            connection.execute(
+                "INSERT INTO decision_record(decision_id,decision_table,subject_type,subject_id,ledger_seq) VALUES (?,?,?,?,?)",
+                (item.decision_id, item.decision_table, item.subject_type, item.subject_id, seq),
+            )
         write(connection, seq)
         for item in decision_rows:
             table = item.decision_table
@@ -167,29 +178,19 @@ def append_batch(
             ).fetchone()
             if table_exists is None:
                 raise sqlite3.IntegrityError(f"decision table does not exist: {table}")
-            columns = {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
+            columns = {row[1] for row in connection.execute('PRAGMA table_info("' + table + '")')}
             if "decision_id" not in columns:
                 raise sqlite3.IntegrityError(f"decision table lacks decision_id: {table}")
+            foreign_keys = connection.execute('PRAGMA foreign_key_list("' + table + '")').fetchall()
+            if not any(row[2] == "decision_record" and row[3] == "decision_id" and row[4] == "decision_id" for row in foreign_keys):
+                raise sqlite3.IntegrityError(f"decision table lacks FK to decision_record: {table}")
             quoted_table = '"' + table + '"'
-            if connection.execute(
-                f"SELECT 1 FROM {quoted_table} WHERE decision_id=?", (item.decision_id,)
-            ).fetchone() is None:
-                raise sqlite3.IntegrityError(
-                    f"decision row missing from {table}: {item.decision_id}"
-                )
+            if connection.execute(f"SELECT 1 FROM {quoted_table} WHERE decision_id=?", (item.decision_id,)).fetchone() is None:
+                raise sqlite3.IntegrityError(f"decision row missing from {table}: {item.decision_id}")
         for item in object_rows:
             connection.execute(
                 "INSERT INTO ledger_entry_object(ledger_seq,object_type,object_id,entry_role) VALUES (?,?,?,?)",
                 (seq, item.object_type, item.object_id, item.entry_role),
-            )
-        for item in decision_rows:
-            connection.execute(
-                "INSERT INTO decision_identity(decision_id,decision_table,subject_type,subject_id,ledger_seq) VALUES (?,?,?,?,?)",
-                (item.decision_id, item.decision_table, item.subject_type, item.subject_id, seq),
-            )
-            connection.execute(
-                "INSERT INTO decision_subject_seq(ledger_seq,subject_type,subject_id,decision_id) VALUES (?,?,?,?)",
-                (seq, item.subject_type, item.subject_id, item.decision_id),
             )
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise sqlite3.IntegrityError("ledger batch foreign-key check failed")

@@ -19,7 +19,7 @@ def _db(path: Path):
     connection.row_factory = sqlite3.Row
     initialize_ledger(connection)
     connection.execute("CREATE TABLE IF NOT EXISTS sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
-    connection.execute("CREATE TABLE IF NOT EXISTS sample_decision (decision_id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
+    connection.execute("CREATE TABLE IF NOT EXISTS sample_decision (decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
     connection.commit()
     return connection
 
@@ -43,7 +43,7 @@ def test_batch_failure_rolls_back_clock_entry_objects_facts_and_decisions(tmp_pa
         with pytest.raises(RuntimeError, match="injected failure"):
             append_batch(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], write=fail_after_writes)
         assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
-        for table in ("ledger_entry","ledger_entry_object","sample_fact","decision_identity","decision_subject_seq"):
+        for table in ("ledger_entry","ledger_entry_object","sample_fact","decision_record","decision_subject_seq"):
             assert connection.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
         result = append_batch(connection, batch_id="B2", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F2")], write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F2","y",seq)))
         assert result.ledger_seq == 1
@@ -94,3 +94,38 @@ def test_concurrent_writers_get_unique_monotonic_sequences(tmp_path):
     finally:
         check.close()
 
+def test_domain_decision_requires_real_fk_to_common_decision_record(tmp_path):
+    connection = _db(tmp_path / "decision-fk.sqlite")
+    try:
+        fk_rows = connection.execute("PRAGMA foreign_key_list(sample_decision)").fetchall()
+        assert any(row[2] == "decision_record" and row[3] == "decision_id" and row[4] == "decision_id" for row in fk_rows)
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("INSERT INTO sample_decision VALUES ('ORPHAN', 'F1', 1)")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("INSERT INTO decision_subject_seq VALUES (1, 'fact', 'F1', 'NO_RECORD')")
+    finally:
+        connection.close()
+
+
+def test_domain_decision_without_common_fk_fails_closed_and_rolls_back(tmp_path):
+    connection = _db(tmp_path / "bad-decision-schema.sqlite")
+    try:
+        connection.execute("DROP TABLE sample_decision")
+        connection.execute("CREATE TABLE sample_decision (decision_id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL)")
+        connection.commit()
+        with pytest.raises(sqlite3.IntegrityError, match="lacks FK to decision_record"):
+            append_batch(
+                connection,
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="now",
+                actor_id=None,
+                objects=[LedgerObject("sample_fact", "F1")],
+                decisions=[DecisionIdentity("D1", "sample_decision", "fact", "F1")],
+                write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+            )
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+    finally:
+        connection.close()
