@@ -2299,7 +2299,7 @@ def robots_get(url, hops=4, **kwargs):
         if not robots_allows(url):
             # ghi chặng và miền bị chặn để phân biệt "chính URL bị cấm" với "đích chuyển hướng bị cấm" (SỔ LỖI Google News)
             raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng "
-                                  f"(chặng {hop}, {urlparse(url).netloc.lower()})")
+                                  f"(chặng {hop}, {(urlparse(url).hostname or '').lower()})")
         response = HTTP.get(url, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
             url = urljoin(url, response.headers["Location"])
