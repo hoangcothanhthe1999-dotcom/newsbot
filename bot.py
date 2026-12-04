@@ -3442,7 +3442,9 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "international relations", "sovereignty", "territorial integrity",
     "export", "exports", "import", "imports", "trade balance", "reserve requirement",
     "canal", "hydropower", "waterway", "strategic infrastructure",
-    "fuel price", "tourist arrivals",
+    "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
+    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "red cross", "កាកបាទក្រហម",
@@ -3459,7 +3461,9 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "tourist arrivals", "fuel price", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
+    "tourist arrivals", "fuel price", "prisoner of war", "prisoners of war",
+    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
