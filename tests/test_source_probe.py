@@ -169,3 +169,9 @@ def test_https_socket_pins_ip_but_keeps_hostname_for_tls_sni(monkeypatch):
     assert seen["address"] == ("93.184.216.34", 443)
     assert seen["server_hostname"] == "rebind.example"
     assert seen["timeout"] == 5
+
+
+def test_probe_rejects_nonstandard_ports_before_dns(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", lambda *_a, **_k: pytest.fail("must reject port before DNS"))
+    assert probe._public_url_ok("https://example.com:8443/feed") is False
+    assert probe._public_url_ok("http://example.com:8080/feed") is False
