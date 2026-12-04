@@ -157,3 +157,131 @@ def test_common_decision_record_contains_full_section_4_contract(tmp_path):
         assert row["payload_json"] == '{"value":"yes"}'
     finally:
         connection.close()
+
+def test_revoke_must_target_current_chain_head(tmp_path):
+    connection = _db(tmp_path / "revoke-head.sqlite")
+    try:
+        append_batch(
+            connection, batch_id="B1", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+            decisions=[DecisionIdentity("D1", "sample_decision", "fact", "F1")],
+            write=lambda db, seq: (
+                db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+            ),
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="current chain head"):
+            append_batch(
+                connection, batch_id="B2", entry_type="decision", recorded_at="now",
+                actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+                decisions=[DecisionIdentity(
+                    "D2", "sample_decision", "fact", "F1",
+                    decision_action="revoke", previous_decision_id="D1",
+                    revokes_decision_id="OTHER"
+                )],
+                write=lambda db, seq: db.execute(
+                    "INSERT INTO sample_decision VALUES (?,?,?)", ("D2", "F1", seq)
+                ),
+            )
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+def test_revoke_current_chain_head_is_accepted_and_historical_target_rejected(tmp_path):
+    connection = _db(tmp_path / "revoke-valid.sqlite")
+    try:
+        append_batch(
+            connection, batch_id="B1", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+            decisions=[DecisionIdentity("D1", "sample_decision", "fact", "F1")],
+            write=lambda db, seq: (
+                db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+            ),
+        )
+        append_batch(
+            connection, batch_id="B2", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1", "updated")],
+            decisions=[DecisionIdentity(
+                "D2", "sample_decision", "fact", "F1",
+                decision_action="supersede", previous_decision_id="D1"
+            )],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_decision VALUES (?,?,?)", ("D2", "F1", seq)
+            ),
+        )
+        append_batch(
+            connection, batch_id="B3", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1", "updated")],
+            decisions=[DecisionIdentity(
+                "D3", "sample_decision", "fact", "F1",
+                decision_action="revoke", previous_decision_id="D2", revokes_decision_id="D2"
+            )],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_decision VALUES (?,?,?)", ("D3", "F1", seq)
+            ),
+        )
+        assert connection.execute(
+            "SELECT decision_action FROM decision_record WHERE decision_id='D3'"
+        ).fetchone()[0] == "revoke"
+    finally:
+        connection.close()
+
+def test_clock_cannot_advance_without_ledger_entry_or_skip_sequence(tmp_path):
+    connection = _db(tmp_path / "clock-guard.sqlite")
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="ledger_clock must advance"):
+            connection.execute("UPDATE ledger_clock SET last_ledger_seq=1 WHERE clock_id=1")
+        connection.rollback()
+        append_batch(
+            connection, batch_id="B1", entry_type="test", recorded_at="now",
+            actor_id=None, objects=[LedgerObject("sample_fact", "F1")],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)
+            ),
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="ledger_clock must advance"):
+            connection.execute("UPDATE ledger_clock SET last_ledger_seq=3 WHERE clock_id=1")
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="cannot be deleted"):
+            connection.execute("DELETE FROM ledger_clock WHERE clock_id=1")
+        connection.rollback()
+    finally:
+        connection.close()
+
+
+def test_ledger_initialization_is_idempotent_and_clock_is_singleton(tmp_path):
+    connection = sqlite3.connect(tmp_path / "init-idempotent.sqlite")
+    try:
+        initialize_ledger(connection)
+        initialize_ledger(connection)
+        assert connection.execute("SELECT count(*) FROM ledger_clock").fetchone()[0] == 1
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_duplicate_batch_id_rolls_back_clock_and_all_rows(tmp_path):
+    connection = _db(tmp_path / "duplicate-batch.sqlite")
+    try:
+        append_batch(
+            connection, batch_id="B1", entry_type="test", recorded_at="now",
+            actor_id=None, objects=[LedgerObject("sample_fact", "F1")],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)
+            ),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            append_batch(
+                connection, batch_id="B1", entry_type="test", recorded_at="now",
+                actor_id=None, objects=[LedgerObject("sample_fact", "F2")],
+                write=lambda db, seq: db.execute(
+                    "INSERT INTO sample_fact VALUES (?,?,?)", ("F2", "y", seq)
+                ),
+            )
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 1
+    finally:
+        connection.close()

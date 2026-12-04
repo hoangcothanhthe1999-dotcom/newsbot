@@ -17,6 +17,16 @@ CREATE TABLE IF NOT EXISTS ledger_clock (
     last_ledger_seq INTEGER NOT NULL CHECK (last_ledger_seq >= 0)
 );
 INSERT OR IGNORE INTO ledger_clock(clock_id, last_ledger_seq) VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS ledger_clock_validate_update
+BEFORE UPDATE ON ledger_clock
+WHEN NEW.clock_id != OLD.clock_id
+  OR NEW.last_ledger_seq != OLD.last_ledger_seq + 1
+  OR NOT EXISTS (SELECT 1 FROM ledger_entry WHERE ledger_seq = NEW.last_ledger_seq)
+BEGIN
+    SELECT RAISE(ABORT, "ledger_clock must advance exactly to an existing ledger entry");
+END;
+CREATE TRIGGER IF NOT EXISTS ledger_clock_no_delete
+BEFORE DELETE ON ledger_clock BEGIN SELECT RAISE(ABORT, "ledger_clock singleton cannot be deleted"); END;
 CREATE TABLE IF NOT EXISTS ledger_entry (
     ledger_seq INTEGER PRIMARY KEY CHECK (ledger_seq > 0),
     batch_id TEXT NOT NULL UNIQUE,
@@ -129,6 +139,9 @@ def initialize_ledger(connection: sqlite3.Connection) -> None:
     try:
         for statement in _statements(LEDGER_SCHEMA):
             connection.execute(statement)
+        clock_rows = connection.execute("SELECT clock_id,last_ledger_seq FROM ledger_clock").fetchall()
+        if len(clock_rows) != 1 or int(clock_rows[0][0]) != 1 or int(clock_rows[0][1]) < 0:
+            raise sqlite3.IntegrityError("ledger clock singleton is malformed")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise sqlite3.IntegrityError("ledger schema foreign-key check failed")
         connection.commit()
@@ -180,12 +193,14 @@ def append_batch(
         if clock is None:
             raise sqlite3.IntegrityError("ledger clock singleton missing")
         seq = int(clock[0]) + 1
-        connection.execute("UPDATE ledger_clock SET last_ledger_seq=? WHERE clock_id=1", (seq,))
         connection.execute(
             "INSERT INTO ledger_entry(ledger_seq,batch_id,entry_type,recorded_at,actor_id,payload_hash) VALUES (?,?,?,?,?,?)",
             (seq, batch_id, entry_type, recorded_at, actor_id, payload_hash),
         )
+        connection.execute("UPDATE ledger_clock SET last_ledger_seq=? WHERE clock_id=1", (seq,))
         for item in decision_rows:
+            if item.decision_action not in {"assert", "supersede", "revoke"}:
+                raise sqlite3.IntegrityError("unsupported decision action")
             if item.decision_action == "assert":
                 if item.previous_decision_id is not None or item.revokes_decision_id is not None:
                     raise sqlite3.IntegrityError("root assertion cannot have predecessor or revoke target")
@@ -199,7 +214,7 @@ def append_batch(
                 if item.previous_decision_id is None:
                     raise sqlite3.IntegrityError("non-root decision requires previous_decision_id")
                 previous = connection.execute(
-                    "SELECT subject_type,subject_id,ledger_seq FROM decision_record WHERE decision_id=?",
+                    "SELECT subject_type,subject_id,ledger_seq,decision_action FROM decision_record WHERE decision_id=?",
                     (item.previous_decision_id,),
                 ).fetchone()
                 if previous is None or (previous[0], previous[1]) != (item.subject_type, item.subject_id):
@@ -213,19 +228,16 @@ def append_batch(
                 if has_child is not None:
                     raise sqlite3.IntegrityError("previous decision is not the current chain head")
                 if item.decision_action == "revoke":
-                    if item.revokes_decision_id is None:
-                        raise sqlite3.IntegrityError("revoke requires revokes_decision_id")
+                    if item.revokes_decision_id != item.previous_decision_id:
+                        raise sqlite3.IntegrityError("revoke must target the current chain head")
                     target = connection.execute(
-                        "SELECT subject_type,subject_id,decision_action,revokes_decision_id FROM decision_record WHERE decision_id=?",
+                        "SELECT decision_action FROM decision_record WHERE decision_id=?",
                         (item.revokes_decision_id,),
                     ).fetchone()
-                    if target is None or (target[0], target[1]) != (item.subject_type, item.subject_id):
-                        raise sqlite3.IntegrityError("revoke target missing or belongs to another subject")
-                    if target[2] == "revoke":
-                        raise sqlite3.IntegrityError("cannot revoke a revoke record")
+                    if target is None or target[0] == "revoke":
+                        raise sqlite3.IntegrityError("revoke target is missing or is itself a revoke")
                 elif item.revokes_decision_id is not None:
                     raise sqlite3.IntegrityError("only revoke decisions may name a revoke target")
-        for item in decision_rows:
             connection.execute(
                 "INSERT INTO decision_record(decision_id,decision_type,subject_type,subject_id,decision_action,previous_decision_id,revokes_decision_id,ledger_seq,decided_by_actor_id,decided_at,rationale,method_version,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (item.decision_id,item.decision_type,item.subject_type,item.subject_id,item.decision_action,item.previous_decision_id,item.revokes_decision_id,seq,item.decided_by_actor_id,item.decided_at,item.rationale,item.method_version,item.payload_json),
@@ -276,4 +288,3 @@ def _statements(script: str) -> tuple[str, ...]:
     if buffer.strip():
         raise ValueError("incomplete ledger schema statement")
     return tuple(statements)
-
