@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 SCHEMA_VERSION = 1
 
@@ -282,10 +283,15 @@ class EventStore:
     def close(self) -> None:
         self.connection.close()
 
-    def __enter__(self) -> EventStore:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         if exc_type is None:
             self.connection.commit()
         else:
