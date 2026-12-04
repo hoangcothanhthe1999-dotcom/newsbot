@@ -1290,3 +1290,160 @@ def test_review_approved_reaction_rejects_void_parent(tmp_path):
                 resolved_time_precision="instant",
                 resolved_transition_classification="non_transition",
             )
+
+
+def test_t06_concurrent_exact_candidate_is_serialized_across_200_calls(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "t06-concurrent-candidate.sqlite"
+    with EventStore(database) as seed:
+        _seed_candidate_event(seed, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+
+    kwargs = {
+        "event_id": "EVT-CANDIDATE",
+        "update_type": "substantive_update",
+        "effective_time": "2026-12-01",
+        "time_precision": "day",
+        "source_timezone": "Asia/Phnom_Penh",
+        "fact_delta": {"meeting": "held"},
+        "normalized_fact_delta_hash": "concurrent-meeting-held",
+        "reported_time": "2026-12-01T10:00:00Z",
+        "created_at": "2026-12-01T10:05:00Z",
+        "transition_classification": "non_transition",
+    }
+
+    def worker(worker_id):
+        results = []
+        with EventStore(database) as store:
+            ledger = T06Ledger(store)
+            for index in range(25):
+                result = ledger.record_candidate(
+                    update_id=f"UPD-CONCURRENT-{worker_id}-{index}",
+                    review_id=f"REV-CONCURRENT-{worker_id}-{index}",
+                    evidence_article_ids=[f"ART-C{(index % 2) + 1}"],
+                    **kwargs,
+                )
+                results.append(result["action"])
+        return results
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = [action for batch in executor.map(worker, range(8)) for action in batch]
+
+    assert len(results) == 200
+    assert results.count("created") == 1
+    assert results.count("merged_evidence") == 199
+    with EventStore(database) as verify:
+        updates = verify.connection.execute(
+            "SELECT update_id FROM event_update WHERE event_id='EVT-CANDIDATE'"
+        ).fetchall()
+        assert len(updates) == 1
+        evidence = verify.connection.execute(
+            "SELECT COUNT(*) FROM update_evidence WHERE update_id=?",
+            (updates[0]["update_id"],),
+        ).fetchone()[0]
+        assert evidence == 2
+
+
+def test_t06_correction_rejects_voided_target(tmp_path):
+    with EventStore(tmp_path / "t06-correction-void-target.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+        ledger = T06Ledger(store)
+        ledger.record_candidate(
+            update_id="UPD-ORIGINAL", review_id="REV-ORIGINAL",
+            event_id="EVT-CANDIDATE", update_type="substantive_update",
+            effective_time="2026-12-01", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"claim": "original"},
+            normalized_fact_delta_hash="hash-original", evidence_article_ids=["ART-C1"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:05:00Z",
+            transition_classification="non_transition",
+        )
+        ledger.void_update(
+            decision_id="VOID-ORIGINAL", update_id="UPD-ORIGINAL",
+            rationale="Original record invalid", decided_at="2026-12-02T10:00:00Z",
+        )
+        with pytest.raises(ValueError, match="target is voided"):
+            ledger.record_candidate(
+                update_id="UPD-CORRECTION", review_id="REV-CORRECTION",
+                event_id="EVT-CANDIDATE", update_type="correction",
+                effective_time="2026-12-03", time_precision="day",
+                source_timezone="Asia/Phnom_Penh", fact_delta={"claim": "corrected"},
+                normalized_fact_delta_hash="hash-corrected", evidence_article_ids=["ART-C2"],
+                reported_time="2026-12-03T10:00:00Z", created_at="2026-12-03T10:05:00Z",
+                transition_classification="non_transition", target_update_id="UPD-ORIGINAL",
+            )
+
+
+def test_t06_only_one_active_correction_or_retraction_per_target(tmp_path):
+    with EventStore(tmp_path / "t06-single-active-revision.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+        ledger = T06Ledger(store)
+        ledger.record_candidate(
+            update_id="UPD-ORIGINAL", review_id="REV-ORIGINAL",
+            event_id="EVT-CANDIDATE", update_type="substantive_update",
+            effective_time="2026-12-01", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"claim": "original"},
+            normalized_fact_delta_hash="hash-original", evidence_article_ids=["ART-C1"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:05:00Z",
+            transition_classification="non_transition",
+        )
+        ledger.record_candidate(
+            update_id="UPD-CORRECTION-1", review_id="REV-CORRECTION-1",
+            event_id="EVT-CANDIDATE", update_type="correction",
+            effective_time="2026-12-02", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"claim": "corrected once"},
+            normalized_fact_delta_hash="hash-corrected-1", evidence_article_ids=["ART-C2"],
+            reported_time="2026-12-02T10:00:00Z", created_at="2026-12-02T10:05:00Z",
+            transition_classification="non_transition", target_update_id="UPD-ORIGINAL",
+        )
+        with pytest.raises(ValueError, match="active correction/retraction"):
+            ledger.record_candidate(
+                update_id="UPD-CORRECTION-2", review_id="REV-CORRECTION-2",
+                event_id="EVT-CANDIDATE", update_type="correction",
+                effective_time="2026-12-03", time_precision="day",
+                source_timezone="Asia/Phnom_Penh", fact_delta={"claim": "corrected twice"},
+                normalized_fact_delta_hash="hash-corrected-2", evidence_article_ids=["ART-C2"],
+                reported_time="2026-12-03T10:00:00Z", created_at="2026-12-03T10:05:00Z",
+                transition_classification="non_transition", target_update_id="UPD-ORIGINAL",
+            )
+
+
+def test_t06_exact_match_of_voided_update_routes_to_review_not_evidence_merge(tmp_path):
+    with EventStore(tmp_path / "t06-voided-exact-match.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+        ledger = T06Ledger(store)
+        kwargs = {
+            "event_id": "EVT-CANDIDATE",
+            "update_type": "substantive_update",
+            "effective_time": "2026-12-01",
+            "time_precision": "day",
+            "source_timezone": "Asia/Phnom_Penh",
+            "fact_delta": {"meeting": "held"},
+            "normalized_fact_delta_hash": "hash-voided-exact",
+            "reported_time": "2026-12-01T10:00:00Z",
+            "created_at": "2026-12-01T10:05:00Z",
+            "transition_classification": "non_transition",
+        }
+        ledger.record_candidate(
+            update_id="UPD-VOIDED-ORIGINAL", review_id="REV-ORIGINAL",
+            evidence_article_ids=["ART-C1"], **kwargs,
+        )
+        ledger.void_update(
+            decision_id="VOID-EXACT", update_id="UPD-VOIDED-ORIGINAL",
+            rationale="Void duplicate source record", decided_at="2026-12-02T10:00:00Z",
+        )
+        result = ledger.record_candidate(
+            update_id="UPD-REPLACEMENT-CANDIDATE", review_id="REV-REPLACEMENT",
+            evidence_article_ids=["ART-C2"], **kwargs,
+        )
+        assert result["action"] == "manual_review"
+        assert result["reason"] == "other"
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM event_update WHERE event_id='EVT-CANDIDATE'"
+        ).fetchone()[0] == 1
+        review = store.connection.execute(
+            "SELECT related_update_id FROM event_update_review WHERE review_id='REV-REPLACEMENT'"
+        ).fetchone()
+        assert review["related_update_id"] == "UPD-VOIDED-ORIGINAL"
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_evidence WHERE update_id='UPD-VOIDED-ORIGINAL' AND article_id='ART-C2'"
+        ).fetchone()[0] == 0

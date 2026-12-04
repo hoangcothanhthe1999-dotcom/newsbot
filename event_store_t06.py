@@ -88,100 +88,122 @@ class T06Ledger:
         else:
             raise ValueError("Candidate must be transition or explicit non_transition")
 
-        if not self._exists("event","event_id",event_id):
-            raise ValueError("Unknown event")
-        for article_id in evidence_article_ids:
-            if not self.db.execute(
-                "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
-                (event_id,article_id),
-            ).fetchone():
-                raise ValueError("Candidate evidence article is not linked to event")
+        self._begin()
+        try:
+            if not self._exists("event","event_id",event_id):
+                raise ValueError("Unknown event")
+            for article_id in evidence_article_ids:
+                if not self.db.execute(
+                    "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                    (event_id,article_id),
+                ).fetchone():
+                    raise ValueError("Candidate evidence article is not linked to event")
 
-        family_rows=[]
-        if transition_classification=="transition":
-            family_rows=self.db.execute(
-                """SELECT u.*, i.time_precision, i.source_timezone, i.transition_state_key,
-                          i.transition_instance_id
-                   FROM event_update u JOIN event_update_t06_identity i USING(update_id)
-                   WHERE u.event_id=? AND i.transition_family_key=?""",
-                (event_id,transition_family_key),
-            ).fetchall()
-        normalized_rows=[]
-        for row in family_rows:
-            if transition_instance_id is not None and row["transition_instance_id"] != transition_instance_id:
-                continue
-            previous_interval=self._time_interval(
-                row["effective_time"],row["time_precision"],row["source_timezone"]
-            )
-            normalized_rows.append((row,previous_interval))
-        # A contradictory state that overlaps or is nearly simultaneous is ambiguous.
-        for row, previous_interval in normalized_rows:
-            if row["transition_state_key"] == transition_state_key:
-                continue
-            overlap=max(candidate_interval[0],previous_interval[0]) < min(candidate_interval[1],previous_interval[1])
-            gap=max(
-                0.0,
-                (candidate_interval[0]-previous_interval[1]).total_seconds(),
-                (previous_interval[0]-candidate_interval[1]).total_seconds(),
-            )
-            near_instant = not (
-                time_precision == "day" and row["time_precision"] == "day"
-            ) and gap <= 900
-            if overlap or near_instant:
-                return self._route_candidate_to_review(
-                    review_id=review_id,event_id=event_id,update_type=update_type,
-                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
-                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
-                    evidence_article_ids=evidence_article_ids,created_at=created_at,
-                    transition_classification="transition",transition_family_key=transition_family_key,
-                    transition_state_key=transition_state_key,
-                    time_issue="insufficient_time_to_distinguish_transitions" if overlap else "near_or_overlapping_candidate",
-                    review_reason="A contradictory state in the same transition family overlaps or is within 15 minutes; human must decide same occurrence versus recurrence",
-                    target_update_id=target_update_id,
+            family_rows=[]
+            if transition_classification=="transition":
+                family_rows=self.db.execute(
+                    """SELECT u.*, i.time_precision, i.source_timezone, i.transition_state_key,
+                              i.transition_instance_id
+                       FROM event_update u JOIN event_update_t06_identity i USING(update_id)
+                       WHERE u.event_id=? AND i.transition_family_key=?""",
+                    (event_id,transition_family_key),
+                ).fetchall()
+            normalized_rows=[]
+            for row in family_rows:
+                if transition_instance_id is not None and row["transition_instance_id"] != transition_instance_id:
+                    continue
+                previous_interval=self._time_interval(
+                    row["effective_time"],row["time_precision"],row["source_timezone"]
                 )
-        # Close ? open ? close (or another repeated state after an intervening state)
-        # is a recurrence ambiguity even when day-level intervals are separate.
-        prior_same_state = [
-            interval[0] for row, interval in normalized_rows
-            if row["transition_state_key"] == transition_state_key
-            and interval[0] <= candidate_interval[0]
-        ]
-        if prior_same_state:
-            earliest_matching = min(prior_same_state)
-            intervening = any(
-                row["transition_state_key"] != transition_state_key
-                and earliest_matching <= interval[0] <= candidate_interval[0]
-                for row, interval in normalized_rows
-            )
-            if intervening:
-                return self._route_candidate_to_review(
-                    review_id=review_id,event_id=event_id,update_type=update_type,
-                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
-                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
-                    evidence_article_ids=evidence_article_ids,created_at=created_at,
-                    transition_classification="transition",transition_family_key=transition_family_key,
-                    transition_state_key=transition_state_key,
-                    time_issue="insufficient_time_to_distinguish_transitions",
-                    review_reason="The same state recurs after an intervening contradictory state; human must merge the prior occurrence or approve a distinct recurrence",
-                    target_update_id=target_update_id,
+                normalized_rows.append((row,previous_interval))
+            # A contradictory state that overlaps or is nearly simultaneous is ambiguous.
+            for row, previous_interval in normalized_rows:
+                if row["transition_state_key"] == transition_state_key:
+                    continue
+                overlap=max(candidate_interval[0],previous_interval[0]) < min(candidate_interval[1],previous_interval[1])
+                gap=max(
+                    0.0,
+                    (candidate_interval[0]-previous_interval[1]).total_seconds(),
+                    (previous_interval[0]-candidate_interval[1]).total_seconds(),
                 )
+                near_instant = not (
+                    time_precision == "day" and row["time_precision"] == "day"
+                ) and gap <= 900
+                if overlap or near_instant:
+                    self.db.rollback()
+                    return self._route_candidate_to_review(
+                        review_id=review_id,event_id=event_id,update_type=update_type,
+                        effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                        fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                        evidence_article_ids=evidence_article_ids,created_at=created_at,
+                        transition_classification="transition",transition_family_key=transition_family_key,
+                        transition_state_key=transition_state_key,
+                        time_issue="insufficient_time_to_distinguish_transitions" if overlap else "near_or_overlapping_candidate",
+                        review_reason="A contradictory state in the same transition family overlaps or is within 15 minutes; human must decide same occurrence versus recurrence",
+                        target_update_id=target_update_id,
+                    )
+            # Close ? open ? close (or another repeated state after an intervening state)
+            # is a recurrence ambiguity even when day-level intervals are separate.
+            prior_same_state = [
+                interval[0] for row, interval in normalized_rows
+                if row["transition_state_key"] == transition_state_key
+                and interval[0] <= candidate_interval[0]
+            ]
+            if prior_same_state:
+                earliest_matching = min(prior_same_state)
+                intervening = any(
+                    row["transition_state_key"] != transition_state_key
+                    and earliest_matching <= interval[0] <= candidate_interval[0]
+                    for row, interval in normalized_rows
+                )
+                if intervening:
+                    self.db.rollback()
+                    return self._route_candidate_to_review(
+                        review_id=review_id,event_id=event_id,update_type=update_type,
+                        effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                        fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                        evidence_article_ids=evidence_article_ids,created_at=created_at,
+                        transition_classification="transition",transition_family_key=transition_family_key,
+                        transition_state_key=transition_state_key,
+                        time_issue="insufficient_time_to_distinguish_transitions",
+                        review_reason="The same state recurs after an intervening contradictory state; human must merge the prior occurrence or approve a distinct recurrence",
+                        target_update_id=target_update_id,
+                    )
 
-        exact=self.db.execute(
-            """SELECT u.update_id FROM event_update u
-               JOIN event_update_t06_identity i USING(update_id)
-               WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
-                 AND i.time_precision=? AND i.normalized_fact_delta_hash=?
-                 AND COALESCE(i.target_update_id,'')=COALESCE(?,'')
-                 AND COALESCE(i.transition_instance_id,'')=COALESCE(?,'')
-                 AND i.transition_classification=?
-                 AND COALESCE(i.transition_family_key,'')=COALESCE(?,'')
-                 AND COALESCE(i.transition_state_key,'')=COALESCE(?,'')""",
-            (event_id,update_type,effective_time,time_precision,normalized_fact_delta_hash,
-             target_update_id,transition_instance_id,transition_classification,
-             transition_family_key,transition_state_key),
-        ).fetchone()
+            exact=self.db.execute(
+                """SELECT u.update_id FROM event_update u
+                   JOIN event_update_t06_identity i USING(update_id)
+                   WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
+                     AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                     AND COALESCE(i.target_update_id,'')=COALESCE(?,'')
+                     AND COALESCE(i.transition_instance_id,'')=COALESCE(?,'')
+                     AND i.transition_classification=?
+                     AND COALESCE(i.transition_family_key,'')=COALESCE(?,'')
+                     AND COALESCE(i.transition_state_key,'')=COALESCE(?,'')""",
+                (event_id,update_type,effective_time,time_precision,normalized_fact_delta_hash,
+                 target_update_id,transition_instance_id,transition_classification,
+                 transition_family_key,transition_state_key),
+            ).fetchone()
+        except BaseException:
+            self.db.rollback()
+            raise
+
         if exact is not None:
-            self._begin()
+            if self._exists("update_record_status_decision", "update_id", exact["update_id"]):
+                self.db.rollback()
+                return self._route_candidate_to_review(
+                    review_id=review_id,event_id=event_id,update_type=update_type,
+                    effective_time=effective_time,time_precision=time_precision,
+                    source_timezone=source_timezone,fact_delta=fact_delta,
+                    normalized_fact_delta_hash=normalized_fact_delta_hash,
+                    evidence_article_ids=evidence_article_ids,created_at=created_at,
+                    transition_classification=transition_classification,
+                    transition_family_key=transition_family_key,
+                    transition_state_key=transition_state_key,
+                    time_issue="other",
+                    review_reason="Exact logical match is voided; human must decide whether this is a distinct replacement update",
+                    target_update_id=exact["update_id"],
+                )
             try:
                 for article_id in evidence_article_ids:
                     exists=self.db.execute(
@@ -199,7 +221,6 @@ class T06Ledger:
                 raise
             return {"action":"merged_evidence","update_id":exact["update_id"]}
 
-        self._begin()
         try:
             if update_type in {"correction","retraction"}:
                 if target_update_id is None:
@@ -209,6 +230,20 @@ class T06Ledger:
                 ).fetchone()
                 if target is None or target["event_id"] != event_id:
                     raise ValueError("Correction/retraction target must exist in the same event")
+                if self._exists("update_record_status_decision", "update_id", target_update_id):
+                    raise ValueError("Correction/retraction target is voided")
+                active_revision = self.db.execute(
+                    """SELECT u.update_id FROM event_update_t06_identity i
+                       JOIN event_update u USING(update_id)
+                       WHERE i.target_update_id=?
+                         AND u.update_type IN ('correction','retraction')
+                         AND NOT EXISTS (
+                             SELECT 1 FROM update_record_status_decision v WHERE v.update_id=u.update_id
+                         )""",
+                    (target_update_id,),
+                ).fetchone()
+                if active_revision is not None:
+                    raise ValueError("Target already has an active correction/retraction")
             self.db.execute(
                 """INSERT INTO event_update
                 (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
@@ -391,6 +426,20 @@ class T06Ledger:
                     ).fetchone()
                     if target is None or target["event_id"] != review["event_id"]:
                         raise ValueError("Correction/retraction target must exist in the same event")
+                    if self._exists("update_record_status_decision", "update_id", review["related_update_id"]):
+                        raise ValueError("Correction/retraction target is voided")
+                    active_revision = self.db.execute(
+                        """SELECT u.update_id FROM event_update_t06_identity i
+                           JOIN event_update u USING(update_id)
+                           WHERE i.target_update_id=?
+                             AND u.update_type IN ('correction','retraction')
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM update_record_status_decision v WHERE v.update_id=u.update_id
+                             )""",
+                        (review["related_update_id"],),
+                    ).fetchone()
+                    if active_revision is not None:
+                        raise ValueError("Target already has an active correction/retraction")
                 if review["proposed_update_type"] == "reaction" and review["related_update_id"] is not None:
                     parent = self.db.execute(
                         "SELECT event_id FROM event_update WHERE update_id=?",
