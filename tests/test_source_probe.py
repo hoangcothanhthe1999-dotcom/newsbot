@@ -58,7 +58,7 @@ def test_redirect_handler_rejects_private_destination(monkeypatch):
     monkeypatch.setattr(probe, "_public_url_ok", lambda url: not url.startswith("http://127.0.0.1"))
     handler = probe.PublicRedirectHandler()
     with pytest.raises(URLError, match="not a public"):
-        handler.redirect_request(Request("https://public.example/"), BytesIO(), 302, "Found", HTTPHTTPMessage(), "http://127.0.0.1/metadata")
+        handler.redirect_request(Request("https://public.example/"), BytesIO(), 302, "Found", HTTPMessage(), "http://127.0.0.1/metadata")
 
 
 def test_parse_urls_caps_input_count():
