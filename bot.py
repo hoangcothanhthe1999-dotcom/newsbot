@@ -3049,6 +3049,10 @@ COURTESY_SUBSTANTIVE_WORDS = (
     "ชายแดน", "กองทัพ", "ความมั่นคง", "ข้อตกลง", "สนธิสัญญา",
     "การลงทุน", "การค้า", "คว่ำบาตร", "หยุดยิง",
     "边境", "军事", "安全", "协议", "条约", "投资", "贸易", "制裁", "停火",
+    "loan", "tariff", "cracking down", "crackdown", "announces", "announced",
+    "asks", "seeks", "pledges", "fatf", "grey list", "grey-list", "prisoner of war",
+    "prisoners of war", "pow", "icrc", "international committee of red cross",
+    "held in thailand", "detained", "captives", "关税", "下调", "宣布",
 )
 
 
@@ -3062,9 +3066,11 @@ def _courtesy_has_term(text, term):
 
 
 def is_courtesy_letter_only(it):
-    """Chỉ loại thư xã giao rõ ràng; 'congratulates' đơn lẻ phải chuyển AI, không loại cứng."""
-    t = re.sub(r"[\u200b\u2060\ufeff]", "", str(it.get("title", "")).lower())
-    explicit = any(w in t for w in COURTESY_LETTER_WORDS)
+    """Chỉ loại khi tiêu đề thuần thư/chúc mừng nghi lễ; mọi mệnh đề thực chất chuyển AI quyết."""
+    t = re.sub(r"[\\u200b\\u2060\\ufeff]", "", str(it.get("title", "")).casefold())
+    explicit = any(w in t for w in COURTESY_LETTER_WORDS if w != "điện mừng")
+    # "điện mừng" phải là hành vi gửi điện, không khớp nhầm trong "thủy điện mừng ...".
+    explicit = explicit or re.search(r"(?:^|\\b(?:gửi|trao))\\s*điện mừng\\b", t) is not None
     congratulation_verb = any(_courtesy_has_term(t, w) for w in COURTESY_CONGRATULATION_VERBS)
     ceremonial = any(_courtesy_has_term(t, w) for w in COURTESY_CEREMONIAL_MARKERS)
     courtesy = explicit or (congratulation_verb and ceremonial)
@@ -3079,6 +3085,8 @@ RED_CROSS_SUBSTANTIVE_CONTEXT = (
     "sanction", "national emergency", "cross-border", "displaced people",
     "evacuation", "border conflict", "sovereignty",
     "ព្រំដែន", "កងទ័ព", "សន្តិសុខ", "ឈប់បាញ់",
+    "prisoner of war", "prisoners of war", "pow", "icrc", "held in thailand",
+    "detained", "captives", "hostages", "detainees",
 )
 
 
