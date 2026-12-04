@@ -168,6 +168,19 @@ def test_claims_and_evidence_keep_attribution_and_source_independence(tmp_path):
         )
         store.append("event", event_record())
         store.append(
+            "event_article",
+            {
+                "relation_id": "REL-CLAIM",
+                "event_id": "EVT-001",
+                "article_id": "ART-001",
+                "classification": "new_event",
+                "match_confidence": "high",
+                "decision_rationale": "Article is linked to this event.",
+                "review_status": "reviewed",
+                "created_at": "2026-12-01T08:03:00Z",
+            },
+        )
+        store.append(
             "claim",
             {
                 "claim_id": "CLM-001",
@@ -249,3 +262,101 @@ def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
 def test_event_store_rejects_remote_database_urls(tmp_path):
     with pytest.raises(ValueError, match="cục bộ"):
         EventStore("https://database.example/events.sqlite")
+
+
+def test_correction_cannot_supersede_an_update_from_another_event(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        store.append("event", event_record("EVT-001"))
+        store.append("event", event_record("EVT-002"))
+        store.append(
+            "event_update",
+            {
+                "update_id": "UPD-001",
+                "event_id": "EVT-001",
+                "update_type": "substantive_update",
+                "reported_time": "2026-12-01T10:00:00Z",
+                "fact_delta_json": {"status": "ongoing"},
+                "evidence_article_ids_json": [],
+                "confidence_band": "medium",
+                "verification_status": "unverified",
+            },
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="same event"):
+            store.append(
+                "event_update",
+                {
+                    "update_id": "UPD-002",
+                    "event_id": "EVT-002",
+                    "update_type": "correction",
+                    "reported_time": "2026-12-01T11:00:00Z",
+                    "fact_delta_json": {"date": {"old": "Dec 1", "new": "Dec 2"}},
+                    "evidence_article_ids_json": [],
+                    "confidence_band": "high",
+                    "verification_status": "verified",
+                    "supersedes_update_id": "UPD-001",
+                },
+            )
+
+
+def test_invalid_json_payload_is_rejected(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        record = article_record(raw_metadata_json="{not-json")
+        with pytest.raises(ValueError, match="Invalid JSON"):
+            store.append("article", record)
+
+
+def test_claim_and_evidence_must_match_the_same_event_article(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        store.append("article", article_record("ART-001"))
+        store.append("article", article_record("ART-002", original_url="https://example.org/other"))
+        store.append("event", event_record())
+        store.append(
+            "event_article",
+            {
+                "relation_id": "REL-001",
+                "event_id": "EVT-001",
+                "article_id": "ART-001",
+                "classification": "new_event",
+                "match_confidence": "high",
+                "decision_rationale": "Article belongs to event.",
+                "review_status": "reviewed",
+                "created_at": "2026-12-01T08:03:00Z",
+            },
+        )
+        store.append(
+            "entity",
+            {
+                "entity_id": "ACTOR-CPC",
+                "entity_type": "government",
+                "canonical_name": "Cambodian Government",
+                "created_at": "2026-12-01T08:00:00Z",
+            },
+        )
+        store.append(
+            "claim",
+            {
+                "claim_id": "CLM-001",
+                "event_id": "EVT-001",
+                "article_id": "ART-001",
+                "subject_id": "ACTOR-CPC",
+                "predicate": "announced",
+                "object_value": "ceasefire talks",
+                "reported_time": "2026-12-01T08:02:00Z",
+                "attribution": "Cambodian Government said",
+                "verification_status": "unverified",
+            },
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            store.append(
+                "evidence",
+                {
+                    "evidence_id": "EVD-WRONG-ARTICLE",
+                    "article_id": "ART-002",
+                    "claim_id": "CLM-001",
+                    "evidence_type": "official_statement",
+                    "source_family": "example-wire",
+                    "independence_group": "wire-1",
+                    "excerpt_or_locator": "paragraph 2",
+                    "captured_at": "2026-12-01T08:03:00Z",
+                },
+            )
