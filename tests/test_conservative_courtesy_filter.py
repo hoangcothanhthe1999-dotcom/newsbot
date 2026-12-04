@@ -36,6 +36,7 @@ def item(title, desc=""):
         "ส่งสารแสดงความยินดีเนื่องในวันชาติ",
         "中国领导人向柬埔寨致贺电庆祝国庆",
         "Thủ tướng gửi thư cảm ơn nhân dịp Quốc khánh",
+        "Hun Sen congratulates Lao leader on unanimous re-election",
     ],
 )
 def test_pure_ceremonial_courtesy_is_hard_dropped(bot, title):
@@ -54,7 +55,6 @@ def test_pure_ceremonial_courtesy_is_hard_dropped(bot, title):
         "Thủ tướng Campuchia gửi thư cảm ơn Việt Nam hỗ trợ phân giới biên giới",
         "特朗普向洪玛奈致贺电 宣布下调柬埔寨关税",
         "Campuchia khánh thành nhà máy thủy điện mừng Quốc khánh",
-        "Hun Sen congratulates Lao leader on unanimous re-election",
         "The parties reached accordance with the investment agreement",
     ],
 )
