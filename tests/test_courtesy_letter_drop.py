@@ -57,8 +57,20 @@ def test_tourist_arrivals_economic_signal_reaches_ai_gate():
 def test_red_cross_hiv_social_activity_is_not_hard_kept():
     title = "សម្តេចកិត្តិព្រឹទ្ធបណ្ឌិត ប៊ុន រ៉ានី ហ៊ុនសែន ប្រធានកាកបាទក្រហមកម្ពុជា និងជា\u200bឥស្សរជនឆ្នើម ឆ្លើយតបមេរោគអេដស៍ ជំងឺអេដស៍ និងការអភិវឌ្ឍ"
     candidate = item(title, "t.me", True)
-    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is None
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is False
     assert bot.fallback_ok(candidate) is False
+
+
+def test_routine_red_cross_relief_is_hard_dropped():
+    candidate = item("Cambodian Red Cross distributes relief to vulnerable families in Pursat", "t.me", True)
+    assert bot.is_routine_red_cross_activity(candidate) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is False
+
+
+def test_red_cross_border_security_activity_is_not_hard_dropped():
+    candidate = item("Cambodian Red Cross supports evacuation of border communities after security clash", "freshnewsasia.com", False)
+    assert bot.is_routine_red_cross_activity(candidate) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
 
 
 def test_congratulates_with_tariff_change_is_not_hard_dropped():
