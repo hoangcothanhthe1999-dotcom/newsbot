@@ -235,20 +235,20 @@ When an offline classifier exists, run deterministic replay with pinned model/ru
 This proposal does not approve schema v2, implementation, migration, merge or production use. PR #219 remains Draft until Gates A-C are evidenced. V1 must not be treated as stable or used to load real Newsbot data.
 
 
-## 12. Gate A remediation addendum — normative decisions
+## 12. Integrated decision, eligibility, verification and event-history rules
 
-This section resolves the ambiguities raised by the independent review. If any earlier paragraph conflicts with this addendum, this addendum is the controlling design proposal. It remains documentation only.
+This section is integrated into the primary model; it is not an override addendum. It remains a documentation-only proposal.
 
 ### 12.1 Accepted event–article membership and evidence eligibility (C1)
 
 An event–article relation is **accepted** only when its current projected decision has:
 - `decision_action = assert` or a non-revoked successor in the single decision chain;
 - `review_status = reviewed`;
-- `membership_status = accepted`;
+- `membership_status = accepted`; (membership_status is a declared field, distinct from match_confidence)
 - `classification` in `duplicate, substantive_update, correction, reaction` (or an explicitly reviewed multi-event relation); and
 - no active revoke/reject decision.
 
-`new_event` is not accepted membership in an existing event; it creates a candidate event identity and may be accepted only after that event exists and the relation is reviewed. `unreviewed`, `needs_review`, `rejected`, `revoked`, and `uncertain` are never eligible.
+A reviewed `new_event` may be accepted as the founding article membership after its event identity is created. It is eligible as provenance for what that source reported, not as independent corroboration or proof of underlying truth. `uncertain` is a match_confidence, not a membership status; unreviewed, needs_review, rejected and revoked memberships are ineligible.
 
 Add append-only `EVENT_EVIDENCE_ELIGIBILITY_DECISION`:
 - `eligibility_decision_id`, `event_id`, `article_id`;
@@ -277,14 +277,14 @@ Every CLAIM_VERIFICATION_DECISION must include `verification_scope`:
 - `existence_only`: verifies existence of a document/event/record without validating all its contents.
 A decision applies to exactly one scope. The same claim may have separate decisions per scope. A government or spokesperson publication may support `attribution=verified` while the underlying claim remains `unverified` or `disputed`. A `verified` decision for `underlying_truth` requires qualifying evidence and the claim-type policy; attribution evidence alone cannot satisfy it.
 
-### 12.4 One linear decision history per event–article pair (C2)
+### 12.4 Shared append-only decision-chain contract
 
-For each (event_id, article_id), decisions form exactly one linear chain:
+Apply one chain protocol to event-article, eligibility, independence, evidence-link, claim/update verification, alias and update-correction decisions. For every logical subject, decisions form exactly one linear chain:
 - The first assertion has no predecessor.
-- Every later decision references the immediately preceding current chain head via `supersedes_decision_id`.
+- Every later decision references the immediately preceding current chain head via `previous_decision_id`; a separate `revokes_decision_id` identifies the decision being withdrawn.
 - A predecessor may have at most one direct successor; enforce with a partial UNIQUE index on non-NULL `supersedes_decision_id` plus transaction-time validation of pair identity.
 - A decision cannot supersede itself, a decision from another pair, or a descendant; reject cycles.
-- A revoke is an immutable decision targeting the current head. It deactivates that head and restores the nearest earlier non-revoked decision in the same chain as current. It does not erase or mutate the revoked row.
+- A revoke is a new immutable row: `previous_decision_id` points to the current head and `revokes_decision_id` identifies the exact assertion withdrawn. The revoke row becomes the new head; projection excludes the withdrawn assertion and restores the nearest earlier non-revoked value. Further decisions point to the revoke row, preserving a linear chain.
 - If the restored predecessor is itself revoked, continue walking backward. If no valid predecessor remains, the pair has no current accepted decision.
 - Reinstatement is a new assertion appended after the revoke, referencing the latest chain head/revocation record; it does not edit history.
 
@@ -298,7 +298,7 @@ Add append-only `EVENT_UPDATE_VERIFICATION_DECISION`, parallel to claim verifica
 - `rationale`, `method_version`, `decided_at`, `supersedes_verification_decision_id`, `decision_action`.
 A current `verified` update requires at least one current, eligible, supporting UPDATE_EVIDENCE link. Verification must be recalculated when evidence eligibility or independence decisions change. `verified` in a stale historical decision is not sufficient.
 
-Use **one source of truth** for correction targeting: `EVENT_UPDATE.target_update_id`. Remove the overlapping `UPDATE_REVISION` target field; if a revision audit table is retained, it references the correction/retraction update ID and records the decision only, never a second target. A correction/retraction must target exactly one earlier update; reaction and substantive_update must have NULL target. A target may have at most one active correction/retraction successor. A correction can itself be corrected or retracted by a later correction/retraction, forming a linear chain. Revoking a mistaken correction restores the nearest valid prior interpretation; it does not silently delete the correction. Retraction is an explicit update type and maps to the existing five-label vocabulary as follows: the article-level classification remains `correction`; the update subtype is `retraction`; the default action is preserve history and send only if material under existing policy. Retraction is not a sixth classifier label.
+Use **one source of truth** for correction targeting: `EVENT_UPDATE.target_update_id`. Remove the overlapping `UPDATE_REVISION` target field; if a revision audit table is retained, it references the correction/retraction update ID and records the decision only, never a second target. A correction/retraction must target exactly one earlier update; reaction and substantive_update must have NULL target. A target may have at most one active correction/retraction successor; the uniqueness rule applies only to active successors, so a replacement correction is permitted after the prior correction is explicitly revoked. A correction can itself be corrected or retracted by a later correction/retraction, forming a linear chain. Add an append-only UPDATE_DECISION revoke record for a mistaken system correction; it restores the nearest valid prior interpretation and is distinct from publisher retraction. Retraction is an explicit update type and maps to the existing five-label vocabulary as follows: the article-level classification remains `correction`; the update subtype is `retraction`; the default action is preserve history and send only if material under existing policy. Retraction is not a sixth classifier label.
 
 "Earlier" is determined by `recorded_at` (server ingestion/ledger time) for ordering and concurrency safety; `reported_time` and `effective_time` are factual metadata and may be later/earlier without changing append order. Require target `recorded_at < correction.recorded_at`. Store all times as parsed UTC instants.
 
@@ -308,7 +308,7 @@ Define `EVENT_ALIAS_DECISION` as append-only:
 - `alias_decision_id`, `source_event_id`, `target_event_id` (nullable for split fan-out);
 - `operation_id`, `decision_type`: `merge_redirect, split_fanout, revoke_redirect`;
 - `decided_at`, `decided_by_actor_id`, `rationale`, `supersedes_alias_decision_id`.
-A merge redirects one or more source event IDs to exactly one surviving target. A split maps the historical source event ID to a set of resulting event IDs; it must not pretend that a single old ID resolves to one new ID.
+A merge redirects one or more source event IDs to exactly one surviving target. A split maps the historical source event ID to an explicit set of resulting event IDs stored in child rows `EVENT_OPERATION_TARGET(operation_id, target_event_id, target_role, ledger_seq)`, not a nullable scalar target.
 
 Replace singular `resolve_current_event(event_id)` with:
 - `resolve_event_targets(event_id, as_of)` → ordered set of current event IDs plus resolution status `single, split, unresolved, cycle_error`;
@@ -317,7 +317,7 @@ All CLAIM, EVENT_UPDATE, ASSESSMENT and article-event reads resolve through the 
 
 For merge/split, EVENT_OPERATION must reference an explicit `EVENT_OPERATION_MEMBER` set containing each source event, result event and operation role (`source, result`). The operation also records reviewer actor ID, reviewer role, approval timestamp, rationale, evidence IDs and operation payload hash. AI/model actors may propose but cannot approve or commit merge/split. A merge/split is rejected unless an authorized human reviewer is recorded; a rationale string alone is insufficient.
 
-Split assigns every affected object to exactly one result event or `unresolved`; a multi-event article may have separate article-event relation objects for each event. If an old event ID fans out to multiple results, event-level resolution returns the set and never guesses. A correction/update is considered same-event only when both target and correction resolve to the same single current event at the decision's `recorded_at`. If a split places them in different events, the correction is projected as `cross_split_conflict` and requires human review; do not auto-reattach or silently move either object.
+Split assigns every affected object to exactly one result event or `unresolved`; a multi-event article may have separate article-event relation objects for each event. If an old event ID fans out to multiple results, event-level resolution returns the set and never guesses. Whether a correction/update remains same-event is evaluated against the current object/event assignment at the requested `as_of` projection, not frozen at the correction's recorded_at. If a split places them in different events, the correction is projected as `cross_split_conflict` and requires human review; do not auto-reattach or silently move either object.
 
 Undo is a new audited operation with inverse assignments. Objects created after a merge remain attached to the merged event unless the human-approved undo operation explicitly assigns each such object to a restored event or marks it unresolved. Undo cannot infer destination from creation time alone. The operation must enumerate all affected post-merge objects at its transaction snapshot and include them in the inverse assignment set; otherwise undo is rejected as incomplete.
 
@@ -332,7 +332,7 @@ Never treat a system extraction correction as proof that the source itself retra
 
 ### 12.8 Concurrency and transaction isolation (H7, P1)
 
-Every write transaction that validates a single active successor, cycle absence, one active target, or object assignment must begin with `BEGIN IMMEDIATE` before reading the relevant current projection. This obtains the SQLite reserved write lock before validation, preventing two writers from both passing the same check. Back it with partial UNIQUE indexes wherever expressible; application checks alone are insufficient.
+Every write transaction that validates a single active successor, cycle absence, one active target, or object assignment must begin with `BEGIN IMMEDIATE` before reading the current projection; allocate strictly increasing ledger_seq in that same transaction. This obtains the SQLite reserved write lock before validation, preventing two writers from both passing the same check. Back it with partial UNIQUE indexes wherever expressible; application checks alone are insufficient.
 
 Connection contract:
 - `isolation_level = None` (explicit transaction control);
@@ -349,7 +349,7 @@ An assessment whose inputs are split across different resulting events becomes `
 
 The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`. `retraction`, `hold_unverified`, `needs_review`, `no_update`, `send`, `record_only`, `manual_review` and `hold` are update subtypes, states or policy actions—not classifier labels. Classification, verification status and policy action are separate projections. Preserve the existing five-label semantics/default actions in the source specification; no schema enum may silently add or substitute a sixth label.
 
-### 12.10 Required current-state projection contract
+### 12.10 Required current-state projection contract and executable examples
 
 The design is not Gate A complete until implementation-independent projection tables/views are specified and testable. At minimum define deterministic inputs and outputs for:
 
@@ -364,8 +364,29 @@ The design is not Gate A complete until implementation-independent projection ta
 | Current object assignment | Object origin + assignment decisions | Exactly one current event or unresolved/ambiguous |
 | Current assessment validity | Assessment inputs + event assignment + later split/merge | Valid / invalidated_by_split / needs_reassessment |
 
-All projections accept an explicit `as_of` timestamp and have deterministic ordering/tie-break rules. They must fail closed on broken chains, duplicate active successors, cycles, missing human approval or incomplete split/undo mappings.
+All projections accept explicit `as_of_ledger_seq` and deterministic ordering. They must fail closed on broken chains, duplicate active successors, cycles, missing human approval or incomplete split/undo mappings.
 
-## 13. Gate A status after this addendum
 
-This addendum is a design response to the review, not evidence of acceptance. Gate A remains **NOT PASSED** until C independently confirms the changed sections and the original v0.1 source specification is available in the repository for direct comparison. No DDL, schema code, migration, data loading, merge or production use is authorized by this document.
+
+#### P0 decision-chain examples and expected projections
+
+| Finding | Append-only input sequence | Expected state |
+|---|---|---|
+| P0-1 revoke | D1 assert; D2 supersede D1; D3 previous=D2, revokes=D2 | Head D3; D2 inactive; D1 restored current |
+| P0-1 repeated revoke | D1 assert; D2 revoke D1; D3 previous=D2, revokes=D1 | Linear chain; no dangling head |
+| P0-2 founding article | A1 new_event, reviewed, membership accepted; create E1 and claim C1 | A1 eligible as provenance for E1; not independent corroboration |
+| P0-2 uncertain article | A2 match_confidence=uncertain, membership=candidate | Ineligible until reviewed and accepted |
+| P0-3 merge | E1/A1 and E2/A2 eligible; merge to E3 with object assignments | Claims resolve to E3; eligibility projected through assignment, no duplicate decision roots |
+| P0-3 split | E3→E4,E5; O1→E4, O2→E5 | Eligibility follows each relation/object; no blind copy to both children |
+| P0-3 undo | Merge; create O3 after merge; undo explicitly assigns O3 or unresolved | Incomplete undo rejected; no inferred destination |
+| P0-4 revoke eligibility | EL1 eligible; EL2 previous=EL1 revokes=EL1 | EL2 is head; EL1 inactive |
+| P0-4 late syndication | I1 independent; I2 supersedes I1 as syndicated | Current syndicated; earlier as-of projection retains prior value |
+| P0-4 revoke verification | V1 verified; V2 revokes V1 | Current verification no longer verified |
+| P0-5 revoke wrong correction | U1 fact; U2 correction targets U1; UPDATE_DECISION revokes U2 | U1 interpretation restored; U2 retained as revoked system correction |
+| P0-5 replacement correction | U1; U2 correction; revoke U2; U3 replacement targets U1 | U3 only active correction successor |
+| P0-5 publisher retraction | U1; U2 publisher retraction targets U1 | U1 retained; current interpretation retracted; article label remains correction |
+| P0-6 later split | seq10 U1/U2 same event and correction valid; seq20 split U1→E2, U2→E3 | as_of 10 valid; as_of 20 cross_split_conflict/manual review |
+
+The shared chain contract must be tested for every decision ledger, not only event-article decisions.## 13. Remaining Gate A evidence requirements
+
+The integrated design addresses the six P0 findings at proposal level only; it is not evidence of acceptance. Gate A remains **NOT PASSED** until C independently confirms the changed sections and the original v0.1 source specification is available in the repository for direct comparison. No DDL, schema code, migration, data loading, merge or production use is authorized by this document.
