@@ -31,7 +31,7 @@
 
 ### 3.0 Database-wide ledger sequence
 
-`LEDGER_CLOCK` is a singleton row (`clock_id=1`, `last_ledger_seq`). `LEDGER_ENTRY` is the immutable append-batch registry (`ledger_seq` PRIMARY KEY, `batch_id` UNIQUE, `entry_type`, `recorded_at`, `actor_id`, `payload_hash`). Because one logical batch may append multiple objects, `LEDGER_ENTRY_OBJECT` maps that sequence to every affected row: (`ledger_seq` FK, `object_type`, `object_id`, `entry_role`), primary key (`ledger_seq`, `object_type`, `object_id`, `entry_role`). `LEDGER_ENTRY` does not pretend one batch has only one object. Every fact row and decision row carries `ledger_seq` as an FK to `LEDGER_ENTRY`; child tables do not declare UNIQUE on `ledger_seq`, so multiple rows in one atomic batch may share it. The sequence is allocated once per batch under `BEGIN IMMEDIATE`; the clock is incremented, one LEDGER_ENTRY and all LEDGER_ENTRY_OBJECT rows are inserted, then all fact/decision rows are appended with that sequence. No table-local counter is permitted. A batch may contain at most one decision for any (`subject_type`, `subject_id`); enforce `UNIQUE(ledger_seq, subject_type, subject_id)` on a decision-entry registry or equivalent transaction-time validation. Sequence allocation and all dependent inserts commit or roll back together. `as_of_ledger_seq=N` includes only rows with `ledger_seq <= N`; later corrections, assignments, decisions and operations are invisible to that projection.
+`LEDGER_CLOCK` is a singleton row (`clock_id=1`, `last_ledger_seq`). `LEDGER_ENTRY` is the immutable append-batch registry (`ledger_seq` PRIMARY KEY, `batch_id` UNIQUE, `entry_type`, `recorded_at`, `actor_id`, `payload_hash`). Because one logical batch may append multiple objects, `LEDGER_ENTRY_OBJECT` maps that sequence to every affected row: (`ledger_seq` FK, `object_type`, `object_id`, `entry_role`), primary key (`ledger_seq`, `object_type`, `object_id`, `entry_role`). Every fact and decision row stores `ledger_seq` as a foreign key only; no child table declares UNIQUE on that column. The sequence is allocated once per batch under `BEGIN IMMEDIATE`; all batch objects share it. No table-local counter is permitted. To enforce at most one decision for a given subject in a batch, define `DECISION_SUBJECT_SEQ` with columns (`ledger_seq` FK to LEDGER_ENTRY, `subject_type`, `subject_id`, `decision_id` UNIQUE/FK to the decision row), PRIMARY KEY (`ledger_seq`, `subject_type`, `subject_id`). Every decision insert MUST insert exactly one matching guard row in the same transaction; the primary key is the sole enforcement mechanism and rejects a second decision for the same subject and sequence. No alternative/application-only enforcement is permitted. Sequence allocation, guard rows and all dependent inserts commit or roll back together. `as_of_ledger_seq=N` includes only rows with `ledger_seq <= N`; later corrections, assignments, decisions and operations are invisible to that projection.
 
 ### 3.1 ARTICLE
 
@@ -52,9 +52,9 @@ Do not make canonical_url globally unique: live blogs and evolving pages may pub
 
 ### 3.3 EVENT identity and EVENT projection
 
-`EVENT_IDENTITY` is the immutable event-identity table only: `event_id` primary key; `created_at`; `ledger_seq` FK to LEDGER_ENTRY. All foreign keys that refer to the immutable event identity target `EVENT_IDENTITY.event_id`. No mutable status, last-updated timestamp or current-assessment pointer is stored on this base table.
+`EVENT_IDENTITY` stores the immutable creation snapshot and identity: `event_id` primary key; `canonical_title`; `topic`; `event_type`; `primary_actor_ids_json`; `location_ids_json`; `first_seen_at`; `initial_status` (always `candidate` for a newly created event); `created_at`; `ledger_seq` FK to LEDGER_ENTRY. These are real stored values, not inferred placeholders. The initial attribute values never change in this row. All foreign keys that refer to event identity target `EVENT_IDENTITY.event_id`.
 
-The logical v0.1 §4.8 `EVENT` record is exposed as the `EVENT` read-only view: `event_id`; `canonical_title`; `topic`; `event_type`; `status` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id`. These fields are derived deterministically from immutable identity, article/claim/update/operation/assessment facts and their decisions at the requested `as_of_ledger_seq`. The view is not directly writable; changes append facts/decisions and rebuild the projection.
+The logical v0.1 §4.8 `EVENT` record is exposed as the `EVENT` read-only view: `event_id`; `canonical_title`; `topic`; `event_type`; `status` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id`. The view starts with the stored EVENT_IDENTITY snapshot and applies EVENT_ATTRIBUTE_DECISION and other explicitly specified projections as of the requested ledger sequence. It is not directly writable.
 
 ### 3.4 EVENT_CANDIDATE_DECISION
 
@@ -177,7 +177,7 @@ Every decision table below MUST contain the following common columns. No decisio
 - `ledger_seq`: strictly increasing database-wide integer allocated inside the write transaction.
 - `decided_by_actor_id`; `decided_at`; `rationale`; `method_version`.
 
-A first assertion is the sole root for a subject. Each later row points to the immediately previous head. A revoke is itself the new head: its previous_decision_id points to the former head, while revokes_decision_id points to the assertion being withdrawn. The projection walks the chain and returns the nearest earlier non-revoked value. A further revoke may withdraw that restored value; it must point to the current revoke row as previous_decision_id. The history remains linear.
+A first assertion is the sole root for a subject. For EVENT_ATTRIBUTE_DECISION the chain subject is the composite (`event_id`, `attribute_name`); all other tables use their declared stable subject key. Each later row points to the immediately previous head. A revoke is itself the new head: its previous_decision_id points to the former head, while revokes_decision_id points to the assertion being withdrawn. The projection walks the chain and returns the nearest earlier non-revoked value. A further revoke may withdraw that restored value; it must point to the current revoke row as previous_decision_id. The history remains linear.
 
 For every subject:
 - Enforce one root and at most one child per previous_decision_id with UNIQUE/partial UNIQUE constraints.
@@ -189,6 +189,8 @@ For every subject:
 ### 4.1 Decision tables and their subject keys
 
 All tables below include every common column in §4 exactly once, plus the stated domain fields.
+
+| EVENT_ATTRIBUTE_DECISION | event_id | `attribute_name` (`canonical_title, topic, event_type, primary_actor_ids_json, location_ids_json, status`); `attribute_value_json`; optional `source_operation_id`. One chain per event_id + attribute_name; status values are `candidate, ongoing, paused, concluded, disputed`. A new event starts with EVENT_IDENTITY.initial_status=`candidate`; only a published/accepted EVENT_ATTRIBUTE_DECISION with attribute_name=`status` changes it. Updates, assessments, merges and splits do not implicitly change status. Title/topic/type/actor/location changes likewise require this decision; original identity snapshot remains unchanged. |
 
 | Decision table | Stable subject key | Domain fields |
 |---|---|---|
@@ -282,6 +284,11 @@ Eligibility for each canonical version has its own `eligibility_id` root fact an
 
 A merge redirects one or more source event IDs to exactly one surviving result event. A split maps one historical event ID to an explicit set of resulting event IDs stored in EVENT_OPERATION_TARGET child rows. A split must have at least two result targets.
 
+Event attribute lifecycle rules:
+- A merge into an existing surviving event does not overwrite that event's identity snapshot or attribute decisions. Conflicting title/topic/type/actor/location values from source events are retained as provenance and require explicit EVENT_ATTRIBUTE_DECISION review on the survivor; no source value is silently copied over an existing survivor.
+- If a merge operation creates a genuinely new result event identity, its EVENT_IDENTITY creation snapshot is populated from the operation's explicitly reviewed result attributes; initial_status is `candidate`. No decision history is copied from source events.
+- Each split child is a new EVENT_IDENTITY. Its immutable creation snapshot is populated from the split operation's explicitly reviewed child attributes. If the reviewer does not explicitly provide a child attribute, copy the parent's as-of-split value as a starting snapshot and record that inheritance in the operation payload; it is not a live link. Child initial_status is `candidate`; status/attribute decisions are not copied from the parent. The historical parent remains intact and its status is not implicitly changed by the split.
+
 For every merge/split:
 - EVENT_OPERATION_MEMBER enumerates source event identities only; EVENT_OPERATION_TARGET stores the result event identities for both merge and split, so the result set is never duplicated.
 - EVENT_OBJECT_ASSIGNMENT enumerates every affected object and its assigned result, or unresolved.
@@ -294,6 +301,8 @@ For every merge/split:
 Undo is a new audited operation with inverse assignments; it never deletes history. An undo is allowed only when no later non-undone operation depends on its resulting event IDs or assignments. Otherwise dependent operations must first be undone/reconciled in reverse dependency order with human approval.
 
 Objects created after a merge must be enumerated at the undo transaction snapshot and explicitly assigned to a restored event or marked unresolved. Creation time alone never determines destination. If the undo omits any post-merge object, reject it as incomplete.
+
+`last_updated_at` in the EVENT view is the maximum `recorded_at`/`decided_at` ledger timestamp among event-scoped EVENT_ATTRIBUTE_DECISION rows and published EVENT_UPDATE rows assigned to the event at that as-of sequence; if neither exists, it equals EVENT_IDENTITY.created_at. Merge/split operation timestamps alone do not update it unless the operation creates a new event identity or appends an explicit event-attribute decision. `first_seen_at` is the immutable creation snapshot value and is never recalculated from later articles. `current_assessment_id` is the latest non-invalidated ASSESSMENT assigned to the event at that as-of sequence, ordered by assessed_at then ledger_seq; if none exists, NULL. A later split can invalidate an assessment under §7.4; the view then selects the latest remaining valid assessment or NULL.
 
 A split that places correction and target into different events produces cross_split_conflict at that as-of ledger sequence. An assessment whose inputs are divided by a split becomes invalidated_by_split; do not copy it to either child.
 
@@ -389,6 +398,7 @@ Required P0 examples:
 | P0-3 undo merge with canonical relation | Merge E1,E2→E3 creates CR3(v1) from R1,R2; create post-merge object O3; undo after dependencies reconciled | CR3(v1) remains immutable and projects inactive_due_to_undo at undo seq; this lifecycle state overrides any eligibility value restored by decision-chain revoke; R1 and R2 regain prior assignments |
 | P0-3a later origin joins existing canonical pair | E1/A1 + E2/A1 merge to E3 and CR3(v1) is reviewed accepted/eligible; later E4/A1 merges into E3 | Create CR3(v2) with complete origin set {R1,R2,R4}; v2 starts unresolved/ineligible and requires fresh human review; v1 decision chain is not inherited |
 | P0-3b merge, undo, re-merge | Merge E1,E2→E3 creates CR3(v1); undo at seq20; later merge operation joins the same event/article origin set again | Create CR3(v2) with a new relation_id and fresh eligibility root; v1 remains inactive_due_to_undo and cannot be reused; v2 starts unresolved/ineligible |
+| P1 undo merge then add R4 | CR3(v1) from {R1,R2} is accepted/eligible; merge is undone; a later new merge combines restored origins with R4 | CR3(v1) stays inactive_due_to_undo permanently with its old decisions historical only; create CR3(v2) from the complete new set {R1,R2,R4}, unresolved/ineligible. Undoing the undo operation also requires a new merge/version; v1 is never reactivated. |
 | P0-3 split | E3→E4,E5; O1→E4, O2→E5 | Each object assigned once; eligibility follows relation assignment; no copying to both |
 | P0-3 undo redirect | E1→E3 redirect asserted at seq10; undo operation at seq20 | EVENT_ALIAS_DECISION chain subject remains E1; append revoke with previous_decision_id=head(seq10), revokes_decision_id=redirect assertion; E1 no longer redirects after seq20; as_of 10 still resolves to E3 |
 | P0-3 undo | Merge; create O3 after merge; undo omits O3 | Undo rejected as incomplete |
@@ -400,6 +410,7 @@ Required P0 examples:
 | P0-5 publisher retraction | U1 substantive_update published at seq11; U2 publisher retraction targets U1 at seq20; U2 UPDATE_DECISION published at seq21 | U1 retained; interpretation retracted; article label remains correction |
 | P0-6 later split | U1 substantive_update published at seq11; U2 correction targets U1 at seq20 and is published at seq21; seq30 split assigns target/correction to E2/E3 | as_of 25 valid; as_of 30 cross_split_conflict/manual review |
 | P0-1 rebuild update as-of | U1 substantive_update fact at seq10 and published at seq11; U2 correction at seq20 and published at seq21; revoke U2 publication at seq30 | `as_of_ledger_seq=15` returns published U1 only; `as_of_ledger_seq=25` returns U1 plus published U2 correction; `as_of_ledger_seq=35` returns U1 with U2 retained historically but its publication withdrawn and prior interpretation restored |
+| P0-1 event attribute as-of | Create E1 at seq10 with title T1/topic border/event_type incident/initial_status candidate; append EVENT_ATTRIBUTE_DECISION title=T2 at seq20 | `as_of_ledger_seq=15` shows T1 and candidate; `as_of_ledger_seq=25` shows T2 and candidate; all other initial snapshot fields remain unchanged |
 
 For all decision tables, run the same root/branch/cycle/revoke tests. For concurrent successor creation, prove one writer succeeds and the other deterministically conflicts.
 
