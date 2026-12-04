@@ -3024,10 +3024,27 @@ COURTESY_LETTER_WORDS = ["letter of thanks", "letter of thank", "thank-you lette
                          "លិខិតថ្លែងអំណរគុណ", "លិខិតអបអរសាទរ", "សារអបអរសាទរ", "thư cảm ơn", "thư chúc mừng"]
 
 
+COURTESY_SUBSTANTIVE_WORDS = (
+    "agreement", "treaty", "accord", "signing", "signed", "deal", "policy",
+    "sanction", "investment", "border", "military", "army", "security",
+    "defense", "defence", "scam", "transnational", "memorandum", "mou",
+    "ceasefire", "cease-fire", "sovereignty", "territorial integrity",
+    "joint statement", "cooperation agreement", "trade agreement", "trade pact",
+    "strategic partnership", "joint project",
+    "ព្រំដែន", "កងទ័ព", "សន្តិសុខ", "កិច្ចព្រមព្រៀង", "សន្ធិសញ្ញា",
+    "វិនិយោគ", "ពាណិជ្ជកម្ម", "ទណ្ឌកម្ម", "ឈប់បាញ់",
+    "ชายแดน", "กองทัพ", "ความมั่นคง", "ข้อตกลง", "สนธิสัญญา",
+    "การลงทุน", "การค้า", "คว่ำบาตร", "หยุดยิง",
+    "边境", "军事", "安全", "协议", "条约", "投资", "贸易", "制裁", "停火",
+)
+
+
 def is_courtesy_letter_only(it):
-    """Thư cảm ơn/chúc mừng xã giao mà tiêu đề không gắn an ninh/biên giới (dùng chung danh sách chữ an toàn với lời chúc sinh nhật)."""
+    """Thư cảm ơn/chúc mừng xã giao; không loại nếu tiêu đề nêu kết quả chính sách/an ninh thực chất."""
     t = it["title"].lower()
-    return any(w in t for w in COURTESY_LETTER_WORDS) and not any(w in t for w in GREETING_SAFE_WORDS)
+    courtesy = any(w in t for w in COURTESY_LETTER_WORDS)
+    substantive = any(w in t for w in COURTESY_SUBSTANTIVE_WORDS)
+    return courtesy and not substantive and not any(w in t for w in GREETING_SAFE_WORDS)
 
 
 DRUG_ACTION_WORDS = (
