@@ -64,6 +64,38 @@ def test_courtesy_wording_does_not_drop_substantive_or_false_match_titles(bot, t
     assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
 
 
+def test_boss_confirmed_red_cross_hiv_aids_notice_is_dropped(bot):
+    title = (
+        "សម្តេចកិត្តិព្រឹទ្ធបណ្ឌិត ប៊ុន រ៉ានី ហ៊ុនសែន ប្រធានកាកបាទក្រហមកម្ពុជា "
+        "ឆ្លើយតបមេរោគអេដស៍ ជំងឺអេដស៍ និងការអភិវឌ្ឍនៅកម្ពុជា"
+    )
+    it = item(title)
+    assert bot.is_routine_red_cross_activity(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+
+
+def test_boss_confirmed_thanks_letter_is_dropped(bot):
+    it = item(
+        "លិខិតថ្លែងអំណរគុណរបស់សម្តេច ហ៊ុន សែន ជូនប្រធានព្រឹទ្ធសភានៃសាធារណរដ្ឋ"
+    )
+    assert bot.is_pure_courtesy_title(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+
+
+def test_fuel_price_story_is_kept_by_ai_fallback(bot):
+    it = item("Fuel prices drop in Cambodia starting today")
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
+    assert bot.fallback_ok(it) is True
+
+
+def test_international_tourist_arrival_statistics_survive_hard_drop_gate(bot):
+    it = item(
+        "Cambodia's international tourist arrivals plunge 42.6 per cent to 2.72 million in Jan-Oct 2026"
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is None
+    assert bot.fallback_ok(it) is True
+
+
 def test_courtesy_headline_with_substantive_excerpt_goes_to_ai(bot):
     it = item(
         "Japan sends a congratulatory message to Hun Manet on National Day",
