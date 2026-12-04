@@ -390,11 +390,26 @@ class EventStore:
             values.append(value)
         placeholders = ", ".join("?" for _ in columns)
         names = ", ".join(columns)
+        owns_transaction = not self.connection.in_transaction
         self.connection.execute(
             f"INSERT INTO {table} ({names}) VALUES ({placeholders})",
             values,
         )
-        self.connection.commit()
+        if owns_transaction:
+            self.connection.commit()
+
+    def append_batch(self, records: list[tuple[str, dict[str, Any]]]) -> None:
+        """Append multiple rows atomically; any validation/SQL error rolls back the batch."""
+        if self.connection.in_transaction:
+            raise RuntimeError("append_batch cannot run inside an existing transaction")
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            for table, record in records:
+                self.append(table, record)
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
 
     def rows(self, table: str) -> list[dict[str, Any]]:
         """Read rows from a known domain table; no arbitrary SQL is accepted."""

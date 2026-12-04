@@ -438,3 +438,34 @@ def test_event_update_golden_matrix_has_16_unique_cases_and_explicit_expectation
     required = {"id", "scenario", "title", "facts", "expected", "must_preserve"}
     assert all(required <= set(case) for case in cases)
     assert all(case["facts"] and case["must_preserve"] for case in cases)
+
+
+def test_append_batch_commits_all_rows_together(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        store.append_batch([
+            ("article", article_record()),
+            ("event", event_record()),
+        ])
+        assert store.count("article") == 1
+        assert store.count("event") == 1
+
+
+def test_append_batch_rolls_back_all_rows_when_later_insert_fails(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        with pytest.raises(ValueError, match="Missing required"):
+            store.append_batch([
+                ("article", article_record()),
+                ("event", {"event_id": "EVT-INCOMPLETE"}),
+            ])
+        assert store.count("article") == 0
+        assert store.count("event") == 0
+        assert store.connection.in_transaction is False
+
+
+def test_append_batch_rejects_nested_transaction_without_writing(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        store.connection.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="existing transaction"):
+            store.append_batch([("article", article_record())])
+        store.connection.rollback()
+        assert store.count("article") == 0
