@@ -208,7 +208,9 @@ CREATE TABLE IF NOT EXISTS claim (
     valid_time TEXT,
     reported_time TEXT NOT NULL,
     attribution TEXT NOT NULL,
-    verification_status TEXT NOT NULL CHECK (verification_status IN ('unverified','partially_verified','verified','disputed','retracted'))
+    verification_status TEXT NOT NULL CHECK (verification_status IN ('unverified','partially_verified','verified','disputed','retracted')),
+    UNIQUE(claim_id, article_id),
+    FOREIGN KEY(event_id, article_id) REFERENCES event_article(event_id, article_id)
 );
 
 CREATE TABLE IF NOT EXISTS evidence (
@@ -219,7 +221,8 @@ CREATE TABLE IF NOT EXISTS evidence (
     source_family TEXT NOT NULL,
     independence_group TEXT NOT NULL,
     excerpt_or_locator TEXT NOT NULL,
-    captured_at TEXT NOT NULL
+    captured_at TEXT NOT NULL,
+    FOREIGN KEY(claim_id, article_id) REFERENCES claim(claim_id, article_id)
 );
 
 CREATE TABLE IF NOT EXISTS assessment (
@@ -246,6 +249,17 @@ CREATE INDEX IF NOT EXISTS idx_event_article_article ON event_article(article_id
 CREATE INDEX IF NOT EXISTS idx_event_update_event_time ON event_update(event_id, reported_time);
 CREATE INDEX IF NOT EXISTS idx_claim_event ON claim(event_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_independence ON evidence(independence_group);
+
+CREATE TRIGGER IF NOT EXISTS event_update_supersedes_same_event
+BEFORE INSERT ON event_update
+WHEN NEW.supersedes_update_id IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM event_update
+    WHERE update_id = NEW.supersedes_update_id AND event_id = NEW.event_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'supersedes_update_id must belong to the same event');
+END;
 
 """
 
@@ -315,8 +329,14 @@ class EventStore:
             allowed = ENUM_VALUES.get((table, column))
             if value is not None and allowed is not None and value not in allowed:
                 raise ValueError(f"Invalid {table}.{column}: {value}")
-            if value is not None and column in JSON_COLUMNS and not isinstance(value, str):
-                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            if value is not None and column in JSON_COLUMNS:
+                if isinstance(value, str):
+                    try:
+                        json.loads(value)
+                    except json.JSONDecodeError as error:
+                        raise ValueError(f"Invalid JSON in {table}.{column}") from error
+                else:
+                    value = json.dumps(value, ensure_ascii=False, sort_keys=True)
             values.append(value)
         placeholders = ", ".join("?" for _ in columns)
         names = ", ".join(columns)
