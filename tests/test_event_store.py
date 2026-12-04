@@ -469,3 +469,336 @@ def test_append_batch_rejects_nested_transaction_without_writing(tmp_path):
             store.append_batch([("article", article_record())])
         store.connection.rollback()
         assert store.count("article") == 0
+
+def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
+    with EventStore(tmp_path / "v2.sqlite") as store:
+        tables = {
+            row["name"]
+            for row in store.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert {
+            "event_update_t06_identity",
+            "event_update_review",
+            "event_update_review_decision",
+            "update_decision",
+            "update_record_status_decision",
+            "update_relationship_decision",
+            "update_evidence",
+        } <= tables
+        review_columns = {
+            row["name"]
+            for row in store.connection.execute("PRAGMA table_info(event_update_review)")
+        }
+        assert {"review_reason", "time_issue", "transition_classification"} <= review_columns
+        assert store.connection.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()["value"] == "2"
+
+
+def test_unversioned_nonempty_database_is_rejected_before_ddl(tmp_path):
+    path = tmp_path / "unversioned.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE legacy_data (id TEXT PRIMARY KEY)")
+    connection.commit()
+    before = connection.execute(
+        "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+    ).fetchall()
+    connection.close()
+
+    with pytest.raises(RuntimeError, match="Unversioned non-empty"):
+        EventStore(path)
+
+    connection = sqlite3.connect(path)
+    after = connection.execute(
+        "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+    ).fetchall()
+    connection.close()
+    assert after == before
+
+
+def test_t06_append_only_triggers_protect_review_and_relationship_ledgers(tmp_path):
+    with EventStore(tmp_path / "v2.sqlite") as store:
+        trigger_names = {
+            row["name"]
+            for row in store.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger'"
+            )
+        }
+        assert "event_update_review_no_update" in trigger_names
+        assert "update_relationship_decision_no_delete" in trigger_names
+
+from event_store_t06 import T06Ledger
+
+
+def _seed_t06_events(store):
+    store.append("event", event_record("EVT-T06"))
+    store.connection.execute(
+        """INSERT INTO event_update
+        (update_id,event_id,update_type,reported_time,fact_delta_json,
+         evidence_article_ids_json,confidence_band,verification_status)
+        VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z',
+                '{}','[]','medium','unverified')"""
+    )
+    store.connection.commit()
+
+
+def test_reaction_with_null_related_update_creates_no_relationship_root(tmp_path):
+    with EventStore(tmp_path / "t06.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.create_reaction(
+            update_id="REACTION-NULL", event_id="EVT-T06",
+            reported_time="2026-12-04T09:00:00Z", fact_delta={"stance": "deny"},
+            evidence_article_ids=[], related_update_id=None, decided_at="2026-12-04T09:01:00Z",
+        )
+        assert ledger.relationship_projection("REACTION-NULL") is None
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_relationship_decision WHERE reaction_update_id='REACTION-NULL'"
+        ).fetchone()[0] == 0
+
+
+def test_reaction_root_can_be_explicitly_created_later_then_revoked_to_none(tmp_path):
+    with EventStore(tmp_path / "t06.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.create_reaction(
+            update_id="REACTION-LATE", event_id="EVT-T06",
+            reported_time="2026-12-04T09:00:00Z", fact_delta={"stance": "deny"},
+            evidence_article_ids=[], related_update_id=None, decided_at="2026-12-04T09:01:00Z",
+        )
+        ledger.decide_relationship(
+            decision_id="ROOT-LATE", reaction_update_id="REACTION-LATE",
+            decision_action="assert", action="retain", related_update_id="UPD-PARENT",
+            rationale="Human explicitly establishes context", evidence_article_ids=[],
+            decided_at="2026-12-04T09:02:00Z",
+        )
+        assert ledger.relationship_projection("REACTION-LATE")["related_update_id"] == "UPD-PARENT"
+        ledger.decide_relationship(
+            decision_id="REVOKE-ROOT", reaction_update_id="REACTION-LATE",
+            decision_action="revoke", action="retain", related_update_id="UPD-PARENT",
+            rationale="Withdraw mistaken root", evidence_article_ids=[],
+            decided_at="2026-12-04T09:03:00Z",
+        )
+        assert ledger.relationship_projection("REACTION-LATE") is None
+
+
+def test_revoke_detach_cannot_resurrect_a_voided_parent(tmp_path):
+    with EventStore(tmp_path / "t06.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.create_reaction(
+            update_id="REACTION-DETACH", event_id="EVT-T06",
+            reported_time="2026-12-04T09:00:00Z", fact_delta={"stance": "deny"},
+            evidence_article_ids=[], related_update_id="UPD-PARENT", decided_at="2026-12-04T09:01:00Z",
+        )
+        ledger.decide_relationship(
+            decision_id="DETACH-1", reaction_update_id="REACTION-DETACH",
+            decision_action="supersede", action="detach", related_update_id=None,
+            rationale="No longer relies on parent", evidence_article_ids=[],
+            decided_at="2026-12-04T09:02:00Z",
+        )
+        ledger.void_update(
+            decision_id="VOID-PARENT", update_id="UPD-PARENT",
+            rationale="Synthetic system recording error", decided_at="2026-12-04T09:03:00Z",
+        )
+        with pytest.raises(RuntimeError, match="voided update"):
+            ledger.decide_relationship(
+                decision_id="REVOKE-DETACH", reaction_update_id="REACTION-DETACH",
+                decision_action="revoke", action="detach", related_update_id=None,
+                rationale="Must not reconnect", evidence_article_ids=[],
+                decided_at="2026-12-04T09:04:00Z",
+            )
+        assert ledger.relationship_projection("REACTION-DETACH")["action"] == "detach"
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_relationship_decision WHERE decision_id='REVOKE-DETACH'"
+        ).fetchone()[0] == 0
+
+
+def test_non_human_cannot_create_reaction_relationship_root(tmp_path):
+    with EventStore(tmp_path / "t06.sqlite") as store:
+        _seed_t06_events(store)
+        with pytest.raises(ValueError, match="human"):
+            T06Ledger(store).create_reaction(
+                update_id="REACTION-AI", event_id="EVT-T06",
+                reported_time="2026-12-04T09:00:00Z", fact_delta={"stance": "deny"},
+                evidence_article_ids=[], related_update_id="UPD-PARENT",
+                actor_type="model", decided_at="2026-12-04T09:01:00Z",
+            )
+        assert store.count("event_update") == 1
+
+def test_unmappable_transition_review_requires_reason_and_human_resolution(tmp_path):
+    with EventStore(tmp_path / "t06-review.sqlite") as store:
+        store.append("event", event_record("EVT-REVIEW"))
+        ledger = T06Ledger(store)
+        with pytest.raises(ValueError, match="review_reason"):
+            ledger.submit_review(
+                review_id="REV-BAD", event_id="EVT-REVIEW",
+                proposed_update_type="substantive_update", fact_delta={"status":"closed"},
+                normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-X"],
+                review_reason=" ", time_issue="transition_mapping_unresolved",
+                created_at="2026-12-04T10:00:00Z",
+            )
+        ledger.submit_review(
+            review_id="REV-1", event_id="EVT-REVIEW",
+            proposed_update_type="substantive_update", fact_delta={"status":"closed"},
+            normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-X"],
+            review_reason="Could not resolve canonical checkpoint/fact path",
+            time_issue="transition_mapping_unresolved", created_at="2026-12-04T10:00:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-1", review_id="REV-1", outcome="approved_new",
+            update_id="UPD-REVIEWED", rationale="Human mapped checkpoint X access status",
+            evidence_article_ids=["ART-X"], decided_at="2026-12-04T10:05:00Z",
+            resolved_effective_time="2026-12-04", resolved_time_precision="day",
+            resolved_transition_classification="transition",
+            resolved_transition_family_key="EVT-REVIEW|checkpoint-X|access-status",
+            resolved_transition_state_key="closed", transition_instance_id=None,
+        )
+        identity = store.connection.execute(
+            "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-REVIEWED'"
+        ).fetchone()
+        assert identity["transition_family_key"] == "EVT-REVIEW|checkpoint-X|access-status"
+        assert identity["transition_state_key"] == "closed"
+        publication = store.connection.execute(
+            "SELECT publication_status FROM update_decision WHERE update_id='UPD-REVIEWED'"
+        ).fetchone()
+        assert publication["publication_status"] == "withheld"
+
+
+def test_non_transition_review_persists_explicit_classification_and_null_keys(tmp_path):
+    with EventStore(tmp_path / "t06-review.sqlite") as store:
+        store.append("event", event_record("EVT-NONTRANS"))
+        ledger = T06Ledger(store)
+        ledger.submit_review(
+            review_id="REV-NON", event_id="EVT-NONTRANS",
+            proposed_update_type="substantive_update", fact_delta={"meeting":"held"},
+            normalized_fact_delta_hash="hash-meeting", evidence_article_ids=["ART-X"],
+            review_reason="Human classified this as an ordinary non-transition fact",
+            time_issue="other", transition_classification="non_transition",
+            created_at="2026-12-04T10:00:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-NON", review_id="REV-NON", outcome="approved_new",
+            update_id="UPD-NONTRANS", rationale="Not a state transition",
+            evidence_article_ids=["ART-X"], decided_at="2026-12-04T10:05:00Z",
+            resolved_effective_time="2026-12-04", resolved_time_precision="day",
+            resolved_transition_classification="non_transition",
+        )
+        row = store.connection.execute(
+            "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-NONTRANS'"
+        ).fetchone()
+        assert row["transition_classification"] == "non_transition"
+        assert row["transition_family_key"] is None
+        assert row["transition_state_key"] is None
+
+
+def test_terminal_review_outcome_cannot_be_superseded(tmp_path):
+    with EventStore(tmp_path / "t06-review.sqlite") as store:
+        store.append("event", event_record("EVT-TERM"))
+        ledger = T06Ledger(store)
+        ledger.submit_review(
+            review_id="REV-TERM", event_id="EVT-TERM",
+            proposed_update_type="substantive_update", fact_delta={"status":"closed"},
+            normalized_fact_delta_hash="hash-1", evidence_article_ids=["ART-1"],
+            review_reason="Need review", time_issue="missing",
+            created_at="2026-12-04T10:00:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-TERM-1", review_id="REV-TERM", outcome="rejected",
+            rationale="Insufficient evidence", evidence_article_ids=["ART-1"],
+            decided_at="2026-12-04T10:05:00Z",
+        )
+        with pytest.raises(ValueError, match="Terminal"):
+            ledger.decide_review(
+                decision_id="REVDEC-TERM-2", review_id="REV-TERM", outcome="needs_more_evidence",
+                rationale="Try again", evidence_article_ids=["ART-2"],
+                decided_at="2026-12-04T10:06:00Z",
+            )
+
+def test_publication_revoke_rejected_when_it_would_restore_published_voided_record(tmp_path):
+    with EventStore(tmp_path / "t06-publication.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.publish(
+            decision_id="PUB-1", update_id="UPD-PARENT", publication_status="published",
+            rationale="First publication", decided_at="2026-12-04T10:00:00Z",
+        )
+        ledger.publish(
+            decision_id="PUB-2", update_id="UPD-PARENT", publication_status="withheld",
+            rationale="Temporarily withhold", decided_at="2026-12-04T10:01:00Z",
+        )
+        ledger.void_update(
+            decision_id="VOID-1", update_id="UPD-PARENT",
+            rationale="Synthetic recording error", decided_at="2026-12-04T10:02:00Z",
+        )
+        with pytest.raises(ValueError, match="restore published"):
+            ledger.revoke_publication(
+                decision_id="PUB-REVOKE", update_id="UPD-PARENT",
+                rationale="Would restore prior published assertion",
+                decided_at="2026-12-04T10:03:00Z",
+            )
+        assert ledger.publication_projection("UPD-PARENT")["publication_status"] == "withheld"
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_decision WHERE decision_id='PUB-REVOKE'"
+        ).fetchone()[0] == 0
+
+
+def test_void_rejected_while_valid_correction_dependency_exists(tmp_path):
+    with EventStore(tmp_path / "t06-void.sqlite") as store:
+        _seed_t06_events(store)
+        store.append("event_update", {
+            "update_id":"UPD-CORRECTION", "event_id":"EVT-T06", "update_type":"correction",
+            "reported_time":"2026-12-04T10:00:00Z", "fact_delta_json":{"corrected":True},
+            "evidence_article_ids_json":[], "confidence_band":"high",
+            "verification_status":"unverified",
+        })
+        store.connection.execute(
+            """INSERT INTO event_update_t06_identity
+            (update_id,time_precision,normalized_fact_delta_hash,transition_classification,target_update_id)
+            VALUES ('UPD-CORRECTION','day','correction-hash','non_transition','UPD-PARENT')"""
+        )
+        store.connection.commit()
+        with pytest.raises(ValueError, match="correction/retraction dependency"):
+            T06Ledger(store).void_update(
+                decision_id="VOID-PARENT", update_id="UPD-PARENT",
+                rationale="Must be blocked", decided_at="2026-12-04T10:05:00Z",
+            )
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_record_status_decision WHERE update_id='UPD-PARENT'"
+        ).fetchone()[0] == 0
+
+def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
+    path = tmp_path / "reopen.sqlite"
+    with EventStore(path) as first:
+        assert first.connection.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()["value"] == "2"
+    with EventStore(path) as second:
+        assert second.integrity_check() == "ok"
+        assert second.foreign_key_check() == []
+        assert second.connection.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()["value"] == "2"
+
+
+def test_malformed_v2_schema_is_rejected_before_repair_ddl(tmp_path):
+    path = tmp_path / "malformed.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','2')")
+    connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY)")
+    connection.commit()
+    before = connection.execute(
+        "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+    ).fetchall()
+    connection.close()
+    with pytest.raises(RuntimeError, match="Malformed schema v2"):
+        EventStore(path)
+    connection = sqlite3.connect(path)
+    after = connection.execute(
+        "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+    ).fetchall()
+    connection.close()
+    assert after == before

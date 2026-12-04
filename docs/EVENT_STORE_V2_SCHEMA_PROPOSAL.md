@@ -504,3 +504,42 @@ For all decision tables, run the same root/branch/cycle/revoke tests. For concur
 This remains a design proposal, not evidence of acceptance. No DDL, schema implementation, migration, data loading, merge/split/undo/redirect API use or production integration is authorized by this document. H2 operation APIs must fail closed in A1.
 
 The reduced acceptance matrix is `docs/EVENT_STORE_V1_AUDIT_MATRIX.md`; it records only the A1/A2 cases and deferrals relevant to this decision, not the full 27-case audit set. The repository's `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is the proposed copy of the original v0.1 source specification. Exact provenance must be verified against the original source artifact before claiming equivalence. The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`; classification, verification and policy action are separate.
+
+
+## 14. Conditional offline implementation authorization — T06 only
+
+**Status:** APPROVED FOR OFFLINE IMPLEMENTATION ONLY (Boss authorization, 2026-12-04). This status supersedes the proposal-status wording in the header solely for the scope below. It is not approval of Gate A1, A2, production readiness, merge, or runtime integration.
+
+**Authorized scope:** implement and test the T06 update-identity/idempotency, review, publication/record-validity separation, and reaction relationship behavior on PR #219's feature branch using newly created disposable SQLite test databases and synthetic fixtures only. The PR must remain Draft and unmerged. Do not modify main, bot.py, workflows, secrets, production configuration, or production/runtime databases. No real data may be opened, copied, migrated, or transformed.
+
+### 14.1 Mandatory clarifications that supersede conflicting text
+
+1. **Reaction with no contextual parent:** a reaction whose immutable related_update_id is NULL MUST NOT create an UPDATE_RELATIONSHIP_DECISION root. The reaction remains a valid update with no effective contextual relationship. A later first human decision may establish a relationship only through a separately audited, explicit human action; it is not an automatic retain and does not rewrite the original NULL provenance.
+2. **Revoke of a root relationship:** revoking the sole root assertion makes the relationship projection none (no effective relationship). It MUST NOT restore a prior value because no prior assertion exists. The revoke row remains the chain head. Revoke of a later detach/repoint is evaluated by projecting the remaining chain; reject it if that would reconnect to a voided, invalid, missing target or create a cycle. Root revoke is allowed only when it withdraws the current root and the resulting projection is safe.
+3. **Unmappable transition review:** EVENT_UPDATE_REVIEW MUST store review_reason separately from time_issue. For transition_mapping_unresolved, review_reason is mandatory and records why subject/fact-path mapping is ambiguous. The candidate must not be committed or exact-key auto-merged until a human decision resolves the mapping.
+4. **Resolved transition classification:** review resolution MUST persist either the resolved transition_family_key and transition_state_key (both non-NULL for a transition) or an explicit transition_classification=non_transition with a human rationale (both keys NULL). NULL keys alone MUST never distinguish non-transition from unmappable transition. A resolved recurrence also stores its transition_instance_id where required.
+
+### 14.2 Versioning and legacy database policy
+
+The offline implementation increments SCHEMA_VERSION when the T06 v2 schema is introduced. The constructor MUST inspect an existing database's schema_meta and schema signature BEFORE executing any DDL. A database marked with an unsupported/older version, or a non-empty database missing valid version metadata, MUST be rejected clearly without creating tables, triggers, indexes, or modifying metadata. No v1-to-v2 migration is authorized in this milestone. Only a genuinely empty database may receive the v2 schema; version metadata is written only after all DDL and integrity checks succeed in a controlled transaction. Migration is a separate future task requiring its own design and tests.
+
+### 14.3 Implementation deviations and acceptance evidence
+
+Any deviation from this proposal or the A1/T06 audit matrix must be recorded in the PR with: requirement, exact deviation, reason, impact, test evidence, and unresolved risk. No deviation may silently weaken a requirement. T06 remains NOT PASSED until every applicable regression in EVENT_STORE_V1_AUDIT_MATRIX.md is implemented and independently reviewed. A successful offline implementation does not authorize merge or production use.
+
+[Authorization recorded by G under Boss's explicit delegation; scope is limited to offline T06 implementation and synthetic DB tests.]
+
+
+### 14.4 First implementation slice — deviations and remaining work (2026-12-04)
+
+**Implemented offline on the PR branch, not yet accepted:**
+- Schema version 2 with pre-DDL rejection of unsupported, unversioned and malformed databases; no migration is performed.
+- T06 review queue stores review_reason separately from time_issue and distinguishes transition, non_transition and unresolved classification.
+- Human review outcomes support approved_new, merged_into_existing, rejected and needs_more_evidence; terminal outcomes are blocked from supersede/revoke; needs_more_evidence requires newly supplied evidence.
+- Approved new updates begin with publication_status=withheld.
+- Reaction with NULL related_update_id creates no relationship root; a later explicit human assertion is allowed. Root revoke projects to none. Detach/repoint/revoke preserve append-only decision history; a revoke that would reconnect a voided target is rejected.
+- Publication revoke projection and void checks cover publication restoration and known correction/retraction and reaction dependencies in the implemented API.
+
+**Recorded deviation:** T06 identity attributes are stored in the one-to-one append-only EVENT_UPDATE_T06_IDENTITY extension table keyed by update_id, rather than adding all T06 identity columns directly to EVENT_UPDATE. This isolates the v0.1 immutable fact shape and keeps the T06 extension explicit. The extension contains precision, timezone, normalized hash, transition family/state/instance, classification, correction target and reaction context. This is a schema-layout deviation only; it requires independent reviewer confirmation before acceptance.
+
+**Not implemented / not passed:** full temporal interval overlap and close→open→close conflict detection; exact-key idempotent evidence attachment across all candidate paths; recurrence-instance collision family enforcement; complete update/evidence eligibility and verification contracts; full correction/retraction successor-slot and dependency lifecycle; full common decision-chain integrity/as-of projection across every decision table; concurrent-writer/idempotency tests; and all remaining A1 cases. These are not represented as PASS. Gate A1 and T06 remain NOT PASSED.

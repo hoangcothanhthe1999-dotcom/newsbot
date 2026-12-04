@@ -11,7 +11,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "article": (
@@ -263,7 +263,80 @@ END;
 
 """
 
+
+SCHEMA_SQL += '''
+CREATE TABLE IF NOT EXISTS event_update_t06_identity (
+ update_id TEXT PRIMARY KEY REFERENCES event_update(update_id),
+ time_precision TEXT NOT NULL CHECK(time_precision IN ('instant','hour','day')),
+ source_timezone TEXT, normalized_fact_delta_hash TEXT NOT NULL,
+ transition_family_key TEXT, transition_state_key TEXT, transition_instance_id TEXT,
+ transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
+ target_update_id TEXT REFERENCES event_update(update_id),
+ related_update_id TEXT REFERENCES event_update(update_id),
+ CHECK ((transition_classification='transition' AND transition_family_key IS NOT NULL AND transition_state_key IS NOT NULL)
+ OR (transition_classification IN ('non_transition','unresolved') AND transition_family_key IS NULL AND transition_state_key IS NULL))
+);
+CREATE TABLE IF NOT EXISTS event_update_review (
+ review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event(event_id),
+ proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction')),
+ effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
+ source_timezone TEXT, fact_delta_json TEXT NOT NULL, normalized_fact_delta_hash TEXT NOT NULL,
+ transition_family_key TEXT, transition_state_key TEXT,
+ transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
+ review_reason TEXT NOT NULL,
+ time_issue TEXT NOT NULL CHECK(time_issue IN ('missing','conflicting','precision_unrepresentable','timezone_uncertain','near_or_overlapping_candidate','insufficient_time_to_distinguish_transitions','transition_mapping_unresolved','other')),
+ related_update_id TEXT REFERENCES event_update(update_id), evidence_article_ids_json TEXT NOT NULL, created_at TEXT NOT NULL,
+ CHECK ((transition_classification='transition' AND transition_family_key IS NOT NULL AND transition_state_key IS NOT NULL)
+ OR (transition_classification IN ('non_transition','unresolved') AND transition_family_key IS NULL AND transition_state_key IS NULL))
+);
+CREATE TABLE IF NOT EXISTS event_update_review_decision (
+ decision_id TEXT PRIMARY KEY, review_id TEXT NOT NULL REFERENCES event_update_review(review_id),
+ decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
+ previous_decision_id TEXT REFERENCES event_update_review_decision(decision_id),
+ revokes_decision_id TEXT REFERENCES event_update_review_decision(decision_id),
+ outcome TEXT NOT NULL CHECK(outcome IN ('approved_new','merged_into_existing','rejected','needs_more_evidence')),
+ existing_update_id TEXT REFERENCES event_update(update_id), resolved_effective_time TEXT,
+ resolved_time_precision TEXT CHECK(resolved_time_precision IS NULL OR resolved_time_precision IN ('instant','hour','day')),
+ resolved_source_timezone TEXT, resolved_transition_classification TEXT CHECK(resolved_transition_classification IS NULL OR resolved_transition_classification IN ('transition','non_transition')),
+ resolved_transition_family_key TEXT, resolved_transition_state_key TEXT, transition_instance_id TEXT,
+ decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'), rationale TEXT NOT NULL,
+ evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
+);
+CREATE TABLE IF NOT EXISTS update_decision (
+ decision_id TEXT PRIMARY KEY, update_id TEXT NOT NULL REFERENCES event_update(update_id),
+ decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
+ previous_decision_id TEXT REFERENCES update_decision(decision_id), revokes_decision_id TEXT REFERENCES update_decision(decision_id),
+ publication_status TEXT NOT NULL CHECK(publication_status IN ('published','withheld')), interpretation_status TEXT,
+ decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type IN ('human','system')),
+ rationale TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
+);
+CREATE TABLE IF NOT EXISTS update_record_status_decision (
+ decision_id TEXT PRIMARY KEY, update_id TEXT NOT NULL UNIQUE REFERENCES event_update(update_id),
+ status TEXT NOT NULL CHECK(status='voided'), decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'),
+ rationale TEXT NOT NULL, decided_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS update_relationship_decision (
+ decision_id TEXT PRIMARY KEY, reaction_update_id TEXT NOT NULL REFERENCES event_update(update_id),
+ decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
+ previous_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
+ revokes_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
+ action TEXT NOT NULL CHECK(action IN ('retain','detach','repoint')), related_update_id TEXT REFERENCES event_update(update_id),
+ decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'), rationale TEXT NOT NULL,
+ evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id),
+ CHECK ((action IN ('retain','repoint') AND related_update_id IS NOT NULL) OR (action='detach' AND related_update_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decision_root ON event_update_review_decision(review_id) WHERE previous_decision_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_update_decision_root ON update_decision(update_id) WHERE previous_decision_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_relationship_decision_root ON update_relationship_decision(reaction_update_id) WHERE previous_decision_id IS NULL;
+CREATE TABLE IF NOT EXISTS update_evidence (
+ update_id TEXT NOT NULL REFERENCES event_update(update_id), article_id TEXT NOT NULL REFERENCES article(article_id),
+ created_at TEXT NOT NULL, PRIMARY KEY(update_id, article_id)
+);
+'''
+
+
 IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
+IMMUTABLE_TABLES += ("event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence")
 
 
 class EventStore:
@@ -273,36 +346,91 @@ class EventStore:
         self.path = str(path)
         if self.path.startswith(("http://", "https://")):
             raise ValueError("EventStore chỉ nhận đường dẫn SQLite cục bộ")
-        self.connection = sqlite3.connect(self.path)
+        self.connection = sqlite3.connect(self.path, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
-        self.connection.executescript(SCHEMA_SQL)
-        version_row = self.connection.execute(
-            "SELECT value FROM schema_meta WHERE key = ?", ("schema_version",)
-        ).fetchone()
-        if version_row is None:
-            self.connection.execute(
-                "INSERT INTO schema_meta(key, value) VALUES (?, ?)",
-                ("schema_version", str(SCHEMA_VERSION)),
-            )
-        elif str(version_row["value"]) != str(SCHEMA_VERSION):
+        self.connection.execute("PRAGMA recursive_triggers = ON")
+        self.connection.execute("PRAGMA busy_timeout = 3000")
+        try:
+            existing_objects = self.connection.execute(
+                "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+            if existing_objects:
+                meta_exists = any(row["type"] == "table" and row["name"] == "schema_meta" for row in existing_objects)
+                if not meta_exists:
+                    raise RuntimeError("Unversioned non-empty EventStore database rejected before DDL")
+                columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(schema_meta)")}
+                if not {"key", "value"} <= columns:
+                    raise RuntimeError("Malformed schema_meta rejected before DDL")
+                version_row = self.connection.execute(
+                    "SELECT value FROM schema_meta WHERE key = ?", ("schema_version",)
+                ).fetchone()
+                if version_row is None or str(version_row["value"]) != str(SCHEMA_VERSION):
+                    found = "missing" if version_row is None else str(version_row["value"])
+                    raise RuntimeError(
+                        f"Unsupported EventStore schema version: {found}; expected {SCHEMA_VERSION}; no migration performed"
+                    )
+                required_columns = {
+                    table: set(columns) for table, columns in TABLE_COLUMNS.items()
+                }
+                required_columns.update({
+                    "event_update_t06_identity": {"update_id","time_precision","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id"},
+                    "event_update_review": {"review_id","review_reason","time_issue","transition_classification","transition_family_key","transition_state_key"},
+                    "event_update_review_decision": {"decision_id","review_id","decision_action","previous_decision_id","revokes_decision_id","outcome","decided_by_actor_type"},
+                    "update_decision": {"decision_id","update_id","decision_action","previous_decision_id","revokes_decision_id","publication_status"},
+                    "update_record_status_decision": {"decision_id","update_id","status"},
+                    "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
+                    "update_evidence": {"update_id","article_id","created_at"},
+                })
+                for table, expected_columns in required_columns.items():
+                    actual_columns = {
+                        row["name"] for row in self.connection.execute(f"PRAGMA table_info({table})")
+                    }
+                    if not expected_columns <= actual_columns:
+                        raise RuntimeError(
+                            f"Malformed schema v2 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
+                        )
+                expected_triggers = {
+                    f"{table}_{suffix}"
+                    for table in IMMUTABLE_TABLES
+                    for suffix in ("no_update","no_delete")
+                }
+                actual_triggers = {
+                    row["name"] for row in self.connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='trigger'"
+                    )
+                }
+                if not expected_triggers <= actual_triggers:
+                    raise RuntimeError(
+                        f"Malformed schema v2 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
+                    )
+                if self.connection.execute("PRAGMA foreign_key_check").fetchall():
+                    raise RuntimeError("Malformed schema v2 rejected before DDL: foreign-key violations")
+            self.connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL)
+            for table in IMMUTABLE_TABLES:
+                self.connection.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {table}_no_update "
+                    f"BEFORE UPDATE ON {table} "
+                    f"BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END"
+                )
+                self.connection.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {table}_no_delete "
+                    f"BEFORE DELETE ON {table} "
+                    f"BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END"
+                )
+            if self.integrity_check() != "ok" or self.foreign_key_check():
+                raise RuntimeError("New EventStore schema failed integrity checks")
+            if not existing_objects:
+                self.connection.execute(
+                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+            self.connection.commit()
+        except BaseException:
+            if self.connection.in_transaction:
+                self.connection.rollback()
             self.connection.close()
-            raise RuntimeError(
-                f"Unsupported EventStore schema version: {version_row['value']}; "
-                f"expected {SCHEMA_VERSION}"
-            )
-        for table in IMMUTABLE_TABLES:
-            self.connection.executescript(
-                f"""
-                CREATE TRIGGER IF NOT EXISTS {table}_no_update
-                BEFORE UPDATE ON {table}
-                BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END;
-                CREATE TRIGGER IF NOT EXISTS {table}_no_delete
-                BEFORE DELETE ON {table}
-                BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END;
-                """
-            )
-        self.connection.commit()
+            raise
 
     def close(self) -> None:
         self.connection.close()
