@@ -3375,7 +3375,7 @@ def is_pure_courtesy_title(it):
     )
 
 
-RED_CROSS_MARKERS = ("red cross", "international committee of the red cross", "កាកបាទក្រហម", "កាកបាទក្រហមកម្ពុជា")
+RED_CROSS_MARKERS = ("red cross", "international committee of the red cross", "icrc", "កាកបាទក្រហម", "កាកបាទក្រហមកម្ពុជា")
 RED_CROSS_ROUTINE_ACTIONS = (
     "blood donation", "blood drive", "donation drive", "fundraising", "fund-raising",
     "charity event", "charity campaign", "distributes relief supplies", "relief distribution",
@@ -3386,8 +3386,8 @@ RED_CROSS_ROUTINE_ACTIONS = (
     "បរិច្ចាគឈាម", "បរិច្ចាគ", "កម្មវិធីសប្បុរសធម៌",
 )
 RED_CROSS_PROTECTED_CONTEXT = (
-    "border", "prisoner of war", "prisoners of war", "pow", "military", "army",
-    "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
+    "border", "prisoner of war", "prisoners of war", "pow", "soldier", "soldiers",
+    "detained", "held in", "military", "army", "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
     "displaced", "evacuation", "human trafficking", "transnational", "scam",
     "sovereignty", "national emergency", "កងទ័ព", "ព្រំដែន", "ថៃ", "ชายแดน",
     "ทหาร", "边境", "战俘",
