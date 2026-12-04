@@ -54,7 +54,7 @@ def test_cambodia_topic_has_no_vietnamese_press_in_direct_feeds():
     topic = sources.TOPICS["campuchia"]
     configured = topic.get("feeds", []) + topic.get("filtered_feeds", [])
     for configured_url in configured:
-        url = configured_url[4:] if configured_url.startswith("src:") else configured_url
+        url = configured_url.removeprefix("src:")
         if not url.startswith(("http://", "https://")):
             continue
         domain = (urlsplit(url).hostname or "").lower()
