@@ -1,38 +1,55 @@
-"""Thăm dò nguồn công khai: HTTP status và số mục RSS/Atom; không gọi AI, Telegram hay secrets."""
+"""Thăm dò nguồn công khai bằng kết nối ghim IP đã kiểm tra; không gọi AI, Telegram hay secrets."""
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import socket
+import ssl
 import sys
 import urllib.error
-import urllib.request
 import xml.etree.ElementTree as ET
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
-UA = "Mozilla/5.0 (compatible; newsbot-source-probe/1.1)"
+UA = "Mozilla/5.0 (compatible; newsbot-source-probe/1.2)"
 MAX_BYTES = 5_000_000
 MAX_URLS = 25
+MAX_REDIRECTS = 4
 
 
-def _public_url_ok(url: str) -> bool:
-    """Chỉ cho HTTP(S) tới hostname/IP công khai; chặn userinfo, loopback, private, link-local, metadata."""
+def _resolve_public_ip(host: str, port: int) -> str | None:
+    """Resolve once and return only a public IP; reject mixed public/private DNS answers."""
+    try:
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+        if not addresses or not all(address.is_global for address in addresses):
+            return None
+        return str(addresses[0])
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _resolve_target(url: str):
+    """Validate URL and pin its hostname to the exact public IP used by the socket."""
     try:
         parsed = urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return False
+            return None
         if parsed.username or parsed.password:
-            return False
+            return None
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        try:
-            addresses = [ipaddress.ip_address(parsed.hostname)]
-        except ValueError:
-            addresses = [
-                ipaddress.ip_address(info[4][0])
-                for info in socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
-            ]
-        return bool(addresses) and all(address.is_global for address in addresses)
-    except (OSError, ValueError, TypeError):
-        return False
+        ip = _resolve_public_ip(parsed.hostname, port)
+        if not ip:
+            return None
+        return parsed, parsed.hostname, port, ip
+    except (ValueError, TypeError):
+        return None
+
+
+def _public_url_ok(url: str) -> bool:
+    return _resolve_target(url) is not None
 
 
 def safe_display_url(url: str) -> str:
@@ -41,17 +58,34 @@ def safe_display_url(url: str) -> str:
         parsed = urlsplit(url)
         host = parsed.hostname or "invalid-host"
         port = f":{parsed.port}" if parsed.port else ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
         return f"{parsed.scheme}://{host}{port}"
     except ValueError:
         return "(URL không hợp lệ)"
 
 
-class PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Không theo redirect nếu đích không còn là địa chỉ công khai."""
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _public_url_ok(newurl):
-            raise urllib.error.URLError("redirect target is not a public HTTP(S) address")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+class PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTP connection that connects to the already-validated IP, never resolving the hostname again."""
+
+    def __init__(self, host: str, port: int, connect_ip: str, timeout: float):
+        self.connect_ip = connect_ip
+        super().__init__(host, port, timeout=timeout)
+
+    def connect(self):
+        self.sock = socket.create_connection((self.connect_ip, self.port), self.timeout)
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to an IP while retaining hostname-based TLS SNI/certificate checks."""
+
+    def __init__(self, host: str, port: int, connect_ip: str, timeout: float):
+        self.connect_ip = connect_ip
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+
+    def connect(self):
+        sock = socket.create_connection((self.connect_ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
 def parse_urls(raw: str) -> list[str]:
@@ -85,23 +119,49 @@ def count_feed_items(body: bytes) -> int | None:
     return n
 
 
+def _host_header(host: str, port: int, scheme: str) -> str:
+    display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    default_port = 443 if scheme == "https" else 80
+    return display_host if port == default_port else f"{display_host}:{port}"
+
+
 def probe(url: str, timeout: float = 20.0) -> tuple[str, str]:
-    if not _public_url_ok(url):
-        return "BLOCKED", "URL không hợp lệ hoặc không phải địa chỉ công khai"
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    opener = urllib.request.build_opener(PublicRedirectHandler())
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            if not _public_url_ok(resp.geturl()):
-                return "BLOCKED", "redirect cuối không phải địa chỉ công khai"
-            status = str(resp.status)
-            body = resp.read(MAX_BYTES)
-    except urllib.error.HTTPError as e:
-        return str(e.code), "-"
-    except Exception as e:  # mạng, TLS, timeout hoặc redirect bị chặn
-        return "ERR", type(e).__name__
-    items = count_feed_items(body)
-    return status, "không phải RSS/Atom" if items is None else str(items)
+    current = url
+    for hop in range(MAX_REDIRECTS + 1):
+        target = _resolve_target(current)
+        if target is None:
+            return "BLOCKED", "URL hoặc đích chuyển hướng không phải địa chỉ công khai"
+        parsed, host, port, connect_ip = target
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        connection_type = PinnedHTTPSConnection if parsed.scheme == "https" else PinnedHTTPConnection
+        conn = connection_type(host, port, connect_ip, timeout)
+        try:
+            conn.request("GET", path, headers={
+                "Host": _host_header(host, port, parsed.scheme),
+                "User-Agent": UA,
+                "Connection": "close",
+            })
+            response = conn.getresponse()
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.getheader("Location")
+                if location and hop < MAX_REDIRECTS:
+                    current = urljoin(current, location)
+                    continue
+                return str(response.status), "-"
+            body = response.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                return str(response.status), f"vượt giới hạn {MAX_BYTES} byte"
+            items = count_feed_items(body)
+            return str(response.status), "không phải RSS/Atom" if items is None else str(items)
+        except (OSError, http.client.HTTPException, ssl.SSLError, urllib.error.URLError) as e:
+            return "ERR", type(e).__name__
+        except Exception as e:  # lỗi mạng/TLS/response; không in URL hoặc nội dung lỗi
+            return "ERR", type(e).__name__
+        finally:
+            conn.close()
+    return "ERR", "TooManyRedirects"
 
 
 def main(argv: list[str]) -> int:
