@@ -37,7 +37,7 @@
 
 Immutable publication metadata:
 - `article_id` primary key; canonical_url; original_url; `ledger_seq` FK to LEDGER_ENTRY.
-- title_original; title_normalized; source_id; source_name.
+- title_original; title_normalized; source_id; source_name; source_family.
 - language_tag (BCP-47); published_at; first_seen_at; ingested_at (timezone-aware UTC ISO-8601).
 - content_hash; text_fingerprint; syndication_parent_article_id nullable self-FK.
 - provenance; raw_metadata_json.
@@ -280,7 +280,7 @@ Eligibility for the canonical relation has its own `eligibility_id` root fact (o
 A merge redirects one or more source event IDs to exactly one surviving result event. A split maps one historical event ID to an explicit set of resulting event IDs stored in EVENT_OPERATION_TARGET child rows. A split must have at least two result targets.
 
 For every merge/split:
-- EVENT_OPERATION_MEMBER enumerates every source and result event.
+- EVENT_OPERATION_MEMBER enumerates source event identities only; EVENT_OPERATION_TARGET stores the result event identities for both merge and split, so the result set is never duplicated.
 - EVENT_OBJECT_ASSIGNMENT enumerates every affected object and its assigned result, or unresolved.
 - The operation records reviewer actor, role, approval time, rationale, evidence IDs and payload hash.
 - AI/model actors may propose but cannot approve or commit.
