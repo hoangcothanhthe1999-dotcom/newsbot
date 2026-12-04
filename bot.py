@@ -3361,7 +3361,10 @@ def is_pure_courtesy_title(it):
     ) is not None
     if not has_courtesy:
         return False
-    if any(marker in title for marker in COURTESY_SUBSTANTIVE_MARKERS):
+    evidence_text = title + " " + unicodedata.normalize(
+        "NFKC", str(it.get("desc", ""))[:300]
+    ).casefold()
+    if any(marker in evidence_text for marker in COURTESY_SUBSTANTIVE_MARKERS):
         return False
     return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
         phrase in title for phrase in COURTESY_PHRASES
