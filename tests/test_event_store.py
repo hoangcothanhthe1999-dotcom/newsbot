@@ -286,8 +286,10 @@ def test_merge_and_split_are_explicit_audited_operations(tmp_path):
 
 
 def test_event_operation_rejects_unknown_event_references(tmp_path):
-    with EventStore(tmp_path / "events.sqlite") as store:
-        with pytest.raises(ValueError, match="unknown event ID"):
+    with (
+        EventStore(tmp_path / "events.sqlite") as store,
+        pytest.raises(ValueError, match="unknown event ID"),
+    ):
             store.append(
                 "event_operation",
                 {
