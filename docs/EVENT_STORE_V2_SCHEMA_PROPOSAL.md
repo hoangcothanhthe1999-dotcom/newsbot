@@ -130,7 +130,7 @@ Before accepting a void, the transaction MUST check all valid, non-voided EVENT_
 
 This append-only decision stream changes only the effective contextual dependency of a reaction; it never edits EVENT_UPDATE or overwrites the original `related_update_id` provenance.
 - One root subject per reaction `reaction_update_id`; common decision columns from §4; domain fields `action` (`retain, detach, repoint`), `related_update_id` (required for retain/repoint; NULL for detach), `rationale`, `evidence_ids`, `decided_by_actor_id` (human only), and `method_version`.
-- The root decision is `retain` with `related_update_id` equal to the immutable EVENT_UPDATE.related_update_id. A later `detach` sets the effective relationship to NULL; `repoint` sets it to another valid, non-voided update. Each successor must reference the immediately previous chain head, and only a human may append detach/repoint after reviewing the reaction's original evidence and the proposed contextual link. No branch, in-place update, delete or cascade is permitted.
+- If the immutable EVENT_UPDATE.related_update_id is non-NULL, create one root `retain` decision with the same related_update_id; if it is NULL, no relationship-decision root is needed and the effective relationship is NULL. A later `detach` sets the effective relationship to NULL; `repoint` sets it to another valid, non-voided update. Each successor must reference the immediately previous chain head, and only a human may append detach/repoint after reviewing the reaction's original evidence and the proposed contextual link. No branch, in-place update, delete or cascade is permitted.
 - `repoint` target must exist, be valid and non-voided, and must not create a dependency cycle. `detach`/`repoint` preserve the original `related_update_id` as historical provenance; the projection exposes both original and effective relationship. A detached reaction no longer blocks voiding its former contextual parent; a repointed reaction blocks voiding only its effective target. The reaction itself remains a valid update unless independently unpublished/voided.
 - Void validation and all update projections MUST use the effective relationship at the requested `as_of_ledger_seq`, not the immutable raw `related_update_id` alone. A new reaction cannot initially relate to a voided update.
 
@@ -461,7 +461,7 @@ Every projection accepts explicit `as_of_ledger_seq`; all fact rows, operations,
 | Evidence eligibility | Membership + eligibility decisions + assignment | Eligible/ineligible with reason and as-of sequence |
 | Evidence independence | All independence decisions | Current lineage/group/relationship and historical as-of value |
 | Claim verification | Claim + decisions + eligible evidence links | Status per verification_scope and qualifying evidence IDs |
-| Update state | Updates + target chain + decisions + evidence | Active interpretation, correction/retraction chain, verification |
+| Update state | Updates + target chain + UPDATE_DECISION + UPDATE_RELATIONSHIP_DECISION + evidence | Active interpretation, correction/retraction chain, effective reaction context, verification |
 | Event identity | Operations + members + targets + alias decisions | Single/split/unresolved target set; no guessed split |
 | Object assignment | Origin + assignment history | Exactly one current event or unresolved/ambiguous |
 | Assessment validity | Inputs + assignments + later operations | Valid / invalidated_by_split / needs_reassessment |
