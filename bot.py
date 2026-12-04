@@ -2994,7 +2994,7 @@ JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุต�
                     "vaccin", "cancer", "hospital", "health", "wellness", "student", "teacher", "school", "festival",
                     "tourism", "tourist", "painting", "stamps", "exhibition", "wedding", "pagoda", "cuisine", "fashion",
                     "beauty", "vovinam", "kun khmer", "marathon", "golf", "weather", "temperature", "road accident",
-                    "traffic accident", "drowned", "charity", "donates", "scholarship", "pho ", "mother's", "recipe"]
+                    "traffic accident", "drowned", "charity", "donates", "red cross", "កាកបាទក្រហម", "scholarship", "pho ", "mother's", "recipe"]
 
 
 # Từ CORE cho biết chủ đề an ninh/biên giới thật (không chỉ là tên/chức danh lãnh đạo).
@@ -3018,11 +3018,24 @@ def is_greeting_only(it):
 
 
 # Boss chốt 01/12: thư cảm ơn / thư chúc mừng xã giao của lãnh đạo = LOẠI HẾT (kể cả cấp cao gửi người đồng cấp nước ngoài).
-COURTESY_LETTER_WORDS = ["letter of thanks", "letter of thank", "thank-you letter", "thank you letter",
-                         "letter of appreciation", "congratulatory letter", "congratulatory message",
-                         "letter of congratulation", "message of congratulation", "congratulates", "congratulate ",
-                         "លិខិតថ្លែងអំណរគុណ", "លិខិតអបអរសាទរ", "សារអបអរសាទរ", "thư cảm ơn", "thư chúc mừng"]
-
+COURTESY_LETTER_WORDS = (
+    "letter of thanks", "letter of thank", "thank-you letter", "thank you letter",
+    "letter of appreciation", "message of thanks", "thank-you message",
+    "congratulatory letter", "congratulatory message", "letter of congratulation",
+    "message of congratulation", "sends greetings", "sends a greeting",
+    "sends a congratulatory message", "extends congratulations",
+    "thư cảm ơn", "thư chúc mừng", "điện mừng", "gửi lời chúc mừng",
+    "លិខិតថ្លែងអំណរគុណ", "លិខិតអបអរសាទរ", "សារអបអរសាទរ",
+    "ส่งสารแสดงความยินดี", "ส่งข้อความแสดงความยินดี",
+    "หนังสือแสดงความยินดี", "จดหมายแสดงความยินดี", "จดหมายขอบคุณ",
+    "致贺电", "贺电", "贺信", "感谢信", "致谢信",
+)
+COURTESY_CONGRATULATION_VERBS = ("congratulates", "congratulated", "congratulate", "congratulation")
+COURTESY_CEREMONIAL_MARKERS = (
+    "anniversary", "re-election", "reelection", "birthday", "national day",
+    "independence day", "new year", "coronation", "accession", "founding day",
+    "founding anniversary", "commemoration",
+)
 
 COURTESY_SUBSTANTIVE_WORDS = (
     "agreement", "treaty", "accord", "signing", "signed", "deal", "policy",
@@ -3039,12 +3052,22 @@ COURTESY_SUBSTANTIVE_WORDS = (
 )
 
 
+def _courtesy_has_term(text, term):
+    """Match Latin terms as whole words; retain substring matching for Khmer/Thai/Chinese phrases."""
+    if term.isascii():
+        return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
+    return term in text
+
+
 def is_courtesy_letter_only(it):
-    """Thư cảm ơn/chúc mừng xã giao; không loại nếu tiêu đề nêu kết quả chính sách/an ninh thực chất."""
-    t = it["title"].lower()
-    courtesy = any(w in t for w in COURTESY_LETTER_WORDS)
-    substantive = any(w in t for w in COURTESY_SUBSTANTIVE_WORDS)
-    return courtesy and not substantive and not any(w in t for w in GREETING_SAFE_WORDS)
+    """Chỉ loại thư xã giao rõ ràng; 'congratulates' đơn lẻ phải chuyển AI, không loại cứng."""
+    t = re.sub(r"[\u200b\u2060\ufeff]", "", str(it.get("title", "")).lower())
+    explicit = any(w in t for w in COURTESY_LETTER_WORDS)
+    congratulation_verb = any(_courtesy_has_term(t, w) for w in COURTESY_CONGRATULATION_VERBS)
+    ceremonial = any(_courtesy_has_term(t, w) for w in COURTESY_CEREMONIAL_MARKERS)
+    courtesy = explicit or (congratulation_verb and ceremonial)
+    substantive = any(_courtesy_has_term(t, w) for w in COURTESY_SUBSTANTIVE_WORDS)
+    return courtesy and not substantive
 
 
 DRUG_ACTION_WORDS = (
@@ -3338,10 +3361,14 @@ def has_cambo_scope_override(it):
         )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
+    tourist_arrivals = any(w in title for w in (
+        "tourist arrivals", "international tourist arrivals", "tourism arrivals",
+    ))
     return (
         foreign_assistance
         or ambassador_meeting
         or formal_mou
+        or tourist_arrivals
         or any(w in title for w in TAX_POLICY_EXCEPTIONS)
         or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
