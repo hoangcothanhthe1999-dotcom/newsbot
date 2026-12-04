@@ -3320,6 +3320,82 @@ def has_cambo_scope_override(it):
     )
 
 
+COURTESY_PHRASES = (
+    "letter of thanks", "thank-you letter", "thank you letter", "message of thanks",
+    "congratulatory letter", "congratulatory message", "sends greetings",
+    "sends congratulations", "send congratulations", "điện chúc mừng",
+    "gửi điện mừng", "trao điện mừng", "thư cảm ơn", "thư chúc mừng",
+    "លិខិតថ្លែងអំណរគុណ", "សារថ្លែងអំណរគុណ", "សារអបអរសាទរ",
+    "ส่งสารแสดงความยินดี", "จดหมายแสดงความยินดี", "致贺电", "贺信", "感谢信",
+)
+COURTESY_CEREMONY_MARKERS = (
+    "national day", "independence day", "birthday", "re-election", "reelection",
+    "anniversary", "new year", "inauguration", "วันชาติ", "วันเอกราช",
+    "ថ្ងៃបុណ្យជាតិ", "ទិវាឯករាជ្យ", "国庆", "独立日", "新年",
+    "ngày quốc khánh", "ngày độc lập", "sinh nhật", "kỷ niệm",
+)
+COURTESY_SUBSTANTIVE_MARKERS = (
+    "border", "demarcation", "boundary", "sovereignty", "ceasefire", "military",
+    "army", "troops", "prisoner of war", "prisoners of war", "pow", "tariff",
+    "tax", "trade", "loan", "funding", "investment", "agreement", "treaty",
+    "sanction", "fatf", "scam", "fraud", "trafficking", "security", "defense",
+    "defence", "policy", "law", "legislation", "hydropower", "project",
+    "aid", "assistance", "support", "cooperation", "crackdown", "arrest",
+    "កិច្ចព្រមព្រៀង", "ព្រំដែន", "អធិបតេយ្យ", "ឥណទាន", "ពន្ធ",
+    "ชายแดน", "ภาษี", "เงินกู้", "ความมั่นคง", "边境", "关税", "贷款",
+    "政策", "协议", "主权",
+    "biên giới", "phân giới", "thuế", "khoản vay", "vay vốn", "an ninh",
+    "thỏa thuận", "hiệp định", "chính sách", "hỗ trợ", "hợp tác",
+)
+
+
+def is_pure_courtesy_title(it):
+    """Hard-drop only standalone ceremonial courtesy headlines, never mixed factual developments."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    title = re.sub(r"[\\u200b\\u2060\\ufeff]", "", title)
+    title = re.sub(r"\\s+", " ", title).strip()
+    if not title:
+        return False
+    has_courtesy = any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
+        r"(?<![a-z])congratulat(?:e|es|ed|ions)(?![a-z])", title
+    ) is not None
+    if not has_courtesy:
+        return False
+    if any(marker in title for marker in COURTESY_SUBSTANTIVE_MARKERS):
+        return False
+    return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
+        phrase in title for phrase in COURTESY_PHRASES
+    )
+
+
+RED_CROSS_MARKERS = ("red cross", "international committee of the red cross", "កាកបាទក្រហម", "កាកបាទក្រហមកម្ពុជា")
+RED_CROSS_ROUTINE_ACTIONS = (
+    "blood donation", "blood drive", "donation drive", "fundraising", "fund-raising",
+    "charity event", "charity campaign", "distributes relief supplies", "relief distribution",
+    "hands over relief supplies", "donates supplies", "donation of supplies",
+    "marks its anniversary", "celebrates its anniversary", "anniversary ceremony",
+)
+RED_CROSS_PROTECTED_CONTEXT = (
+    "border", "prisoner of war", "prisoners of war", "pow", "military", "army",
+    "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
+    "displaced", "evacuation", "human trafficking", "transnational", "scam",
+    "sovereignty", "national emergency", "កងទ័ព", "ព្រំដែន", "ថៃ", "ชายแดน",
+    "ทหาร", "边境", "战俘",
+)
+
+
+def is_routine_red_cross_activity(it):
+    """Drop only clearly routine fundraising/donation/ceremonial items; preserve security and POW reporting."""
+    text = unicodedata.normalize(
+        "NFKC", (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300])
+    ).casefold()
+    if not any(marker in text for marker in RED_CROSS_MARKERS):
+        return False
+    if any(marker in text for marker in RED_CROSS_PROTECTED_CONTEXT):
+        return False
+    return any(marker in text for marker in RED_CROSS_ROUTINE_ACTIONS)
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
@@ -3327,7 +3403,7 @@ def pre_decide(tag, it):
         return None
     if is_out_of_scope_cambo_content(it):
         return False
-    if is_greeting_only(it):
+    if is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -3391,6 +3467,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
+    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)):
+        return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
         return False
