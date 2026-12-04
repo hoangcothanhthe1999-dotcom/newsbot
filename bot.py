@@ -3736,7 +3736,7 @@ def fmt_item(it, tags, want_summary):
     title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f"{mark}{e(title)}\\n{e(link)}"
+    return f"{mark}{e(title)}\n{e(link)}"
 
 
 def format_item_batch(entries, limit=3600, night=False):
@@ -3744,7 +3744,7 @@ def format_item_batch(entries, limit=3600, night=False):
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
-        separator = "\\n\\n" if current else ""
+        separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
             current = ""
