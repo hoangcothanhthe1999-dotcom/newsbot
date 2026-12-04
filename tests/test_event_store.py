@@ -632,29 +632,50 @@ def test_non_human_cannot_create_reaction_relationship_root(tmp_path):
             )
         assert store.count("event_update") == 1
 
+def _seed_review_event(store, event_id, article_id):
+    store.append("article", article_record(
+        article_id,
+        canonical_url=f"https://example.org/{article_id}",
+        original_url=f"https://example.org/{article_id}",
+        content_hash=f"sha256:{article_id}",
+        text_fingerprint=f"fp-{article_id}",
+    ))
+    store.append("event", event_record(event_id))
+    store.append("event_article", {
+        "relation_id": f"REL-{article_id}",
+        "event_id": event_id,
+        "article_id": article_id,
+        "classification": "new_event",
+        "match_confidence": "high",
+        "decision_rationale": "Synthetic review evidence linked to this event.",
+        "review_status": "reviewed",
+        "created_at": "2026-12-04T09:59:00Z",
+    })
+
+
 def test_unmappable_transition_review_requires_reason_and_human_resolution(tmp_path):
     with EventStore(tmp_path / "t06-review.sqlite") as store:
-        store.append("event", event_record("EVT-REVIEW"))
+        _seed_review_event(store, "EVT-REVIEW", "ART-REVIEW")
         ledger = T06Ledger(store)
         with pytest.raises(ValueError, match="review_reason"):
             ledger.submit_review(
                 review_id="REV-BAD", event_id="EVT-REVIEW",
                 proposed_update_type="substantive_update", fact_delta={"status":"closed"},
-                normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-X"],
+                normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-REVIEW"],
                 review_reason=" ", time_issue="transition_mapping_unresolved",
                 created_at="2026-12-04T10:00:00Z",
             )
         ledger.submit_review(
             review_id="REV-1", event_id="EVT-REVIEW",
             proposed_update_type="substantive_update", fact_delta={"status":"closed"},
-            normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-X"],
+            normalized_fact_delta_hash="hash-close", evidence_article_ids=["ART-REVIEW"],
             review_reason="Could not resolve canonical checkpoint/fact path",
             time_issue="transition_mapping_unresolved", created_at="2026-12-04T10:00:00Z",
         )
         ledger.decide_review(
             decision_id="REVDEC-1", review_id="REV-1", outcome="approved_new",
             update_id="UPD-REVIEWED", rationale="Human mapped checkpoint X access status",
-            evidence_article_ids=["ART-X"], decided_at="2026-12-04T10:05:00Z",
+            evidence_article_ids=["ART-REVIEW"], decided_at="2026-12-04T10:05:00Z",
             resolved_effective_time="2026-12-04", resolved_time_precision="day",
             resolved_transition_classification="transition",
             resolved_transition_family_key="EVT-REVIEW|checkpoint-X|access-status",
@@ -673,12 +694,12 @@ def test_unmappable_transition_review_requires_reason_and_human_resolution(tmp_p
 
 def test_non_transition_review_persists_explicit_classification_and_null_keys(tmp_path):
     with EventStore(tmp_path / "t06-review.sqlite") as store:
-        store.append("event", event_record("EVT-NONTRANS"))
+        _seed_review_event(store, "EVT-NONTRANS", "ART-NONTRANS")
         ledger = T06Ledger(store)
         ledger.submit_review(
             review_id="REV-NON", event_id="EVT-NONTRANS",
             proposed_update_type="substantive_update", fact_delta={"meeting":"held"},
-            normalized_fact_delta_hash="hash-meeting", evidence_article_ids=["ART-X"],
+            normalized_fact_delta_hash="hash-meeting", evidence_article_ids=["ART-NONTRANS"],
             review_reason="Human classified this as an ordinary non-transition fact",
             time_issue="other", transition_classification="non_transition",
             created_at="2026-12-04T10:00:00Z",
@@ -686,7 +707,7 @@ def test_non_transition_review_persists_explicit_classification_and_null_keys(tm
         ledger.decide_review(
             decision_id="REVDEC-NON", review_id="REV-NON", outcome="approved_new",
             update_id="UPD-NONTRANS", rationale="Not a state transition",
-            evidence_article_ids=["ART-X"], decided_at="2026-12-04T10:05:00Z",
+            evidence_article_ids=["ART-NONTRANS"], decided_at="2026-12-04T10:05:00Z",
             resolved_effective_time="2026-12-04", resolved_time_precision="day",
             resolved_transition_classification="non_transition",
         )
@@ -700,24 +721,24 @@ def test_non_transition_review_persists_explicit_classification_and_null_keys(tm
 
 def test_terminal_review_outcome_cannot_be_superseded(tmp_path):
     with EventStore(tmp_path / "t06-review.sqlite") as store:
-        store.append("event", event_record("EVT-TERM"))
+        _seed_review_event(store, "EVT-TERM", "ART-TERM")
         ledger = T06Ledger(store)
         ledger.submit_review(
             review_id="REV-TERM", event_id="EVT-TERM",
             proposed_update_type="substantive_update", fact_delta={"status":"closed"},
-            normalized_fact_delta_hash="hash-1", evidence_article_ids=["ART-1"],
+            normalized_fact_delta_hash="hash-1", evidence_article_ids=["ART-TERM"],
             review_reason="Need review", time_issue="missing",
             created_at="2026-12-04T10:00:00Z",
         )
         ledger.decide_review(
             decision_id="REVDEC-TERM-1", review_id="REV-TERM", outcome="rejected",
-            rationale="Insufficient evidence", evidence_article_ids=["ART-1"],
+            rationale="Insufficient evidence", evidence_article_ids=["ART-TERM"],
             decided_at="2026-12-04T10:05:00Z",
         )
         with pytest.raises(ValueError, match="Terminal"):
             ledger.decide_review(
                 decision_id="REVDEC-TERM-2", review_id="REV-TERM", outcome="needs_more_evidence",
-                rationale="Try again", evidence_article_ids=["ART-2"],
+                rationale="Try again", evidence_article_ids=["ART-TERM"],
                 decided_at="2026-12-04T10:06:00Z",
             )
 
@@ -808,3 +829,348 @@ def test_malformed_v2_schema_is_rejected_before_repair_ddl(tmp_path):
     ).fetchall()
     connection.close()
     assert after == before
+
+def _seed_candidate_event(store, event_id="EVT-CANDIDATE", article_ids=("ART-C1","ART-C2","ART-C3","ART-C4")):
+    store.append("event", event_record(event_id))
+    for index, article_id in enumerate(article_ids):
+        store.append("article", article_record(
+            article_id,
+            canonical_url=f"https://example.org/{article_id}",
+            original_url=f"https://example.org/{article_id}",
+            content_hash=f"sha256:{article_id}",
+            text_fingerprint=f"fp-{article_id}",
+        ))
+        store.append("event_article", {
+            "relation_id": f"REL-{article_id}",
+            "event_id": event_id,
+            "article_id": article_id,
+            "classification": "new_event",
+            "match_confidence": "high",
+            "decision_rationale": "Synthetic candidate evidence linked to event.",
+            "review_status": "reviewed",
+            "created_at": f"2026-12-04T08:0{index}:00Z",
+        })
+
+
+def _record_transition(ledger, *, update_id, review_id, state, day, article_id,
+                       instance_id=None):
+    return ledger.record_candidate(
+        update_id=update_id, review_id=review_id, event_id="EVT-CANDIDATE",
+        update_type="substantive_update", effective_time=day, time_precision="day",
+        source_timezone="Asia/Phnom_Penh",
+        fact_delta={"checkpoint":"X","status":state},
+        normalized_fact_delta_hash=f"hash-{state}-{day}",
+        evidence_article_ids=[article_id], reported_time=f"{day}T10:00:00Z",
+        created_at=f"{day}T10:05:00Z", transition_classification="transition",
+        transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+        transition_state_key=state, transition_instance_id=instance_id,
+    )
+
+
+def test_t06_close_open_close_day_precision_routes_third_transition_to_review(tmp_path):
+    with EventStore(tmp_path / "t06-transition.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        first = _record_transition(
+            ledger, update_id="UPD-CLOSE-1", review_id="REV-CLOSE-1",
+            state="closed", day="2026-12-01", article_id="ART-C1",
+        )
+        second = _record_transition(
+            ledger, update_id="UPD-OPEN", review_id="REV-OPEN",
+            state="open", day="2026-12-02", article_id="ART-C2",
+        )
+        third = _record_transition(
+            ledger, update_id="UPD-CLOSE-2", review_id="REV-CLOSE-2",
+            state="closed", day="2026-12-03", article_id="ART-C3",
+        )
+        assert first["action"] == "created"
+        assert second["action"] == "created"
+        assert third == {
+            "action":"manual_review", "review_id":"REV-CLOSE-2",
+            "reason":"insufficient_time_to_distinguish_transitions",
+        }
+        assert store.count("event_update") == 2
+        review = store.connection.execute(
+            "SELECT * FROM event_update_review WHERE review_id='REV-CLOSE-2'"
+        ).fetchone()
+        assert review["transition_family_key"] == "EVT-CANDIDATE|checkpoint-X|access-status"
+        assert review["transition_state_key"] == "closed"
+        assert review["time_precision"] == "day"
+
+
+def test_t06_exact_transition_duplicate_adds_evidence_without_new_update(tmp_path):
+    with EventStore(tmp_path / "t06-exact.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        first = _record_transition(
+            ledger, update_id="UPD-CLOSE", review_id="REV-CLOSE",
+            state="closed", day="2026-12-01", article_id="ART-C1",
+        )
+        duplicate = _record_transition(
+            ledger, update_id="UPD-DUPLICATE", review_id="REV-DUPLICATE",
+            state="closed", day="2026-12-01", article_id="ART-C2",
+        )
+        assert first["action"] == "created"
+        assert duplicate == {"action":"merged_evidence","update_id":"UPD-CLOSE"}
+        assert store.count("event_update") == 1
+        evidence = store.connection.execute(
+            "SELECT article_id FROM update_evidence WHERE update_id='UPD-CLOSE' ORDER BY article_id"
+        ).fetchall()
+        assert [row["article_id"] for row in evidence] == ["ART-C1","ART-C2"]
+
+
+def test_t06_approved_recurrence_requires_instance_id_and_later_evidence_attaches(tmp_path):
+    with EventStore(tmp_path / "t06-recurrence.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        _record_transition(
+            ledger, update_id="UPD-CLOSE-1", review_id="REV-CLOSE-1",
+            state="closed", day="2026-12-01", article_id="ART-C1",
+        )
+        _record_transition(
+            ledger, update_id="UPD-OPEN", review_id="REV-OPEN",
+            state="open", day="2026-12-02", article_id="ART-C2",
+        )
+        routed = _record_transition(
+            ledger, update_id="UPD-CLOSE-2", review_id="REV-CLOSE-2",
+            state="closed", day="2026-12-03", article_id="ART-C3",
+        )
+        assert routed["action"] == "manual_review"
+        with pytest.raises(ValueError, match="unique transition_instance_id"):
+            ledger.decide_review(
+                decision_id="REVDEC-NO-INSTANCE", review_id="REV-CLOSE-2",
+                outcome="approved_new", update_id="UPD-CLOSE-2",
+                rationale="A distinct later closure", evidence_article_ids=["ART-C3"],
+                decided_at="2026-12-04T10:00:00Z",
+                resolved_effective_time="2026-12-03", resolved_time_precision="day",
+                resolved_source_timezone="Asia/Phnom_Penh",
+                resolved_transition_classification="transition",
+                resolved_transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+                resolved_transition_state_key="closed",
+            )
+        ledger.decide_review(
+            decision_id="REVDEC-INSTANCE", review_id="REV-CLOSE-2",
+            outcome="approved_new", update_id="UPD-CLOSE-2",
+            rationale="Evidence establishes a distinct recurrence",
+            evidence_article_ids=["ART-C3"], decided_at="2026-12-04T10:01:00Z",
+            resolved_effective_time="2026-12-03", resolved_time_precision="day",
+            resolved_source_timezone="Asia/Phnom_Penh",
+            resolved_transition_classification="transition",
+            resolved_transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+            resolved_transition_state_key="closed",
+            transition_instance_id="INSTANCE-CLOSE-2",
+        )
+        later = _record_transition(
+            ledger, update_id="UPD-LATER", review_id="REV-LATER",
+            state="closed", day="2026-12-03", article_id="ART-C4",
+            instance_id="INSTANCE-CLOSE-2",
+        )
+        assert later == {"action":"merged_evidence","update_id":"UPD-CLOSE-2"}
+        assert store.count("event_update") == 3
+        evidence = store.connection.execute(
+            "SELECT article_id FROM update_evidence WHERE update_id='UPD-CLOSE-2'"
+        ).fetchall()
+        assert {row["article_id"] for row in evidence} == {"ART-C3","ART-C4"}
+
+
+def test_t06_unmappable_transition_is_held_for_review_not_exact_merged(tmp_path):
+    with EventStore(tmp_path / "t06-unmapped.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        result = ledger.record_candidate(
+            update_id="UPD-UNMAPPED", review_id="REV-UNMAPPED",
+            event_id="EVT-CANDIDATE", update_type="substantive_update",
+            effective_time="2026-12-01", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"status":"closed"},
+            normalized_fact_delta_hash="same-hash", evidence_article_ids=["ART-C1"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:05:00Z",
+            transition_classification="transition",
+        )
+        assert result["action"] == "manual_review"
+        assert store.count("event_update") == 0
+        row = store.connection.execute(
+            "SELECT transition_classification,time_issue,review_reason FROM event_update_review"
+        ).fetchone()
+        assert row["transition_classification"] == "unresolved"
+        assert row["time_issue"] == "transition_mapping_unresolved"
+        assert row["review_reason"]
+
+
+def test_t06_non_transition_exact_match_uses_explicit_null_transition_keys(tmp_path):
+    with EventStore(tmp_path / "t06-non-transition.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        kwargs = {
+            "event_id":"EVT-CANDIDATE", "update_type":"substantive_update",
+            "effective_time":"2026-12-01", "time_precision":"day",
+            "source_timezone":"Asia/Phnom_Penh", "fact_delta":{"meeting":"held"},
+            "normalized_fact_delta_hash":"meeting-held", "reported_time":"2026-12-01T10:00:00Z",
+            "created_at":"2026-12-01T10:05:00Z", "transition_classification":"non_transition",
+        }
+        first = ledger.record_candidate(
+            update_id="UPD-MEETING-1", review_id="REV-MEETING-1",
+            evidence_article_ids=["ART-C1"], **kwargs,
+        )
+        duplicate = ledger.record_candidate(
+            update_id="UPD-MEETING-2", review_id="REV-MEETING-2",
+            evidence_article_ids=["ART-C2"], **kwargs,
+        )
+        assert first["action"] == "created"
+        assert duplicate == {"action":"merged_evidence","update_id":"UPD-MEETING-1"}
+        identity = store.connection.execute(
+            "SELECT transition_classification,transition_family_key,transition_state_key "
+            "FROM event_update_t06_identity WHERE update_id='UPD-MEETING-1'"
+        ).fetchone()
+        assert identity["transition_classification"] == "non_transition"
+        assert identity["transition_family_key"] is None
+        assert identity["transition_state_key"] is None
+
+def test_t06_needs_more_evidence_can_only_advance_with_new_linked_evidence(tmp_path):
+    with EventStore(tmp_path / "t06-more-evidence.sqlite") as store:
+        _seed_review_event(store, "EVT-MORE", "ART-MORE-1")
+        store.append("article", article_record(
+            "ART-MORE-2", canonical_url="https://example.org/ART-MORE-2",
+            original_url="https://example.org/ART-MORE-2",
+            content_hash="sha256:ART-MORE-2", text_fingerprint="fp-ART-MORE-2",
+        ))
+        store.append("event_article", {
+            "relation_id":"REL-ART-MORE-2", "event_id":"EVT-MORE",
+            "article_id":"ART-MORE-2", "classification":"duplicate",
+            "match_confidence":"high", "decision_rationale":"Second synthetic source",
+            "review_status":"reviewed", "created_at":"2026-12-04T10:00:00Z",
+        })
+        ledger = T06Ledger(store)
+        ledger.submit_review(
+            review_id="REV-MORE", event_id="EVT-MORE",
+            proposed_update_type="substantive_update", fact_delta={"status":"closed"},
+            normalized_fact_delta_hash="hash-more", evidence_article_ids=["ART-MORE-1"],
+            review_reason="Need an additional independent source", time_issue="other",
+            transition_classification="non_transition", created_at="2026-12-04T10:01:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-MORE-1", review_id="REV-MORE",
+            outcome="needs_more_evidence", rationale="One source is insufficient",
+            evidence_article_ids=["ART-MORE-1"], decided_at="2026-12-04T10:02:00Z",
+        )
+        with pytest.raises(ValueError, match="newly appended evidence"):
+            ledger.decide_review(
+                decision_id="REVDEC-MORE-2-BAD", review_id="REV-MORE",
+                outcome="approved_new", update_id="UPD-MORE",
+                rationale="No new evidence", evidence_article_ids=["ART-MORE-1"],
+                decided_at="2026-12-04T10:03:00Z",
+                resolved_effective_time="2026-12-04", resolved_time_precision="day",
+                resolved_source_timezone="Asia/Phnom_Penh",
+                resolved_transition_classification="non_transition",
+            )
+        ledger.decide_review(
+            decision_id="REVDEC-MORE-2", review_id="REV-MORE",
+            outcome="approved_new", update_id="UPD-MORE",
+            rationale="Second linked source now available", evidence_article_ids=["ART-MORE-2"],
+            decided_at="2026-12-04T10:04:00Z",
+            resolved_effective_time="2026-12-04", resolved_time_precision="day",
+            resolved_source_timezone="Asia/Phnom_Penh",
+            resolved_transition_classification="non_transition",
+        )
+        chain = store.connection.execute(
+            "SELECT decision_action,outcome,previous_decision_id FROM event_update_review_decision "
+            "WHERE review_id='REV-MORE' ORDER BY rowid"
+        ).fetchall()
+        assert [row["outcome"] for row in chain] == ["needs_more_evidence","approved_new"]
+        assert chain[1]["decision_action"] == "supersede"
+        assert chain[1]["previous_decision_id"] == "REVDEC-MORE-1"
+
+
+def test_t06_merge_into_existing_requires_same_event_and_appends_evidence(tmp_path):
+    with EventStore(tmp_path / "t06-review-merge.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1","ART-C2"))
+        ledger = T06Ledger(store)
+        created = ledger.record_candidate(
+            update_id="UPD-EXISTING", review_id="REV-EXISTING",
+            event_id="EVT-CANDIDATE", update_type="substantive_update",
+            effective_time="2026-12-01", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"meeting":"held"},
+            normalized_fact_delta_hash="hash-existing", evidence_article_ids=["ART-C1"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:05:00Z",
+            transition_classification="non_transition",
+        )
+        assert created["action"] == "created"
+        ledger.submit_review(
+            review_id="REV-MERGE", event_id="EVT-CANDIDATE",
+            proposed_update_type="substantive_update", fact_delta={"meeting":"held"},
+            normalized_fact_delta_hash="hash-existing", evidence_article_ids=["ART-C2"],
+            review_reason="Candidate may be same occurrence", time_issue="other",
+            transition_classification="non_transition", created_at="2026-12-02T10:00:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-MERGE", review_id="REV-MERGE",
+            outcome="merged_into_existing", existing_update_id="UPD-EXISTING",
+            rationale="Same occurrence; append source provenance",
+            evidence_article_ids=["ART-C2"], decided_at="2026-12-02T10:05:00Z",
+        )
+        evidence = store.connection.execute(
+            "SELECT article_id FROM update_evidence WHERE update_id='UPD-EXISTING' ORDER BY article_id"
+        ).fetchall()
+        assert [row["article_id"] for row in evidence] == ["ART-C1","ART-C2"]
+
+
+def test_t06_publisher_retraction_is_an_update_with_target_not_publication_revoke(tmp_path):
+    with EventStore(tmp_path / "t06-retraction.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1","ART-C2"))
+        ledger = T06Ledger(store)
+        ledger.record_candidate(
+            update_id="UPD-ORIGINAL", review_id="REV-ORIGINAL",
+            event_id="EVT-CANDIDATE", update_type="substantive_update",
+            effective_time="2026-12-01", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"announcement":"made"},
+            normalized_fact_delta_hash="hash-original", evidence_article_ids=["ART-C1"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:05:00Z",
+            transition_classification="non_transition",
+        )
+        ledger.record_candidate(
+            update_id="UPD-RETRACTION", review_id="REV-RETRACTION",
+            event_id="EVT-CANDIDATE", update_type="retraction",
+            effective_time="2026-12-02", time_precision="day",
+            source_timezone="Asia/Phnom_Penh", fact_delta={"publisher":"withdraws"},
+            normalized_fact_delta_hash="hash-retraction", evidence_article_ids=["ART-C2"],
+            reported_time="2026-12-02T10:00:00Z", created_at="2026-12-02T10:05:00Z",
+            transition_classification="non_transition", target_update_id="UPD-ORIGINAL",
+        )
+        retraction = store.connection.execute(
+            "SELECT update_type,supersedes_update_id FROM event_update WHERE update_id='UPD-RETRACTION'"
+        ).fetchone()
+        assert retraction["update_type"] == "retraction"
+        assert retraction["supersedes_update_id"] == "UPD-ORIGINAL"
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_decision WHERE update_id='UPD-RETRACTION'"
+        ).fetchone()[0] == 1
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_record_status_decision WHERE update_id='UPD-ORIGINAL'"
+        ).fetchone()[0] == 0
+
+def test_t06_revoked_relationship_root_cannot_be_silently_repointed(tmp_path):
+    with EventStore(tmp_path / "t06-root-revoke.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.create_reaction(
+            update_id="REACTION-ROOT-REVOKE", event_id="EVT-T06",
+            reported_time="2026-12-04T09:00:00Z", fact_delta={"stance":"deny"},
+            evidence_article_ids=[], related_update_id="UPD-PARENT",
+            decided_at="2026-12-04T09:01:00Z",
+        )
+        ledger.decide_relationship(
+            decision_id="ROOT-REVOKED", reaction_update_id="REACTION-ROOT-REVOKE",
+            decision_action="revoke", action="retain", related_update_id="UPD-PARENT",
+            rationale="Withdraw mistaken relationship", evidence_article_ids=[],
+            decided_at="2026-12-04T09:02:00Z",
+        )
+        assert ledger.relationship_projection("REACTION-ROOT-REVOKE") is None
+        with pytest.raises(ValueError, match="current effective relationship"):
+            ledger.decide_relationship(
+                decision_id="SILENT-REPPOINT", reaction_update_id="REACTION-ROOT-REVOKE",
+                decision_action="supersede", action="repoint", related_update_id="UPD-PARENT",
+                rationale="Must require a valid current assertion", evidence_article_ids=[],
+                decided_at="2026-12-04T09:03:00Z",
+            )
+        assert store.connection.execute(
+            "SELECT COUNT(*) FROM update_relationship_decision WHERE decision_id='SILENT-REPPOINT'"
+        ).fetchone()[0] == 0

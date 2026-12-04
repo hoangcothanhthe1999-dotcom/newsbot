@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 
 class T06Ledger:
@@ -30,6 +32,239 @@ class T06Ledger:
             f"SELECT 1 FROM {table} WHERE {key} = ?", (value,)
         ).fetchone() is not None
 
+    @staticmethod
+    def _time_interval(value: str, precision: str, source_timezone: str | None) -> tuple[datetime, datetime]:
+        if precision not in {"instant","hour","day"}:
+            raise ValueError("Unsupported effective-time precision")
+        if precision in {"hour","day"} and not source_timezone:
+            raise ValueError("hour/day precision requires an IANA source timezone")
+        zone=ZoneInfo(source_timezone) if source_timezone else None
+        if precision=="day":
+            local_date=date.fromisoformat(value)
+            start=datetime.combine(local_date,time.min,tzinfo=zone)
+            end=datetime.combine(local_date+timedelta(days=1),time.min,tzinfo=zone)
+        elif precision=="hour":
+            date_part, hour_part=value.split("T",1)
+            local_date=date.fromisoformat(date_part)
+            start=datetime(
+                local_date.year,local_date.month,local_date.day,int(hour_part),tzinfo=zone
+            )
+            end=start+timedelta(hours=1)
+        else:
+            start=datetime.fromisoformat(value.replace("Z","+00:00"))
+            if start.tzinfo is None or start.utcoffset() is None:
+                raise ValueError("instant precision requires a timezone-aware timestamp")
+            end=start
+        return start.astimezone(timezone.utc),end.astimezone(timezone.utc)
+
+    def record_candidate(
+        self, *, update_id: str, review_id: str, event_id: str, update_type: str,
+        effective_time: str, time_precision: str, source_timezone: str | None,
+        fact_delta: dict[str, Any], normalized_fact_delta_hash: str,
+        evidence_article_ids: list[str], reported_time: str, created_at: str,
+        transition_classification: str, transition_family_key: str | None = None,
+        transition_state_key: str | None = None, transition_instance_id: str | None = None,
+        target_update_id: str | None = None, confidence_band: str = "medium",
+    ) -> dict[str, Any]:
+        if update_type == "reaction":
+            raise ValueError("Use create_reaction so reaction relationship review is explicit")
+        if update_type not in {"substantive_update","correction","retraction"}:
+            raise ValueError("Unsupported update_type")
+        candidate_interval=self._time_interval(effective_time,time_precision,source_timezone)
+        if transition_classification=="transition":
+            if not transition_family_key or not transition_state_key:
+                return self._route_candidate_to_review(
+                    review_id=review_id,event_id=event_id,update_type=update_type,
+                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                    evidence_article_ids=evidence_article_ids,created_at=created_at,
+                    transition_classification="unresolved",time_issue="transition_mapping_unresolved",
+                    review_reason="Transition subject or fact path cannot be mapped unambiguously",
+                    target_update_id=target_update_id,
+                )
+        elif transition_classification=="non_transition":
+            if transition_family_key is not None or transition_state_key is not None:
+                raise ValueError("non_transition requires both transition keys to be NULL")
+        else:
+            raise ValueError("Candidate must be transition or explicit non_transition")
+
+        if not self._exists("event","event_id",event_id):
+            raise ValueError("Unknown event")
+        for article_id in evidence_article_ids:
+            if not self.db.execute(
+                "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                (event_id,article_id),
+            ).fetchone():
+                raise ValueError("Candidate evidence article is not linked to event")
+
+        family_rows=[]
+        if transition_classification=="transition":
+            family_rows=self.db.execute(
+                """SELECT u.*, i.time_precision, i.source_timezone, i.transition_state_key,
+                          i.transition_instance_id
+                   FROM event_update u JOIN event_update_t06_identity i USING(update_id)
+                   WHERE u.event_id=? AND i.transition_family_key=?""",
+                (event_id,transition_family_key),
+            ).fetchall()
+        normalized_rows=[]
+        for row in family_rows:
+            if transition_instance_id is not None and row["transition_instance_id"] != transition_instance_id:
+                continue
+            previous_interval=self._time_interval(
+                row["effective_time"],row["time_precision"],row["source_timezone"]
+            )
+            normalized_rows.append((row,previous_interval))
+        # A contradictory state that overlaps or is nearly simultaneous is ambiguous.
+        for row, previous_interval in normalized_rows:
+            if row["transition_state_key"] == transition_state_key:
+                continue
+            overlap=max(candidate_interval[0],previous_interval[0]) < min(candidate_interval[1],previous_interval[1])
+            gap=max(
+                0.0,
+                (candidate_interval[0]-previous_interval[1]).total_seconds(),
+                (previous_interval[0]-candidate_interval[1]).total_seconds(),
+            )
+            near_instant = not (
+                time_precision == "day" and row["time_precision"] == "day"
+            ) and gap <= 900
+            if overlap or near_instant:
+                return self._route_candidate_to_review(
+                    review_id=review_id,event_id=event_id,update_type=update_type,
+                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                    evidence_article_ids=evidence_article_ids,created_at=created_at,
+                    transition_classification="transition",transition_family_key=transition_family_key,
+                    transition_state_key=transition_state_key,
+                    time_issue="insufficient_time_to_distinguish_transitions" if overlap else "near_or_overlapping_candidate",
+                    review_reason="A contradictory state in the same transition family overlaps or is within 15 minutes; human must decide same occurrence versus recurrence",
+                    target_update_id=target_update_id,
+                )
+        # Close ? open ? close (or another repeated state after an intervening state)
+        # is a recurrence ambiguity even when day-level intervals are separate.
+        prior_same_state = [
+            interval[0] for row, interval in normalized_rows
+            if row["transition_state_key"] == transition_state_key
+            and interval[0] <= candidate_interval[0]
+        ]
+        if prior_same_state:
+            earliest_matching = min(prior_same_state)
+            intervening = any(
+                row["transition_state_key"] != transition_state_key
+                and earliest_matching <= interval[0] <= candidate_interval[0]
+                for row, interval in normalized_rows
+            )
+            if intervening:
+                return self._route_candidate_to_review(
+                    review_id=review_id,event_id=event_id,update_type=update_type,
+                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                    evidence_article_ids=evidence_article_ids,created_at=created_at,
+                    transition_classification="transition",transition_family_key=transition_family_key,
+                    transition_state_key=transition_state_key,
+                    time_issue="insufficient_time_to_distinguish_transitions",
+                    review_reason="The same state recurs after an intervening contradictory state; human must merge the prior occurrence or approve a distinct recurrence",
+                    target_update_id=target_update_id,
+                )
+
+        exact=self.db.execute(
+            """SELECT u.update_id FROM event_update u
+               JOIN event_update_t06_identity i USING(update_id)
+               WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
+                 AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                 AND COALESCE(i.target_update_id,'')=COALESCE(?,'')
+                 AND COALESCE(i.transition_instance_id,'')=COALESCE(?,'')
+                 AND i.transition_classification=?
+                 AND COALESCE(i.transition_family_key,'')=COALESCE(?,'')
+                 AND COALESCE(i.transition_state_key,'')=COALESCE(?,'')""",
+            (event_id,update_type,effective_time,time_precision,normalized_fact_delta_hash,
+             target_update_id,transition_instance_id,transition_classification,
+             transition_family_key,transition_state_key),
+        ).fetchone()
+        if exact is not None:
+            self._begin()
+            try:
+                for article_id in evidence_article_ids:
+                    exists=self.db.execute(
+                        "SELECT 1 FROM update_evidence WHERE update_id=? AND article_id=?",
+                        (exact["update_id"],article_id),
+                    ).fetchone()
+                    if exists is None:
+                        self.db.execute(
+                            "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
+                            (exact["update_id"],article_id,created_at),
+                        )
+                self._finish()
+            except BaseException as error:
+                self._finish(error)
+                raise
+            return {"action":"merged_evidence","update_id":exact["update_id"]}
+
+        self._begin()
+        try:
+            if update_type in {"correction","retraction"}:
+                if target_update_id is None:
+                    raise ValueError("Correction/retraction requires target_update_id")
+                target=self.db.execute(
+                    "SELECT event_id FROM event_update WHERE update_id=?",(target_update_id,)
+                ).fetchone()
+                if target is None or target["event_id"] != event_id:
+                    raise ValueError("Correction/retraction target must exist in the same event")
+            self.db.execute(
+                """INSERT INTO event_update
+                (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
+                 evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (update_id,event_id,update_type,effective_time,reported_time,
+                 json.dumps(fact_delta,ensure_ascii=False,sort_keys=True),
+                 json.dumps(evidence_article_ids),confidence_band,"unverified",target_update_id),
+            )
+            self.db.execute(
+                """INSERT INTO event_update_t06_identity
+                (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
+                 transition_family_key,transition_state_key,transition_instance_id,
+                 transition_classification,target_update_id)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
+                (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
+                 transition_family_key,transition_state_key,transition_instance_id,
+                 transition_classification,target_update_id),
+            )
+            self.db.execute(
+                """INSERT INTO update_decision
+                (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
+                 publication_status,decided_by_actor_type,rationale,decided_at)
+                VALUES (?,?, 'assert',NULL,NULL,'withheld','human','Initial publication withheld',?)""",
+                ("PUB-"+update_id,update_id,created_at),
+            )
+            for article_id in evidence_article_ids:
+                self.db.execute(
+                    "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
+                    (update_id,article_id,created_at),
+                )
+            self._finish()
+            return {"action":"created","update_id":update_id}
+        except BaseException as error:
+            self._finish(error)
+            raise
+
+    def _route_candidate_to_review(self, *, review_id: str, event_id: str,
+        update_type: str, effective_time: str | None, time_precision: str | None,
+        source_timezone: str | None, fact_delta: dict[str,Any],
+        normalized_fact_delta_hash: str, evidence_article_ids: list[str],
+        created_at: str, transition_classification: str,
+        time_issue: str, review_reason: str,
+        transition_family_key: str | None = None, transition_state_key: str | None = None,
+        target_update_id: str | None = None) -> dict[str,Any]:
+        self.submit_review(
+            review_id=review_id,event_id=event_id,proposed_update_type=update_type,
+            fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+            evidence_article_ids=evidence_article_ids,review_reason=review_reason,
+            time_issue=time_issue,transition_classification=transition_classification,
+            transition_family_key=transition_family_key,transition_state_key=transition_state_key,
+            effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+            related_update_id=target_update_id,created_at=created_at,
+        )
+        return {"action":"manual_review","review_id":review_id,"reason":time_issue}
+
     def submit_review(
         self, *, review_id: str, event_id: str, proposed_update_type: str,
         fact_delta: dict[str, Any], normalized_fact_delta_hash: str,
@@ -43,6 +278,8 @@ class T06Ledger:
     ) -> None:
         if not review_reason.strip():
             raise ValueError("review_reason is mandatory")
+        if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
+            raise ValueError("Review requires a non-empty unique evidence list")
         if transition_classification == "transition":
             if not transition_family_key or not transition_state_key:
                 raise ValueError("Mapped transition requires family and state keys")
@@ -54,8 +291,18 @@ class T06Ledger:
         try:
             if not self._exists("event", "event_id", event_id):
                 raise ValueError("Unknown event")
-            if related_update_id is not None and not self._exists("event_update","update_id",related_update_id):
-                raise ValueError("Unknown related_update_id")
+            for article_id in evidence_article_ids:
+                if not self.db.execute(
+                    "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                    (event_id,article_id),
+                ).fetchone():
+                    raise ValueError("Review evidence article is not linked to event")
+            if related_update_id is not None:
+                target=self.db.execute(
+                    "SELECT event_id FROM event_update WHERE update_id=?",(related_update_id,)
+                ).fetchone()
+                if target is None or target["event_id"] != event_id:
+                    raise ValueError("related_update_id must exist in the same event")
             self.db.execute(
                 """INSERT INTO event_update_review
                 (review_id,event_id,proposed_update_type,effective_time,time_precision,source_timezone,
@@ -92,6 +339,14 @@ class T06Ledger:
             review=self.db.execute("SELECT * FROM event_update_review WHERE review_id=?",(review_id,)).fetchone()
             if review is None:
                 raise ValueError("Unknown review")
+            if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
+                raise ValueError("Review decision requires a non-empty unique evidence list")
+            for article_id in evidence_article_ids:
+                if not self.db.execute(
+                    "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                    (review["event_id"],article_id),
+                ).fetchone():
+                    raise ValueError("Review decision evidence is not linked to event")
             decisions=self.db.execute(
                 "SELECT * FROM event_update_review_decision WHERE review_id=?",(review_id,)
             ).fetchall()
@@ -109,6 +364,17 @@ class T06Ledger:
                 if resolved_transition_classification == "transition":
                     if not resolved_transition_family_key or not resolved_transition_state_key:
                         raise ValueError("Resolved transition requires family and state keys")
+                    same_state = self.db.execute(
+                        """SELECT i.update_id FROM event_update_t06_identity i
+                           JOIN event_update u USING(update_id)
+                           WHERE u.event_id=? AND i.transition_family_key=? AND i.transition_state_key=?""",
+                        (review["event_id"],resolved_transition_family_key,resolved_transition_state_key),
+                    ).fetchall()
+                    if same_state:
+                        if not transition_instance_id:
+                            raise ValueError("Distinct recurrence requires a unique transition_instance_id")
+                        if self._exists("event_update_t06_identity","transition_instance_id",transition_instance_id):
+                            raise ValueError("transition_instance_id must be unique")
                 elif resolved_transition_classification == "non_transition":
                     if resolved_transition_family_key is not None or resolved_transition_state_key is not None:
                         raise ValueError("non_transition must not carry transition keys")
@@ -116,16 +382,24 @@ class T06Ledger:
                     raise ValueError("Human must resolve transition or explicitly classify non_transition")
                 if review["time_issue"] == "transition_mapping_unresolved" and not rationale.strip():
                     raise ValueError("Human rationale required to resolve unmappable transition")
-                if review["proposed_update_type"] in {"correction","retraction"} and review["related_update_id"] is None:
-                    raise ValueError("Correction/retraction target is required")
+                if review["proposed_update_type"] in {"correction","retraction"}:
+                    if review["related_update_id"] is None:
+                        raise ValueError("Correction/retraction target is required")
+                    target=self.db.execute(
+                        "SELECT event_id FROM event_update WHERE update_id=?",
+                        (review["related_update_id"],),
+                    ).fetchone()
+                    if target is None or target["event_id"] != review["event_id"]:
+                        raise ValueError("Correction/retraction target must exist in the same event")
                 self.db.execute(
                     """INSERT INTO event_update
                     (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
-                     evidence_article_ids_json,confidence_band,verification_status)
-                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                     evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
                     (update_id,review["event_id"],review["proposed_update_type"],resolved_effective_time,
                      review["effective_time"] or decided_at,review["fact_delta_json"],
-                     json.dumps(evidence_article_ids), "medium","unverified"),
+                     json.dumps(evidence_article_ids), "medium","unverified",
+                     review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None),
                 )
                 self.db.execute(
                     """INSERT INTO event_update_t06_identity
@@ -140,6 +414,27 @@ class T06Ledger:
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None,
                      review["related_update_id"] if review["proposed_update_type"]=="reaction" else None),
                 )
+                for article_id in evidence_article_ids:
+                    if not self.db.execute(
+                        "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                        (review["event_id"],article_id),
+                    ).fetchone():
+                        raise ValueError("Approved update evidence is not linked to the event")
+                    self.db.execute(
+                        "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
+                        (update_id,article_id,decided_at),
+                    )
+                if transition_instance_id is not None:
+                    collision=self.db.execute(
+                        """SELECT 1 FROM event_update u JOIN event_update_t06_identity i USING(update_id)
+                           WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
+                             AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                             AND i.transition_instance_id=? AND i.update_id<>?""",
+                        (review["event_id"],review["proposed_update_type"],resolved_effective_time,
+                         resolved_time_precision,review["normalized_fact_delta_hash"],transition_instance_id,update_id),
+                    ).fetchone()
+                    if collision:
+                        raise ValueError("transition_instance_id already exists in this logical-key collision family")
                 self.db.execute(
                     """INSERT INTO update_decision
                     (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
@@ -148,8 +443,12 @@ class T06Ledger:
                     ("PUB-"+update_id,update_id,"Initial publication withheld pending policy gate",decided_at),
                 )
             elif outcome == "merged_into_existing":
-                if not existing_update_id or not self._exists("event_update","update_id",existing_update_id):
-                    raise ValueError("merged_into_existing requires an existing update")
+                existing = self.db.execute(
+                    "SELECT event_id FROM event_update WHERE update_id=?",
+                    (existing_update_id,),
+                ).fetchone() if existing_update_id else None
+                if existing is None or existing["event_id"] != review["event_id"]:
+                    raise ValueError("merged_into_existing requires an update in the same event")
                 if not evidence_article_ids:
                     raise ValueError("Merge decision must append evidence")
                 for article_id in evidence_article_ids:
@@ -159,10 +458,15 @@ class T06Ledger:
                     ).fetchone()
                     if linked is None:
                         raise ValueError("Review evidence is not linked to the event")
-                    self.db.execute(
-                        "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                        (existing_update_id,article_id,decided_at),
-                    )
+                    attached=self.db.execute(
+                        "SELECT 1 FROM update_evidence WHERE update_id=? AND article_id=?",
+                        (existing_update_id,article_id),
+                    ).fetchone()
+                    if attached is None:
+                        self.db.execute(
+                            "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
+                            (existing_update_id,article_id,decided_at),
+                        )
             self.db.execute(
                 """INSERT INTO event_update_review_decision
                 (decision_id,review_id,decision_action,previous_decision_id,revokes_decision_id,
@@ -238,10 +542,19 @@ class T06Ledger:
             if not self._exists("event", "event_id", event_id):
                 raise ValueError("Unknown event")
             if related_update_id is not None:
-                if not self._exists("event_update", "update_id", related_update_id):
-                    raise ValueError("Reaction related_update_id does not exist")
+                target=self.db.execute(
+                    "SELECT event_id FROM event_update WHERE update_id=?",(related_update_id,)
+                ).fetchone()
+                if target is None or target["event_id"] != event_id:
+                    raise ValueError("Reaction related_update_id must exist in the same event")
                 if self._exists("update_record_status_decision", "update_id", related_update_id):
                     raise ValueError("Reaction cannot relate to a voided update")
+            for article_id in evidence_article_ids:
+                if not self.db.execute(
+                    "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                    (event_id,article_id),
+                ).fetchone():
+                    raise ValueError("Reaction evidence article is not linked to event")
             self.db.execute(
                 """INSERT INTO event_update
                 (update_id,event_id,update_type,reported_time,fact_delta_json,
@@ -303,6 +616,15 @@ class T06Ledger:
             head = next((row for row in rows if not any(
                 child["previous_decision_id"] == row["decision_id"] for child in rows
             )), None)
+            reaction_event=self.db.execute(
+                "SELECT event_id FROM event_update WHERE update_id=?",(reaction_update_id,)
+            ).fetchone()["event_id"]
+            for article_id in evidence_article_ids:
+                if not self.db.execute(
+                    "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
+                    (reaction_event,article_id),
+                ).fetchone():
+                    raise ValueError("Relationship evidence article is not linked to event")
             if decision_action == "assert":
                 if head is not None:
                     raise ValueError("Relationship root already exists")
@@ -312,6 +634,8 @@ class T06Ledger:
             else:
                 if head is None:
                     raise ValueError("No relationship chain exists to supersede or revoke")
+                if projection is None or projection["decision_id"] != head["decision_id"]:
+                    raise ValueError("Only the current effective relationship assertion may be superseded or revoked")
                 previous_id = head["decision_id"]
                 if decision_action == "supersede" and action not in {"detach","repoint"}:
                     raise ValueError("Successor action must be detach or repoint")
@@ -325,8 +649,11 @@ class T06Ledger:
                     action = projection["action"]
                     related_update_id = projection["related_update_id"]
             if action in {"retain","repoint"}:
-                if not related_update_id or not self._exists("event_update","update_id",related_update_id):
-                    raise ValueError("Relationship target must exist")
+                target=self.db.execute(
+                    "SELECT event_id FROM event_update WHERE update_id=?",(related_update_id,)
+                ).fetchone() if related_update_id else None
+                if target is None or target["event_id"] != reaction_event or related_update_id is None:
+                    raise ValueError("Relationship target must exist in the same event")
                 if self._exists("update_record_status_decision","update_id",related_update_id):
                     raise ValueError("Relationship cannot point to a voided update")
                 if related_update_id == reaction_update_id:
@@ -391,11 +718,15 @@ class T06Ledger:
                 current_id=candidate["previous_decision_id"]
             else:
                 return None
+        elif current["decision_id"] in revoked:
+            raise RuntimeError("Publication chain head is revoked without a revoke successor")
         return current
 
     def revoke_publication(self, *, decision_id: str, update_id: str,
                            rationale: str, decided_at: str,
                            actor_type: str = "human") -> None:
+        if actor_type not in {"human","system"}:
+            raise ValueError("Invalid publication decision actor")
         self._begin()
         try:
             rows=self.db.execute("SELECT * FROM update_decision WHERE update_id=?",(update_id,)).fetchall()
@@ -447,6 +778,8 @@ class T06Ledger:
                 rationale: str, decided_at: str, actor_type: str = "human") -> None:
         if publication_status not in {"published","withheld"}:
             raise ValueError("Invalid publication_status")
+        if actor_type not in {"human","system"}:
+            raise ValueError("Invalid publication decision actor")
         self._begin()
         try:
             if not self._exists("event_update","update_id",update_id):
@@ -482,7 +815,11 @@ class T06Ledger:
             if pub is not None and pub["publication_status"]=="published":
                 raise ValueError("Withdraw publication before voiding")
             correction_dependents=self.db.execute(
-                "SELECT update_id FROM event_update_t06_identity WHERE target_update_id=?",
+                """SELECT i.update_id FROM event_update_t06_identity i
+                   WHERE i.target_update_id=?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM update_record_status_decision v WHERE v.update_id=i.update_id
+                     )""",
                 (update_id,),
             ).fetchall()
             if correction_dependents:

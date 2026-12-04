@@ -103,7 +103,7 @@ ENUM_VALUES: dict[tuple[str, str], set[str]] = {
     },
     ("event_article", "match_confidence"): {"high", "medium", "low", "uncertain"},
     ("event_article", "review_status"): {"unreviewed", "reviewed", "needs_review"},
-    ("event_update", "update_type"): {"substantive_update", "correction", "reaction"},
+    ("event_update", "update_type"): {"substantive_update", "correction", "reaction", "retraction"},
     ("event_update", "confidence_band"): {"high", "medium", "low", "uncertain"},
     ("event_update", "verification_status"): {
         "unverified", "partially_verified", "verified", "disputed", "retracted",
@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS event_article (
 CREATE TABLE IF NOT EXISTS event_update (
     update_id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
-    update_type TEXT NOT NULL CHECK (update_type IN ('substantive_update','correction','reaction')),
+    update_type TEXT NOT NULL CHECK (update_type IN ('substantive_update','correction','reaction','retraction')),
     effective_time TEXT,
     reported_time TEXT NOT NULL,
     fact_delta_json TEXT NOT NULL,
@@ -278,7 +278,7 @@ CREATE TABLE IF NOT EXISTS event_update_t06_identity (
 );
 CREATE TABLE IF NOT EXISTS event_update_review (
  review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event(event_id),
- proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction')),
+ proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction','retraction')),
  effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
  source_timezone TEXT, fact_delta_json TEXT NOT NULL, normalized_fact_delta_hash TEXT NOT NULL,
  transition_family_key TEXT, transition_state_key TEXT,

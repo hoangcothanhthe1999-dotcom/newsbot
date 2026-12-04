@@ -543,3 +543,19 @@ Any deviation from this proposal or the A1/T06 audit matrix must be recorded in 
 **Recorded deviation:** T06 identity attributes are stored in the one-to-one append-only EVENT_UPDATE_T06_IDENTITY extension table keyed by update_id, rather than adding all T06 identity columns directly to EVENT_UPDATE. This isolates the v0.1 immutable fact shape and keeps the T06 extension explicit. The extension contains precision, timezone, normalized hash, transition family/state/instance, classification, correction target and reaction context. This is a schema-layout deviation only; it requires independent reviewer confirmation before acceptance.
 
 **Not implemented / not passed:** full temporal interval overlap and close→open→close conflict detection; exact-key idempotent evidence attachment across all candidate paths; recurrence-instance collision family enforcement; complete update/evidence eligibility and verification contracts; full correction/retraction successor-slot and dependency lifecycle; full common decision-chain integrity/as-of projection across every decision table; concurrent-writer/idempotency tests; and all remaining A1 cases. These are not represented as PASS. Gate A1 and T06 remain NOT PASSED.
+
+
+### 14.5 T06 candidate identity and recurrence behavior — implementation status (2026-12-04)
+
+The offline candidate API now applies these rules:
+1. A transition without both a mapped transition_family_key and transition_state_key is routed to review with transition_classification=unresolved, time_issue=transition_mapping_unresolved, and mandatory review_reason; it is not exact-key merged.
+2. An explicit non_transition candidate must carry NULL family/state keys and may use the ordinary exact-key path.
+3. Exact-key matching includes event, update type, effective time, precision, normalized fact-delta hash, target, recurrence instance and transition classification/family/state. A match appends only missing evidence rows; it does not create a second update.
+4. A contradictory state that overlaps or is near in time is routed to review. A same-state candidate after an intervening contradictory state is also routed to review, including day-precision close → open → close when the day intervals are distinct.
+5. A human may resolve the review as merged_into_existing (append evidence to an update in the same event) or approved_new. If the approved transition repeats an existing state in the same family, it requires a new unique transition_instance_id; subsequent evidence explicitly attributed to that instance attaches to that recurrence.
+6. needs_more_evidence can be superseded only when new linked evidence is supplied. approved_new, merged_into_existing, and rejected remain terminal.
+7. Publisher retraction is stored as EVENT_UPDATE(update_type=retraction) with its target; it is not a publication revoke and is not a system-recording-error void.
+
+Current test coverage added: close → open → close review routing; ordinary exact transition duplicate evidence attachment; approved recurrence identity and later evidence attachment; unmappable transition review; explicit non-transition exact match; needs_more_evidence with new evidence; same-event merge evidence; and separate publisher retraction target.
+
+Known A1 gaps — NOT PASSED: no database-wide LEDGER_CLOCK / LEDGER_ENTRY / ledger_seq yet, so all cross-table as-of projections and strict ledger-sequence ordering remain unimplemented; row insertion order must not be treated as a substitute for the proposal's database-wide ledger sequence. Correction/retraction successor-slot uniqueness and full void/replacement lifecycle are incomplete. Complete C1–H7/T05/P1-R7 acceptance, common §4 decision-chain contract across all decision streams, transaction failure injection at every write, concurrent-writer determinism, and exhaustive dependency leaf-first tests remain outstanding. Do not infer A1 acceptance from these focused tests or green CI.
