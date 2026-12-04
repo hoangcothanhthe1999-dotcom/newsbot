@@ -29,10 +29,14 @@
 
 ## 3. Entity and fact tables — each defined once
 
+### 3.0 Database-wide ledger sequence
+
+`LEDGER_CLOCK` is a singleton row (`clock_id=1`, `last_ledger_seq`). `LEDGER_ENTRY` is the immutable global append registry (`ledger_seq` PRIMARY KEY, `entry_type`, `object_type`, `object_id`, `recorded_at`, `actor_id`, `payload_hash`). Every fact row and every decision row carries the `ledger_seq` allocated for its append. A single write transaction uses `BEGIN IMMEDIATE`, increments `LEDGER_CLOCK.last_ledger_seq`, inserts exactly one `LEDGER_ENTRY`, then inserts all rows belonging to that logical append with that same sequence; a multi-row operation may use one sequence for its atomic batch, while separate decisions receive separate sequences. A UNIQUE/FK reference from each row's `ledger_seq` to `LEDGER_ENTRY.ledger_seq` is mandatory. No table-local counter is permitted. Sequence allocation and all dependent inserts commit or roll back together. `as_of_ledger_seq=N` includes only rows with `ledger_seq <= N`; later corrections, assignments, decisions and operations are invisible to that projection.
+
 ### 3.1 ARTICLE
 
 Immutable publication metadata:
-- `article_id` primary key; canonical_url; original_url.
+- `article_id` primary key; canonical_url; original_url; `ledger_seq` FK to LEDGER_ENTRY.
 - title_original; title_normalized; source_id; source_name.
 - language_tag (BCP-47); published_at; first_seen_at; ingested_at (timezone-aware UTC ISO-8601).
 - content_hash; text_fingerprint; syndication_parent_article_id nullable self-FK.
@@ -42,18 +46,19 @@ Do not make canonical_url globally unique: live blogs and evolving pages may pub
 
 ### 3.2 ARTICLE_IDENTITY
 
-- identity_id; article_id; identity_type (`canonical_url_version, content_hash, text_fingerprint, publisher_item_id`).
+- identity_id; article_id; identity_type (`canonical_url_version, content_hash, text_fingerprint, publisher_item_id`); `ledger_seq` FK to LEDGER_ENTRY.
 - identity_value; normalization_version; observed_at.
 - Add uniqueness only where the identity semantics guarantee uniqueness. Content-based near-duplicates remain candidate relations for review, not silently rejected records. Syndication parent is a self-FK; prohibit cycles.
 
 ### 3.3 EVENT
 
-Stable event identity and creation metadata. Do not store mutable current_status as authoritative state; derive status from updates and decisions.
+- `event_id` primary key; `canonical_title`; `topic`; `event_type`; `status_at_creation` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id` (derived pointer only, never authoritative); `created_at`; `ledger_seq` FK to LEDGER_ENTRY.
+- These logical fields preserve the v0.1 §4.8 EVENT contract. Mutable status and current assessment are projections from append-only updates/assessments; stored pointer fields, if retained for query performance, must be rebuildable caches.
 
 ### 3.4 EVENT_CANDIDATE_DECISION
 
 Audits candidate retrieval, including rejected candidates:
-- candidate_record_id; input_article_id; candidate_event_id.
+- candidate_record_id; input_article_id; candidate_event_id; `ledger_seq` FK to LEDGER_ENTRY.
 - retrieval_method; retrieval_version; matching_dimensions; score (not probability unless calibrated).
 - rationale; created_at; ledger_seq.
 Preserve every candidate event ID considered so event matching is auditable. This is a retrieval log, not an accepted membership decision.
@@ -61,14 +66,14 @@ Preserve every candidate event ID considered so event matching is auditable. Thi
 ### 3.5 EVENT_ARTICLE_RELATION
 
 Stable identity for one proposed article-to-event membership:
-- relation_id; origin_event_id; article_id; created_at.
-- A multi-event article has a distinct relation row for each event.
+- relation_id; origin_event_id; article_id; created_at; `ledger_seq` FK to LEDGER_ENTRY.
+- Enforce `UNIQUE(origin_event_id, article_id)`. A multi-event article has a distinct relation row for each event.
 - Decisions refer to relation_id; the event_id/article_id pair is not itself the decision-chain identity.
 
 ### 3.6 CLAIM
 
 Immutable attributed proposition:
-- claim_id; origin_event_id; origin_article_id.
+- claim_id; origin_event_id; origin_article_id; `ledger_seq` FK to LEDGER_ENTRY.
 - subject_entity_id; predicate; structured object_value_json.
 - valid_time; reported_time; attribution; language_tag; created_at; extraction_method_version.
 
@@ -77,7 +82,7 @@ origin_article_id records where the assertion came from; it is not the only perm
 ### 3.7 EVIDENCE
 
 Immutable source excerpt/locator:
-- evidence_id; article_id; evidence_type.
+- evidence_id; article_id; evidence_type; `ledger_seq` FK to LEDGER_ENTRY.
 - excerpt_or_locator; captured_at; language_tag.
 - Optional underlying_statement_id / lineage reference.
 
@@ -86,12 +91,12 @@ Do not store mutable source-family or independence judgments here.
 ### 3.8 CLAIM_EVIDENCE_LINK
 
 Stable association identity:
-- link_id; claim_id; evidence_id; created_at; linker_version.
+- link_id; claim_id; evidence_id; created_at; linker_version; `ledger_seq` FK to LEDGER_ENTRY.
 - Stance and current validity are recorded in CLAIM_EVIDENCE_LINK_DECISION, not mutated on this row.
 
 ### 3.9 EVENT_UPDATE
 
-- update_id; origin_event_id; update_type (`substantive_update, correction, reaction, retraction`).
+- update_id; origin_event_id; update_type (`substantive_update, correction, reaction, retraction`); `ledger_seq` FK to LEDGER_ENTRY.
 - effective_time; reported_time; recorded_at; fact_delta_json; confidence_band; method_version.
 - target_update_id nullable; required for correction/retraction and forbidden for reaction/substantive_update.
 - Reaction fields required by v0.1 §4.7: actor_id, actor_role_snapshot, stance, target_claim_id and/or target_event_id, statement_time, policy_or_operational_change (`yes, no, unknown`), and exact evidence links.
@@ -100,43 +105,46 @@ Stable association identity:
 ### 3.10 UPDATE_EVIDENCE
 
 Stable association identity:
-- update_evidence_id; update_id; evidence_id; created_at.
+- update_evidence_id; update_id; evidence_id; created_at; `ledger_seq` FK to LEDGER_ENTRY.
 - Stance and current validity are recorded in UPDATE_EVIDENCE_DECISION.
 
 ### 3.11 EVENT_OPERATION
 
 Immutable operation header:
-- operation_id; operation_type (`merge, split, undo`); rationale; actor_type; method_version; created_at; ledger_seq.
+- operation_id; operation_type (`merge, split, undo`); rationale; actor_type; method_version; created_at; `ledger_seq` FK to LEDGER_ENTRY.
 - reviewer_actor_id; reviewer_role; approved_at; approval_evidence_ids; operation_payload_hash.
 - depends_on_operation_ids records operation dependencies.
 - AI/model actors may propose but cannot approve or commit merge/split. Offline SQLite records an asserted reviewer identity; it cannot authenticate that identity or prove approval.
 
 ### 3.12 EVENT_OPERATION_MEMBER and EVENT_OPERATION_TARGET
 
-These tables have distinct purposes; they are not interchangeable.
+These tables have distinct purposes; they are not interchangeable and must not duplicate the same result set.
 
-EVENT_OPERATION_MEMBER lists the event identities participating in an operation:
-- operation_member_id; operation_id; event_id; member_role (`source, result`).
+EVENT_OPERATION_MEMBER lists source event identities only:
+- operation_member_id; operation_id; event_id; `ledger_seq` FK to LEDGER_ENTRY.
+- Enforce `UNIQUE(operation_id, event_id)`; no `member_role=result` is allowed.
 
-EVENT_OPERATION_TARGET lists the result event identities of a split:
-- operation_target_id; operation_id; target_event_id; target_role; ledger_seq.
-- A split must have at least two result rows. It does not use a nullable scalar target or an opaque JSON array.
-- For a merge, each source and the single surviving result are represented in EVENT_OPERATION_MEMBER.
+EVENT_OPERATION_TARGET lists result event identities for both merge and split:
+- operation_target_id; operation_id; target_event_id; target_role; `ledger_seq` FK to LEDGER_ENTRY.
+- Enforce `UNIQUE(operation_id, target_event_id)`. A merge has exactly one result target; a split has at least two result targets. The target set is stored only here, never duplicated as `member_role=result`.
 
 ### 3.13 EVENT_OBJECT_ASSIGNMENT
 
 Append-only assignment history:
 - assignment_id; object_type; object_id; origin_event_id; assigned_event_id.
-- operation_id nullable for initial assignment; previous_assignment_id; assigned_at; ledger_seq.
+- operation_id nullable for initial assignment; `previous_assignment_id`; assigned_at; `ledger_seq` FK to LEDGER_ENTRY.
+- For each `(object_type, object_id)`, exactly one root assignment has `previous_assignment_id IS NULL`; enforce a partial UNIQUE root index and `UNIQUE(previous_assignment_id)` for one child per predecessor. Validate same object identity, no self-reference, no cycles, monotonic ledger_seq and one current head in `BEGIN IMMEDIATE`.
 - object_type includes `event_article_relation, claim, evidence_eligibility, event_update, assessment`.
 - Each object has at most one current assigned event or an explicit unresolved state. Never infer split membership from JSON arrays or timestamps.
 
 ### 3.14 ENTITY and ENTITY_ALIAS
 
-ENTITY stores stable entity identity.
+ENTITY stores stable identity and v0.1 §4.8 logical fields:
+- `entity_id` primary key; `entity_type`; `canonical_name`; `valid_from`; `valid_to`; `created_at`; `ledger_seq` FK to LEDGER_ENTRY.
+- Aliases are normalized into ENTITY_ALIAS rows with language/script and source evidence; do not keep a mutable aliases array on ENTITY.
 
 ENTITY_ALIAS stores alias facts and provenance:
-- alias_id; entity_id; alias_original; alias_normalized; language_tag; script.
+- alias_id; entity_id; alias_original; alias_normalized; language_tag; script; `ledger_seq` FK to LEDGER_ENTRY.
 - source_article_id and/or source_evidence_id; valid_from; valid_to; recorded_at; created_at.
 - Alias changes, corrections and retirement are decisions under the common decision contract. Preserve the original alias.
 - Normalize search keys using Unicode NFC and a documented function. Remove/map invisible formatting characters only in normalized keys, never destroy originals.
@@ -144,14 +152,14 @@ ENTITY_ALIAS stores alias facts and provenance:
 
 ### 3.15 ACTOR
 
-- actor_id; actor_type (`human, model, system`); display_label; role; optional opaque identity_reference.
+- actor_id; actor_type (`human, model, system`); display_label; role; optional opaque identity_reference; `ledger_seq` FK to LEDGER_ENTRY.
 - Audit attribution only. Offline SQLite cannot authenticate a person or provide non-repudiation. Never store credentials.
 
 ### 3.16 ASSESSMENT and ASSESSMENT_INPUT
 
-ASSESSMENT is append-only: assessment_id; origin_event_id; known_facts_summary; uncertainties; conflicts; confidence_band; assessed_at; method_version.
+ASSESSMENT is append-only: assessment_id; origin_event_id; known_facts_summary; uncertainties; conflicts; confidence_band; assessed_at; method_version; `ledger_seq` FK to LEDGER_ENTRY.
 
-ASSESSMENT_INPUT records exact claim IDs, update IDs and evidence IDs used. An assessment spanning objects later split across events becomes `invalidated_by_split`; do not copy it to either child. Create new assessments from explicitly selected inputs.
+ASSESSMENT_INPUT records exact claim IDs, update IDs and evidence IDs used; each input row carries `ledger_seq` FK to LEDGER_ENTRY. An assessment spanning objects later split across events becomes `invalidated_by_split`; do not copy it to either child. Create new assessments from explicitly selected inputs.
 
 ## 4. One decision-ledger contract for every mutable judgment
 
@@ -170,7 +178,7 @@ A first assertion is the sole root for a subject. Each later row points to the i
 For every subject:
 - Enforce one root and at most one child per previous_decision_id with UNIQUE/partial UNIQUE constraints.
 - Enforce same subject, no self-reference, no cycles, monotonic ledger_seq and valid revoke targets inside BEGIN IMMEDIATE.
-- Revoke targets must be active assertions in that subject's current projected state; a decision cannot be revoked twice.
+- Revoke targets must be the currently effective assertion in that subject's current projected state, not an assertion already superseded, already revoked or merely historical; a decision cannot be revoked twice. Validate under `BEGIN IMMEDIATE`.
 - Projection returns current value/status, chain_head_id, revoked_decision_ids and integrity_status.
 - Multiple roots, branches, cycles, cross-subject links, invalid revoke targets or non-monotonic sequence are integrity errors and fail closed.
 
@@ -181,15 +189,15 @@ All tables below include every common column in §4 exactly once, plus the state
 | Decision table | Stable subject key | Domain fields |
 |---|---|---|
 | EVENT_ARTICLE_DECISION | relation_id | classification (`new_event, duplicate, substantive_update, correction, reaction`); match_confidence (`high, medium, low, uncertain`); review_status (`unreviewed, needs_review, reviewed, rejected`); membership_status (`candidate, accepted, rejected, unresolved`) |
-| EVENT_EVIDENCE_ELIGIBILITY_DECISION | eligibility_id | relation_id; article_id; event assignment context; status (`eligible, ineligible`); exception_reason |
+| EVENT_EVIDENCE_ELIGIBILITY_DECISION | eligibility_id | `eligibility_id` is created by the root `EVENT_EVIDENCE_ELIGIBILITY` fact table, which has `eligibility_id` PK, `relation_id` UNIQUE/FK, `article_id`, `created_at`, `ledger_seq` FK to LEDGER_ENTRY. Exactly one eligibility subject exists per relation; all eligibility judgments append to this subject's decision chain. `status` (`eligible, ineligible`); `exception_reason` |
 | EVIDENCE_INDEPENDENCE_DECISION | evidence_id | source_family_asserted; independence_group; lineage_parent_evidence_id; relationship (`independent, same_origin, syndicated, translated, unclear`) |
 | CLAIM_EVIDENCE_LINK_DECISION | link_id | stance (`supports, contradicts, contextualizes, mentions`); link_status (`active, inactive`); error_type (`extraction_error, source_retraction, none`) |
 | CLAIM_VERIFICATION_DECISION | claim_id + verification_scope | status (`unverified, partially_verified, verified, disputed, retracted`); verification_scope (`attribution, underlying_truth, existence_only`); qualifying_evidence_ids |
 | EVENT_UPDATE_VERIFICATION_DECISION | update_id + verification_scope | status (`unverified, partially_verified, verified, disputed, retracted`); verification_scope; qualifying_evidence_ids |
-| UPDATE_DECISION | update_id | decision_type (`publish, system_correction_revoke, publisher_retraction`); interpretation_status; target_update_id |
+| UPDATE_DECISION | update_id | `decision_action` only (`assert, supersede, revoke`) from the common contract; domain field `publication_status` (`published, withheld`) and optional `interpretation_status`. A revoke row MUST set `decision_action=revoke`, `revokes_decision_id` to the exact currently active publish/assert decision, and `previous_decision_id` to the current chain head. It carries no second `decision_type` or `target_update_id`. The correction target is solely `EVENT_UPDATE.target_update_id`. Publisher retraction is solely an `EVENT_UPDATE(update_type=retraction)` row with its required target; it is not a second UPDATE_DECISION type. A correction has no effect on published interpretation until its UPDATE_DECISION projection says `publication_status=published`; an un-published correction is retained as a candidate record only. |
 | UPDATE_EVIDENCE_DECISION | update_evidence_id | stance; link_status; error_type |
 | ENTITY_ALIAS_DECISION | alias_id | alias_status (`active, retired, corrected`); valid_from; valid_to; provenance |
-| EVENT_ALIAS_DECISION | source_event_id + operation_id | decision_type (`merge_redirect, split_fanout, revoke_redirect`); target set is in EVENT_OPERATION_TARGET |
+| EVENT_ALIAS_DECISION | source_event_id | `operation_id` is a domain/audit field, not part of the subject key; `decision_type` (`merge_redirect, split_fanout`) and target set in EVENT_OPERATION_TARGET. Undo appends `decision_action=revoke` against the active redirect decision in the same source_event_id chain; the operation_id of the undo is recorded as a domain field. This ensures a source event cannot have two active redirects. |
 
 No table may introduce a second chain field. In particular, do not create table-specific predecessor names. The common previous_decision_id is the only chain pointer; revokes_decision_id is the only decision-revocation target.
 
@@ -236,15 +244,15 @@ An official publication may support attribution=verified while underlying_truth 
 EVENT_UPDATE.target_update_id is the sole correction target. Do not create UPDATE_REVISION with a second target field.
 
 - correction and publisher retraction require exactly one target; reaction and substantive_update must have NULL target.
-- A correction must be earlier than its target by ledger order: target ledger_seq < correction ledger_seq. recorded_at, reported_time and effective_time are factual/audit metadata, not ordering keys.
+- The target must exist before the correction: `target_update.ledger_seq < correction.ledger_seq`. `recorded_at`, `reported_time` and `effective_time` are factual/audit metadata, not ordering keys.
 - A target may have only one active correction/retraction successor. Enforce by BEGIN IMMEDIATE transaction-time validation against the current UPDATE_DECISION projection; a partial UNIQUE index alone is insufficient because a revoke is recorded in a separate decision row.
-- Revoking a mistaken system correction appends UPDATE_DECISION with decision_type=system_correction_revoke, targeting the correction update. This restores the prior interpretation; it is not a publisher retraction.
-- A replacement correction may target the same original update after the former correction has been explicitly revoked.
-- Publisher retraction is a distinct update subtype. Article-level classification remains correction; retraction is not a sixth classifier label.
+- Revoking a mistaken system correction appends an UPDATE_DECISION row with `decision_action=revoke`, `previous_decision_id` equal to the current UPDATE_DECISION chain head, and `revokes_decision_id` equal to the currently effective publish/assert decision for that correction update. The revoke row has its own `decision_id`, `ledger_seq`, `decided_by_actor_id`, `decided_at`, `rationale` and `method_version`; it does not carry `target_update_id` or a `system_correction_revoke` decision_type. This withdraws publication of the correction and restores the prior published interpretation in the projection; it is not a publisher retraction.
+- A replacement correction may target the same original update only after the prior correction's publication decision has been revoked and no other active correction successor remains.
+- Publisher retraction is represented once, as an `EVENT_UPDATE(update_type=retraction)` fact with its `target_update_id`; its publication/effect is decided through the same UPDATE_DECISION chain. Article-level classification remains `correction`; retraction is not a sixth classifier label.
 - A correction may itself be corrected/retracted; preserve the full chain and fail closed on cycles or ambiguous active successors.
 - Reactions record actor/role, stance, target claim/event, statement time, policy/operational change and exact evidence. A reaction cannot replace or supersede a substantive update.
 
-Whether a correction remains in the same event is evaluated against current object/event assignments at the requested as-of ledger sequence. A later split may turn a previously valid correction into cross_split_conflict; a later merge may resolve it. Require human review; never auto-reattach.
+Whether a correction remains in the same event is evaluated against object/event assignments at the requested as-of ledger sequence. A later split may turn a previously valid correction into cross_split_conflict; a later merge may resolve it. Require human review; never auto-reattach.
 
 ## 7. Event identity, assignments, merge, split and undo
 
@@ -256,11 +264,13 @@ The assignment object_type includes event_article_relation, claim, evidence_elig
 
 ### 7.2 Merge collision: same article attached to both source events
 
-After E1 and E2 merge into E3, relation rows (E1,A1) and (E2,A1) may collapse onto the same logical (E3,A1) pair. Do not choose the eligible or ineligible chain automatically and do not create two roots for the collapsed pair.
+After E1 and E2 merge into E3, relation rows (E1,A1) and (E2,A1) may map to the same logical (E3,A1) pair. Do not choose either eligibility chain automatically.
 
-Create a canonical merged-relation identity that references both origin relation IDs. Project both histories as inputs to a collision state. The merged pair remains unresolved/ineligible until a human-reviewed EVENT_ARTICLE_DECISION is appended for the canonical relation, explicitly recording which source memberships/provenance are retained, rejected or combined. Preserve both original chains. The new canonical decision chain has one root and one head. If two independent roots are discovered for one canonical subject, fail closed; do not auto-union their states.
+Define `CANONICAL_EVENT_ARTICLE_RELATION` as an explicit fact table: `canonical_relation_id` PK; `canonical_event_id` FK; `article_id` FK; `created_by_operation_id` FK; `created_at`; `ledger_seq` FK to LEDGER_ENTRY; enforce `UNIQUE(canonical_event_id, article_id)`. Define `CANONICAL_RELATION_ORIGIN` as a mapping table: `canonical_relation_id` FK; `origin_relation_id` FK; `introduced_by_operation_id` FK; `ledger_seq` FK to LEDGER_ENTRY; PK (`canonical_relation_id`, `origin_relation_id`). The canonical relation decision subject uses `canonical_relation_id` and has its own single decision chain; do not merge or copy the original relation decision chains.
 
-Eligibility follows the canonical relation and object assignment. On merge, project the source eligibility histories as provenance inputs, but require an explicit human-reviewed eligibility decision on the canonical relation before evidence becomes eligible. This handles the same-article collision and prevents a stale eligible source chain from silently overriding an ineligible one.
+The merged pair remains unresolved/ineligible until a human-reviewed canonical relation decision explicitly records which origin memberships/provenance are retained, rejected or combined. The canonical relation is created by the merge operation and points to both origin relation IDs. Its current-event assignment is derived from EVENT_OBJECT_ASSIGNMENT. On undo of that merge, append an undo operation and revoke the canonical relation's active eligibility/membership decisions through their own decision chains; preserve the canonical rows and their ledger history. Mark the canonical relation projection `inactive_due_to_undo` at the undo ledger sequence and restore each origin relation's pre-merge assignment/projection. If a later operation depends on the canonical relation, undo must first reconcile that dependency in reverse order. Never delete the canonical relation or rewrite its origin mapping.
+
+Eligibility for the canonical relation has its own `eligibility_id` root fact (one per canonical relation) and requires a human-reviewed eligibility decision before evidence becomes eligible. On undo, the eligibility chain is revoked through a normal decision row; its history remains queryable as-of earlier sequences.
 
 ### 7.3 Merge/split operations
 
@@ -283,6 +293,7 @@ A split that places correction and target into different events produces cross_s
 
 ## 8. SQLite integrity and transaction contract
 
+- Every fact row and decision row must reference one database-wide LEDGER_ENTRY row; allocation is centralized through LEDGER_CLOCK under `BEGIN IMMEDIATE` as defined in §3.0.
 - Enable PRAGMA foreign_keys=ON and PRAGMA recursive_triggers=ON on every connection.
 - Use BEFORE INSERT guards for duplicate primary keys/conflict modes that could invoke SQLite REPLACE. Supported API must never use INSERT OR REPLACE or REPLACE.
 - Add BEFORE UPDATE and BEFORE DELETE triggers to immutable ledger tables.
@@ -348,7 +359,7 @@ Golden evaluation:
 
 ## 12. Required projection contract and example sequences
 
-Every projection accepts explicit `as_of_ledger_seq`; ledger_seq is the sole ordering key for decision history. recorded_at, reported_time, effective_time and decided_at are descriptive time fields only. Never mix an as-of timestamp with an as-of sequence.
+Every projection accepts explicit `as_of_ledger_seq`; all fact rows, operations, assignments and decisions carry the database-wide `ledger_seq` allocated through LEDGER_CLOCK/LEDGER_ENTRY in §3.0. The projection first filters every participating table to `ledger_seq <= N`, then resolves its append-only chains; no later fact or decision may leak into an earlier snapshot. `ledger_seq` is the sole ordering key for decision history. recorded_at, reported_time, effective_time and decided_at are descriptive time fields only. Never mix an as-of timestamp with an as-of sequence.
 
 | Projection | Inputs | Required output |
 |---|---|---|
@@ -368,8 +379,10 @@ Required P0 examples:
 | P0-1 repeated revoke | D1 assert A; D2 supersede D1 with B; D3 revoke D2; D4 revoke D1 | D4 is head; no current decision value |
 | P0-2 founding item | A1 new_event, reviewed, membership accepted; create E1 | A1 eligible as provenance for E1, not independent corroboration |
 | P0-2 uncertain | A2 match_confidence uncertain, membership candidate | Ineligible until reviewed/accepted |
-| P0-3 same article merge | E1/A1 eligible; E2/A1 ineligible; merge E1,E2→E3 | Canonical relation collision; unresolved/ineligible until human-reviewed canonical decision |
+| P0-3 same article merge | E1/A1 eligible; E2/A1 ineligible; merge E1,E2→E3 | Create canonical relation CR3 and map CR3→{R1,R2}; unresolved/ineligible until human-reviewed canonical decision |
+| P0-3 undo merge with canonical relation | Merge E1,E2→E3 creates CR3 from R1,R2; create post-merge object O3; undo after dependencies reconciled | CR3 remains immutable but projects inactive_due_to_undo at undo seq; CR3 eligibility/decision heads are revoked; R1 and R2 regain their prior assignments/projections; no history is deleted |
 | P0-3 split | E3→E4,E5; O1→E4, O2→E5 | Each object assigned once; eligibility follows relation assignment; no copying to both |
+| P0-3 undo redirect | E1→E3 redirect asserted at seq10; undo operation at seq20 | EVENT_ALIAS_DECISION chain subject remains E1; append revoke with previous_decision_id=head(seq10), revokes_decision_id=redirect assertion; E1 no longer redirects after seq20; as_of 10 still resolves to E3 |
 | P0-3 undo | Merge; create O3 after merge; undo omits O3 | Undo rejected as incomplete |
 | P0-4 late syndication | I1 independent; I2 supersedes I1 as syndicated | Current syndicated; earlier as-of sequence remains independent |
 | P0-4 link revoke | L1 active; L2 revokes L1 | L2 head; link inactive |
@@ -378,11 +391,12 @@ Required P0 examples:
 | P0-5 replacement | U1; U2 correction; revoke U2; U3 replacement targets U1 | U3 only active correction successor |
 | P0-5 publisher retraction | U1; U2 publisher retraction targets U1 | U1 retained; interpretation retracted; article label remains correction |
 | P0-6 later split | seq10 target/correction same event; seq20 split assigns them to E2/E3 | as_of 10 valid; as_of 20 cross_split_conflict/manual review |
+| P0-1 rebuild update as-of | U1 fact at seq10; U2 correction at seq20; publish decision at seq21; revoke publication at seq30 | `as_of_ledger_seq=15` returns U1 only; `as_of_ledger_seq=25` returns U1 plus published U2 correction; `as_of_ledger_seq=35` returns U1 with U2 retained historically but its publication withdrawn and prior interpretation restored |
 
 For all decision tables, run the same root/branch/cycle/revoke tests. For concurrent successor creation, prove one writer succeeds and the other deterministically conflicts.
 
 ## 13. Gate status and provenance
 
-**Gate A: NOT PASSED.** This is a clean design proposal, not evidence of acceptance. C must independently review the entire rewritten file and confirm the six P0 findings. No DDL, schema code, migration, data loading, merge or production use is authorized.
+**Gate A: NOT PASSED.** This is an incremental revision addressing C's round-4 findings; it remains a design proposal, not evidence of acceptance. C must independently review the entire rewritten file and confirm the six P0 findings. No DDL, schema code, migration, data loading, merge or production use is authorized.
 
 The repository's `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is the proposed copy of the original v0.1 source specification. Exact provenance must be verified against the original source artifact before claiming equivalence. The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`; classification, verification and policy action are separate.
