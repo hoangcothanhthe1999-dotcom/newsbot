@@ -3387,7 +3387,7 @@ RED_CROSS_ROUTINE_ACTIONS = (
 )
 RED_CROSS_PROTECTED_CONTEXT = (
     "border", "prisoner of war", "prisoners of war", "pow", "soldier", "soldiers",
-    "detained", "held in", "military", "army", "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
+    "detained", "held in thailand", "military", "army", "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
     "displaced", "evacuation", "human trafficking", "transnational", "scam",
     "sovereignty", "national emergency", "កងទ័ព", "ព្រំដែន", "ថៃ", "ชายแดน",
     "ทหาร", "边境", "战俘",
