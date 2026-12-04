@@ -61,7 +61,8 @@ def parse_urls(raw: str) -> list[str]:
         if part.startswith(("http://", "https://")) and part not in out:
             try:
                 parsed = urlsplit(part)
-                if parsed.hostname and not parsed.username and not parsed.password and parsed.port in (None, *range(1, 65536)):
+                if parsed.hostname and not parsed.username and not parsed.password:
+                    _ = parsed.port  # urlsplit raises ValueError for an invalid port
                     out.append(part)
             except ValueError:
                 continue
