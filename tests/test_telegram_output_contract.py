@@ -17,180 +17,89 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
-    monkeypatch.setattr(mod, "short_ago", lambda _ts: "3p trước")
     yield mod
     sys.path.remove(ROOT)
 
 
-def test_single_item_includes_time_source_title_and_original_link(bot, monkeypatch):
+def _item(bot, title="Cambodia announces new border policy", link="https://example.org/story"):
     from datetime import datetime
 
-    item = {
+    return {
         "id": "item-1",
-        "title": "Original Khmer headline",
-        "link": "https://news.google.com/rss/articles/example",
-        "real_link": "https://example.com/story?a=1&b=2",
+        "title": title,
+        "link": link,
+        "real_link": link,
         "source": "Fresh News",
         "ts": datetime(2026, 11, 23, 13, 0, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "Cambodia Thailand border development",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Ti\u00eau \u0111\u1ec1 ti\u1ebfng Vi\u1ec7t"})
-    monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
-    rendered = bot.fmt_item(item, {"campuchia"}, True)
 
-    assert rendered == (
-        "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
-        "Ti\u00eau \u0111\u1ec1 ti\u1ebfng Vi\u1ec7t\n"
-        "https://example.com/story?a=1&amp;b=2"
+def test_single_item_contains_only_translated_title_and_original_link(bot, monkeypatch):
+    item = _item(bot)
+    item["real_link"] = "https://example.org/original?a=1&b=2"
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+
+    assert bot.fmt_item(item, {"campuchia"}, True) == (
+        "Tiêu đề tiếng Việt\\nhttps://example.org/original?a=1&amp;b=2"
     )
 
 
-def test_official_source_keeps_its_institution_name_without_press_prefix(bot, monkeypatch):
-    from datetime import datetime
-
-    item = {
-        "id": "official-1",
-        "title": "Official announcement",
-        "link": "https://example.gov.kh/story",
-        "source": "B\u1ed9 Ngo\u1ea1i giao",
-        "ts": datetime(2026, 11, 23, 13, 5, tzinfo=bot.VN_TZ).timestamp(),
-        "desc": "",
-    }
+def test_border_item_keeps_required_border_label_and_only_title_link(bot, monkeypatch):
+    item = _item(bot)
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
-    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
-        "https://example.gov.kh/story"
+        "[Biên giới] Cambodia announces new border policy\\nhttps://example.org/story"
     )
 
 
-
-def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatch):
-    from datetime import datetime
-
-    item = {
-        "id": "prefixed-1",
-        "title": "Already prefixed source",
-        "link": "https://example.com/prefixed",
-        "source": "B\u00e1o Fresh News",
-        "ts": datetime(2026, 11, 23, 13, 10, tzinfo=bot.VN_TZ).timestamp(),
-        "desc": "",
-    }
+def test_official_item_has_no_source_or_publication_metadata(bot, monkeypatch):
+    item = _item(bot, "Ministry announces new policy")
+    item["source"] = "Ministry of Foreign Affairs"
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
-    assert bot.fmt_item(item, set(), False).startswith(
-        "13h10 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
+    assert bot.fmt_item(item, set(), False) == (
+        "Ministry announces new policy\\nhttps://example.org/story"
     )
 
 
-@pytest.mark.parametrize("source", ["H\u00e3ng tin Reuters", "News Agency X"])
-def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
-    from datetime import datetime
-
-    item = {
-        "id": "agency-1",
-        "title": "Agency headline",
-        "link": "https://example.com/agency",
-        "source": source,
-        "ts": datetime(2026, 11, 23, 13, 20, tzinfo=bot.VN_TZ).timestamp(),
-        "desc": "",
-    }
+def test_output_html_escapes_title_and_original_link(bot, monkeypatch):
+    item = _item(bot, "Cambodia & Thailand <update>", "https://example.org/?a=1&b=2")
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
-    assert bot.fmt_item(item, set(), False).startswith(
-        f"13h20 (3p trước) {source} \u0111\u0103ng tin: "
+    assert bot.fmt_item(item, set(), False) == (
+        "Cambodia &amp; Thailand &lt;update&gt;\\nhttps://example.org/?a=1&amp;b=2"
     )
 
 
-@pytest.mark.parametrize("timestamp", [None, "", "not-a-timestamp", 1e100])
-def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, timestamp):
-    item = {
-        "id": "bad-time",
-        "title": "Headline with invalid timestamp",
-        "link": "https://example.com/bad-time",
-        "source": "Fresh News",
-        "ts": timestamp,
-        "desc": "",
-    }
+def test_batch_output_has_no_metadata_or_night_decoration(bot, monkeypatch):
+    item = _item(bot, "Night headline")
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
-    assert bot.fmt_item(item, set(), False).startswith(
-        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
-    )
-
-
-def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
-    item = {
-        "id": "missing-time",
-        "title": "Headline without timestamp",
-        "link": "https://example.com/missing-time",
-        "source": "Fresh News",
-        "desc": "",
-    }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
-    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-
-    assert bot.fmt_item(item, set(), False).startswith(
-        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
-    )
+    assert bot.format_item_batch([(item, set())], night=True) == [
+        "Night headline\\nhttps://example.org/story"
+    ]
 
 
-def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
-    from datetime import datetime
-
-    item = {
-        "id": "night-1",
-        "title": "Night headline",
-        "link": "https://example.com/night",
-        "source": "Fresh News",
-        "ts": datetime(2026, 11, 23, 23, 15, tzinfo=bot.VN_TZ).timestamp(),
-        "desc": "",
-    }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
-    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-
-    rendered = bot.format_item_batch([(item, set())], night=True)[0]
-
-    assert rendered == (
-        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Night headline\n"
-        "https://example.com/night"
-    )
-
-
-def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkeypatch):
-    from datetime import datetime
-
-    published = datetime(2026, 11, 23, 13, 0, tzinfo=bot.VN_TZ).timestamp()
+def test_batch_respects_message_limit_without_changing_item_format(bot, monkeypatch):
     items = [
-        ({"id": "1", "title": "First title", "link": "https://a.example/1",
-          "real_link": "https://a.example/1", "source": "Source A", "ts": published,
-          "desc": "border Cambodia Thailand"}, {"campuchia"}),
-        ({"id": "2", "title": "Second title", "link": "https://b.example/2",
-          "real_link": "https://b.example/2", "source": "Source B", "ts": published,
-          "desc": "ordinary policy"}, {"campuchia"}),
+        (_item(bot, f"Headline {i}", f"https://example.org/{i}"), set())
+        for i in range(3)
     ]
     monkeypatch.setattr(bot, "item_info", lambda _item: {})
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
-    chunks = bot.format_item_batch(items)
+    chunks = bot.format_item_batch(items, limit=60)
 
+    assert len(chunks) == 3
     assert chunks == [
-        (
-            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: First title\nhttps://a.example/1\n\n"
-            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Second title\nhttps://b.example/2"
-        )
+        f"Headline {i}\\nhttps://example.org/{i}" for i in range(3)
     ]
 
 
