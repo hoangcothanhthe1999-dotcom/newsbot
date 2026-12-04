@@ -1,5 +1,6 @@
 """Conservative regression tests for courtesy and routine Red Cross filtering."""
 import importlib
+import json
 import os
 import sys
 
@@ -140,3 +141,35 @@ def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title)
     assert bot.is_routine_red_cross_activity(it) is False
     assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
     assert bot.fallback_ok(it) is True
+
+
+def test_golden_sets_have_stable_unique_ids_and_expected_sizes():
+    expected = {"golden_set.jsonl": 36, "golden_holdout.jsonl": 10}
+    for filename, expected_count in expected.items():
+        path = os.path.join(ROOT, "golden", filename)
+        with open(path, encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        ids = [row["id"] for row in rows]
+        assert len(rows) == expected_count
+        assert len(ids) == len(set(ids))
+
+
+def test_no_keep_labeled_golden_item_is_hard_dropped_by_pre_decide(bot):
+    for filename in ("golden_set.jsonl", "golden_holdout.jsonl"):
+        path = os.path.join(ROOT, "golden", filename)
+        with open(path, encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        for row in rows:
+            if row["label"] != "keep":
+                continue
+            item_data = {
+                "id": row["id"],
+                "title": row["title"],
+                "desc": row.get("desc", ""),
+                "domain": row["domain"],
+                "source": row["domain"],
+                "link": "",
+            }
+            assert bot.pre_decide(bot.CAMBO_TAG, item_data) is not False, (
+                f"hard gate dropped keep-labeled golden item {row['id']}: {row['title']}"
+            )
