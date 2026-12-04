@@ -3730,34 +3730,21 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Render publication time, publisher, title, and original link."""
+    """Render only the title and original link; retain the required border label."""
     e = html.escape
     info = item_info(it)
     title = (info.get("title_vi") or it["title"]).strip()
     link = it.get("real_link") or it["link"]
-    source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
-    # Keep official institution names; prefix press publishers with "Bao".
-    prefixes = ("B\u00e1o ", "H\u00e3ng tin ", "News agency ")
-    if item_tier(it) != 1 and not source.casefold().startswith(tuple(prefix.casefold() for prefix in prefixes)):
-        source = "Báo " + source
-    try:
-        _dt = datetime.fromtimestamp(float(it["ts"]), VN_TZ)
-        published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago(float(it['ts']))})"
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
-        published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f"{mark}{published} {e(source)} đăng tin: {e(title)}\n{e(link)}"
+    return f"{mark}{e(title)}\\n{e(link)}"
 
 
 def format_item_batch(entries, limit=3600, night=False):
-    """Batch items in the common format; prepend a moon to each night item."""
+    """Batch items without adding metadata or decorations to Telegram alerts."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
-        if night:
-            header, sep, link = item_text.partition("\n")
-            item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
-        separator = "\n\n" if current else ""
+        separator = "\\n\\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
             current = ""
@@ -3766,6 +3753,7 @@ def format_item_batch(entries, limit=3600, night=False):
     if current:
         chunks.append(current)
     return chunks
+
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
