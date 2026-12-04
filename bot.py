@@ -3054,6 +3054,8 @@ COURTESY_SUBSTANTIVE_WORDS = (
 
 def _courtesy_has_term(text, term):
     """Match Latin terms as whole words; retain substring matching for Khmer/Thai/Chinese phrases."""
+    text = str(text).casefold()
+    term = str(term).casefold()
     if term.isascii():
         return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
     return term in text
