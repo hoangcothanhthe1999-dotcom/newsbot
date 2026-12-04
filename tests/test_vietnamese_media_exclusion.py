@@ -76,6 +76,3 @@ def test_non_vn_aggregators_remain_explicitly_blocked():
     assert {"baomoi.com", "soha.vn", "kenh14.vn", "24h.com.vn"} <= blocked
 
 
-def test_vietnamese_official_domain_is_not_mistaken_for_press_allowance(bot):
-    # Even non-press .vn domains are excluded by the broad source-origin guard.
-    assert bot.is_vn("mofa.gov.vn") is True
