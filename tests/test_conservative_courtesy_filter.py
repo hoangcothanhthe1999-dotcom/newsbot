@@ -64,6 +64,15 @@ def test_courtesy_wording_does_not_drop_substantive_or_false_match_titles(bot, t
     assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
 
 
+def test_courtesy_headline_with_substantive_excerpt_goes_to_ai(bot):
+    it = item(
+        "Japan sends a congratulatory message to Hun Manet on National Day",
+        "The message also announces a new $200 million loan for Cambodia.",
+    )
+    assert bot.is_pure_courtesy_title(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
+
+
 def test_zero_width_characters_do_not_bypass_courtesy_filter(bot):
     it = item("Hun Sen sends greetings\u200b on National Day")
     assert bot.is_pure_courtesy_title(it) is True
