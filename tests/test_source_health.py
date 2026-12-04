@@ -304,3 +304,57 @@ def test_partial_source_failure_is_reported_as_degraded(bot, monkeypatch, tmp_pa
 
     assert "NGUỒN | SUY GIẢM | rss:https://partial.example/feed" in caplog.text
     assert "bài=1 | ok=1 lỗi=1" in caplog.text
+
+
+def test_rss_endpoint_failure_is_not_hidden_by_parent_source(bot, monkeypatch):
+    home = "https://publisher.example/"
+    endpoint = "https://publisher.example/feed.xml"
+    monkeypatch.setattr(bot, "resolve_source", lambda *_a, **_k: {
+        "type": "rss", "url": endpoint, "name": "Publisher"
+    })
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def failed_feed(url):
+        assert url == endpoint
+        bot.mark_fail(endpoint, "HTTP 403 (bị từ chối)")
+        return []
+
+    monkeypatch.setattr(bot, "fetch_feed", failed_feed)
+
+    assert bot.fetch_source(home, "Publisher") == []
+
+    parent = bot.STATE["health"]["src:" + home]
+    child = bot.STATE["health"][endpoint]
+    assert parent["fail"] == 1
+    assert parent["ok"] == 0
+    assert child["fail"] == 1
+    assert bot.SESSION_STATS["src"]["rss:" + endpoint]["fail"] == 1
+    assert bot.SESSION_STATS["src"]["src:" + home]["fail"] == 1
+
+
+def test_valid_empty_rss_is_not_reported_as_endpoint_failure(bot, monkeypatch):
+    home = "https://empty-publisher.example/"
+    endpoint = "https://empty-publisher.example/feed.xml"
+    monkeypatch.setattr(bot, "resolve_source", lambda *_a, **_k: {
+        "type": "rss", "url": endpoint, "name": "Empty Publisher"
+    })
+    monkeypatch.setattr(bot, "robots_allows", lambda _url: True)
+
+    def empty_feed(url):
+        assert url == endpoint
+        bot.mark_ok(endpoint, item_count=0)
+        return []
+
+    monkeypatch.setattr(bot, "fetch_feed", empty_feed)
+
+    assert bot.fetch_source(home, "Empty Publisher") == []
+
+    parent = bot.STATE["health"]["src:" + home]
+    child = bot.STATE["health"][endpoint]
+    assert parent["fail"] == 0
+    assert parent["ok"] == 1
+    assert parent["last_items"] == 0
+    assert child["fail"] == 0
+    assert child["last_items"] == 0
+    assert bot.SESSION_STATS["src"]["rss:" + endpoint]["ok"] == 1
+    assert bot.SESSION_STATS["src"]["src:" + home]["ok"] == 1
