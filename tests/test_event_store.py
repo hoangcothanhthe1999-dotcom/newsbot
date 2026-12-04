@@ -118,6 +118,40 @@ def test_article_event_and_update_rows_are_appended_without_overwriting(tmp_path
         assert store.count("event_article") == 1
 
 
+def test_event_update_rejects_evidence_not_linked_to_same_event(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        store.append("article", article_record("ART-001"))
+        store.append("article", article_record("ART-002", original_url="https://example.org/other"))
+        store.append("event", event_record())
+        store.append(
+            "event_article",
+            {
+                "relation_id": "REL-001",
+                "event_id": "EVT-001",
+                "article_id": "ART-001",
+                "classification": "new_event",
+                "match_confidence": "high",
+                "decision_rationale": "Linked source.",
+                "review_status": "reviewed",
+                "created_at": "2026-12-01T08:03:00Z",
+            },
+        )
+        with pytest.raises(ValueError, match="not linked to event"):
+            store.append(
+                "event_update",
+                {
+                    "update_id": "UPD-ORPHAN",
+                    "event_id": "EVT-001",
+                    "update_type": "substantive_update",
+                    "reported_time": "2026-12-01T10:00:00Z",
+                    "fact_delta_json": {"status": "changed"},
+                    "evidence_article_ids_json": ["ART-002"],
+                    "confidence_band": "medium",
+                    "verification_status": "unverified",
+                },
+            )
+
+
 def test_append_only_triggers_reject_update_and_delete(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
         store.append("article", article_record())
