@@ -1,0 +1,93 @@
+# A1 database-wide ledger implementation plan
+**Status:** design checkpoint only — not implemented, not accepted.
+**Baseline:** PR #219 head 3f905d60986fd242c41bd8ad2abda49680fe3525; physical schema version 2.
+**Scope:** offline SQLite prototype only. No bot.py, Telegram, workflows, secrets, runtime-state or production DB changes.
+
+## 1. Governing invariants
+Based on EVENT_STORE_V2_SCHEMA_PROPOSAL.md §§3.0, 3.1–3.10, 4, 8, 9, 10.1 and 11.
+1. Allocate one ledger_seq per logical append batch under BEGIN IMMEDIATE; all objects in that batch share it.
+2. LEDGER_ENTRY is the immutable batch registry. LEDGER_ENTRY_OBJECT maps the batch to every affected object and role. DECISION_SUBJECT_SEQ enforces at most one decision per subject in a batch.
+3. Every fact and decision row stores an FK to LEDGER_ENTRY; ledger_seq is not unique on child tables.
+4. An as_of_ledger_seq=N projection includes only rows with ledger_seq <= N.
+5. Preserve append-only history. Revoke, supersede, publication status and record validity are distinct streams.
+6. A1 disables merge, split, undo, redirect and canonical-relation operations. Reject before sequence allocation or writes.
+7. Existing v2 databases are not silently migrated; unsupported versions fail before DDL.
+
+## 2. Physical inventory
+Live inventory was queried from a newly initialized temporary SQLite database: 17 domain tables plus schema_meta.
+- Base: article, event, event_article, event_update, claim, entity, entity_alias, evidence, assessment, event_operation.
+- T06: event_update_t06_identity, event_update_review, event_update_review_decision, update_decision, update_record_status_decision, update_relationship_decision, update_evidence.
+- Metadata: schema_meta.
+update_evidence currently has composite PK (update_id, article_id). event is a writable table, not the specified read-only projection. event_operation must not be writable for A1 operations.
+
+## 3. A1 table reconciliation
+Legend: PARTIAL = similar physical table exists but does not meet the required contract; MISSING = no equivalent table.
+| A1 dependency | Baseline | Required action |
+|---|---|---|
+| ARTICLE | PARTIAL article | Reconcile fields; add ledger_seq; retain provenance and URL/version semantics. |
+| ARTICLE_IDENTITY | MISSING | Add immutable identity/provenance table with ledger sequence. |
+| EVENT_IDENTITY | PARTIAL event | Make immutable creation snapshot; add ledger_seq; FKs target identity. |
+| EVENT read-only projection | PARTIAL writable event | Convert to read-only as-of view. |
+| EVENT_CANDIDATE_DECISION | MISSING | Add candidate retrieval audit, including rejected candidates. |
+| RELATION_IDENTITY | PARTIAL event_article | Separate stable relation identity from decisions. |
+| EVENT_ARTICLE_RELATION | PARTIAL event_article | Reconcile as immutable origin membership fact. |
+| EVENT_ARTICLE_DECISION | MISSING | Add common decision chain, subject relation_id. |
+| CLAIM | PARTIAL claim | Reconcile identity, provenance and ledger contract. |
+| EVIDENCE | PARTIAL evidence | Reconcile identity, provenance and ledger contract. |
+| CLAIM_EVIDENCE_LINK | MISSING | Add stable link identity, separate from decision state. |
+| CLAIM_EVIDENCE_LINK_DECISION | MISSING | Add common decision chain, subject link_id. |
+| CLAIM_VERIFICATION_DECISION | MISSING | Add common decision chain, subject (claim_id, verification_scope). |
+| EVENT_EVIDENCE_ELIGIBILITY | MISSING | Add root eligibility fact keyed by unique relation_id. |
+| EVENT_EVIDENCE_ELIGIBILITY_DECISION | MISSING | Add common decision chain, subject eligibility_id. |
+| EVIDENCE_INDEPENDENCE_DECISION | MISSING | Add common decision chain, subject evidence_id. |
+| EVENT_UPDATE | PARTIAL event_update | Reconcile origin_event_id, time precision, normalized hash, transition keys, target and ledger fields. |
+| EVENT_UPDATE_REVIEW | PARTIAL event_update_review | Reconcile candidate/evidence/time fields and ledger sequence. |
+| EVENT_UPDATE_REVIEW_DECISION | PARTIAL event_update_review_decision | Add common chain and actor-ID contract; retain T06 outcomes. |
+| UPDATE_EVIDENCE | PARTIAL update_evidence | Replace article-only composite association with stable identity plus evidence_id; add ledger sequence. |
+| UPDATE_EVIDENCE_DECISION | MISSING | Add common decision chain for evidence stance/eligibility. |
+| EVENT_UPDATE_VERIFICATION_DECISION | MISSING | Add common decision chain and evidence-qualified scope. |
+| UPDATE_DECISION | PARTIAL update_decision | Reconcile common chain, publication/interpretation, actor FK and ledger sequence. |
+| UPDATE_RECORD_STATUS_DECISION | PARTIAL update_record_status_decision | Reconcile irreversible void root, actor and ledger contract. |
+| UPDATE_RELATIONSHIP_DECISION | PARTIAL update_relationship_decision | Reconcile common chain, actor FK, effective relation and ledger sequence. |
+| ENTITY | PARTIAL entity | Add ledger/provenance contract. |
+| ENTITY_ALIAS | PARTIAL entity_alias | Preserve original alias, NFC key, BCP-47 language, script, provenance and history. |
+| ENTITY_ALIAS_DECISION | MISSING | Add human-reviewed alias decision chain. |
+| ASSESSMENT | PARTIAL assessment | Add ledger sequence and provenance; never overwrite facts. |
+| ASSESSMENT_INPUT | MISSING | Add immutable input membership and ledger sequence. |
+| ACTOR | MISSING | Add actor registry; human-only approval references actor rows. |
+| LEDGER_CLOCK | MISSING | Singleton clock row (clock_id=1, last_ledger_seq). |
+| LEDGER_ENTRY | MISSING | Immutable batch registry: sequence PK, unique batch ID, type, time, actor, payload hash. |
+| LEDGER_ENTRY_OBJECT | MISSING | Map batch sequence to every affected object and role. |
+| DECISION_SUBJECT_SEQ | MISSING | PK (ledger_seq, subject_type, subject_id); unique decision FK. |
+| EVENT_OBJECT_ASSIGNMENT | MISSING | A1 initial assignments only; reassignment disabled. |
+
+Similar names do not establish equivalence. Every PARTIAL item requires a field/constraint/FK/trigger/API diff. The current schema is not A1-complete.
+
+## 4. Sequence and write-path design
+### 4.1 One transaction coordinator
+Introduce one internal batch coordinator shared by EventStore and EventUpdateEngine. It validates, begins BEGIN IMMEDIATE, uses SAVEPOINT only for nested operations, increments the clock once, inserts one LEDGER_ENTRY, maps every object in LEDGER_ENTRY_OBJECT, inserts decision guards in DECISION_SUBJECT_SEQ, runs FK/integrity checks and commits. Any exception rolls back domain rows, mappings, guards, clock and ledger entry together.
+Never allocate one sequence per row; never let modules independently increment it; never substitute rowid, insertion order or timestamps.
+### 4.2 Write API boundary
+Public append APIs must not accept caller-supplied ledger_seq. The coordinator injects it. All direct T06 INSERTs must use the same coordinator; partial conversion creates unledgered facts. No public writable connection. Enable foreign_keys=ON, recursive_triggers=ON and bounded busy_timeout on every connection. Prohibit INSERT OR REPLACE and REPLACE.
+### 4.3 Decision invariants
+Every decision stream uses the common §4 columns and chain semantics: one root, at most one child per previous head, same subject, no self-link/cycle, monotonic sequence, valid current revoke target, and one decision per subject per batch via DECISION_SUBJECT_SEQ. Revoke is itself the new head.
+### 4.4 As-of reads
+Every historical projection accepts explicit as_of_ledger_seq and filters every contributing fact, decision, assignment and evidence link. APIs without this support must not claim historical correctness.
+
+## 5. Implementation order and gates
+1. Schema contract tests for all A1 tables/columns/PKs/FKs/indexes/triggers; prove unsupported v2 rejection before mutation. No migration.
+2. Ledger kernel: clock, entry, object map and decision guard; test one sequence per multi-object batch, rollback, immutable ledger rows, FK and sequence continuity.
+3. Base write path: convert article/event identity/relation/claim/evidence/entity/assessment writes; reject unledgered direct writes.
+4. T06 write path: route every T06 fact and decision through the same coordinator. Reaction and root relationship decision share one batch.
+5. Decision contract: normalize columns and test root/linear chain/revoke across every A1 stream.
+6. As-of projections: test every required projection; future rows invisible at earlier sequence.
+7. Failure/concurrency: inject failure after each write boundary; prove rollback and connection reuse; two connections serialize without duplicate sequence, partial batches or decision-subject collisions.
+8. Full A1 acceptance: run C1–H7/T05/T06/P1-R7 and golden scenarios; report PASS/FAIL/NOT VERIFIED with exact evidence.
+No focused green test alone accepts a phase. No A1 PASS until all required tables, APIs, projections, invariants and acceptance cases are covered.
+
+## 6. Non-goals and safety
+- No merge/split/undo/redirect/canonical relation operation in A1.
+- No migration of existing v2 DB in this PR.
+- No bot.py, Telegram, workflow, secret, runtime-state, network or production DB changes.
+- A ledger schema alone does not complete as-of projections or A1.
+- PR #219 remains Draft and unmerged until independent review and all gates are evidenced.
