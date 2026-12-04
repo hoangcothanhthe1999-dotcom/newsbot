@@ -218,6 +218,8 @@ def test_claims_and_evidence_keep_attribution_and_source_independence(tmp_path):
 
 def test_merge_and_split_are_explicit_audited_operations(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
+        for event_id in ("EVT-OLD-1", "EVT-OLD-2", "EVT-MERGED", "EVT-NEW-1", "EVT-NEW-2"):
+            store.append("event", event_record(event_id))
         store.append(
             "event_operation",
             {
@@ -247,6 +249,22 @@ def test_merge_and_split_are_explicit_audited_operations(tmp_path):
         assert operations[1]["operation_type"] == "split"
 
 
+def test_event_operation_rejects_unknown_event_references(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        with pytest.raises(ValueError, match="unknown event ID"):
+            store.append(
+                "event_operation",
+                {
+                    "operation_id": "OP-BAD",
+                    "operation_type": "merge",
+                    "source_event_ids_json": ["EVT-MISSING"],
+                    "resulting_event_ids_json": ["EVT-ALSO-MISSING"],
+                    "rationale": "Must fail closed.",
+                    "created_at": "2026-12-01T12:00:00Z",
+                },
+            )
+
+
 def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
         with pytest.raises(ValueError, match="Unsupported"):
@@ -262,6 +280,19 @@ def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
 def test_event_store_rejects_remote_database_urls(tmp_path):
     with pytest.raises(ValueError, match="cục bộ"):
         EventStore("https://database.example/events.sqlite")
+
+
+def test_event_store_rejects_unsupported_schema_version(tmp_path):
+    path = tmp_path / "old.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute(
+        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', '999')"
+    )
+    connection.commit()
+    connection.close()
+    with pytest.raises(RuntimeError, match="Unsupported EventStore schema version"):
+        EventStore(path)
 
 
 def test_correction_cannot_supersede_an_update_from_another_event(tmp_path):
