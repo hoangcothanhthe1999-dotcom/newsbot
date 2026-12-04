@@ -3394,6 +3394,17 @@ RED_CROSS_PROTECTED_CONTEXT = (
 )
 
 
+def has_protected_red_cross_context(it):
+    """Identify Red Cross reporting that mentions security, military, POW or border context."""
+    text = unicodedata.normalize(
+        "NFKC", (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300])
+    ).casefold()
+    return (
+        any(marker in text for marker in RED_CROSS_MARKERS)
+        and any(marker in text for marker in RED_CROSS_PROTECTED_CONTEXT)
+    )
+
+
 def is_routine_red_cross_activity(it):
     """Drop only clearly routine fundraising/donation/ceremonial items; preserve security and POW reporting."""
     text = unicodedata.normalize(
@@ -3421,7 +3432,8 @@ def pre_decide(tag, it):
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
     if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
-            and not has_cambo_scope_override(it)):
+            and not has_cambo_scope_override(it)
+            and not has_protected_red_cross_context(it)):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
         # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
