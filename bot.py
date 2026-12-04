@@ -3308,10 +3308,14 @@ def has_cambo_scope_override(it):
         )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
+    tourist_arrivals = any(w in title for w in (
+        "tourist arrivals", "international tourist arrivals", "tourism arrivals",
+    ))
     return (
         foreign_assistance
         or ambassador_meeting
         or formal_mou
+        or tourist_arrivals
         or any(w in title for w in TAX_POLICY_EXCEPTIONS)
         or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
@@ -3377,6 +3381,8 @@ RED_CROSS_ROUTINE_ACTIONS = (
     "charity event", "charity campaign", "distributes relief supplies", "relief distribution",
     "hands over relief supplies", "donates supplies", "donation of supplies",
     "marks its anniversary", "celebrates its anniversary", "anniversary ceremony",
+    "hiv/aids response", "hiv aids response", "aids response", "hiv response",
+    "មេរោគអេដស៍", "ជំងឺអេដស៍", "ឆ្លើយតបមេរោគអេដស៍",
     "បរិច្ចាគឈាម", "បរិច្ចាគ", "កម្មវិធីសប្បុរសធម៌",
 )
 RED_CROSS_PROTECTED_CONTEXT = (
@@ -3436,8 +3442,10 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "international relations", "sovereignty", "territorial integrity",
     "export", "exports", "import", "imports", "trade balance", "reserve requirement",
     "canal", "hydropower", "waterway", "strategic infrastructure",
+    "fuel price", "tourist arrivals",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
+    "red cross", "កាកបាទក្រហម",
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
@@ -3451,7 +3459,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
+    "tourist arrivals", "fuel price", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
