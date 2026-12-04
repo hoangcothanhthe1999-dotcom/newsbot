@@ -177,7 +177,7 @@ Every decision table below MUST contain the following common columns. No decisio
 - `ledger_seq`: strictly increasing database-wide integer allocated inside the write transaction.
 - `decided_by_actor_id`; `decided_at`; `rationale`; `method_version`.
 
-A first assertion is the sole root for a subject. For EVENT_ATTRIBUTE_DECISION the chain subject is the composite (`event_id`, `attribute_name`); all other tables use their declared stable subject key. Each later row points to the immediately previous head. A revoke is itself the new head: its previous_decision_id points to the former head, while revokes_decision_id points to the assertion being withdrawn. The projection walks the chain and returns the nearest earlier non-revoked value. A further revoke may withdraw that restored value; it must point to the current revoke row as previous_decision_id. The history remains linear.
+A first assertion is the sole root for a subject. For EVENT_ATTRIBUTE_DECISION the chain subject is the composite (`event_id`, `attribute_name`), serialized canonically as subject_id=`event_id:attribute_name` with escaping defined by the schema; all other tables use their declared stable subject key. Each later row points to the immediately previous head. A revoke is itself the new head: its previous_decision_id points to the former head, while revokes_decision_id points to the assertion being withdrawn. The projection walks the chain and returns the nearest earlier non-revoked value. A further revoke may withdraw that restored value; it must point to the current revoke row as previous_decision_id. The history remains linear.
 
 For every subject:
 - Enforce one root and at most one child per previous_decision_id with UNIQUE/partial UNIQUE constraints.
@@ -190,7 +190,7 @@ For every subject:
 
 All tables below include every common column in §4 exactly once, plus the stated domain fields.
 
-| EVENT_ATTRIBUTE_DECISION | event_id | `attribute_name` (`canonical_title, topic, event_type, primary_actor_ids_json, location_ids_json, status`); `attribute_value_json`; optional `source_operation_id`. One chain per event_id + attribute_name; status values are `candidate, ongoing, paused, concluded, disputed`. A new event starts with EVENT_IDENTITY.initial_status=`candidate`; only a published/accepted EVENT_ATTRIBUTE_DECISION with attribute_name=`status` changes it. Updates, assessments, merges and splits do not implicitly change status. Title/topic/type/actor/location changes likewise require this decision; original identity snapshot remains unchanged. |
+| EVENT_ATTRIBUTE_DECISION | event_id | `attribute_name` (`canonical_title, topic, event_type, primary_actor_ids_json, location_ids_json, status`); `attribute_value_json`; optional `source_operation_id`. The decision subject is (`subject_type=event_attribute`, `subject_id=event_id + ':' + attribute_name`); one chain exists per event_id + attribute_name. Status values are `candidate, ongoing, paused, concluded, disputed`. A new event starts with EVENT_IDENTITY.initial_status=`candidate`; only an accepted `assert`/`supersede` EVENT_ATTRIBUTE_DECISION with attribute_name=`status` changes it. No implicit status transition is inferred from an update, assessment, merge or split. Updates, assessments, merges and splits do not implicitly change status. Title/topic/type/actor/location changes likewise require this decision; original identity snapshot remains unchanged. |
 
 | Decision table | Stable subject key | Domain fields |
 |---|---|---|
@@ -416,6 +416,6 @@ For all decision tables, run the same root/branch/cycle/revoke tests. For concur
 
 ## 13. Gate status and provenance
 
-**Gate A: NOT PASSED.** This is an incremental revision addressing C's round-5 findings; it remains a design proposal, not evidence of acceptance. C must independently review the entire rewritten file and confirm the six P0 findings. No DDL, schema code, migration, data loading, merge or production use is authorized.
+**Gate A: NOT PASSED.** This is an incremental revision addressing C's round-6 findings; it remains a design proposal, not evidence of acceptance. C must independently review the entire rewritten file and confirm the six P0 findings. No DDL, schema code, migration, data loading, merge or production use is authorized.
 
 The repository's `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is the proposed copy of the original v0.1 source specification. Exact provenance must be verified against the original source artifact before claiming equivalence. The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`; classification, verification and policy action are separate.
