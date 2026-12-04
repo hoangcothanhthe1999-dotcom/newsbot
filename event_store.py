@@ -277,10 +277,20 @@ class EventStore:
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.connection.executescript(SCHEMA_SQL)
-        self.connection.execute(
-            "INSERT OR IGNORE INTO schema_meta(key, value) VALUES (?, ?)",
-            ("schema_version", str(SCHEMA_VERSION)),
-        )
+        version_row = self.connection.execute(
+            "SELECT value FROM schema_meta WHERE key = ?", ("schema_version",)
+        ).fetchone()
+        if version_row is None:
+            self.connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES (?, ?)",
+                ("schema_version", str(SCHEMA_VERSION)),
+            )
+        elif str(version_row["value"]) != str(SCHEMA_VERSION):
+            self.connection.close()
+            raise RuntimeError(
+                f"Unsupported EventStore schema version: {version_row['value']}; "
+                f"expected {SCHEMA_VERSION}"
+            )
         for table in IMMUTABLE_TABLES:
             self.connection.executescript(
                 f"""
@@ -323,6 +333,46 @@ class EventStore:
         missing = [name for name in REQUIRED_FIELDS[table] if record.get(name) is None]
         if missing:
             raise ValueError(f"Missing required {table} fields: {missing}")
+        # Validate JSON references before inserting; JSON alone is not a relational constraint.
+        if table == "event_update":
+            evidence_ids = record.get("evidence_article_ids_json", [])
+            if isinstance(evidence_ids, str):
+                evidence_ids = json.loads(evidence_ids)
+            if not isinstance(evidence_ids, list) or any(
+                not isinstance(article_id, str) or not article_id for article_id in evidence_ids
+            ):
+                raise ValueError("event_update.evidence_article_ids_json must be a list of article IDs")
+            if len(evidence_ids) != len(set(evidence_ids)):
+                raise ValueError("event_update evidence article IDs must be unique")
+            for article_id in evidence_ids:
+                linked = self.connection.execute(
+                    "SELECT 1 FROM event_article WHERE event_id = ? AND article_id = ?",
+                    (record["event_id"], article_id),
+                ).fetchone()
+                if linked is None:
+                    raise ValueError(
+                        f"event_update evidence article {article_id} is not linked to event {record['event_id']}"
+                    )
+        elif table == "event_operation":
+            for field in ("source_event_ids_json", "resulting_event_ids_json"):
+                ids = record.get(field, [])
+                if isinstance(ids, str):
+                    ids = json.loads(ids)
+                if not isinstance(ids, list) or not ids or any(
+                    not isinstance(event_id, str) or not event_id for event_id in ids
+                ):
+                    raise ValueError(f"event_operation.{field} must be a non-empty list of event IDs")
+                if len(ids) != len(set(ids)):
+                    raise ValueError(f"event_operation.{field} must contain unique event IDs")
+                for event_id in ids:
+                    exists = self.connection.execute(
+                        "SELECT 1 FROM event WHERE event_id = ?", (event_id,)
+                    ).fetchone()
+                    if exists is None:
+                        raise ValueError(
+                            f"event_operation references unknown event ID: {event_id}"
+                        )
+
         values: list[Any] = []
         for column in columns:
             value = record.get(column)
