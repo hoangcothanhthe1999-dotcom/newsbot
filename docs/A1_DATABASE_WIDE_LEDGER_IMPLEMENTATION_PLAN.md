@@ -1,10 +1,10 @@
-# A1 database-wide ledger implementation plan
-**Status:** design checkpoint only — not implemented, not accepted.
+﻿# A1 database-wide ledger implementation plan
+**Status:** design checkpoint only â€” not implemented, not accepted.
 **Baseline:** PR #219 head 3f905d60986fd242c41bd8ad2abda49680fe3525; physical schema version 2.
 **Scope:** offline SQLite prototype only. No bot.py, Telegram, workflows, secrets, runtime-state or production DB changes.
 
 ## 1. Governing invariants
-Based on EVENT_STORE_V2_SCHEMA_PROPOSAL.md §§3.0, 3.1–3.10, 4, 8, 9, 10.1 and 11.
+Based on EVENT_STORE_V2_SCHEMA_PROPOSAL.md Â§Â§3.0, 3.1â€“3.10, 4, 8, 9, 10.1 and 11.
 1. Allocate one ledger_seq per logical append batch under BEGIN IMMEDIATE; all objects in that batch share it.
 2. LEDGER_ENTRY is the immutable batch registry. LEDGER_ENTRY_OBJECT maps the batch to every affected object and role. DECISION_SUBJECT_SEQ enforces at most one decision per subject in a batch.
 3. Every fact and decision row stores an FK to LEDGER_ENTRY; ledger_seq is not unique on child tables.
@@ -70,19 +70,19 @@ Never allocate one sequence per row; never let modules independently increment i
 ### 4.2 Write API boundary
 Public append APIs must not accept caller-supplied ledger_seq. The coordinator injects it. All direct T06 INSERTs must use the same coordinator; partial conversion creates unledgered facts. No public writable connection. Enable foreign_keys=ON, recursive_triggers=ON and bounded busy_timeout on every connection. Prohibit INSERT OR REPLACE and REPLACE.
 ### 4.3 Decision invariants
-Every decision stream uses the common §4 columns and chain semantics: one root, at most one child per previous head, same subject, no self-link/cycle, monotonic sequence, valid current revoke target, and one decision per subject per batch via DECISION_SUBJECT_SEQ. Revoke is itself the new head.
+Every decision stream uses the common Â§4 columns and chain semantics: one root, at most one child per previous head, same subject, no self-link/cycle, monotonic sequence, valid current revoke target, and one decision per subject per batch via DECISION_SUBJECT_SEQ. Revoke is itself the new head.
 ### 4.4 As-of reads
 Every historical projection accepts explicit as_of_ledger_seq and filters every contributing fact, decision, assignment and evidence link. APIs without this support must not claim historical correctness.
 
 ## 5. Implementation order and gates
-1. Schema contract tests for all A1 tables/columns/PKs/FKs/indexes/triggers; prove unsupported v2 rejection before mutation. No migration.
+1. Schema contract tests for all A1 tables/columns/PKs/FKs/indexes/triggers; prove unsupported-version and malformed-schema rejection before mutation. The existing schema v2 is the current partial baseline, not an unsupported version; it must remain unmodified until an explicit schema-v3 migration plan is approved. No automatic migration.
 2. Ledger kernel: clock, entry, object map and decision guard; test one sequence per multi-object batch, rollback, immutable ledger rows, FK and sequence continuity.
 3. Base write path: convert article/event identity/relation/claim/evidence/entity/assessment writes; reject unledgered direct writes.
 4. T06 write path: route every T06 fact and decision through the same coordinator. Reaction and root relationship decision share one batch.
 5. Decision contract: normalize columns and test root/linear chain/revoke across every A1 stream.
 6. As-of projections: test every required projection; future rows invisible at earlier sequence.
 7. Failure/concurrency: inject failure after each write boundary; prove rollback and connection reuse; two connections serialize without duplicate sequence, partial batches or decision-subject collisions.
-8. Full A1 acceptance: run C1–H7/T05/T06/P1-R7 and golden scenarios; report PASS/FAIL/NOT VERIFIED with exact evidence.
+8. Full A1 acceptance: run C1â€“H7/T05/T06/P1-R7 and golden scenarios; report PASS/FAIL/NOT VERIFIED with exact evidence.
 No focused green test alone accepts a phase. No A1 PASS until all required tables, APIs, projections, invariants and acceptance cases are covered.
 
 ## 6. Non-goals and safety
