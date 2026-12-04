@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from event_store_ledger import (
+    DecisionIdentity,
+    LedgerObject,
+    append_batch,
+    initialize_ledger,
+)
+
+
+def _db(path: Path):
+    connection = sqlite3.connect(path, timeout=5)
+    connection.row_factory = sqlite3.Row
+    initialize_ledger(connection)
+    connection.execute("CREATE TABLE IF NOT EXISTS sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
+    connection.execute("CREATE TABLE IF NOT EXISTS sample_decision (decision_id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
+    connection.commit()
+    return connection
+
+def test_one_sequence_shared_by_multi_object_batch_and_decision_guard(tmp_path):
+    connection = _db(tmp_path / "ledger.sqlite")
+    try:
+        result = append_batch(connection, batch_id="B1", entry_type="test", recorded_at="2026-12-04T10:00:00Z", actor_id="human-1", objects=[LedgerObject("sample_fact","F1"), LedgerObject("sample_fact","F2")], decisions=[DecisionIdentity("D1","sample_decision","fact","F1")], write=lambda db, seq: (db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","a",seq)), db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F2","b",seq)), db.execute("INSERT INTO sample_decision VALUES (?,?,?)",("D1","F1",seq))))
+        assert result.ledger_seq == 1
+        assert {row["ledger_seq"] for row in connection.execute("SELECT ledger_seq FROM sample_fact")} == {1}
+        assert connection.execute("SELECT count(*) FROM ledger_entry_object WHERE ledger_seq=1").fetchone()[0] == 2
+        assert connection.execute("SELECT decision_id FROM decision_subject_seq").fetchone()[0] == "D1"
+    finally:
+        connection.close()
+
+def test_batch_failure_rolls_back_clock_entry_objects_facts_and_decisions(tmp_path):
+    connection = _db(tmp_path / "rollback.sqlite")
+    try:
+        def fail_after_writes(db, seq):
+            db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","x",seq))
+            raise RuntimeError("injected failure")
+        with pytest.raises(RuntimeError, match="injected failure"):
+            append_batch(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], write=fail_after_writes)
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        for table in ("ledger_entry","ledger_entry_object","sample_fact","decision_identity","decision_subject_seq"):
+            assert connection.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
+        result = append_batch(connection, batch_id="B2", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F2")], write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F2","y",seq)))
+        assert result.ledger_seq == 1
+    finally:
+        connection.close()
+
+def test_second_decision_for_same_subject_in_one_batch_is_rejected_atomically(tmp_path):
+    connection = _db(tmp_path / "guard.sqlite")
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            append_batch(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], decisions=[DecisionIdentity("D1","sample_decision","fact","F1"), DecisionIdentity("D2","sample_decision","fact","F1")], write=lambda db, seq: (db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","x",seq)), db.execute("INSERT INTO sample_decision VALUES (?,?,?)",("D1","F1",seq))))
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+def test_ledger_rows_are_immutable_and_decision_guard_has_real_fk(tmp_path):
+    connection = _db(tmp_path / "immutable.sqlite")
+    try:
+        append_batch(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], decisions=[DecisionIdentity("D1","sample_decision","fact","F1")], write=lambda db, seq: (db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","x",seq)), db.execute("INSERT INTO sample_decision VALUES (?,?,?)",("D1","F1",seq))))
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            connection.execute("UPDATE ledger_entry SET entry_type='tampered' WHERE ledger_seq=1")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("INSERT INTO decision_subject_seq VALUES (1,'fact','missing','NOPE')")
+    finally:
+        connection.close()
+
+def test_concurrent_writers_get_unique_monotonic_sequences(tmp_path):
+    path = tmp_path / "concurrent.sqlite"
+    initial = _db(path)
+    initial.close()
+    def write_one(index: int):
+        db = sqlite3.connect(path, timeout=5)
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA recursive_triggers=ON")
+            db.execute("PRAGMA busy_timeout=5000")
+            return append_batch(db, batch_id=f"B{index}", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact",f"F{index}")], write=lambda conn, seq: conn.execute("INSERT INTO sample_fact VALUES (?,?,?)",(f"F{index}","x",seq))).ledger_seq
+        finally:
+            db.close()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        seqs = list(pool.map(write_one, range(1, 9)))
+    assert sorted(seqs) == list(range(1, 9))
+    check = sqlite3.connect(path)
+    try:
+        assert check.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 8
+        assert check.execute("SELECT count(DISTINCT ledger_seq) FROM sample_fact").fetchone()[0] == 8
+    finally:
+        check.close()
+

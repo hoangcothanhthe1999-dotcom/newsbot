@@ -1,4 +1,4 @@
-﻿# A1 database-wide ledger implementation plan
+# A1 database-wide ledger implementation plan
 **Status:** design checkpoint only â€” not implemented, not accepted.
 **Baseline:** PR #219 head 3f905d60986fd242c41bd8ad2abda49680fe3525; physical schema version 2.
 **Scope:** offline SQLite prototype only. No bot.py, Telegram, workflows, secrets, runtime-state or production DB changes.
@@ -91,3 +91,10 @@ No focused green test alone accepts a phase. No A1 PASS until all required table
 - No bot.py, Telegram, workflow, secret, runtime-state, network or production DB changes.
 - A ledger schema alone does not complete as-of projections or A1.
 - PR #219 remains Draft and unmerged until independent review and all gates are evidenced.
+## 7. Ledger kernel prototype checkpoint (2026-12-04)
+
+Implemented in isolated event_store_ledger.py; not connected to EventStore v2, T06, bot.py or production. The module creates ledger_clock, ledger_entry, ledger_entry_object, decision_identity and decision_subject_seq atomically. append_batch uses BEGIN IMMEDIATE, increments the clock once, creates one immutable ledger entry, calls the batch writer with the allocated sequence, records object mappings and decision guards, checks foreign keys, and commits or rolls back the entire unit. It rejects nested transactions, missing clock singleton, empty object batches and duplicate object/decision IDs. Ledger registry/mapping/guard rows have update/delete blockers.
+
+Decision FK resolution ? proposed implementation detail, not yet accepted as a source-spec amendment: SQLite cannot declare a foreign key from one column to the decision_id primary keys of multiple independent decision tables. The prototype therefore introduces decision_identity as a common identity registry. It records the owning decision table, subject and sequence; decision_subject_seq has a composite FK to this registry. Before registry insertion, the coordinator verifies that the corresponding domain decision row exists in the named table. This provides a real FK to the registry plus transactional existence validation, but is not literally a direct FK to every domain decision row. The proposal ?3.0 wording and A1 physical inventory must be reconciled before acceptance; do not claim exact source-spec compliance yet.
+
+Focused validation: pytest tests/test_event_store_ledger.py tests/test_a1_schema_inventory.py tests/test_event_store.py -q ? 53 passed; Ruff PASS; Pyright 0 errors/warnings/informations; git diff --check PASS. Tests cover shared sequence across multi-object batch, atomic rollback and sequence reuse after failure, duplicate decision-subject guard, immutable ledger rows, FK enforcement, and 8 concurrent writers receiving unique monotonic sequences. These are kernel prototype tests only, not A1 acceptance.
