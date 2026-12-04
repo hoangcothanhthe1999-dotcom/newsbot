@@ -27,7 +27,7 @@ A1 stores original aliases/claims, provenance, BCP-47 language and script, NFC l
 
 
 
-T06 regression distinction: publisher retraction is a separate `EVENT_UPDATE(update_type=retraction, target_update_id=...)`; system revoke is `UPDATE_DECISION(decision_action=revoke)` on the mistaken update's publication chain. Test both independently, as well as close → open → close with distinct effective times.
+T06 regression distinction: publisher retraction is a separate `EVENT_UPDATE(update_type=retraction, target_update_id=...)`; publication revoke is `UPDATE_DECISION(decision_action=revoke)` and only withdraws publication; system-recording-error void is a separate irreversible `UPDATE_RECORD_STATUS_DECISION(status=voided)` after publication withdrawal. Test all three independently, as well as close → open → close with distinct effective times.
 
 T06 regression cases: withheld → published → publication revoke remains valid and duplicate-blocking; only a separate human-reviewed, irreversible void after publication withdrawal stops blocking; voided cannot be un-voided or republished. Exact-key duplicates add evidence; different-key overlaps/near matches enter review; day/day same-date exact key merges evidence, consecutive dates enter review, day/hour overlap enters review, and two exact instants 5 minutes apart enter review (a 5-minute difference cannot be encoded at hour precision). Review must support merged_into_existing and approved_new; a late exact-key collision at approval must merge evidence rather than create a second row. A correction replacement requires revoke + void, not revoke alone.
 
