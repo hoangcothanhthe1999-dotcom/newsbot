@@ -18,12 +18,16 @@
 | H6-MVP | Alias/language baseline | Preserve original alias text and provenance; store NFC normalized lookup key, BCP-47 language and script where known; retain alias history and require manual review for alias changes | A1 |
 | H7 | Atomicity/concurrency | Roll back each injected failure without partial rows; connection remains usable; bounded second writer gets one deterministic success/conflict | A1 |
 | T05 | Partial verification | `partially_verified` requires qualifying evidence linked to the claim/update and eligible for its event and verification scope; confidence alone is insufficient | A1 |
-| T06 | Duplicate update/idempotency | Source idempotency key `(event_id, update_type, normalized_fact_delta_hash, source_article_id)` prevents repeat ingestion; cross-source content key `(event_id, update_type, normalized_fact_delta_hash)` links another article as evidence to the existing update; both checks/appends are atomic under concurrent writers | A1 |
-| P1-R7 | Event attribute and assessment projection | §4.1 attribute chain is explicit; revoke only current effective attribute assertion; `current_assessment_id` and `last_updated_at` are deterministic projections at `as_of_ledger_seq` | A1 |
+| T06 | Update identity/idempotency | Key `(event_id, update_type, effective_time, normalized_fact_delta_hash)`; append `target_update_id` only for correction/retraction; never include source_article_id in key. Same fact from another article adds UPDATE_EVIDENCE. Revoked update does not block replacement. Missing/uncertain time creates EVENT_UPDATE_REVIEW + human ACTOR review decision; approval creates EVENT_UPDATE + UPDATE_EVIDENCE + withheld UPDATE_DECISION; reject/needs-evidence creates no update. Active-key check/append is atomic | A1 |
+| P1-R7 | Event attribute and assessment projection | Valid §4.1 table; composite subject `(event_id, attribute_name)`; revoke only current effective assertion; full-chain revoke falls back to EVENT_IDENTITY; current_assessment_id by ledger_seq only; last_updated_at uses one decided_at timestamp, with updates counted at publication time | A1 |
 
 ### H6 explicitly deferred beyond A1
 
-Automated cross-language entity resolution, automatic Khmer/Thai/English/Chinese alias equivalence, transliteration-driven matching and inferred alias merging are deferred. A1 stores language/script/provenance and supports human-reviewed aliases; it does not claim multilingual entity-resolution capability.
+A1 stores original aliases/claims, provenance, BCP-47 language and script, NFC lookup keys, append-only alias history and human-reviewed alias changes only. Deferred beyond A1 (not implicitly assigned to A2): machine translation/pivot-language matching; stable cross-language entity-cluster IDs; normalized cross-language CLAIM representations; automated transliteration/equivalence; and entity merge/consolidation. Reasons: semantic drift/attribution loss in translation, lack of a reviewed multilingual ontology for stable cluster/claim equivalence, and high false-merge risk requiring explicit audited human approval.
+
+
+
+T06 regression distinction: publisher retraction is a separate `EVENT_UPDATE(update_type=retraction, target_update_id=...)`; system revoke is `UPDATE_DECISION(decision_action=revoke)` on the mistaken update's publication chain. Test both independently, as well as close → open → close with distinct effective times.
 
 ## A2 — deferred operation acceptance
 
