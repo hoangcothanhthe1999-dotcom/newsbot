@@ -39,7 +39,10 @@ def _resolve_target(url: str):
             return None
         if parsed.username or parsed.password:
             return None
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        default_port = 443 if parsed.scheme == "https" else 80
+        port = parsed.port or default_port
+        if port != default_port:
+            return None
         ip = _resolve_public_ip(parsed.hostname, port)
         if not ip:
             return None
