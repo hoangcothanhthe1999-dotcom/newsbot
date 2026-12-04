@@ -1147,7 +1147,7 @@ def test_t06_publisher_retraction_is_an_update_with_target_not_publication_revok
             "SELECT COUNT(*) FROM update_record_status_decision WHERE update_id='UPD-ORIGINAL'"
         ).fetchone()[0] == 0
 
-def test_t06_revoked_relationship_root_cannot_be_silently_repointed(tmp_path):
+def test_t06_revoked_relationship_can_only_be_reestablished_by_explicit_successor(tmp_path):
     with EventStore(tmp_path / "t06-root-revoke.sqlite") as store:
         _seed_t06_events(store)
         ledger = T06Ledger(store)
@@ -1164,16 +1164,15 @@ def test_t06_revoked_relationship_root_cannot_be_silently_repointed(tmp_path):
             decided_at="2026-12-04T09:02:00Z",
         )
         assert ledger.relationship_projection("REACTION-ROOT-REVOKE") is None
-        with pytest.raises(ValueError, match="current effective relationship"):
-            ledger.decide_relationship(
-                decision_id="SILENT-REPPOINT", reaction_update_id="REACTION-ROOT-REVOKE",
-                decision_action="supersede", action="repoint", related_update_id="UPD-PARENT",
-                rationale="Must require a valid current assertion", evidence_article_ids=[],
-                decided_at="2026-12-04T09:03:00Z",
-            )
-        assert store.connection.execute(
-            "SELECT COUNT(*) FROM update_relationship_decision WHERE decision_id='SILENT-REPPOINT'"
-        ).fetchone()[0] == 0
+        ledger.decide_relationship(
+            decision_id="EXPLICIT-REASSERT", reaction_update_id="REACTION-ROOT-REVOKE",
+            decision_action="supersede", action="repoint", related_update_id="UPD-PARENT",
+            rationale="Explicitly re-establish after prior root was revoked",
+            evidence_article_ids=[], decided_at="2026-12-04T09:03:00Z",
+        )
+        projection = ledger.relationship_projection("REACTION-ROOT-REVOKE")
+        assert projection is not None
+        assert projection["decision_id"] == "EXPLICIT-REASSERT"
 
 def test_schema_initialization_rolls_back_all_ddl_when_integrity_check_fails(tmp_path, monkeypatch):
     database = tmp_path / "schema-rollback.sqlite"
@@ -1186,3 +1185,108 @@ def test_schema_initialization_rolls_back_all_ddl_when_integrity_check_fails(tmp
     ).fetchall()
     connection.close()
     assert objects == []
+
+def test_relationship_revoke_chain_can_revoke_restored_assertion_and_reassert(tmp_path):
+    with EventStore(tmp_path / "t06-relationship-revoke-chain.sqlite") as store:
+        _seed_t06_events(store)
+        ledger = T06Ledger(store)
+        ledger.create_reaction(
+            update_id="REACTION-CHAIN", event_id="EVT-T06",
+            reported_time="2026-12-04T09:00:00Z", fact_delta={"stance": "deny"},
+            evidence_article_ids=[], related_update_id="UPD-PARENT",
+            decided_at="2026-12-04T09:01:00Z",
+        )
+        ledger.decide_relationship(
+            decision_id="D2-REL", reaction_update_id="REACTION-CHAIN",
+            decision_action="supersede", action="detach", related_update_id=None,
+            rationale="Detach", evidence_article_ids=[], decided_at="2026-12-04T09:02:00Z",
+        )
+        ledger.decide_relationship(
+            decision_id="D3-REL", reaction_update_id="REACTION-CHAIN",
+            decision_action="revoke", action="detach", related_update_id=None,
+            rationale="Revoke detach; restore original", evidence_article_ids=[],
+            decided_at="2026-12-04T09:03:00Z",
+        )
+        restored = ledger.relationship_projection("REACTION-CHAIN")
+        assert restored is not None and restored["decision_id"] == "RELDEC-REACTION-CHAIN"
+        ledger.decide_relationship(
+            decision_id="D4-REL", reaction_update_id="REACTION-CHAIN",
+            decision_action="revoke", action="retain", related_update_id="UPD-PARENT",
+            rationale="Withdraw restored root", evidence_article_ids=[],
+            decided_at="2026-12-04T09:04:00Z",
+        )
+        assert ledger.relationship_projection("REACTION-CHAIN") is None
+        ledger.decide_relationship(
+            decision_id="D5-REL", reaction_update_id="REACTION-CHAIN",
+            decision_action="supersede", action="repoint", related_update_id="UPD-PARENT",
+            rationale="Establish a new relationship after full withdrawal",
+            evidence_article_ids=[], decided_at="2026-12-04T09:05:00Z",
+        )
+        current = ledger.relationship_projection("REACTION-CHAIN")
+        assert current is not None and current["decision_id"] == "D5-REL"
+
+def test_review_approved_reaction_creates_relationship_root_and_blocks_void_parent(tmp_path):
+    with EventStore(tmp_path / "t06-review-reaction-root.sqlite") as store:
+        _seed_candidate_event(store, "EVT-T06", ("ART-C1",))
+        store.connection.execute(
+            "INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
+        )
+        store.connection.commit()
+        ledger = T06Ledger(store)
+        ledger.submit_review(
+            review_id="REV-REACTION", event_id="EVT-T06",
+            proposed_update_type="reaction", fact_delta={"stance": "deny"},
+            normalized_fact_delta_hash="reaction-hash", evidence_article_ids=["ART-C1"],
+            review_reason="Reaction requires human relationship decision",
+            time_issue="other", transition_classification="non_transition",
+            related_update_id="UPD-PARENT", created_at="2026-12-04T09:00:00Z",
+        )
+        ledger.decide_review(
+            decision_id="REVDEC-REACTION", review_id="REV-REACTION",
+            outcome="approved_new", update_id="REACTION-REVIEWED",
+            rationale="Approve reaction and its parent relationship",
+            evidence_article_ids=["ART-C1"], decided_at="2026-12-04T09:01:00Z",
+            resolved_effective_time="2026-12-04T09:00:00Z",
+            resolved_time_precision="instant",
+            resolved_transition_classification="non_transition",
+        )
+        projection = ledger.relationship_projection("REACTION-REVIEWED")
+        assert projection is not None
+        assert projection["related_update_id"] == "UPD-PARENT"
+        with pytest.raises(ValueError, match="dependency blocks void"):
+            ledger.void_update(
+                decision_id="VOID-PARENT-REVIEWED", update_id="UPD-PARENT",
+                rationale="Cannot void a valid reaction parent", decided_at="2026-12-04T09:02:00Z",
+            )
+
+
+def test_review_approved_reaction_rejects_void_parent(tmp_path):
+    with EventStore(tmp_path / "t06-review-reaction-void-parent.sqlite") as store:
+        _seed_candidate_event(store, "EVT-T06", ("ART-C1",))
+        store.connection.execute(
+            "INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
+        )
+        store.connection.commit()
+        ledger = T06Ledger(store)
+        ledger.void_update(
+            decision_id="VOID-PARENT-FIRST", update_id="UPD-PARENT",
+            rationale="Void before review", decided_at="2026-12-04T09:00:00Z",
+        )
+        ledger.submit_review(
+            review_id="REV-REACTION-VOID", event_id="EVT-T06",
+            proposed_update_type="reaction", fact_delta={"stance": "deny"},
+            normalized_fact_delta_hash="reaction-hash", evidence_article_ids=["ART-C1"],
+            review_reason="Reaction review", time_issue="other",
+            transition_classification="non_transition", related_update_id="UPD-PARENT",
+            created_at="2026-12-04T09:01:00Z",
+        )
+        with pytest.raises(ValueError, match="voided update"):
+            ledger.decide_review(
+                decision_id="REVDEC-REACTION-VOID", review_id="REV-REACTION-VOID",
+                outcome="approved_new", update_id="REACTION-REVIEWED-VOID",
+                rationale="Must reject void parent", evidence_article_ids=["ART-C1"],
+                decided_at="2026-12-04T09:02:00Z",
+                resolved_effective_time="2026-12-04T09:00:00Z",
+                resolved_time_precision="instant",
+                resolved_transition_classification="non_transition",
+            )

@@ -391,6 +391,15 @@ class T06Ledger:
                     ).fetchone()
                     if target is None or target["event_id"] != review["event_id"]:
                         raise ValueError("Correction/retraction target must exist in the same event")
+                if review["proposed_update_type"] == "reaction" and review["related_update_id"] is not None:
+                    parent = self.db.execute(
+                        "SELECT event_id FROM event_update WHERE update_id=?",
+                        (review["related_update_id"],),
+                    ).fetchone()
+                    if parent is None or parent["event_id"] != review["event_id"]:
+                        raise ValueError("Reaction parent must exist in the same event")
+                    if self._exists("update_record_status_decision", "update_id", review["related_update_id"]):
+                        raise ValueError("Reaction cannot relate to a voided update")
                 self.db.execute(
                     """INSERT INTO event_update
                     (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
@@ -414,6 +423,16 @@ class T06Ledger:
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None,
                      review["related_update_id"] if review["proposed_update_type"]=="reaction" else None),
                 )
+                if review["proposed_update_type"] == "reaction" and review["related_update_id"] is not None:
+                    self.db.execute(
+                        """INSERT INTO update_relationship_decision
+                        (decision_id,reaction_update_id,decision_action,previous_decision_id,
+                         revokes_decision_id,action,related_update_id,decided_by_actor_type,
+                         rationale,evidence_article_ids_json,decided_at)
+                        VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?)""",
+                        ("RELDEC-" + update_id, update_id, review["related_update_id"],
+                         rationale, json.dumps(evidence_article_ids), decided_at),
+                    )
                 for article_id in evidence_article_ids:
                     if not self.db.execute(
                         "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
@@ -634,18 +653,17 @@ class T06Ledger:
             else:
                 if head is None:
                     raise ValueError("No relationship chain exists to supersede or revoke")
-                if projection is None or projection["decision_id"] != head["decision_id"]:
-                    raise ValueError("Only the current effective relationship assertion may be superseded or revoked")
+                # The predecessor is always the chain head. The effective assertion
+                # may be an earlier node restored by a later revoke, or absent when
+                # every assertion has been withdrawn.
                 previous_id = head["decision_id"]
                 if decision_action == "supersede" and action not in {"detach","repoint"}:
                     raise ValueError("Successor action must be detach or repoint")
                 if decision_action == "revoke":
                     if projection is None:
                         raise ValueError("No effective relationship assertion to revoke")
-                    current_id = projection["decision_id"]
-                    if current_id != head["decision_id"]:
-                        raise ValueError("Only the current effective relationship may be revoked")
-                    # Store the withdrawn value on the revoke node for auditable projection.
+                    # Revoke the effective assertion, not necessarily the immediate
+                    # predecessor: a prior assertion can be restored by a revoke.
                     action = projection["action"]
                     related_update_id = projection["related_update_id"]
             if action in {"retain","repoint"}:
