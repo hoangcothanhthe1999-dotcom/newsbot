@@ -50,6 +50,13 @@ def test_known_vietnamese_press_domains_are_classified_as_vietnamese(bot):
         assert bot.is_vn(domain) is True, domain
 
 
+@pytest.mark.parametrize("domain", sorted(VIETNAMESE_PRESS_DOMAINS))
+def test_vietnamese_press_is_hard_blocked_before_scope_ai(bot, domain):
+    item = {"domain": domain, "vn": True, "gnews": True}
+    assert bot.vn_press(item) is True
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": False}) is False
+
+
 def test_cambodia_topic_has_no_vietnamese_press_in_direct_feeds():
     topic = sources.TOPICS["campuchia"]
     configured = topic.get("feeds", []) + topic.get("filtered_feeds", [])
