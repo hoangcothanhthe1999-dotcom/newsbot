@@ -1174,3 +1174,15 @@ def test_t06_revoked_relationship_root_cannot_be_silently_repointed(tmp_path):
         assert store.connection.execute(
             "SELECT COUNT(*) FROM update_relationship_decision WHERE decision_id='SILENT-REPPOINT'"
         ).fetchone()[0] == 0
+
+def test_schema_initialization_rolls_back_all_ddl_when_integrity_check_fails(tmp_path, monkeypatch):
+    database = tmp_path / "schema-rollback.sqlite"
+    monkeypatch.setattr(EventStore, "integrity_check", lambda self: "forced-failure")
+    with pytest.raises(RuntimeError, match="integrity checks"):
+        EventStore(database)
+    connection = sqlite3.connect(database)
+    objects = connection.execute(
+        "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    connection.close()
+    assert objects == []

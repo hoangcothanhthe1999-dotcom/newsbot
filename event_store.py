@@ -342,6 +342,19 @@ IMMUTABLE_TABLES += ("event_update_t06_identity", "event_update_review", "event_
 class EventStore:
     """Small local SQLite ledger; all domain tables are append-only."""
 
+    def _execute_schema_statements(self, script: str) -> None:
+        """Execute complete SQL statements inside the caller's explicit transaction."""
+        pending = ""
+        for line in script.splitlines():
+            pending += line + "\n"
+            if sqlite3.complete_statement(pending):
+                statement = pending.strip()
+                if statement:
+                    self.connection.execute(statement)
+                pending = ""
+        if pending.strip():
+            raise RuntimeError("Incomplete SQL statement in EventStore schema")
+
     def __init__(self, path: str | Path):
         self.path = str(path)
         if self.path.startswith(("http://", "https://")):
@@ -406,7 +419,8 @@ class EventStore:
                     )
                 if self.connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise RuntimeError("Malformed schema v2 rejected before DDL: foreign-key violations")
-            self.connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL)
+            self.connection.execute("BEGIN IMMEDIATE")
+            self._execute_schema_statements(SCHEMA_SQL)
             for table in IMMUTABLE_TABLES:
                 self.connection.execute(
                     f"CREATE TRIGGER IF NOT EXISTS {table}_no_update "

@@ -559,3 +559,10 @@ The offline candidate API now applies these rules:
 Current test coverage added: close → open → close review routing; ordinary exact transition duplicate evidence attachment; approved recurrence identity and later evidence attachment; unmappable transition review; explicit non-transition exact match; needs_more_evidence with new evidence; same-event merge evidence; and separate publisher retraction target.
 
 Known A1 gaps — NOT PASSED: no database-wide LEDGER_CLOCK / LEDGER_ENTRY / ledger_seq yet, so all cross-table as-of projections and strict ledger-sequence ordering remain unimplemented; row insertion order must not be treated as a substitute for the proposal's database-wide ledger sequence. Correction/retraction successor-slot uniqueness and full void/replacement lifecycle are incomplete. Complete C1–H7/T05/P1-R7 acceptance, common §4 decision-chain contract across all decision streams, transaction failure injection at every write, concurrent-writer determinism, and exhaustive dependency leaf-first tests remain outstanding. Do not infer A1 acceptance from these focused tests or green CI.
+
+
+### 14.6 Schema initialization transaction hardening (2026-12-04)
+
+The constructor no longer calls sqlite3.executescript for schema creation. It begins an explicit BEGIN IMMEDIATE transaction, executes complete SQL statements individually using sqlite3.complete_statement (including trigger bodies), installs immutable-table triggers, runs integrity and foreign-key checks, writes schema_meta only after successful checks, and commits. Any failure rolls back the DDL and metadata together. A regression test forces the integrity check to fail and verifies that the new database contains no partially created schema objects.
+
+This change hardens schema initialization only. It does not implement the database-wide LEDGER_CLOCK / LEDGER_ENTRY / ledger_seq contract; that remains a blocking A1 gap.
