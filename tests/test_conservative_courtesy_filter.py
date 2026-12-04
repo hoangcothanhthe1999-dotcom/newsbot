@@ -132,12 +132,17 @@ def test_routine_red_cross_activity_is_hard_dropped(bot, title):
     [
         "Red Cross visits Cambodian prisoners of war held in Thailand",
         "ICRC visits 18 Cambodian soldiers detained by Thailand",
+        "Cambodian Red Cross donates relief supplies to Cambodian soldiers",
         "កាកបាទក្រហមអន្តរជាតិចុះសួរសុខទុក្ខទាហានកម្ពុជាដែលថៃឃុំខ្លួន",
         "Cambodian Red Cross distributes relief to displaced border villagers",
     ],
 )
 def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title):
     it = item(title)
+    if title.startswith("ICRC "):
+        assert "icrc" in bot.RED_CROSS_MARKERS
+        assert any(marker in (it["title"] + " " + it["desc"]).casefold()
+                   for marker in bot.RED_CROSS_MARKERS)
     assert bot.is_routine_red_cross_activity(it) is False
     assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
     assert bot.fallback_ok(it) is True
