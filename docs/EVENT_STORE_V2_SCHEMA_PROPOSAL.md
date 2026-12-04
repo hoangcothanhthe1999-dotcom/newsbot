@@ -49,12 +49,19 @@ Stable identity and initial metadata. Do not store mutable current_status as aut
 
 ### EVENT_ARTICLE_DECISION
 Append-only classification/review decisions:
+Candidate retrieval audit: add `EVENT_CANDIDATE_DECISION` with input_article_id, candidate_event_id, retrieval_method/version, matching_dimensions, score (not probability unless calibrated), rationale, created_at and ledger_seq. Preserve all retrieved candidate event IDs, including rejected and uncertain candidates, so event matching is auditable.
+
+### EVENT_ARTICLE_DECISION
+Append-only classification/review decisions:
 - decision_id; event_id FK; article_id FK.
 - classification: new_event, duplicate, substantive_update, correction, reaction.
 - match_confidence: high, medium, low, uncertain.
 - review_status: unreviewed, needs_review, reviewed, rejected.
 - decision_rationale; rule_or_model_version; decided_at.
 - supersedes_decision_id nullable self-FK; decision_action: assert, supersede, revoke.
+- membership_status: candidate, accepted, rejected, unresolved (distinct from match_confidence).
+- previous_decision_id; decision_action; revokes_decision_id; ledger_seq.
+- `new_event` may be accepted as founding membership after event creation/review; this provides source attribution eligibility, not independent corroboration.
 
 Remove UNIQUE(event_id, article_id). Later decisions must be able to correct earlier decisions. Enforce same event/article pair in a supersession chain, no self-reference, no cycles and at most one active successor per decision. Current decision is a deterministic projection. Revoked decisions remain in history. An article may link to multiple events when it genuinely covers multiple distinct events.
 
@@ -97,6 +104,8 @@ EVENT_UPDATE:
 - effective_time; reported_time; recorded_at.
 - fact_delta_json; confidence_band; method_version.
 - target_update_id nullable; required for correction/retraction and forbidden for reaction/substantive_update.
+- Reaction fields required by v0.1 §4.7: actor_id, actor_role_snapshot, stance, target_claim_id and/or target_event_id, statement_time, policy_or_operational_change (yes/no/unknown), and exact evidence links.
+- Use origin_event_id as immutable provenance; current membership is resolved through EVENT_OBJECT_ASSIGNMENT.
 
 UPDATE_EVIDENCE links updates to evidence records, including stance and rationale. A verified update requires at least one qualifying supporting evidence item. A duplicate article classification does not itself qualify as corroboration.
 
@@ -114,6 +123,9 @@ EVENT_OPERATION is an immutable audit header:
 - operation_id; operation_type: merge, split, undo.
 - rationale; actor_type; method_version; created_at.
 - supersedes_operation_id nullable for explicit undo/reversal.
+- reviewer_actor_id, reviewer_role, approved_at, approval_evidence_ids, operation_payload_hash, depends_on_operation_ids.
+- EVENT_OPERATION_TARGET stores one row per source/result event and role; a split has at least two result rows and does not use a scalar nullable target.
+- AI/model actors may propose but cannot approve or commit. Offline SQLite records the asserted reviewer identity; it cannot authenticate that identity or prove approval.
 
 EVENT_OBJECT_ASSIGNMENT is the authoritative append-only mapping:
 - assignment_id; object_type (article_relation, claim, event_update, assessment).
@@ -124,7 +136,12 @@ A merge explicitly assigns every affected object from source events to the survi
 Enforce one active assignment per object, no self-assignment and no cycles. resolve_current_event(event_id) follows active event aliases/merge lineage and fails closed on cycles or ambiguous mappings. Original event IDs and assignments remain queryable. Undo appends inverse assignments; it never deletes the original operation.
 
 ### ENTITY and ENTITY_ALIAS
-- Preserve alias_original exactly; store alias_normalized separately.
+- Preserve alias_original exactly; store alias_normalized separately.### ACTOR
+- actor_id, actor_type (human/model/system), display_label and role. Audit attribution only; offline SQLite cannot authenticate a person or provide non-repudiation.
+
+### ENTITY and ENTITY_ALIAS
+- alias_id, entity_id, alias_original, alias_normalized, language_tag, script, source_article_id and/or source_evidence_id, valid_from, valid_to, recorded_at, ledger_seq.
+- Alias additions, corrections and retirement are append-only decisions; retain provenance and validity intervals.
 - Normalize search keys using Unicode NFC and a documented function.
 - Remove/map invisible formatting characters only in normalized search keys, never destroy originals.
 - Store BCP-47 language tags and explicit script where known (Khmr, Thai, Latn, Hans, Hant).
@@ -278,6 +295,9 @@ Every CLAIM_VERIFICATION_DECISION must include `verification_scope`:
 A decision applies to exactly one scope. The same claim may have separate decisions per scope. A government or spokesperson publication may support `attribution=verified` while the underlying claim remains `unverified` or `disputed`. A `verified` decision for `underlying_truth` requires qualifying evidence and the claim-type policy; attribution evidence alone cannot satisfy it.
 
 ### 12.4 Shared append-only decision-chain contract
+Undo dependency rule: an operation may be undone only if no later non-undone operation depends on its resulting event IDs or object assignments. If dependents exist, first undo/reconcile them in reverse dependency order within explicit human-approved operations; otherwise reject undo. New post-merge objects must be enumerated and explicitly assigned or marked unresolved; creation time alone never determines their destination.
+
+
 
 Apply one chain protocol to event-article, eligibility, independence, evidence-link, claim/update verification, alias and update-correction decisions. For every logical subject, decisions form exactly one linear chain:
 - The first assertion has no predecessor.
@@ -388,5 +408,8 @@ All projections accept explicit `as_of_ledger_seq` and deterministic ordering. T
 | P0-6 later split | seq10 U1/U2 same event and correction valid; seq20 split U1→E2, U2→E3 | as_of 10 valid; as_of 20 cross_split_conflict/manual review |
 
 The shared chain contract must be tested for every decision ledger, not only event-article decisions.## 13. Remaining Gate A evidence requirements
+### Source-specification provenance
+The repository copy `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is intended to reproduce §4 of the R&D source document. Exact byte-for-byte equivalence has not yet been independently established; C must compare it against the source artifact before treating provenance as verified.
+
 
 The integrated design addresses the six P0 findings at proposal level only; it is not evidence of acceptance. Gate A remains **NOT PASSED** until C independently confirms the changed sections and the original v0.1 source specification is available in the repository for direct comparison. No DDL, schema code, migration, data loading, merge or production use is authorized by this document.
