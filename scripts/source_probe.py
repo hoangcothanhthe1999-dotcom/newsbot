@@ -81,11 +81,12 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 
     def __init__(self, host: str, port: int, connect_ip: str, timeout: float):
         self.connect_ip = connect_ip
-        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self.ssl_context: ssl.SSLContext = ssl.create_default_context()
+        super().__init__(host, port, timeout=timeout, context=self.ssl_context)
 
     def connect(self):
         sock = socket.create_connection((self.connect_ip, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
 
 
 def parse_urls(raw: str) -> list[str]:
