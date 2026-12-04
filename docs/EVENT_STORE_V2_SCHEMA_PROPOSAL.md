@@ -190,7 +190,7 @@ For every subject:
 
 All tables below include every common column in §4 exactly once, plus the stated domain fields.
 
-| EVENT_ATTRIBUTE_DECISION | event_id | `attribute_name` (`canonical_title, topic, event_type, primary_actor_ids_json, location_ids_json, status`); `attribute_value_json`; optional `source_operation_id`. The decision subject is (`subject_type=event_attribute`, `subject_id=event_id + ':' + attribute_name`); one chain exists per event_id + attribute_name. Status values are `candidate, ongoing, paused, concluded, disputed`. A new event starts with EVENT_IDENTITY.initial_status=`candidate`; only an accepted `assert`/`supersede` EVENT_ATTRIBUTE_DECISION with attribute_name=`status` changes it. No implicit status transition is inferred from an update, assessment, merge or split. Updates, assessments, merges and splits do not implicitly change status. Title/topic/type/actor/location changes likewise require this decision; original identity snapshot remains unchanged. |
+| EVENT_ATTRIBUTE_DECISION | event_id | `attribute_name` (`canonical_title, topic, event_type, primary_actor_ids_json, location_ids_json, status`); `attribute_value_json`; optional `source_operation_id`. The decision subject is (`subject_type=event_attribute`, `subject_id=event_id + ':' + attribute_name`); one chain exists per event_id + attribute_name. Status values are `candidate, ongoing, paused, concluded, disputed`. A new event starts with EVENT_IDENTITY.initial_status=`candidate`; only an accepted `assert`/`supersede` EVENT_ATTRIBUTE_DECISION with attribute_name=`status` changes it. No implicit status transition is inferred from an update, assessment, merge or split. Updates, assessments, merges and splits do not implicitly change status. Title/topic/type/actor/location changes likewise require this decision; original identity snapshot remains unchanged. Revoke may target only the currently effective attribute assertion for this event_id + attribute_name chain; it must not revoke a superseded or historical value. |
 
 | Decision table | Stable subject key | Domain fields |
 |---|---|---|
@@ -287,7 +287,7 @@ A merge redirects one or more source event IDs to exactly one surviving result e
 Event attribute lifecycle rules:
 - A merge into an existing surviving event does not overwrite that event's identity snapshot or attribute decisions. Conflicting title/topic/type/actor/location values from source events are retained as provenance and require explicit EVENT_ATTRIBUTE_DECISION review on the survivor; no source value is silently copied over an existing survivor.
 - If a merge operation creates a genuinely new result event identity, its EVENT_IDENTITY creation snapshot is populated from the operation's explicitly reviewed result attributes; initial_status is `candidate`. No decision history is copied from source events.
-- Each split child is a new EVENT_IDENTITY. Its immutable creation snapshot is populated from the split operation's explicitly reviewed child attributes. If the reviewer does not explicitly provide a child attribute, copy the parent's as-of-split value as a starting snapshot and record that inheritance in the operation payload; it is not a live link. Child initial_status is `candidate`; status/attribute decisions are not copied from the parent. The historical parent remains intact and its status is not implicitly changed by the split.
+- A2 only: each split child is a new EVENT_IDENTITY. Its immutable creation snapshot is populated from the split operation's explicitly reviewed child attributes. If the reviewer does not explicitly provide a child attribute, copy the parent's as-of-split value as a starting snapshot and record that inheritance in the operation payload; it is not a live link. Child initial_status is `candidate`; status/attribute decisions are not copied from the parent. The historical parent remains intact and its status is not implicitly changed by the split. The split operation payload and this child-snapshot procedure are deferred in full to A2; A1 must reject split before any write.
 
 For every merge/split:
 - EVENT_OPERATION_MEMBER enumerates source event identities only; EVENT_OPERATION_TARGET stores the result event identities for both merge and split, so the result set is never duplicated.
@@ -336,8 +336,43 @@ Connection contract:
 - Migrations are explicit, ordered and recorded in an append-only migration ledger.
 - No automatic migration in this PR. V1-to-v2 requires a separate plan, fixture DBs, backup/restore test, provenance reconciliation and rollback evidence.
 
-## 10. Validation and Golden evaluation
+## 10. Separate acceptance gates: A1 MVP and A2 operations
 
+A1 and A2 are independent gates. **A1 passing MUST NOT be reported as A2 passing.** The proposal may describe the complete target model, but the first implementation/acceptance slice is restricted to A1.
+
+### 10.1 A1 — MVP scope and acceptance
+
+A1 contains only C1, C2, H1, H3, H4, H5, the explicitly limited MVP subset of H6, H7, T05 and T06.
+
+A1's minimum physical table/dependency set is:
+- Article/provenance: `ARTICLE`, `ARTICLE_IDENTITY`.
+- Event identity and candidate audit: `EVENT_IDENTITY`, read-only `EVENT` projection, `EVENT_CANDIDATE_DECISION`.
+- Origin membership only: `RELATION_IDENTITY` (origin relations only), `EVENT_ARTICLE_RELATION`, `EVENT_ARTICLE_DECISION`.
+- Claim/evidence chain: `CLAIM`, `EVIDENCE`, `CLAIM_EVIDENCE_LINK`, `CLAIM_EVIDENCE_LINK_DECISION`, `CLAIM_VERIFICATION_DECISION`, `EVENT_EVIDENCE_ELIGIBILITY`, `EVENT_EVIDENCE_ELIGIBILITY_DECISION`, `EVIDENCE_INDEPENDENCE_DECISION`.
+- Updates: `EVENT_UPDATE`, `UPDATE_EVIDENCE`, `UPDATE_EVIDENCE_DECISION`, `EVENT_UPDATE_VERIFICATION_DECISION`, `UPDATE_DECISION`.
+- Entity minimum: `ENTITY`, `ENTITY_ALIAS`, `ENTITY_ALIAS_DECISION` with original alias text, normalized key, language/script and provenance.
+- Assessment: `ASSESSMENT`, `ASSESSMENT_INPUT`; `current_assessment_id` is derived, never overwritten in an immutable fact row.
+- Audit/decision/assignment dependencies: `ACTOR`, `LEDGER_CLOCK`, `LEDGER_ENTRY`, `LEDGER_ENTRY_OBJECT`, `DECISION_SUBJECT_SEQ`, and `EVENT_OBJECT_ASSIGNMENT`. In A1, assignments are initial/root assignments only; reassignment is disabled. Every relevant object retains immutable `origin_event_id` and every fact/decision/assignment uses the database-wide `ledger_seq`.
+
+A1 MUST preserve append-only history, evidence eligibility and revocation, decision-chain integrity, claim/update verification, duplicate protection, assessment reconstruction and atomic local writes. It MUST NOT create or execute merge, split, undo, redirect or canonical-relation operations.
+
+**H2 is deferred.** Any A1 API or transaction request to create `merge`, `split` or `undo` MUST fail closed before allocating a ledger sequence or writing an operation, target, alias decision or reassignment. No note-only/partial operation is permitted. The same prohibition applies to redirect and canonical relation creation.
+
+H6 MVP is deliberately limited to preserving original alias text and provenance, storing a normalized Unicode NFC lookup key, BCP-47 language tag and script where known, and retaining append-only alias history with manual review. Automated cross-language entity resolution, transliteration-based matching and automatic Khmer/Thai/English/Chinese alias equivalence are deferred beyond A1.
+
+### 10.2 A2 — deferred operation scope and acceptance
+
+A2 is a separate later gate for merge, split, undo, redirect and canonical relation lifecycle. It includes T11–T14, explicit source/target enumeration, operation payloads (including split payload), object reassignment, dependency ordering, post-merge object handling, canonical relation versioning/eligibility and undo history. T11/T13 must reject self-merge and cycles transactionally. T14 must reject or explicitly redirect post-merge updates with provenance; it must never silently attach them to an obsolete source event. A2 also requires human approval/audit metadata and complete atomic rollback for each multi-row operation.
+
+A2 is NOT included in A1 acceptance, and no A1 API may emulate A2 by writing partial operation records.
+
+### 10.3 T05, T06 and P1 round 7
+
+- **T05 — partial verification:** `partially_verified` is valid only when at least one qualifying evidence item is linked to the claim/update for the declared verification scope. Missing, ineligible, revoked or non-qualifying evidence must fail closed; the status cannot be inferred from a confidence score alone.
+- **T06 — duplicate update/idempotency:** use two distinct keys. The source idempotency key is `(event_id, update_type, normalized_fact_delta_hash, source_article_id)`; repeating it is idempotent and MUST NOT append a second EVENT_UPDATE. The cross-source content key is `(event_id, update_type, normalized_fact_delta_hash)`; when another article reports the same fact, append/link its evidence to the existing update rather than create another EVENT_UPDATE. The two checks and insert/evidence-link append MUST be serialized and enforced atomically so concurrent writers cannot create duplicates.
+- **P1 round 7:** retain the §4.1 `EVENT_ATTRIBUTE_DECISION` subject chain; allow revoke only against the currently effective attribute assertion; derive `current_assessment_id` from the latest non-invalidated assessment; derive `last_updated_at` from the maximum qualifying attribute-decision or published-update ledger timestamp as specified in §7.4. Split operation payload is A2-only and is removed from A1/P1 acceptance.
+
+### 10.4 Validation and Golden evaluation
 Validation:
 - IDs and required strings non-empty after whitespace normalization.
 - Timestamps parse as timezone-aware ISO-8601 and normalize to UTC. Reject impossible dates and ambiguous local times.
@@ -355,17 +390,29 @@ Golden evaluation:
 - Keep synthetic fixtures separate from real-world evaluation records.
 - When an offline classifier exists, run deterministic replay with pinned model/rule version and input order. Report per-label/per-language metrics, false merge rate, material-update recall, correction preservation, abstention and manual-review load. Synthetic cases are a gate, not proof of production readiness.
 
-## 11. Required regression tests
+## 11. Required regression tests by gate
 
+**A1 — MVP (required before A1 can pass)**
 - C1: A1 claim linked to independent A2 evidence; contradictory evidence; source-family/independence changes; eligibility revoke/reinstate.
 - C2: new review decision; repeated revoke; rebuild current state.
 - H1: REPLACE attempt, duplicate-key insert, recursive triggers, schema metadata mutation; document external-connection limits.
-- H2: merge, self-merge rejection, cycle rejection, split object mapping, current-event resolution and undo dependencies.
 - H3: correction target required; reaction cannot replace; correction revoke/replacement; publisher retraction; ledger ordering.
 - H4: verified update without qualifying evidence rejected; syndicated copy not independent corroboration.
 - H5: duplicate identity, changed live-blog version, syndication parent FK and cycle prevention.
-- H6: Unicode NFC, invisible characters, BCP-47, alias history, Khmer/Thai/English/Chinese fixtures.
+- H6-MVP: preserve original alias/text and provenance; Unicode NFC normalized lookup key; BCP-47/script storage; append-only alias history and manual review. Automated cross-language entity resolution is not an A1 requirement.
 - H7: rollback at each failure point, connection usable after exception, second writer proceeds after bounded wait.
+- T05: partially_verified requires qualifying, currently eligible evidence for the declared verification scope.
+- T06: idempotent duplicate key; same fact from another article adds evidence only; concurrent insert cannot duplicate the update.
+- P1-R7: EVENT_ATTRIBUTE_DECISION/revoke semantics, derived current_assessment_id and last_updated_at.
+
+**A2 — deferred (not part of A1 pass)**
+- H2: merge/split/undo transaction and API behavior; all A1 calls for these operations must reject before writes.
+- T11: reject self-merge.
+- T12: merge/split source and target enumeration, canonical relation and complete split operation payload.
+- T13: reject operation cycles transactionally.
+- T14: post-merge update is rejected or explicitly redirected with provenance; no silent attachment to an obsolete source event.
+
+**Other later validation (outside these two acceptance slices unless separately scheduled)**
 - M1: unsupported version rejected before DDL; malformed schema not silently stamped; migration ledger.
 - M2: empty IDs, invalid dates, timezone-less timestamps and Buddhist-calendar text.
 - M3: reconstruct assessment inputs and event state at a fixed as-of ledger sequence.
@@ -416,6 +463,10 @@ For all decision tables, run the same root/branch/cycle/revoke tests. For concur
 
 ## 13. Gate status and provenance
 
-**Gate A: NOT PASSED.** This is an incremental revision addressing C's round-6 findings; it remains a design proposal, not evidence of acceptance. C must independently review the entire rewritten file and confirm the six P0 findings. No DDL, schema code, migration, data loading, merge or production use is authorized.
+**Gate A1 (MVP): CHƯA ĐẠT / NOT PASSED.** The scope and criteria are now separated, but no independent acceptance evidence is recorded by this documentation commit. C must review the complete A1 specification and its required evidence before A1 can pass.
 
-The repository's `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is the proposed copy of the original v0.1 source specification. Exact provenance must be verified against the original source artifact before claiming equivalence. The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`; classification, verification and policy action are separate.
+**Gate A2 (merge/split/undo/redirect/canonical relation): CHƯA ĐẠT / NOT PASSED.** A2 is explicitly deferred; T11–T14 and operation payloads are not accepted as implemented or tested. A1 passing, if achieved later, does not imply A2 passing.
+
+This remains a design proposal, not evidence of acceptance. No DDL, schema implementation, migration, data loading, merge/split/undo/redirect API use or production integration is authorized by this document. H2 operation APIs must fail closed in A1.
+
+The reduced acceptance matrix is `docs/EVENT_STORE_V1_AUDIT_MATRIX.md`; it records only the A1/A2 cases and deferrals relevant to this decision, not the full 27-case audit set. The repository's `docs/EVENT_UPDATE_ENGINE_SPEC_V0.1.md` is the proposed copy of the original v0.1 source specification. Exact provenance must be verified against the original source artifact before claiming equivalence. The five classifier labels remain exactly `new_event, duplicate, substantive_update, correction, reaction`; classification, verification and policy action are separate.
