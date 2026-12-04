@@ -55,7 +55,7 @@ def test_tourist_arrivals_economic_signal_reaches_ai_gate():
 
 
 def test_red_cross_hiv_social_activity_is_not_hard_kept():
-    title = "សម្តេចកិត្តិព្រឹទ្ធបណ្ឌិត ប៊ុន រ៉ានី ហ៊ុនសែន ប្រធានកាកបាទក្រហមកម្ពុជា និងជា​ឥស្សរជនឆ្នើម ឆ្លើយតបមេរោគអេដស៍ ជំងឺអេដស៍ និងការអភិវឌ្ឍ"
+    title = "សម្តេចកិត្តិព្រឹទ្ធបណ្ឌិត ប៊ុន រ៉ានី ហ៊ុនសែន ប្រធានកាកបាទក្រហមកម្ពុជា និងជា\u200bឥស្សរជនឆ្នើម ឆ្លើយតបមេរោគអេដស៍ ជំងឺអេដស៍ និងការអភិវឌ្ឍ"
     candidate = item(title, "t.me", True)
     assert bot.pre_decide(bot.CAMBO_TAG, candidate) is None
     assert bot.fallback_ok(candidate) is False
