@@ -2293,11 +2293,13 @@ def robots_allows(url):
 
 def robots_get(url, hops=4, **kwargs):
     """GET từng chặng chuyển hướng, xác minh robots.txt trước khi tải từng URL."""
-    for _ in range(hops + 1):
+    for hop in range(hops + 1):
         if not public_url_ok(url):
             raise RuntimeError("Địa chỉ không công khai, bỏ qua")
         if not robots_allows(url):
-            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng")
+            # ghi chặng và miền bị chặn để phân biệt "chính URL bị cấm" với "đích chuyển hướng bị cấm" (SỔ LỖI Google News)
+            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng "
+                                  f"(chặng {hop}, {(urlparse(url).hostname or '').lower()})")
         response = HTTP.get(url, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
             url = urljoin(url, response.headers["Location"])
