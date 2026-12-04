@@ -39,3 +39,10 @@ def test_boss_keep_fuel_price_survives_ai_outage_fallback():
 
 def test_red_cross_activity_is_routine_in_fallback():
     assert bot.fallback_ok(item("Cambodian Red Cross distributes relief to vulnerable families in Pursat", "t.me", True)) is False
+
+
+def test_congratulation_about_substantive_treaty_is_not_hard_dropped():
+    title = "Hun Manet Congratulates Chinese Counterpart on Signing Cambodia-China Investment Protection Treaty"
+    candidate = item(title, "freshnewsasia.com", False)
+    assert bot.is_courtesy_letter_only(candidate) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
