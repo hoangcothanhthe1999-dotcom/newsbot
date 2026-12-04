@@ -574,7 +574,9 @@ def test_reaction_root_can_be_explicitly_created_later_then_revoked_to_none(tmp_
             rationale="Human explicitly establishes context", evidence_article_ids=[],
             decided_at="2026-12-04T09:02:00Z",
         )
-        assert ledger.relationship_projection("REACTION-LATE")["related_update_id"] == "UPD-PARENT"
+        root_projection = ledger.relationship_projection("REACTION-LATE")
+        assert root_projection is not None
+        assert root_projection["related_update_id"] == "UPD-PARENT"
         ledger.decide_relationship(
             decision_id="REVOKE-ROOT", reaction_update_id="REACTION-LATE",
             decision_action="revoke", action="retain", related_update_id="UPD-PARENT",
@@ -610,7 +612,9 @@ def test_revoke_detach_cannot_resurrect_a_voided_parent(tmp_path):
                 rationale="Must not reconnect", evidence_article_ids=[],
                 decided_at="2026-12-04T09:04:00Z",
             )
-        assert ledger.relationship_projection("REACTION-DETACH")["action"] == "detach"
+        detached_projection = ledger.relationship_projection("REACTION-DETACH")
+        assert detached_projection is not None
+        assert detached_projection["action"] == "detach"
         assert store.connection.execute(
             "SELECT COUNT(*) FROM update_relationship_decision WHERE decision_id='REVOKE-DETACH'"
         ).fetchone()[0] == 0
@@ -739,7 +743,9 @@ def test_publication_revoke_rejected_when_it_would_restore_published_voided_reco
                 rationale="Would restore prior published assertion",
                 decided_at="2026-12-04T10:03:00Z",
             )
-        assert ledger.publication_projection("UPD-PARENT")["publication_status"] == "withheld"
+        publication_projection = ledger.publication_projection("UPD-PARENT")
+        assert publication_projection is not None
+        assert publication_projection["publication_status"] == "withheld"
         assert store.connection.execute(
             "SELECT COUNT(*) FROM update_decision WHERE decision_id='PUB-REVOKE'"
         ).fetchone()[0] == 0
