@@ -52,21 +52,24 @@ Do not make canonical_url globally unique: live blogs and evolving pages may pub
 
 ### 3.3 EVENT
 
-- `event_id` primary key; `canonical_title`; `topic`; `event_type`; `status_at_creation` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id` (derived pointer only, never authoritative); `created_at`; `ledger_seq` FK to LEDGER_ENTRY.
-- These logical fields preserve the v0.1 §4.8 EVENT contract. Mutable status and current assessment are projections from append-only updates/assessments; stored pointer fields, if retained for query performance, must be rebuildable caches.
+- `event_id` primary key; `canonical_title`; `topic`; `event_type`; `status` (`candidate, ongoing, paused, concluded, disputed`); `first_seen_at`; `last_updated_at`; `primary_actor_ids_json`; `location_ids_json`; `current_assessment_id` (derived pointer only, never authoritative); `created_at`; `ledger_seq` FK to LEDGER_ENTRY.
+- These logical fields preserve the v0.1 §4.8 EVENT contract. `status` and `current_assessment_id` are rebuildable projections/caches; they must not override the append-only update/assessment history.
 
 ### 3.4 EVENT_CANDIDATE_DECISION
 
 Audits candidate retrieval, including rejected candidates:
 - candidate_record_id; input_article_id; candidate_event_id; `ledger_seq` FK to LEDGER_ENTRY.
 - retrieval_method; retrieval_version; matching_dimensions; score (not probability unless calibrated).
-- rationale; created_at; ledger_seq.
+- rationale; created_at.
+
 Preserve every candidate event ID considered so event matching is auditable. This is a retrieval log, not an accepted membership decision.
 
 ### 3.5 EVENT_ARTICLE_RELATION
 
 Stable identity for one proposed article-to-event membership:
 - relation_id; origin_event_id; article_id; created_at; `ledger_seq` FK to LEDGER_ENTRY.
+- `RELATION_IDENTITY` is the common identity registry (`relation_id` PK, `relation_kind` = `origin` or `canonical`, `created_at`, `ledger_seq` FK to LEDGER_ENTRY). Both origin and canonical relation tables use this registry so a single eligibility root can FK to either relation kind.
+- `EVENT_EVIDENCE_ELIGIBILITY` is a root fact table defined here: `eligibility_id` PK; `relation_id` UNIQUE/FK to RELATION_IDENTITY; `created_at`; `ledger_seq` FK to LEDGER_ENTRY. Exactly one eligibility subject exists per relation identity. Re-evaluation appends decisions against that eligibility_id; it never creates a second eligibility root for the same relation.
 - Enforce `UNIQUE(origin_event_id, article_id)`. A multi-event article has a distinct relation row for each event.
 - Decisions refer to relation_id; the event_id/article_id pair is not itself the decision-chain identity.
 
@@ -189,7 +192,7 @@ All tables below include every common column in §4 exactly once, plus the state
 | Decision table | Stable subject key | Domain fields |
 |---|---|---|
 | EVENT_ARTICLE_DECISION | relation_id | classification (`new_event, duplicate, substantive_update, correction, reaction`); match_confidence (`high, medium, low, uncertain`); review_status (`unreviewed, needs_review, reviewed, rejected`); membership_status (`candidate, accepted, rejected, unresolved`) |
-| EVENT_EVIDENCE_ELIGIBILITY_DECISION | eligibility_id | `eligibility_id` is created by the root `EVENT_EVIDENCE_ELIGIBILITY` fact table, which has `eligibility_id` PK, `relation_id` UNIQUE/FK, `article_id`, `created_at`, `ledger_seq` FK to LEDGER_ENTRY. Exactly one eligibility subject exists per relation; all eligibility judgments append to this subject's decision chain. `status` (`eligible, ineligible`); `exception_reason` |
+| EVENT_EVIDENCE_ELIGIBILITY_DECISION | eligibility_id | The root `EVENT_EVIDENCE_ELIGIBILITY` fact table in §3.5 provides one `eligibility_id` per unique `relation_id`; `status` (`eligible, ineligible`); `exception_reason` |
 | EVIDENCE_INDEPENDENCE_DECISION | evidence_id | source_family_asserted; independence_group; lineage_parent_evidence_id; relationship (`independent, same_origin, syndicated, translated, unclear`) |
 | CLAIM_EVIDENCE_LINK_DECISION | link_id | stance (`supports, contradicts, contextualizes, mentions`); link_status (`active, inactive`); error_type (`extraction_error, source_retraction, none`) |
 | CLAIM_VERIFICATION_DECISION | claim_id + verification_scope | status (`unverified, partially_verified, verified, disputed, retracted`); verification_scope (`attribution, underlying_truth, existence_only`); qualifying_evidence_ids |
@@ -197,7 +200,7 @@ All tables below include every common column in §4 exactly once, plus the state
 | UPDATE_DECISION | update_id | `decision_action` only (`assert, supersede, revoke`) from the common contract; domain field `publication_status` (`published, withheld`) and optional `interpretation_status`. A revoke row MUST set `decision_action=revoke`, `revokes_decision_id` to the exact currently active publish/assert decision, and `previous_decision_id` to the current chain head. It carries no second `decision_type` or `target_update_id`. The correction target is solely `EVENT_UPDATE.target_update_id`. Publisher retraction is solely an `EVENT_UPDATE(update_type=retraction)` row with its required target; it is not a second UPDATE_DECISION type. A correction has no effect on published interpretation until its UPDATE_DECISION projection says `publication_status=published`; an un-published correction is retained as a candidate record only. |
 | UPDATE_EVIDENCE_DECISION | update_evidence_id | stance; link_status; error_type |
 | ENTITY_ALIAS_DECISION | alias_id | alias_status (`active, retired, corrected`); valid_from; valid_to; provenance |
-| EVENT_ALIAS_DECISION | source_event_id | `operation_id` is a domain/audit field, not part of the subject key; `decision_type` (`merge_redirect, split_fanout`) and target set in EVENT_OPERATION_TARGET. Undo appends `decision_action=revoke` against the active redirect decision in the same source_event_id chain; the operation_id of the undo is recorded as a domain field. This ensures a source event cannot have two active redirects. |
+| EVENT_ALIAS_DECISION | source_event_id | Domain fields: `operation_id` (required audit field, not part of the subject key); `decision_type` (`merge_redirect, split_fanout`); target set in EVENT_OPERATION_TARGET. Undo appends `decision_action=revoke` against the active redirect decision in the same source_event_id chain; the undo operation_id is recorded on the revoke row. This ensures a source event cannot have two active redirects. |
 
 No table may introduce a second chain field. In particular, do not create table-specific predecessor names. The common previous_decision_id is the only chain pointer; revokes_decision_id is the only decision-revocation target.
 
@@ -266,9 +269,9 @@ The assignment object_type includes event_article_relation, claim, evidence_elig
 
 After E1 and E2 merge into E3, relation rows (E1,A1) and (E2,A1) may map to the same logical (E3,A1) pair. Do not choose either eligibility chain automatically.
 
-Define `CANONICAL_EVENT_ARTICLE_RELATION` as an explicit fact table: `canonical_relation_id` PK; `canonical_event_id` FK; `article_id` FK; `created_by_operation_id` FK; `created_at`; `ledger_seq` FK to LEDGER_ENTRY; enforce `UNIQUE(canonical_event_id, article_id)`. Define `CANONICAL_RELATION_ORIGIN` as a mapping table: `canonical_relation_id` FK; `origin_relation_id` FK; `introduced_by_operation_id` FK; `ledger_seq` FK to LEDGER_ENTRY; PK (`canonical_relation_id`, `origin_relation_id`). The canonical relation decision subject uses `canonical_relation_id` and has its own single decision chain; do not merge or copy the original relation decision chains.
+Define `CANONICAL_EVENT_ARTICLE_RELATION` as an explicit subtype of RELATION_IDENTITY: `relation_id` PK/FK; `canonical_event_id` FK; `article_id` FK; `created_by_operation_id` FK; `created_at`; `ledger_seq` FK to LEDGER_ENTRY; enforce `UNIQUE(canonical_event_id, article_id)`. Define `CANONICAL_RELATION_ORIGIN` as a mapping table: `canonical_relation_id` FK to the canonical relation's `relation_id`; `origin_relation_id` FK to RELATION_IDENTITY; `introduced_by_operation_id` FK; `ledger_seq` FK to LEDGER_ENTRY; PK (`canonical_relation_id`, `origin_relation_id`). The canonical relation decision subject uses its canonical `relation_id` and has its own single decision chain; do not merge or copy the original relation decision chains.
 
-The merged pair remains unresolved/ineligible until a human-reviewed canonical relation decision explicitly records which origin memberships/provenance are retained, rejected or combined. The canonical relation is created by the merge operation and points to both origin relation IDs. Its current-event assignment is derived from EVENT_OBJECT_ASSIGNMENT. On undo of that merge, append an undo operation and revoke the canonical relation's active eligibility/membership decisions through their own decision chains; preserve the canonical rows and their ledger history. Mark the canonical relation projection `inactive_due_to_undo` at the undo ledger sequence and restore each origin relation's pre-merge assignment/projection. If a later operation depends on the canonical relation, undo must first reconcile that dependency in reverse order. Never delete the canonical relation or rewrite its origin mapping.
+The merged pair remains unresolved/ineligible until a human-reviewed canonical relation decision explicitly records which origin memberships/provenance are retained, rejected or combined. The canonical relation is created by the merge operation and points to both origin relation IDs. Its current-event assignment is derived from EVENT_OBJECT_ASSIGNMENT. The `EVENT_EVIDENCE_ELIGIBILITY` root uses that same canonical relation_id, so the unique eligibility root and its decision history remain addressable through the common relation identity registry. On undo of that merge, append an undo operation and revoke the canonical relation's active eligibility/membership decisions through their own decision chains; preserve the canonical rows and their ledger history. Mark the canonical relation projection `inactive_due_to_undo` at the undo ledger sequence and restore each origin relation's pre-merge assignment/projection. If a later operation depends on the canonical relation, undo must first reconcile that dependency in reverse order. Never delete the canonical relation or rewrite its origin mapping.
 
 Eligibility for the canonical relation has its own `eligibility_id` root fact (one per canonical relation) and requires a human-reviewed eligibility decision before evidence becomes eligible. On undo, the eligibility chain is revoked through a normal decision row; its history remains queryable as-of earlier sequences.
 
@@ -359,7 +362,7 @@ Golden evaluation:
 
 ## 12. Required projection contract and example sequences
 
-Every projection accepts explicit `as_of_ledger_seq`; all fact rows, operations, assignments and decisions carry the database-wide `ledger_seq` allocated through LEDGER_CLOCK/LEDGER_ENTRY in §3.0. The projection first filters every participating table to `ledger_seq <= N`, then resolves its append-only chains; no later fact or decision may leak into an earlier snapshot. `ledger_seq` is the sole ordering key for decision history. recorded_at, reported_time, effective_time and decided_at are descriptive time fields only. Never mix an as-of timestamp with an as-of sequence.
+Every projection accepts explicit `as_of_ledger_seq`; all fact rows, operations, assignments and decisions carry the database-wide `ledger_seq` allocated through LEDGER_CLOCK/LEDGER_ENTRY in §3.0. This includes RELATION_IDENTITY, EVENT_EVIDENCE_ELIGIBILITY, CANONICAL_RELATION_ORIGIN, EVENT_OPERATION_MEMBER and EVENT_OPERATION_TARGET. The projection first filters every participating table to `ledger_seq <= N`, then resolves its append-only chains; no later fact or decision may leak into an earlier snapshot. `ledger_seq` is the sole ordering key for decision history. recorded_at, reported_time, effective_time and decided_at are descriptive time fields only. Never mix an as-of timestamp with an as-of sequence.
 
 | Projection | Inputs | Required output |
 |---|---|---|
