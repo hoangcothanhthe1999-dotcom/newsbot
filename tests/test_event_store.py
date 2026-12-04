@@ -1,5 +1,7 @@
 """Offline tests for the append-only Event Update Engine store."""
+import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -425,3 +427,12 @@ def test_claim_and_evidence_must_match_the_same_event_article(tmp_path):
                     "captured_at": "2026-12-01T08:03:00Z",
                 },
             )
+
+def test_event_update_golden_matrix_has_16_unique_cases_and_explicit_expectations():
+    path = Path(__file__).resolve().parents[1] / "golden" / "event_update_golden_16.jsonl"
+    cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(cases) == 16
+    assert len({case["id"] for case in cases}) == 16
+    required = {"id", "scenario", "title", "facts", "expected", "must_preserve"}
+    assert all(required <= set(case) for case in cases)
+    assert all(case["facts"] and case["must_preserve"] for case in cases)
