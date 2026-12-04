@@ -170,7 +170,7 @@ def test_revoke_must_target_current_chain_head(tmp_path):
                 db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
             ),
         )
-        with pytest.raises(sqlite3.IntegrityError, match="current chain head"):
+        with pytest.raises(sqlite3.IntegrityError, match="currently effective assertion"):
             append_batch(
                 connection, batch_id="B2", entry_type="decision", recorded_at="now",
                 actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
@@ -285,3 +285,82 @@ def test_duplicate_batch_id_rolls_back_clock_and_all_rows(tmp_path):
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 1
     finally:
         connection.close()
+
+def test_revoke_can_withdraw_restored_prior_assertion_after_revoke(tmp_path):
+    connection = _db(tmp_path / "revoke-restored.sqlite")
+    try:
+        append_batch(
+            connection, batch_id="B1", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+            decisions=[DecisionIdentity("D1", "sample_decision", "fact", "F1")],
+            write=lambda db, seq: (
+                db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+            ),
+        )
+        append_batch(
+            connection, batch_id="B2", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1", "updated")],
+            decisions=[DecisionIdentity(
+                "D2", "sample_decision", "fact", "F1",
+                decision_action="supersede", previous_decision_id="D1"
+            )],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_decision VALUES (?,?,?)", ("D2", "F1", seq)
+            ),
+        )
+        append_batch(
+            connection, batch_id="B3", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1", "updated")],
+            decisions=[DecisionIdentity(
+                "D3", "sample_decision", "fact", "F1",
+                decision_action="revoke", previous_decision_id="D2", revokes_decision_id="D2"
+            )],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_decision VALUES (?,?,?)", ("D3", "F1", seq)
+            ),
+        )
+        append_batch(
+            connection, batch_id="B4", entry_type="decision", recorded_at="now",
+            actor_id="human-1", objects=[LedgerObject("sample_fact", "F1", "updated")],
+            decisions=[DecisionIdentity(
+                "D4", "sample_decision", "fact", "F1",
+                decision_action="revoke", previous_decision_id="D3", revokes_decision_id="D1"
+            )],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_decision VALUES (?,?,?)", ("D4", "F1", seq)
+            ),
+        )
+        row = connection.execute(
+            "SELECT previous_decision_id,revokes_decision_id FROM decision_record WHERE decision_id='D4'"
+        ).fetchone()
+        assert tuple(row) == ("D3", "D1")
+    finally:
+        connection.close()
+
+def test_batch_payload_hash_covers_every_decision_contract_field(tmp_path):
+    hashes = []
+    for index, changes in enumerate([
+        {"decided_by_actor_id": "human-2"},
+        {"decided_at": "2026-12-04T10:00:00Z"},
+        {"rationale": "different reason"},
+        {"method_version": "method-v2"},
+        {"decision_type": "other_decision"},
+        {"payload_json": '{"value":2}'},
+    ]):
+        connection = _db(tmp_path / f"payload-{index}.sqlite")
+        try:
+            decision = DecisionIdentity("D1", "sample_decision", "fact", "F1", **changes)
+            result = append_batch(
+                connection, batch_id=f"B{index}", entry_type="decision", recorded_at="now",
+                actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+                decisions=[decision],
+                write=lambda db, seq: (
+                    db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                    db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+                ),
+            )
+            hashes.append(result.payload_hash)
+        finally:
+            connection.close()
+    assert len(set(hashes)) == len(hashes)

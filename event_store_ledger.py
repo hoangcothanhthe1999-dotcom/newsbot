@@ -181,7 +181,15 @@ def append_batch(
         raise ValueError("duplicate decision_id in batch")
     payload = {
         "objects": sorted((x.object_type, x.object_id, x.entry_role) for x in object_rows),
-        "decisions": sorted((x.decision_id, x.decision_type, x.subject_type, x.subject_id, x.decision_action, x.previous_decision_id, x.revokes_decision_id, x.payload_json) for x in decision_rows),
+        "decisions": sorted(
+            (
+                x.decision_id, x.decision_table, x.decision_type, x.subject_type,
+                x.subject_id, x.decision_action, x.previous_decision_id,
+                x.revokes_decision_id, x.decided_by_actor_id, x.decided_at,
+                x.rationale, x.method_version, x.payload_json,
+            )
+            for x in decision_rows
+        ),
     }
     payload_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     connection.execute("PRAGMA foreign_keys = ON")
@@ -228,14 +236,34 @@ def append_batch(
                 if has_child is not None:
                     raise sqlite3.IntegrityError("previous decision is not the current chain head")
                 if item.decision_action == "revoke":
-                    if item.revokes_decision_id != item.previous_decision_id:
-                        raise sqlite3.IntegrityError("revoke must target the current chain head")
-                    target = connection.execute(
-                        "SELECT decision_action FROM decision_record WHERE decision_id=?",
-                        (item.revokes_decision_id,),
-                    ).fetchone()
-                    if target is None or target[0] == "revoke":
-                        raise sqlite3.IntegrityError("revoke target is missing or is itself a revoke")
+                    chain = connection.execute(
+                        "SELECT decision_id, decision_action, revokes_decision_id "
+                        "FROM decision_record WHERE subject_type=? AND subject_id=? "
+                        "ORDER BY ledger_seq",
+                        (item.subject_type, item.subject_id),
+                    ).fetchall()
+                    revoked: set[str] = set()
+                    assertions: list[str] = []
+                    for chain_row in chain:
+                        chain_id, chain_action, chain_target = chain_row
+                        if chain_action in {"assert", "supersede"}:
+                            assertions.append(str(chain_id))
+                        elif chain_action == "revoke":
+                            if chain_target is None or chain_target not in assertions or chain_target in revoked:
+                                raise sqlite3.IntegrityError("existing decision chain has invalid revoke target")
+                            effective_before = next(
+                                (candidate for candidate in reversed(assertions) if candidate not in revoked),
+                                None,
+                            )
+                            if chain_target != effective_before:
+                                raise sqlite3.IntegrityError("existing revoke does not target effective assertion")
+                            revoked.add(str(chain_target))
+                    effective = next(
+                        (candidate for candidate in reversed(assertions) if candidate not in revoked),
+                        None,
+                    )
+                    if item.revokes_decision_id != effective or effective is None:
+                        raise sqlite3.IntegrityError("revoke target is not the currently effective assertion")
                 elif item.revokes_decision_id is not None:
                     raise sqlite3.IntegrityError("only revoke decisions may name a revoke target")
             connection.execute(
