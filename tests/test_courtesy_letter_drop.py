@@ -46,3 +46,58 @@ def test_congratulation_about_substantive_treaty_is_not_hard_dropped():
     candidate = item(title, "freshnewsasia.com", False)
     assert bot.is_courtesy_letter_only(candidate) is False
     assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
+
+
+def test_tourist_arrivals_economic_signal_reaches_ai_gate():
+    candidate = item("Cambodia's international tourist arrivals plunge 42.6 per cent to 2.72 million in Jan-Oct 2026", "thestar.com.my", False)
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is None
+    assert bot.fallback_ok(candidate) is True
+
+
+def test_red_cross_hiv_social_activity_is_not_hard_kept():
+    title = "សម្តេចកិត្តិព្រឹទ្ធបណ្ឌិត ប៊ុន រ៉ានី ហ៊ុនសែន ប្រធានកាកបាទក្រហមកម្ពុជា និងជា​ឥស្សរជនឆ្នើម ឆ្លើយតបមេរោគអេដស៍ ជំងឺអេដស៍ និងការអភិវឌ្ឍ"
+    candidate = item(title, "t.me", True)
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is None
+    assert bot.fallback_ok(candidate) is False
+
+
+def test_congratulates_with_tariff_change_is_not_hard_dropped():
+    title = "Trump congratulates Hun Manet as US cuts tariff on Cambodian goods to 19%"
+    candidate = item(title, "reuters.com", False)
+    assert bot.is_courtesy_letter_only(candidate) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
+
+
+def test_congratulates_on_fatf_grey_list_removal_is_not_hard_dropped():
+    title = "US congratulates Cambodia on removal from FATF grey list"
+    candidate = item(title, "state.gov", True)
+    assert bot.is_courtesy_letter_only(candidate) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is not False
+
+
+def test_ceremonial_re_election_congratulation_is_dropped():
+    title = "Hun Sen congratulates Lao leader on unanimous re-election"
+    candidate = item(title, "freshnewsasia.com", False)
+    assert bot.is_courtesy_letter_only(candidate) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is False
+    assert bot.fallback_ok(candidate) is False
+
+
+def test_khmer_zero_width_space_does_not_bypass_thank_you_letter_rule():
+    title = "លិខិតថ្លែងអំណរ\u200bគុណរបស់សម្តេច ហ៊ុន សែន ជូនប្រធានព្រឹទ្ធសភា"
+    candidate = item(title)
+    assert bot.is_courtesy_letter_only(candidate) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, candidate) is False
+
+
+def test_substantive_words_use_word_boundaries_not_substrings():
+    assert bot._courtesy_has_term("unanimous", "mou") is False
+    assert bot._courtesy_has_term("accordance", "accord") is False
+    assert bot._courtesy_has_term("Cambodia signs an MOU", "mou") is True
+    assert bot._courtesy_has_term("new bilateral accord", "accord") is True
+
+
+def test_thai_and_chinese_courtesy_phrases_are_detected():
+    assert bot.is_courtesy_letter_only(item("ส่งสารแสดงความยินดีแก่ผู้นำลาว", "freshnewsasia.com", False)) is True
+    assert bot.is_courtesy_letter_only(item("向老挝领导人致贺电", "freshnewsasia.com", False)) is True
+    assert bot.is_courtesy_letter_only(item("Samdech sends greetings to Lao counterpart", "freshnewsasia.com", False)) is True
