@@ -137,3 +137,35 @@ def test_host_header_includes_non_default_port_and_ipv6_brackets():
 def test_parse_urls_caps_input_count():
     raw = " ".join(f"https://host{i}.example/feed" for i in range(probe.MAX_URLS + 5))
     assert len(probe.parse_urls(raw)) == probe.MAX_URLS
+
+
+def test_http_socket_connects_to_pinned_ip_not_hostname(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        probe.socket, "create_connection",
+        lambda address, timeout=None: (seen.update(address=address, timeout=timeout) or object()),
+    )
+    conn = probe.PinnedHTTPConnection("rebind.example", 80, "93.184.216.34", 3)
+    conn.connect()
+    assert seen["address"] == ("93.184.216.34", 80)
+    assert seen["timeout"] == 3
+
+
+def test_https_socket_pins_ip_but_keeps_hostname_for_tls_sni(monkeypatch):
+    seen = {}
+
+    class FakeContext:
+        def wrap_socket(self, sock, server_hostname):
+            seen["server_hostname"] = server_hostname
+            return sock
+
+    monkeypatch.setattr(
+        probe.socket, "create_connection",
+        lambda address, timeout=None: (seen.update(address=address, timeout=timeout) or object()),
+    )
+    conn = probe.PinnedHTTPSConnection("rebind.example", 443, "93.184.216.34", 5)
+    monkeypatch.setattr(conn, "ssl_context", FakeContext())
+    conn.connect()
+    assert seen["address"] == ("93.184.216.34", 443)
+    assert seen["server_hostname"] == "rebind.example"
+    assert seen["timeout"] == 5
