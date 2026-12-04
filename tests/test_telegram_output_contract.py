@@ -42,7 +42,7 @@ def test_single_item_contains_only_translated_title_and_original_link(bot, monke
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
     assert bot.fmt_item(item, {"campuchia"}, True) == (
-        "Tiêu đề tiếng Việt\\nhttps://example.org/original?a=1&amp;b=2"
+        "Tiêu đề tiếng Việt\nhttps://example.org/original?a=1&amp;b=2"
     )
 
 
@@ -52,7 +52,7 @@ def test_border_item_keeps_required_border_label_and_only_title_link(bot, monkey
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
 
     assert bot.fmt_item(item, set(), False) == (
-        "[Biên giới] Cambodia announces new border policy\\nhttps://example.org/story"
+        "[Biên giới] Cambodia announces new border policy\nhttps://example.org/story"
     )
 
 
@@ -63,7 +63,7 @@ def test_official_item_has_no_source_or_publication_metadata(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
     assert bot.fmt_item(item, set(), False) == (
-        "Ministry announces new policy\\nhttps://example.org/story"
+        "Ministry announces new policy\nhttps://example.org/story"
     )
 
 
@@ -73,7 +73,7 @@ def test_output_html_escapes_title_and_original_link(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
     assert bot.fmt_item(item, set(), False) == (
-        "Cambodia &amp; Thailand &lt;update&gt;\\nhttps://example.org/?a=1&amp;b=2"
+        "Cambodia &amp; Thailand &lt;update&gt;\nhttps://example.org/?a=1&amp;b=2"
     )
 
 
@@ -83,7 +83,7 @@ def test_batch_output_has_no_metadata_or_night_decoration(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
     assert bot.format_item_batch([(item, set())], night=True) == [
-        "Night headline\\nhttps://example.org/story"
+        "Night headline\nhttps://example.org/story"
     ]
 
 
@@ -99,7 +99,7 @@ def test_batch_respects_message_limit_without_changing_item_format(bot, monkeypa
 
     assert len(chunks) == 3
     assert chunks == [
-        f"Headline {i}\\nhttps://example.org/{i}" for i in range(3)
+        f"Headline {i}\nhttps://example.org/{i}" for i in range(3)
     ]
 
 
