@@ -1,0 +1,100 @@
+"""Conservative regression tests for courtesy and routine Red Cross filtering."""
+import importlib
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    yield mod
+    sys.path.remove(ROOT)
+
+
+def item(title, desc=""):
+    return {"title": title, "desc": desc, "domain": "example.org", "source": "Example"}
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Hun Sen sends congratulations to Lao counterpart on National Day",
+        "Hun Sen congratulates Lao leader on unanimous National Day re-election",
+        "Japan sends a congratulatory message to Cambodia on Independence Day",
+        "ថ្នាក់ដឹកនាំផ្ញើសារអបអរសាទរថ្ងៃបុណ្យជាតិ",
+        "ส่งสารแสดงความยินดีเนื่องในวันชาติ",
+        "中国领导人向柬埔寨致贺电庆祝国庆",
+        "Thủ tướng gửi thư cảm ơn nhân dịp Quốc khánh",
+    ],
+)
+def test_pure_ceremonial_courtesy_is_hard_dropped(bot, title):
+    it = item(title)
+    assert bot.is_pure_courtesy_title(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    assert bot.fallback_ok(it) is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "US congratulates Cambodia on cracking down on scams ahead of Khmer New Year",
+        "Hun Manet congratulates Trump on re-election, asks for tariff relief",
+        "Japan PM sends congratulatory message to Hun Manet, announces $200 million loan",
+        "Thủ tướng Campuchia gửi thư cảm ơn Việt Nam hỗ trợ phân giới biên giới",
+        "特朗普向洪玛奈致贺电 宣布下调柬埔寨关税",
+        "Campuchia khánh thành nhà máy thủy điện mừng Quốc khánh",
+        "Hun Sen congratulates Lao leader on unanimous re-election",
+        "The parties reached accordance with the investment agreement",
+    ],
+)
+def test_courtesy_wording_does_not_drop_substantive_or_false_match_titles(bot, title):
+    it = item(title)
+    assert bot.is_pure_courtesy_title(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
+
+
+def test_zero_width_characters_do_not_bypass_courtesy_filter(bot):
+    it = item("Hun Sen sends greetings\u200b on National Day")
+    assert bot.is_pure_courtesy_title(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Red Cross holds a blood donation drive in Phnom Penh",
+        "Cambodian Red Cross organizes a charity fundraising event",
+        "កាកបាទក្រហមកម្ពុជារៀបចំកម្មវិធីបរិច្ចាគឈាម",
+    ],
+)
+def test_routine_red_cross_activity_is_hard_dropped(bot, title):
+    it = item(title)
+    assert bot.is_routine_red_cross_activity(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    assert bot.fallback_ok(it) is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Red Cross visits Cambodian prisoners of war held in Thailand",
+        "ICRC visits 18 Cambodian soldiers detained by Thailand",
+        "កាកបាទក្រហមអន្តរជាតិចុះសួរសុខទុក្ខទាហានកម្ពុជាដែលថៃឃុំខ្លួន",
+        "Cambodian Red Cross distributes relief to displaced border villagers",
+    ],
+)
+def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title):
+    it = item(title)
+    assert bot.is_routine_red_cross_activity(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is not False
