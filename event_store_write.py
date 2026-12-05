@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
-
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-
 from types import TracebackType
 from typing import Any, Self
 
