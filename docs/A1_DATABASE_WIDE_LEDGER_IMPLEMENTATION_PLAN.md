@@ -103,7 +103,7 @@ The connection ownership slice is partly implemented: EventStore transfers its b
 - Exact HEAD: `11f365af5147b5602b5521de6e0b4c3a93e9b812` on `feat/event-store-a1-integration-20261205`.
 - GitHub Actions run #903 on that exact head passed Ruff, Pyright and Pytest.
 - Focused local EventStore/T06/transition/schema tests: 116 passed; Ruff and `git diff --check` passed.
-- Full local Windows suite: 902 passed, 8 failed, 1 warning. The failures are one RSS/robots expectation, five reader-fallback cases, the Windows symlink privilege error, and the temporary Git remote push case. They remain failures until a reproducible baseline proves otherwise.
+- Full local Windows suite: 902 passed, 8 failed, 1 warning. Re-ran the same eight cases at the original PR #219 HEAD `8f5e6a7e7400ec1cd25fd810c9266007f7d72222`; all eight fail there with the same outcomes. They are pre-existing relative to the integration changes: one RSS/robots test contract, five reader-policy cases, Windows symlink privilege (WinError 1314), and a temporary Git remote push. The RSS/reader cases are not labeled environment failures. CI #904 on the current exact head passed the full configured Ruff/Pyright/Pytest gate on Linux.
 - PR #219 and PR #234 remain open Drafts. No independent review has accepted A1 on this head.
 
 ### 9.3 A1 remains NOT PASSED
