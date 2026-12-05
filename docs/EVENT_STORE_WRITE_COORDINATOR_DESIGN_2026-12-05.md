@@ -1,0 +1,142 @@
+# EventStore A1 integration — write coordinator design and migration map
+**Date:** 2026-12-05  
+**Status:** implementation contract; NOT an acceptance record  
+**Target:** PR #219 offline EventStore prototype; A1 only
+
+## 1. Verified GitHub topology and baseline
+
+Repository: `hoangcothanhthe1999-dotcom/newsbot`.
+
+- Current `main`: `d2c857b24854afd163f4905fa96dd2f608b23e90`.
+- PR #219 head: `8f5e6a7e7400ec1cd25fd810c9266007f7d72222`, based on `6a28ed5650aacaa32c17fd4d2be14a985cde69c5`; comparison says 72 commits ahead and 1 behind current main. The single main-side commit is the pull_request_target startup probe. Do not assume #219 is current with main.
+- PR #230 is a sibling of #231, not an ancestor: it is based directly on #219 and changes `docs/EVENT_STORE_V1_AUDIT_MATRIX.md`, `event_store.py`, `tests/test_a1_schema_inventory.py`, `tests/test_event_store.py`.
+- PR #231 is based on #219 and changes `docs/A1_DATABASE_WIDE_LEDGER_IMPLEMENTATION_PLAN.md`, `event_store_ledger.py`, `tests/test_event_store_ledger.py`.
+- PR #232 is based on #231 and changes `docs/T06_TIME_IDENTITY_REVIEW_2026-12-05.md`, `event_store.py`, `event_store_t06.py`, `tests/test_event_store.py`.
+- PR #233 is based on #232 and changes `docs/T06_TIME_IDENTITY_REVIEW_2026-12-05.md`, `event_store.py`, `tests/test_event_store.py`.
+
+All four repair PRs are open Drafts and unmerged. #230 is NOT included in #233's ancestry. This branch starts from #233 head only as a working integration base; #230 must be integrated explicitly before an acceptance candidate is declared. Do not merge #230–#233 independently.
+
+## 2. Exact current connection ownership findings
+
+At #233 head:
+
+1. `event_store.py`
+   - `EventStore.__init__` assigns a writable `sqlite3.Connection` to public `self.connection` (around line 493).
+   - Schema bootstrap, actor registration, append/append_batch, query helpers, integrity checks and transaction handling all use this object.
+2. `event_store_t06.py`
+   - `T06Ledger.__init__` stores `store.connection` as `self.db` (around line 21).
+   - T06 reads, writes, transaction boundaries, commit and rollback use the retained raw connection.
+3. `event_store_transition.py`
+   - `TransitionRegistry.__init__` stores `store.connection` as `self.db` (around line 23).
+   - Registry writes and commits bypass a single EventStore-owned transaction coordinator.
+4. `event_store_ledger.py`
+   - `initialize_ledger`, `register_actor` and `append_batch` accept caller-supplied raw SQLite connections.
+   - `_WriteConnection` restricts callback SQL, but the caller retains the raw connection before and after the callback; authorizer protection is not a durable ownership boundary.
+
+Tests currently depend on raw connection access: approximately 112 references in `tests/test_event_store.py`, 4 in `tests/test_event_store_transition.py`, and 3 in `tests/test_a1_schema_inventory.py`. These counts are a migration estimate from the current branch, not a substitute for a fresh grep after edits. Standalone raw connections in `tests/test_event_store_ledger.py` may remain for isolated hostile-kernel tests until the kernel is integrated; they must not be mistaken for production API coverage.
+
+## 3. Required target architecture
+
+`EventStore` is the only owner of the writable SQLite connection. No public property, child object, callback, cursor or context manager may return that connection or a writable cursor.
+
+### 3.1 Public read surface
+
+Expose narrow methods such as:
+
+- `fetch_one(sql, params)` and `fetch_all(sql, params)`: SELECT-only; return detached immutable/mapping rows, never a cursor.
+- `table_columns(table)`, `integrity_check()`, `foreign_key_check()`: validated schema/integrity reads.
+- `close()` and context-manager methods.
+
+Do not expose a generic public `execute` method. A SQL prefix check alone is not a security boundary: use SQLite authorizer plus a strict query contract and tests against CTEs, PRAGMA writes, comments, multiple statements, ATTACH and transaction control.
+
+### 3.2 Internal write capability
+
+Use one private coordinator owned by EventStore. Internal T06 and transition services receive a capability object, not a connection. The capability should provide only:
+
+- `run_batch(actor, entry_type, objects, callback)`: starts `BEGIN IMMEDIATE`, allocates one database-wide sequence, validates actor and object declarations, installs transaction-scoped guards, runs the trusted operation, validates actual writes against the manifest, appends immutable ledger metadata, and commits atomically.
+- `query_one/query_all`: read-only access while inside a transaction.
+- `insert/update` operations through a narrowly scoped writer; no raw cursor or connection escape.
+
+The capability must not be obtainable through a public attribute or serializable. Python privacy is not a sandbox against arbitrary code executing in-process; document the trust model accurately.
+
+### 3.3 Transaction and SQL restrictions
+
+For the full transaction lifetime, including exceptional exits:
+
+- Keep authorizer and trigger guards active until commit/rollback completes.
+- Deny DDL, ATTACH/DETACH, transaction-control SQL, unsafe PRAGMA mutation, extension loading and unapproved tables/columns.
+- Deny `INSERT OR REPLACE` / `REPLACE`; preserve append-only semantics.
+- Prevent direct mutation of `ledger_clock`, `ledger_entry` and `ledger_entry_object` except coordinator-owned statements.
+- Every mapped fact/decision/assignment row must have `ledger_seq` equal to the allocated batch sequence and an FK to `ledger_entry`.
+- Compare the actual set of inserted objects with the declared manifest; reject extra, missing, duplicated or mismatched objects.
+- Recompute and seal the batch payload hash only after all writes and manifest checks pass.
+- On any exception, rollback, restore authorizer/guards in `finally`, verify no transaction remains open, and prove a subsequent writer can proceed.
+
+A raw connection deliberately opened by a hostile external process is outside the in-process API boundary. File permissions and single-writer deployment controls are separate operational protections; do not claim this coordinator protects against an attacker who can freely open and modify the database file.
+
+## 4. Refactor sequence
+
+1. Introduce a coordinator abstraction with unit tests independent of EventStore integration. Keep it private and do not expose the connection.
+2. Move schema initialization and actor registration under EventStore ownership; ledger bootstrap must use the same owner and validate schema before any stamping/DDL.
+3. Convert `EventStore.append` and `append_batch` to coordinator batches; reject caller-supplied `ledger_seq`.
+4. Convert `T06Ledger` to hold only an internal capability. Remove `self.db` raw connection retention; every mutation, review, evidence link, status change and projection dependency must run inside coordinator transactions.
+5. Convert `TransitionRegistry` similarly; no independent BEGIN/COMMIT.
+6. Integrate the ledger kernel into EventStore ownership. Remove public raw-connection parameters from application-facing APIs. Keep low-level standalone kernel tests only as explicitly isolated adversarial tests.
+7. Migrate tests/fixtures from direct writable `.connection` usage to public read APIs or purpose-built test helpers. Tests that intentionally simulate an attacker must obtain a separate external SQLite connection and demonstrate the documented boundary.
+8. Add the complete A1 fact/decision/assignment `ledger_seq` coverage and FK constraints.
+9. Implement explicit `as_of_ledger_seq` projections for every projection listed in the A1 contract. Filter every contributing table before resolving append-only chains.
+10. Add ACTOR authentication boundary. A registered/asserted `actor_id` is not authenticated identity. Offline tests may use a test identity provider; production authentication remains NOT VERIFIED.
+11. Reconcile #230 C1/H4 changes and the #231–#233 ledger/T06/schema hardening into one schema definition and one version. Do not resolve version conflicts by merely choosing the largest number; inventory the combined DDL, constraints, triggers, and validation contract first.
+
+## 5. PR integration map
+
+| Source | Required content | Integration rule |
+|---|---|---|
+| #230 | Cross-article claim/evidence link; verified claim requires eligible evidence; associated tests/schema inventory | Cherry-pick the logical changes onto the #233-derived integration branch, resolve conflicts manually and preserve both sides' tests |
+| #231 | Ledger manifest and schema validation hardening; ledger schema v3; tests | Retain, then integrate into EventStore coordinator rather than leaving a standalone kernel |
+| #232 | T06 source_timezone in identity and dedup/review logic; tests | Retain; check every T06 identity read/write path |
+| #233 | schema_meta append-only triggers and EventStore v6 validation/tests | Retain; reconcile with #230's independent EventStore v5 change |
+
+Current branch history includes #231 → #232 → #233 but excludes #230. #219 also needs the current main-side startup-probe commit reconciled before final PR checks. No repair PR should be merged independently as a shortcut.
+
+## 6. Required tests before the coordinator slice can pass
+
+### API/ownership
+- No public attribute exposes `sqlite3.Connection`, writable cursor, or an object that can issue arbitrary SQL.
+- T06Ledger and TransitionRegistry retain no raw connection.
+- Child service references cannot commit, rollback, close, attach databases, alter PRAGMAs or issue DDL.
+- A read result cannot be used to mutate the underlying database.
+
+### Authorizer and transaction
+- Deny DDL, ATTACH/DETACH, transaction control, unsafe PRAGMA, REPLACE, ledger clock/entry writes from caller context.
+- Attempt bypass using comments, CTEs, case changes, quoted identifiers, trigger paths, nested callbacks and malformed SQL.
+- Inject exceptions before sequence allocation, after sequence allocation, after each domain write, during manifest validation, during hash sealing and during commit.
+- Each failure leaves no partial fact, decision, ledger entry or clock advance; connection remains usable.
+- A second writer proceeds after bounded busy timeout; concurrent subject decisions resolve deterministically.
+
+### Ledger integrity
+- Exactly one sequence per logical batch; all batch rows share it.
+- Missing/extra/forged manifest objects fail.
+- Every fact, decision and assignment has a valid ledger FK and correct sequence.
+- Direct sequence backfill, old-sequence insert, forged decision record, ledger clock advance and payload hash mismatch fail.
+- Decision root/branch/cycle/revoke/supersede cases are covered for every decision stream.
+
+### A1 projection and semantics
+- Every projection requires explicit `as_of_ledger_seq`.
+- Future facts, decisions, assignments, evidence links and revocations never leak into earlier snapshots.
+- C1 cross-article corroboration and H4 no-evidence verified rejection pass.
+- H1/H3/H5/H6-MVP/H7, T05, full T06 and P1-R7 acceptance matrix pass.
+- A2 operations (merge/split/undo/redirect/canonical relation) reject before allocating sequence or writing any row.
+
+## 7. Acceptance and stop conditions
+
+This design is not implementation evidence. A1 remains NOT PASSED until all required schema, transaction, ledger, projection, T06, actor-boundary and regression tests pass on the exact final SHA, and an independent review returns PASS on that same SHA.
+
+Keep all work Draft/unmerged. No production data, Telegram sends, bot import, scheduler, network/AI integration, deployment, secret changes or production DB migration. Do not change the existing Newsbot business rules.
+
+## 8. Rollback
+
+- The integration work is isolated on its own branch.
+- Revert the integration commit(s) or close the draft PR; preserve #219 and all source repair PRs unchanged.
+- Never point `main` or production at this branch until the acceptance gates are satisfied.
+- Existing v4/v5/v6 prototype database compatibility is not assumed. Any migration plan must be separately reviewed and tested against a copy before it is considered.
