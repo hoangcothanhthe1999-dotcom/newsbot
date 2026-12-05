@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-LEDGER_SCHEMA_VERSION = 2
+LEDGER_SCHEMA_VERSION = 3
 HUMAN_ONLY_DECISION_TYPES = frozenset({
     "event_update_review", "update_record_status", "update_relationship",
     "event_attribute", "event_article", "event_evidence_eligibility",
@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS ledger_schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS ledger_schema_meta_no_update
+BEFORE UPDATE ON ledger_schema_meta BEGIN SELECT RAISE(ABORT, "ledger schema metadata is immutable"); END;
+CREATE TRIGGER IF NOT EXISTS ledger_schema_meta_no_delete
+BEFORE DELETE ON ledger_schema_meta BEGIN SELECT RAISE(ABORT, "ledger schema metadata is immutable"); END;
 CREATE TABLE IF NOT EXISTS actor (
     actor_id TEXT PRIMARY KEY,
     actor_type TEXT NOT NULL CHECK (actor_type IN ('human','system','model')),
@@ -202,22 +206,97 @@ def initialize_ledger(connection: sqlite3.Connection) -> None:
                 f"unsupported ledger schema version: {found}; expected {LEDGER_SCHEMA_VERSION}; no migration performed"
             )
         required = {
+            "ledger_schema_meta": {"key", "value"},
             "actor": {"actor_id", "actor_type", "display_label", "active", "created_at", "created_by_actor_id"},
             "ledger_clock": {"clock_id", "last_ledger_seq"},
             "ledger_entry": {"ledger_seq", "batch_id", "entry_type", "recorded_at", "actor_id", "payload_hash"},
+            "ledger_entry_object": {"ledger_seq", "object_type", "object_id", "entry_role"},
             "decision_record": {"decision_id", "decision_type", "subject_type", "subject_id", "decision_action", "previous_decision_id", "revokes_decision_id", "ledger_seq", "decided_by_actor_id", "decided_at", "rationale", "method_version", "payload_json"},
             "decision_subject_seq": {"ledger_seq", "subject_type", "subject_id", "decision_id"},
         }
         for table, expected in required.items():
             if table not in names:
                 raise RuntimeError(f"malformed ledger schema rejected before DDL: missing {table}")
-            actual = {str(row[1]) for row in connection.execute(f"PRAGMA table_info(\"{table}\")")}
+            actual = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({_quote_identifier(table)})")}
             if not expected <= actual:
                 raise RuntimeError(f"malformed ledger schema rejected before DDL: {table} missing {sorted(expected-actual)}")
-        for table, column in (("ledger_entry", "actor_id"), ("decision_record", "decided_by_actor_id")):
-            fks = connection.execute(f"PRAGMA foreign_key_list(\"{table}\")").fetchall()
-            if not any(str(row[2]) == "actor" and str(row[3]) == column and str(row[4]) == "actor_id" for row in fks):
-                raise RuntimeError(f"malformed ledger schema rejected before DDL: {table}.{column} lacks ACTOR FK")
+
+        expected_primary_keys = {
+            "ledger_schema_meta": ("key",),
+            "actor": ("actor_id",),
+            "ledger_clock": ("clock_id",),
+            "ledger_entry": ("ledger_seq",),
+            "ledger_entry_object": ("ledger_seq", "object_type", "object_id", "entry_role"),
+            "decision_record": ("decision_id",),
+            "decision_subject_seq": ("ledger_seq", "subject_type", "subject_id"),
+        }
+        for table, expected_pk in expected_primary_keys.items():
+            info = connection.execute(f"PRAGMA table_info({_quote_identifier(table)})").fetchall()
+            actual_pk = tuple(name for _, name in sorted((int(row[5]), str(row[1])) for row in info if int(row[5]) > 0))
+            if actual_pk != expected_pk:
+                raise RuntimeError(f"malformed ledger schema rejected before DDL: {table} primary key {actual_pk} != {expected_pk}")
+
+        expected_foreign_keys = {
+            ("actor", "created_by_actor_id", "actor", "actor_id"),
+            ("ledger_entry", "actor_id", "actor", "actor_id"),
+            ("ledger_entry_object", "ledger_seq", "ledger_entry", "ledger_seq"),
+            ("decision_record", "previous_decision_id", "decision_record", "decision_id"),
+            ("decision_record", "revokes_decision_id", "decision_record", "decision_id"),
+            ("decision_record", "ledger_seq", "ledger_entry", "ledger_seq"),
+            ("decision_record", "decided_by_actor_id", "actor", "actor_id"),
+            ("decision_subject_seq", "ledger_seq", "ledger_entry", "ledger_seq"),
+        }
+        actual_foreign_keys = {
+            (table, str(row[3]), str(row[2]), str(row[4]))
+            for table in required
+            for row in connection.execute(f"PRAGMA foreign_key_list({_quote_identifier(table)})")
+        }
+        if not expected_foreign_keys <= actual_foreign_keys:
+            raise RuntimeError(f"malformed ledger schema rejected before DDL: missing foreign keys {sorted(expected_foreign_keys-actual_foreign_keys)}")
+
+        decision_subject_fk = connection.execute("PRAGMA foreign_key_list(decision_subject_seq)").fetchall()
+        decision_subject_fk_groups = {}
+        for row in decision_subject_fk:
+            if str(row[2]) == "decision_record":
+                decision_subject_fk_groups.setdefault(int(row[0]), set()).add((str(row[3]), str(row[4])))
+        if not any(group == {
+            ("decision_id", "decision_id"), ("ledger_seq", "ledger_seq"),
+            ("subject_type", "subject_type"), ("subject_id", "subject_id")
+        } for group in decision_subject_fk_groups.values()):
+            raise RuntimeError("malformed ledger schema rejected before DDL: decision_subject_seq composite decision FK missing")
+
+        def has_unique_index(table: str, columns: tuple[str, ...]) -> bool:
+            for index in connection.execute(f"PRAGMA index_list({_quote_identifier(table)})").fetchall():
+                if int(index[2]) != 1:
+                    continue
+                name = _quote_identifier(str(index[1]))
+                actual = tuple(str(row[2]) for row in connection.execute(f"PRAGMA index_info({name})").fetchall())
+                if actual == columns:
+                    return True
+            return False
+
+        for table, columns in (
+            ("ledger_entry", ("batch_id",)),
+            ("decision_record", ("decision_id", "ledger_seq", "subject_type", "subject_id")),
+            ("decision_subject_seq", ("decision_id",)),
+        ):
+            if not has_unique_index(table, columns):
+                raise RuntimeError(f"malformed ledger schema rejected before DDL: unique index missing on {table}{columns}")
+
+        required_triggers = set(re.findall(r"CREATE TRIGGER IF NOT EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)", LEDGER_SCHEMA))
+        actual_triggers = {
+            str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
+        }
+        if not required_triggers <= actual_triggers:
+            raise RuntimeError(f"malformed ledger schema rejected before DDL: missing triggers {sorted(required_triggers-actual_triggers)}")
+
+        required_indexes = {"decision_record_one_root_per_subject", "decision_record_one_child_per_parent"}
+        actual_indexes = {
+            str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        if not required_indexes <= actual_indexes:
+            raise RuntimeError(f"malformed ledger schema rejected before DDL: missing indexes {sorted(required_indexes-actual_indexes)}")
+
     connection.execute("BEGIN IMMEDIATE")
     try:
         for statement in _statements(LEDGER_SCHEMA):
@@ -579,6 +658,20 @@ def append_batch(
             if action == sqlite3.SQLITE_INSERT and (arg1 in protected_tables or arg1 not in allowed_insert_tables):
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
+        batch_guard_triggers: list[str] = []
+        for table in sorted(allowed_insert_tables):
+            qtable = _quote_identifier(table)
+            columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({qtable})")}
+            if "ledger_seq" not in columns:
+                raise sqlite3.IntegrityError(f"writer table lacks ledger_seq: {table}")
+            trigger_name = f"ledger_batch_seq_guard_{seq}_{table}"
+            qtrigger = _quote_identifier(trigger_name)
+            connection.execute(
+                f"CREATE TEMP TRIGGER {qtrigger} BEFORE INSERT ON main.{qtable} "
+                "WHEN NEW.ledger_seq IS NOT (SELECT last_ledger_seq FROM main.ledger_clock WHERE clock_id=1) "
+                "BEGIN SELECT RAISE(ABORT, 'domain row ledger_seq must equal current batch sequence'); END"
+            )
+            batch_guard_triggers.append(trigger_name)
         connection.set_authorizer(authorize_writer)
         try:
             write(_WriteConnection(connection), seq)
@@ -586,6 +679,8 @@ def append_batch(
                 raise sqlite3.IntegrityError("domain writer ended the kernel transaction")
         finally:
             connection.set_authorizer(None)
+            for trigger_name in reversed(batch_guard_triggers):
+                connection.execute(f"DROP TRIGGER temp.{_quote_identifier(trigger_name)}")
         decision_snapshots: list[dict[str, Any]] = []
         for item in decision_rows:
             table = item.decision_table

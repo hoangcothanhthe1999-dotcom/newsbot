@@ -125,3 +125,12 @@ Rechecked the kernel against §4 of EVENT_STORE_V2_SCHEMA_PROPOSAL.md and found 
 The batch payload hash now includes every field carried by the current DecisionIdentity record, including actor, timestamp, rationale, method version, domain decision type/table and payload JSON. Focused regression tests cover the D1/D2/D3/D4 sequence and hash sensitivity to decision contract fields.
 
 Focused ledger + A1 inventory + EventStore tests: 63 passed; Ruff PASS; Pyright clean. This correction is prototype conformance evidence only, not A1 acceptance. Remaining gaps include object-manifest verification against actual domain rows, ACTOR foreign key integration, required-field defaults that can still manufacture placeholder decision metadata, and complete decision projection/as-of behavior.
+
+
+## 2026-12-05 ledger-kernel v3 hardening checkpoint — prototype only
+
+- The batch writer now receives temporary per-table insert guards. Every inserted row in a mapped domain or decision table must carry the current batch ledger_seq; this closes the reproduced bypass where a writer inserted an unmanifested extra row with an older sequence and escaped the current-sequence manifest check.
+- Existing ledger schema validation now checks all required ledger tables/columns, primary-key shapes, required foreign keys (including the composite decision-subject FK), required unique indexes, and required triggers before DDL. A malformed ledger_entry_object table is rejected without schema mutation.
+- ledger_schema_meta is append-only. Because the schema contract changed, LEDGER_SCHEMA_VERSION is now 3; v2 is rejected before DDL and is not migrated automatically.
+- Regression coverage includes older-sequence manifest injection, malformed schema rejection, schema metadata immutability and explicit v2 rejection.
+- This hardening does not integrate the kernel with EventStore or T06, does not add database-wide ledger_seq to domain facts, and does not implement as-of projections. A1 remains NOT ACCEPTED. Actor IDs remain asserted identities pending an external authentication boundary.
