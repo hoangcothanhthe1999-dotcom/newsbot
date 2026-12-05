@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from event_store import EventStore
+from event_store_t06 import T06Ledger
 from event_store_transition import TransitionRegistry
 
 
@@ -95,3 +96,17 @@ def test_transition_registry_is_append_only_and_unregistered_paths_fail_closed(t
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             store.connection.execute("DELETE FROM actor WHERE actor_id='human:reviewer'")
         store.connection.rollback()
+
+
+
+def test_t06_and_transition_registry_receive_only_coordinator_capability(tmp_path):
+    with EventStore(tmp_path / "coordinator-handoff.sqlite") as store:
+        _seed(store)
+        ledger = T06Ledger(
+            store, actor_id="human:reviewer", system_actor_id="system:bootstrap"
+        )
+        registry = TransitionRegistry(store)
+        assert ledger.db is store._writer
+        assert registry.db is store._writer
+        assert not hasattr(ledger.db, "connection")
+        assert not hasattr(registry.db, "connection")
