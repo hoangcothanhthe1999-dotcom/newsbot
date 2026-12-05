@@ -5,7 +5,7 @@
 - Repair branch: `fix/event-store-t06-a1-20261205`
 - Isolated worktree: `C:\\AI-Hub\\worktrees\\newsbot-event-store-repair-20261205`
 - Base commit: `fd3a72a9d2c73d4fba5c7ec349ecfd07ea545ba7`
-- PR #219 remains Draft and unmerged. Its existing branch `feat/offline-event-store-v0.1-20261204` was fast-forwarded from the base commit to repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a`; no merge or production deployment occurred.
+- PR #219 remains Draft and unmerged. Its branch `feat/offline-event-store-v0.1-20261204` contains repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` and documentation commit `36ddbeb0c0cd54c4d8b715b479e57f62782bd9d5`. On 2026-12-05, G synchronized merged `main` commit `4d0251f0408a6a87e37f21ee58c62dd0bf293f86` into the isolated repair branch without conflicts; local sync commit was `cb17385` before this log update. No production or Telegram action occurred.
 - The pre-existing uncommitted `event_store_ledger.py` from the original checkout was copied, together with its binary diff and base commit, to `C:\\AI-Hub\\backups\\event-store-pr219-pre-repair-20261205`. It was not overwritten or discarded.
 - All tests use disposable SQLite databases and synthetic fixtures. No production/runtime database, Telegram bot, workflow, secret, or `bot.py` was changed.
 
@@ -28,20 +28,20 @@
 ## Verification
 
 - Focused suite (`tests/test_event_store.py`, `tests/test_event_store_ledger.py`, `tests/test_a1_schema_inventory.py`): **103 passed**.
-- Full suite on Windows (`python -m pytest -q`): **858 passed, 1 failed, 1 warning** in 49.18s. The sole failure is `tests/test_openrouter_review.py::test_collect_changed_context_rejects_symlinked_changed_file`; Windows raises `WinError 1314` while creating the symlink before application code runs. The failure reproduced consistently in clean and repaired worktrees.
+- Full suite on Windows before syncing latest `main`: **858 passed, 1 failed, 1 warning** in 49.18s. After syncing `main` commit `4d0251f`, full suite: **861 passed, 1 failed, 1 warning** in 50.69s. The sole failure is `tests/test_openrouter_review.py::test_collect_changed_context_rejects_symlinked_changed_file`; Windows raises `WinError 1314` while creating the symlink before application code runs. The failure reproduced consistently in clean and repaired worktrees.
 - Ruff on all changed Python files: **PASS**.
 - Pyright: unavailable on the laptop, but **PASS in GitHub CI**.
 - GitHub Actions CI run `47486239860` for repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` on Ubuntu: **Ruff PASS, Pyright PASS, Pytest PASS**; job completed successfully in 38 seconds.
 - `git diff --check`: **PASS** before the repair commit.
 - Independent AI review: **NOT VERIFIED**. Configured AI-review workflow run `47486236639` ended `startup_failure` with no jobs and no logs; it produced no review verdict. PR remains Draft; do not treat it as independently approved.
 
-The Windows symlink failure is an environment limitation, not a code PASS. Linux CI is the authoritative full-suite confirmation for this commit.
+The Windows symlink failure is an environment limitation, not a code PASS. Linux CI is the authoritative full-suite confirmation for the exact pushed commit after the main sync.
 ## Remaining gaps — do not claim T06/A1 acceptance
 
-- The database-wide ledger kernel remains an isolated prototype. It is not wired into EventStore v3, T06, all domain write paths, or runtime code.
+- The database-wide ledger kernel remains an isolated prototype. It is not wired into EventStore schema v3, T06, all domain write paths, or runtime code. The A1 inventory still shows the full required physical schema is incomplete.
 - The complete A1 physical inventory, ACTOR registry/FK, every domain object mapping, every decision stream's §4 chain semantics, as-of projections, and all A1 C1–H7/T05/T06/P1–R7 acceptance requirements are not complete.
 - The offline store records an asserted human actor identity; it cannot authenticate the human or prove an approval. T06 review rows still use a caller-asserted `actor_type="human"` and are not tied to an ACTOR registry/FK. An external identity/authentication boundary is required before production.
 - T06 transition family/state keys are still caller-supplied rather than derived from a versioned canonical fact-path registry. The `canonical-json-v1` normalization version is included in the hash preimage but is not stored in a dedicated schema column. Non-transition classification also remains an upstream assertion that requires an explicit trusted classification boundary.
 - Direct access to the raw SQLite connection remains available to offline test/internal code; generic public append APIs are gated, but this is not a production security boundary.
 - The A1 payload-hash approach and common decision-row design still require independent review against the governing proposal.
-- PR #219 remains Draft and unmerged. No production deployment is authorized by this repair log.
+- PR #219 remains Draft and unmerged. No production deployment, runtime integration, Telegram send, or production workflow dispatch was performed.

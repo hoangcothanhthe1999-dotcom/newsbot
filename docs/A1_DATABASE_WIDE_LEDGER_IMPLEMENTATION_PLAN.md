@@ -1,6 +1,6 @@
 # A1 database-wide ledger implementation plan
 **Status:** design checkpoint only â€” not implemented, not accepted.
-**Baseline:** PR #219 head 3f905d60986fd242c41bd8ad2abda49680fe3525; physical schema version 2.
+**Baseline update (2026-12-05):** current `main` is `4d0251f0408a6a87e37f21ee58c62dd0bf293f86`; PR #219 was synchronized with this main commit in isolated worktree commit `cb17385`. Current EventStore constructor declares `SCHEMA_VERSION = 3`; its v3 schema remains a partial Event Store/T06 schema, not A1-complete.
 **Scope:** offline SQLite prototype only. No bot.py, Telegram, workflows, secrets, runtime-state or production DB changes.
 
 ## 1. Governing invariants
