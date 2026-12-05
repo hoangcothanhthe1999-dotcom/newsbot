@@ -179,9 +179,7 @@ class SQLiteWriteCoordinator:
         self.__connection.row_factory = SQLiteRow
         self.__connection.execute("PRAGMA foreign_keys = ON")
         self.__connection.execute("PRAGMA recursive_triggers = ON")
-        self.__connection.execute(
-            "PRAGMA busy_timeout = ?", (busy_timeout_ms,)
-        )
+        self.__connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         self.__active = False
         self.__closed = False
 
