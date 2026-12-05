@@ -800,12 +800,52 @@ def _reader_links(url):
         return None, None
 
 
-# Một số CMS cơ quan nhà nước gắn mã phiên xoay vòng vào link bài: tax.gov.kh ?key=<chuỗi ngẫu nhiên đổi mỗi lần tải>,
-# acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
-# (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn.
+def _get_with_robots_redirects(url, max_redirects=5):
+    """Fetch one page while checking robots.txt before every redirect hop."""
+    current_url = url
+    for hop in range(max_redirects + 1):
+        if not robots_allows(current_url):
+            raise PermissionError(f"robots.txt kh?ng cho ph?p theo d?i: {current_url}")
+        try:
+            with domain_slot(current_url):
+                response = HTTP.get(
+                    current_url,
+                    timeout=20,
+                    headers={"Accept": "text/html,*/*;q=0.8"},
+                    allow_redirects=False,
+                )
+        except Exception as exc:
+            exc.__dict__["_newsbot_url"] = current_url
+            raise
+        if response.status_code in BLOCK_CODES:
+            raise ReaderBlocked(f"HTTP {response.status_code} (b? t? ch?i)")
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("Location")
+            if not location:
+                error = RuntimeError("HTTP redirect thi?u Location")
+                error.__dict__["_newsbot_url"] = current_url
+                raise error
+            if hop >= max_redirects:
+                error = RuntimeError("Qu? s? l?n chuy?n h??ng cho ph?p")
+                error.__dict__["_newsbot_url"] = current_url
+                raise error
+            current_url = urljoin(current_url, location)
+            continue
+        try:
+            response.raise_for_status()
+        except Exception as exc:
+            exc.__dict__["_newsbot_url"] = current_url
+            raise
+        return response, current_url
+    raise RuntimeError("Qu? s? l?n chuy?n h??ng cho ph?p")
+
+
+# M?t s? CMS c? quan nh? n??c g?n m? phi?n xoay v?ng v?o link b?i: tax.gov.kh ?key=<chu?i ng?u nhi?n ??i m?i l?n t?i>,
+# acu.gov.kh ?<md5 ??i theo phi?n>=<s? b?i>. C?ng m?t b?i m? link kh?c nhau m?i ng?y n?n bot t??ng l? tin m?i
+# (gi? = l?c th?y link l?n ??u) v? g?i l?i sau khi b? nh? ti?u ?? 48 gi? h?t h?n.
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
-_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
-_HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng
+_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")
+_HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")
 _TRACKING_QUERY_KEYS = frozenset({
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "gclid", "fbclid", "dclid", "msclkid",
@@ -813,8 +853,8 @@ _TRACKING_QUERY_KEYS = frozenset({
 
 
 def page_link_signature(link, label=""):
-    """Khóa ổn định cho hai CMS đã xác minh mã phiên xoay vòng: tax.gov.kh và acu.gov.kh.
-    Không áp dụng heuristic chuỗi ngẫu nhiên lên domain khác vì có thể là ID bài viết ổn định."""
+    """Kh?a ?n ??nh cho hai CMS ?? x?c minh m? phi?n xoay v?ng: tax.gov.kh v? acu.gov.kh.
+    Kh?ng ?p d?ng heuristic chu?i ng?u nhi?n l?n domain kh?c v? c? th? l? ID b?i vi?t ?n ??nh."""
     try:
         p = urlparse(str(link or ""))
         params = parse_qsl(p.query, keep_blank_values=True)
@@ -841,31 +881,32 @@ def page_link_signature(link, label=""):
     return f"{p.netloc.lower()}{p.path}?{query}#{norm(label)[:200]}"
 
 
+
 def fetch_page(url, name=""):
-    """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
-    if not robots_allows(url):
-        # Báo lỗi cho fetch_source(); không trả [] vì caller sẽ hiểu nhầm là feed rỗng hợp lệ.
-        raise PermissionError("robots.txt không cho phép theo dõi")
-    links, text, dom, err = None, "", domain_of(url), None
+    """Theo d?i trang ch?; Reader ch? b? c?m khi ngu?n/robots ch? ??ng t? ch?i."""
+    fallback_url = url
     try:
-        with domain_slot(url):
-            r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
-        if r.status_code in BLOCK_CODES:
-            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
-        r.raise_for_status()
-        text, dom = r.text, domain_of(r.url)
-        links = _page_links(text, r.url)
+        r, request_url = _get_with_robots_redirects(url)
+        final_url = getattr(r, "url", request_url) or request_url
+        if final_url != request_url and not robots_allows(final_url):
+            raise PermissionError("robots.txt kh?ng cho ph?p theo d?i URL cu?i")
+        fallback_url = final_url
+        text, dom = r.text, domain_of(final_url)
+        links = _page_links(text, final_url)
         if len(links) < 3:
-            raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
-    except Exception as e:
-        err = e
-        if isinstance(e, (ReaderBlocked, PermissionError)):
-            # Nguồn từ chối hoặc robots chặn (kể cả đích redirect): không đi vòng qua dịch vụ trung gian.
+            raise RuntimeError(
+                f"ch? ??c ???c {len(links)} b?i tr?n trang ch? (trang d?ng JavaScript ho?c thi?u li?n k?t)"
+            )
+    except Exception as exc:
+        if isinstance(exc, (ReaderBlocked, PermissionError)):
             raise
-        links, text = _reader_links(url)
+        # L?i kh?ng ph?i t? ch?i (404/5xx, timeout, l?i m?ng/parser, ?t link) v?n th? ???ng b?.
+        # _get_with_robots_redirects ?? ki?m tra robots tr??c t?ng hop chuy?n h??ng.
+        fallback_url = exc.__dict__.get("_newsbot_url", fallback_url)
+        links, text = _reader_links(fallback_url)
         if links is None:
-            raise err
-        dom = domain_of(url)
+            raise
+        dom = domain_of(fallback_url)
     now = time.time()
     born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
