@@ -51,4 +51,10 @@ def test_can_soat_label_event_triggers_even_if_pr_label_snapshot_lags():
 
     group = next(line for line in _content().splitlines() if line.strip().startswith("group: ai-review-"))
     assert direct_event_label in group
-    assert "!(contains(github.event.pull_request.labels.*.name, 'can-soat')" in group
+    assert "!(contains(toJSON(github.event.pull_request.labels), 'can-soat')" in group
+
+
+def test_concurrency_group_uses_json_label_snapshot_not_object_filter():
+    group = next(line for line in _content().splitlines() if line.strip().startswith("group: ai-review-"))
+    assert "contains(toJSON(github.event.pull_request.labels), 'can-soat')" in group
+    assert "labels.*.name" not in group
