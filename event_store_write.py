@@ -45,6 +45,7 @@ from sqlite3 import (
     SQLITE_UPDATE,
     DatabaseError,
 )
+from sqlite3 import Connection as SQLiteConnection
 from sqlite3 import Cursor as SQLiteCursor
 from sqlite3 import Row as SQLiteRow
 from sqlite3 import connect as sqlite_connect
@@ -183,10 +184,78 @@ class SQLiteWriteCoordinator:
         self.__active = False
         self.__closed = False
 
+    @classmethod
+    def from_connection(
+        cls,
+        connection: SQLiteConnection,
+        *,
+        allowed_write_tables: set[str] | frozenset[str],
+    ) -> Self:
+        if connection.in_transaction:
+            raise RuntimeError("cannot transfer a connection with an active transaction")
+        allowed = frozenset(allowed_write_tables)
+        protected = allowed & _PROTECTED_TABLES
+        if protected:
+            raise ValueError(
+                f"protected tables cannot be granted to ordinary writers: {sorted(protected)}"
+            )
+        owner = cls.__new__(cls)
+        owner.__allowed_write_tables = allowed
+        owner.__connection = connection
+        owner.__active = False
+        owner.__closed = False
+        return owner
+
     @property
     def in_transaction(self) -> bool:
         self.__ensure_open()
         return self.__connection.in_transaction
+
+    def execute(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> DetachedCursor:
+        self.__ensure_open()
+        if self.__active:
+            return self.__execute_in_batch(sql, parameters)
+        if self.__connection.in_transaction:
+            raise RuntimeError("unmanaged transaction detected outside coordinator")
+        self.__connection.set_authorizer(self.__authorize_read_only)
+        try:
+            return DetachedCursor(self.__connection.execute(sql, parameters))
+        finally:
+            self.__connection.set_authorizer(None)
+
+    def begin(self) -> None:
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("write batches cannot be nested")
+        self.__connection.execute("BEGIN IMMEDIATE")
+        self.__active = True
+        self.__connection.set_authorizer(self.__authorize_batch)
+
+    def commit_batch(self) -> None:
+        self.__ensure_open()
+        if not self.__active or not self.__connection.in_transaction:
+            raise RuntimeError("no coordinator-owned write batch is active")
+        self.__connection.set_authorizer(None)
+        try:
+            self.__connection.commit()
+        except BaseException:
+            if self.__connection.in_transaction:
+                self.__connection.rollback()
+            raise
+        finally:
+            self.__active = False
+
+    def rollback_batch(self) -> None:
+        self.__ensure_open()
+        if not self.__active or not self.__connection.in_transaction:
+            raise RuntimeError("no coordinator-owned write batch is active")
+        self.__connection.set_authorizer(None)
+        try:
+            self.__connection.rollback()
+        finally:
+            self.__active = False
 
     def read_one(
         self, sql: str, parameters: Sequence[Any] = ()
@@ -215,24 +284,15 @@ class SQLiteWriteCoordinator:
 
     @contextmanager
     def write_batch(self) -> Iterator[WriteSession]:
-        self.__ensure_open()
-        if self.__active or self.__connection.in_transaction:
-            raise RuntimeError("write batches cannot be nested")
-        self.__connection.execute("BEGIN IMMEDIATE")
-        self.__active = True
-        self.__connection.set_authorizer(self.__authorize_batch)
+        self.begin()
         try:
             yield WriteSession(self)
-            self.__connection.set_authorizer(None)
-            self.__connection.commit()
         except BaseException:
-            self.__connection.set_authorizer(None)
-            if self.__connection.in_transaction:
-                self.__connection.rollback()
+            if self.__active and self.__connection.in_transaction:
+                self.rollback_batch()
             raise
-        finally:
-            self.__connection.set_authorizer(None)
-            self.__active = False
+        else:
+            self.commit_batch()
 
     def close(self) -> None:
         if self.__closed:
