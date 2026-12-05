@@ -10,8 +10,8 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from sqlite3 import (
-    SQLITE_DENY,
     SQLITE_DELETE,
+    SQLITE_DENY,
     SQLITE_FUNCTION,
     SQLITE_INSERT,
     SQLITE_OK,
@@ -20,12 +20,12 @@ from sqlite3 import (
     SQLITE_RECURSIVE,
     SQLITE_SELECT,
     SQLITE_UPDATE,
-    Connection as SQLiteConnection,
-    Cursor as SQLiteCursor,
     DatabaseError,
-    Row as SQLiteRow,
-    connect as sqlite_connect,
 )
+from sqlite3 import Connection as SQLiteConnection
+from sqlite3 import Cursor as SQLiteCursor
+from sqlite3 import Row as SQLiteRow
+from sqlite3 import connect as sqlite_connect
 from types import TracebackType
 from typing import Any, Self
 
@@ -294,7 +294,7 @@ class SQLiteWriteCoordinator:
             SQLITE_SELECT,
             SQLITE_READ,
             SQLITE_FUNCTION,
-            getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+            SQLITE_RECURSIVE,
         }
         return SQLITE_OK if action in allowed else SQLITE_DENY
 
