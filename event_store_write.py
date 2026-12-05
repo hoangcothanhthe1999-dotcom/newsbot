@@ -6,10 +6,26 @@ all raw connection references are removed and the service APIs use this owner.
 """
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from sqlite3 import (
+    SQLITE_DENY,
+    SQLITE_DELETE,
+    SQLITE_FUNCTION,
+    SQLITE_INSERT,
+    SQLITE_OK,
+    SQLITE_PRAGMA,
+    SQLITE_READ,
+    SQLITE_RECURSIVE,
+    SQLITE_SELECT,
+    SQLITE_UPDATE,
+    Connection as SQLiteConnection,
+    Cursor as SQLiteCursor,
+    DatabaseError,
+    Row as SQLiteRow,
+    connect as sqlite_connect,
+)
 from types import TracebackType
 from typing import Any, Self
 
@@ -69,9 +85,9 @@ def _reject_replace(sql: str) -> None:
     tokens = " ".join(_sql_without_comments(sql).upper().split()).split()
     for index in range(len(tokens)):
         if tokens[index:index + 3] == ["INSERT", "OR", "REPLACE"]:
-            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
+            raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
         if tokens[index:index + 2] == ["REPLACE", "INTO"]:
-            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
+            raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
 
 
 _FORBIDDEN_ACTION_NAMES = (
@@ -102,11 +118,11 @@ _FORBIDDEN_ACTION_NAMES = (
 
 
 class DetachedCursor:
-    """Small cursor facade that never exposes sqlite3.Cursor.connection."""
+    """Small cursor facade that never exposes SQLiteCursor.connection."""
 
     __slots__ = ("__cursor",)
 
-    def __init__(self, cursor: sqlite3.Cursor):
+    def __init__(self, cursor: SQLiteCursor):
         self.__cursor = cursor
 
     @property
@@ -121,10 +137,10 @@ class DetachedCursor:
     def description(self) -> tuple[Any, ...] | None:
         return self.__cursor.description
 
-    def fetchone(self) -> sqlite3.Row | None:
+    def fetchone(self) -> SQLiteRow | None:
         return self.__cursor.fetchone()
 
-    def fetchall(self) -> list[sqlite3.Row]:
+    def fetchall(self) -> list[SQLiteRow]:
         return self.__cursor.fetchall()
 
 
@@ -165,8 +181,8 @@ class SQLiteWriteCoordinator:
                 f"protected tables cannot be granted to ordinary writers: {sorted(protected)}"
             )
         self.__allowed_write_tables = allowed
-        self.__connection = sqlite3.connect(Path(path), isolation_level=None)
-        self.__connection.row_factory = sqlite3.Row
+        self.__connection = sqlite_connect(Path(path), isolation_level=None)
+        self.__connection.row_factory = SQLiteRow
         self.__connection.execute("PRAGMA foreign_keys = ON")
         self.__connection.execute("PRAGMA recursive_triggers = ON")
         self.__connection.execute(
@@ -182,7 +198,7 @@ class SQLiteWriteCoordinator:
 
     def read_one(
         self, sql: str, parameters: Sequence[Any] = ()
-    ) -> sqlite3.Row | None:
+    ) -> SQLiteRow | None:
         self.__ensure_open()
         if self.__active or self.__connection.in_transaction:
             raise RuntimeError("public reads cannot escape an active write batch")
@@ -194,7 +210,7 @@ class SQLiteWriteCoordinator:
 
     def read_all(
         self, sql: str, parameters: Sequence[Any] = ()
-    ) -> list[sqlite3.Row]:
+    ) -> list[SQLiteRow]:
         self.__ensure_open()
         if self.__active or self.__connection.in_transaction:
             raise RuntimeError("public reads cannot escape an active write batch")
@@ -275,12 +291,12 @@ class SQLiteWriteCoordinator:
     ) -> int:
         del arg1, arg2, database, trigger
         allowed = {
-            sqlite3.SQLITE_SELECT,
-            sqlite3.SQLITE_READ,
-            sqlite3.SQLITE_FUNCTION,
+            SQLITE_SELECT,
+            SQLITE_READ,
+            SQLITE_FUNCTION,
             getattr(sqlite3, "SQLITE_RECURSIVE", -1),
         }
-        return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+        return SQLITE_OK if action in allowed else SQLITE_DENY
 
     def __authorize_batch(
         self,
@@ -297,19 +313,19 @@ class SQLiteWriteCoordinator:
             if hasattr(sqlite3, name)
         }
         if action in forbidden:
-            return sqlite3.SQLITE_DENY
-        if action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}:
+            return SQLITE_DENY
+        if action in {SQLITE_INSERT, SQLITE_UPDATE, SQLITE_DELETE}:
             if arg1 in self.__allowed_write_tables:
-                return sqlite3.SQLITE_OK
-            return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_PRAGMA:
-            return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
-            return sqlite3.SQLITE_DENY
+                return SQLITE_OK
+            return SQLITE_DENY
+        if action == SQLITE_PRAGMA:
+            return SQLITE_DENY
+        if action == SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
+            return SQLITE_DENY
         allowed = {
-            sqlite3.SQLITE_SELECT,
-            sqlite3.SQLITE_READ,
-            sqlite3.SQLITE_FUNCTION,
+            SQLITE_SELECT,
+            SQLITE_READ,
+            SQLITE_FUNCTION,
             getattr(sqlite3, "SQLITE_RECURSIVE", -1),
         }
-        return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+        return SQLITE_OK if action in allowed else SQLITE_DENY
