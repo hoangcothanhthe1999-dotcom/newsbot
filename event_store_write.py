@@ -373,7 +373,7 @@ class SQLiteWriteCoordinator:
         database: str | None,
         trigger: str | None,
     ) -> int:
-        del arg1, arg2, database, trigger
+        del arg2, database, trigger
         allowed = {
             SQLITE_SELECT,
             SQLITE_READ,
