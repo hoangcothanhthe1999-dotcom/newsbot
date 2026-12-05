@@ -67,3 +67,4 @@ def test_cancelled_review_does_not_publish_stale_comment():
     assert "concurrency:" not in comment.split("\n    runs-on:", 1)[0]
     assert "CURRENT_SHA" in comment
     assert "pulls/${PR}" in comment
+    assert "needs.review.outputs.sha || github.event.pull_request.head.sha" in comment
