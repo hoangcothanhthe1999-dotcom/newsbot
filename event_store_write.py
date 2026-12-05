@@ -6,10 +6,11 @@ all raw connection references are removed and the service APIs use this owner.
 """
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-import sqlite3
+import re
 from types import TracebackType
 from typing import Any, Self
 
@@ -17,6 +18,8 @@ from typing import Any, Self
 _PROTECTED_TABLES = frozenset(
     {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
 )
+_REPLACE_SQL = re.compile(r"\\b(?:INSERT\\s+OR\\s+REPLACE|REPLACE\\s+INTO)\\b", re.IGNORECASE)
+_SQL_COMMENTS = re.compile(r"/\\*.*?\\*/|--[^\\r\\n]*", re.DOTALL)
 _FORBIDDEN_ACTION_NAMES = (
     "SQLITE_ALTER_TABLE",
     "SQLITE_ANALYZE",
@@ -199,6 +202,9 @@ class SQLiteWriteCoordinator:
         self.__ensure_open()
         if not self.__active or not self.__connection.in_transaction:
             raise RuntimeError("write capability is valid only inside write_batch")
+        normalized_sql = _SQL_COMMENTS.sub(" ", sql)
+        if _REPLACE_SQL.search(normalized_sql):
+            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
         cursor = self.__connection.execute(sql, parameters)
         return DetachedCursor(cursor)
 
@@ -232,7 +238,7 @@ class SQLiteWriteCoordinator:
         database: str | None,
         trigger: str | None,
     ) -> int:
-        del arg2, database, trigger
+        del database, trigger
         forbidden = {
             getattr(sqlite3, name)
             for name in _FORBIDDEN_ACTION_NAMES
@@ -246,7 +252,7 @@ class SQLiteWriteCoordinator:
             return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_PRAGMA:
             return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_FUNCTION and (arg1 or "").lower() == "load_extension":
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
             return sqlite3.SQLITE_DENY
         allowed = {
             sqlite3.SQLITE_SELECT,
