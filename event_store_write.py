@@ -7,9 +7,11 @@ all raw connection references are removed and the service APIs use this owner.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from types import TracebackType
+from typing import Any, Self
 
 
 _PROTECTED_TABLES = frozenset(
@@ -175,7 +177,7 @@ class SQLiteWriteCoordinator:
         self.__connection.close()
         self.__closed = True
 
-    def __enter__(self) -> SQLiteWriteCoordinator:
+    def __enter__(self) -> Self:
         self.__ensure_open()
         return self
 
@@ -183,7 +185,7 @@ class SQLiteWriteCoordinator:
         self,
         exc_type: type[BaseException] | None,
         exc_value: BaseException | None,
-        traceback: Any,
+        traceback: TracebackType | None,
     ) -> None:
         self.close()
 
