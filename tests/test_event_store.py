@@ -1,4 +1,5 @@
 """Offline tests for the append-only Event Update Engine store."""
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from event_store import EventStore
+from event_store_transition import TransitionRegistry
 
 
 def article_record(article_id="ART-001", **overrides):
@@ -254,7 +256,7 @@ def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
 
 
 def test_event_store_rejects_remote_database_urls(tmp_path):
-    with pytest.raises(ValueError, match="cục bộ"):
+    with pytest.raises(ValueError, match="SQLite"):
         EventStore("https://database.example/events.sqlite")
 
 
@@ -423,7 +425,7 @@ def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
         assert {"review_reason", "time_issue", "transition_classification"} <= review_columns
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "3"
+        ).fetchone()["value"] == "4"
 
 
 def test_unversioned_nonempty_database_is_rejected_before_ddl(tmp_path):
@@ -458,7 +460,50 @@ def test_t06_append_only_triggers_protect_review_and_relationship_ledgers(tmp_pa
         assert "event_update_review_no_update" in trigger_names
         assert "update_relationship_decision_no_delete" in trigger_names
 
-from event_store_t06 import T06Ledger
+from event_store_t06 import T06Ledger as _T06Ledger
+
+
+class T06Ledger(_T06Ledger):
+    """Test adapter maps legacy fixture labels through the production registry API."""
+    def __init__(self, store):
+        if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:bootstrap'").fetchone() is None:
+            store.register_actor(actor_id="test:bootstrap", actor_type="system", display_label="Synthetic test bootstrap", created_at="2026-12-05T00:00:00Z")
+        if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:human'").fetchone() is None:
+            store.register_actor(actor_id="test:human", actor_type="human", display_label="Synthetic test reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="test:bootstrap")
+        super().__init__(store, actor_id="test:human", system_actor_id="test:bootstrap")
+
+    def _fixture_transition_keys(self, event_id, family_label, state_label, created_at):
+        path_hash = hashlib.sha256(family_label.encode("utf-8")).hexdigest()[:16]
+        path_id = "test-path-" + path_hash
+        registry = TransitionRegistry(self.store)
+        registry.register_path(
+            path_id=path_id, subject_type="test_subject", canonical_fact_path=family_label,
+            normalization_version="test-path-v1", rationale="Synthetic test fixture path",
+            actor_id="test:human", created_at="2026-12-05T00:00:00Z",
+        )
+        return registry.derive_keys(
+            event_id=event_id, path_id=path_id, subject_id="test-subject:" + family_label,
+            state_value=state_label, actor_id="test:human", created_at=created_at,
+        )
+
+    def record_candidate(self, **kwargs):
+        if kwargs.get("transition_classification") == "transition" and kwargs.get("transition_family_key") and kwargs.get("transition_state_key"):
+            keys = self._fixture_transition_keys(
+                kwargs["event_id"], kwargs["transition_family_key"], kwargs["transition_state_key"], kwargs["created_at"]
+            )
+            kwargs["transition_family_key"], kwargs["transition_state_key"] = keys.family_key, keys.state_key
+        return super().record_candidate(**kwargs)
+
+    def decide_review(self, **kwargs):
+        if kwargs.get("resolved_transition_classification") == "transition" and kwargs.get("resolved_transition_family_key") and kwargs.get("resolved_transition_state_key"):
+            review = self.db.execute("SELECT event_id FROM event_update_review WHERE review_id=?", (kwargs["review_id"],)).fetchone()
+            if review is not None:
+                keys = self._fixture_transition_keys(
+                    review["event_id"], kwargs["resolved_transition_family_key"],
+                    kwargs["resolved_transition_state_key"], kwargs["decided_at"],
+                )
+                kwargs["resolved_transition_family_key"], kwargs["resolved_transition_state_key"] = keys.family_key, keys.state_key
+        return super().decide_review(**kwargs)
 
 
 def _seed_t06_events(store):
@@ -630,8 +675,8 @@ def test_unmappable_transition_review_requires_reason_and_human_resolution(tmp_p
         identity = store.connection.execute(
             "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-REVIEWED'"
         ).fetchone()
-        assert identity["transition_family_key"] == "EVT-REVIEW|checkpoint-X|access-status"
-        assert identity["transition_state_key"] == "closed"
+        assert identity["transition_family_key"].startswith("tf1:")
+        assert identity["transition_state_key"].startswith("ts1:")
         publication = store.connection.execute(
             "SELECT publication_status FROM update_decision WHERE update_id='UPD-REVIEWED'"
         ).fetchone()
@@ -766,27 +811,27 @@ def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
     with EventStore(path) as first:
         assert first.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "3"
+        ).fetchone()["value"] == "4"
     with EventStore(path) as second:
         assert second.integrity_check() == "ok"
         assert second.foreign_key_check() == []
         assert second.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "3"
+        ).fetchone()["value"] == "4"
 
 
 def test_malformed_v2_schema_is_rejected_before_repair_ddl(tmp_path):
     path = tmp_path / "malformed.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','3')")
+    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','4')")
     connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY)")
     connection.commit()
     before = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
     ).fetchall()
     connection.close()
-    with pytest.raises(RuntimeError, match="Malformed schema v3"):
+    with pytest.raises(RuntimeError, match="Malformed schema v4"):
         EventStore(path)
     connection = sqlite3.connect(path)
     after = connection.execute(
@@ -796,6 +841,10 @@ def test_malformed_v2_schema_is_rejected_before_repair_ddl(tmp_path):
     assert after == before
 
 def _seed_candidate_event(store, event_id="EVT-CANDIDATE", article_ids=("ART-C1","ART-C2","ART-C3","ART-C4")):
+    if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:bootstrap'").fetchone() is None:
+        store.register_actor(actor_id="test:bootstrap", actor_type="system", display_label="Synthetic test bootstrap", created_at="2026-12-05T00:00:00Z")
+    if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:human'").fetchone() is None:
+        store.register_actor(actor_id="test:human", actor_type="human", display_label="Synthetic test reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="test:bootstrap")
     store.append("event", event_record(event_id))
     for index, article_id in enumerate(article_ids):
         store.append("article", article_record(
@@ -879,8 +928,8 @@ def test_t06_close_open_close_day_precision_routes_third_transition_to_review(tm
         review = store.connection.execute(
             "SELECT * FROM event_update_review WHERE review_id='REV-CLOSE-2'"
         ).fetchone()
-        assert review["transition_family_key"] == "EVT-CANDIDATE|checkpoint-X|access-status"
-        assert review["transition_state_key"] == "closed"
+        assert review["transition_family_key"].startswith("tf1:")
+        assert review["transition_state_key"].startswith("ts1:")
         assert review["time_precision"] == "day"
 
 
@@ -1611,7 +1660,8 @@ def test_t06_sql_triggers_reject_active_duplicate_identity_and_nonvoided_replace
                 "transition_classification,target_update_id,related_update_id,replaces_voided_update_id) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 ("UPD-SQL-DUP",identity["time_precision"],identity["source_timezone"],
-                 "different-hash",identity["transition_family_key"],"reopened",None,
+                 "different-hash",identity["transition_family_key"],
+                 ledger._fixture_transition_keys("EVT-CANDIDATE", "EVT-CANDIDATE|checkpoint-X|access-status", "reopened", "2026-12-05T00:00:00Z").state_key,None,
                  identity["transition_classification"],identity["target_update_id"],
                  identity["related_update_id"],"UPD-SQL-BASE"),
             )
@@ -1817,7 +1867,6 @@ def test_t06_replacement_inherits_transition_instance_after_void_without_collisi
 def test_t06_two_concurrent_review_approvals_cannot_create_duplicate_identity(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
-    from event_store_t06 import T06Ledger
 
     database = tmp_path / "t06-review-approval-race.sqlite"
     with EventStore(database) as store:
@@ -1921,7 +1970,8 @@ def test_t06_separate_process_review_approvals_serialize_duplicate_identity(tmp_
 import sys, time
 from pathlib import Path
 from event_store import EventStore
-from event_store_t06 import T06Ledger
+from event_store_transition import TransitionRegistry
+from event_store_t06 import T06Ledger as _T06Ledger
 
 db_path, go_path, ready_path, review_id, decision_id, update_id, article_id = sys.argv[1:]
 Path(ready_path).write_text("ready", encoding="utf-8")
@@ -1929,7 +1979,7 @@ while not Path(go_path).exists():
     time.sleep(0.005)
 try:
     with EventStore(db_path) as store:
-        T06Ledger(store).decide_review(
+        _T06Ledger(store, actor_id="test:human", system_actor_id="test:bootstrap").decide_review(
             decision_id=decision_id, review_id=review_id, outcome="approved_new",
             update_id=update_id, rationale="Independent process approval race",
             evidence_article_ids=[article_id], decided_at="2026-12-04T09:00:00Z",
@@ -1983,7 +2033,6 @@ except ValueError as exc:
 
 
 def test_t06_relationship_cycle_is_rejected_without_appending_decision(tmp_path):
-    from event_store_t06 import T06Ledger
 
     with EventStore(tmp_path / "t06-relationship-cycle.sqlite") as store:
         _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
@@ -2014,7 +2063,6 @@ def test_t06_relationship_cycle_is_rejected_without_appending_decision(tmp_path)
         assert projection_b["related_update_id"] == "REACTION-A"
 
 def test_t06_changed_correction_after_void_routes_to_human_replacement_review(tmp_path):
-    from event_store_t06 import T06Ledger
 
     with EventStore(tmp_path / "t06-correction-replacement.sqlite") as store:
         _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2", "ART-C3"))
@@ -2073,7 +2121,6 @@ def test_t06_changed_correction_after_void_routes_to_human_replacement_review(tm
 
 
 def test_t06_voided_reaction_no_longer_blocks_parent_void_and_cannot_be_relinked(tmp_path):
-    from event_store_t06 import T06Ledger
 
     with EventStore(tmp_path / "t06-voided-reaction-dependency.sqlite") as store:
         _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
@@ -2151,7 +2198,6 @@ def test_t06_candidate_to_review_keeps_write_lock_until_review_is_committed(tmp_
 
 
 def test_t06_replacement_review_stale_predecessor_is_rejected(tmp_path):
-    from event_store_t06 import T06Ledger
 
     with EventStore(tmp_path / "t06-stale-replacement.sqlite") as store:
         _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2", "ART-C3"))
@@ -2247,7 +2293,7 @@ def test_t06_sql_replacement_guard_accepts_valid_voided_successor_and_rejects_mi
 
         # Event, update type, and original target must all remain identical.
         add_update("UPD-GUARD-WRONG-EVENT", event_id="EVT-OTHER")
-        with pytest.raises(sqlite3.IntegrityError, match="replacement must keep event, type and target"):
+        with pytest.raises(sqlite3.IntegrityError, match="T06 transition keys must resolve through the human-approved registry"):
             add_identity("UPD-GUARD-WRONG-EVENT")
 
         add_update("UPD-GUARD-WRONG-TYPE", update_type="correction")

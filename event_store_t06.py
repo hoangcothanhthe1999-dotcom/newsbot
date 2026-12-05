@@ -8,15 +8,28 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from event_store_transition import TransitionRegistry
+
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
 
 
 class T06Ledger:
     """Transactional helpers for reaction relationships and publication decisions."""
 
-    def __init__(self, store: Any):
+    def __init__(self, store: Any, *, actor_id: str, system_actor_id: str):
         self.store = store
         self.db: sqlite3.Connection = store.connection
+        self.actor_id = actor_id
+        self.system_actor_id = system_actor_id
+        self._require_actor_type({"human", "system", "model"})
+        self._require_actor_type({"system"}, actor_id=system_actor_id)
+
+    def _require_actor_type(self, allowed: set[str], *, actor_id: str | None = None) -> str:
+        identity = actor_id or self.actor_id
+        row = self.db.execute("SELECT actor_type FROM actor WHERE actor_id=?", (identity,)).fetchone()
+        if row is None or row["actor_type"] not in allowed:
+            raise PermissionError("T06 action requires an actor registered with the required ACTOR type")
+        return str(row["actor_type"])
 
     def _begin(self) -> None:
         if self.db.in_transaction:
@@ -113,6 +126,18 @@ class T06Ledger:
                     review_reason="Transition subject or fact path cannot be mapped unambiguously",
                     target_update_id=target_update_id,
                     transition_instance_id=transition_instance_id,
+                )
+            if not TransitionRegistry(self.store).validate_keys(
+                event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
+            ):
+                return self._route_candidate_to_review(
+                    review_id=review_id,event_id=event_id,update_type=update_type,
+                    effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
+                    fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
+                    evidence_article_ids=evidence_article_ids,created_at=created_at,
+                    transition_classification="unresolved",time_issue="transition_mapping_unresolved",
+                    review_reason="Transition keys are not backed by a human-registered canonical fact path",
+                    target_update_id=target_update_id,transition_instance_id=transition_instance_id,
                 )
         elif transition_classification=="non_transition":
             if transition_family_key is not None or transition_state_key is not None:
@@ -392,9 +417,9 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO update_decision
                 (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,rationale,decided_at)
-                VALUES (?,?, 'assert',NULL,NULL,'withheld','human','Initial publication withheld',?)""",
-                ("PUB-"+update_id,update_id,created_at),
+                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
+                VALUES (?,?, 'assert',NULL,NULL,'withheld','system',?,'Initial publication withheld',?)""",
+                ("PUB-"+update_id,update_id,self.system_actor_id,created_at),
             )
             for article_id in evidence_article_ids:
                 self.db.execute(
@@ -460,6 +485,10 @@ class T06Ledger:
         if transition_classification == "transition":
             if not transition_family_key or not transition_state_key:
                 raise ValueError("Mapped transition requires family and state keys")
+            if not TransitionRegistry(self.store).validate_keys(
+                event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
+            ):
+                raise ValueError("Transition review keys must come from a human-registered canonical fact path")
         elif transition_family_key is not None or transition_state_key is not None:
             raise ValueError("Non-transition/unresolved review cannot carry transition keys")
         if time_issue == "transition_mapping_unresolved" and transition_classification != "unresolved":
@@ -557,8 +586,9 @@ class T06Ledger:
         resolved_transition_state_key: str | None = None,
         transition_instance_id: str | None = None, actor_type: str = "human",
     ) -> None:
-        if actor_type != "human":
-            raise ValueError("Review decisions are human-only")
+        actual_actor_type = self._require_actor_type({"human"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
         if not rationale.strip():
             raise ValueError("Review decision rationale is mandatory")
         if outcome not in {"approved_new","merged_into_existing","rejected","needs_more_evidence"}:
@@ -618,6 +648,11 @@ class T06Ledger:
                 if resolved_transition_classification == "transition":
                     if not resolved_transition_family_key or not resolved_transition_state_key:
                         raise ValueError("Resolved transition requires family and state keys")
+                    if not TransitionRegistry(self.store).validate_keys(
+                        event_id=review["event_id"], family_key=resolved_transition_family_key,
+                        state_key=resolved_transition_state_key,
+                    ):
+                        raise ValueError("Resolved transition keys must come from the human-registered canonical fact-path registry")
                     same_state = self.db.execute(
                         """SELECT i.update_id FROM event_update_t06_identity i
                            JOIN event_update u USING(update_id)
@@ -744,10 +779,10 @@ class T06Ledger:
                     self.db.execute(
                         """INSERT INTO update_relationship_decision
                         (decision_id,reaction_update_id,decision_action,previous_decision_id,
-                         revokes_decision_id,action,related_update_id,decided_by_actor_type,
+                         revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
                          rationale,evidence_article_ids_json,decided_at)
-                        VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?)""",
-                        ("RELDEC-" + update_id, update_id, review["related_update_id"],
+                        VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?)""",
+                        ("RELDEC-" + update_id, update_id, review["related_update_id"], self.actor_id,
                          rationale, json.dumps(evidence_article_ids), decided_at),
                     )
                 for article_id in evidence_article_ids:
@@ -776,9 +811,9 @@ class T06Ledger:
                 self.db.execute(
                     """INSERT INTO update_decision
                     (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                     publication_status,decided_by_actor_type,rationale,decided_at)
-                    VALUES (?,?, 'assert',NULL,NULL,'withheld','human',?,?)""",
-                    ("PUB-"+update_id,update_id,"Initial publication withheld pending policy gate",decided_at),
+                     publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
+                    VALUES (?,?, 'assert',NULL,NULL,'withheld','system',?,?,?)""",
+                    ("PUB-"+update_id,update_id,self.system_actor_id,"Initial publication withheld pending policy gate",decided_at),
                 )
             elif outcome == "merged_into_existing":
                 existing = self.db.execute(
@@ -865,14 +900,14 @@ class T06Ledger:
                 (decision_id,review_id,decision_action,previous_decision_id,revokes_decision_id,
                  outcome,existing_update_id,resolved_effective_time,resolved_time_precision,
                  resolved_source_timezone,resolved_transition_classification,resolved_transition_family_key,
-                 resolved_transition_state_key,transition_instance_id,created_update_id,decided_by_actor_type,rationale,
+                 resolved_transition_state_key,transition_instance_id,created_update_id,decided_by_actor_type,decided_by_actor_id,rationale,
                  evidence_article_ids_json,decided_at)
-                VALUES (?,?,?, ?,NULL,?,?,?,?,?,?,?,?,?,?,'human',?,?,?)""",
+                VALUES (?,?,?, ?,NULL,?,?,?,?,?,?,?,?,?,?,'human',?,?,?,?)""",
                 (decision_id,review_id,"assert" if head is None else "supersede",
                  head["decision_id"] if head else None,outcome,existing_update_id,
                  resolved_effective_time,resolved_time_precision,resolved_source_timezone,
                  resolved_transition_classification,resolved_transition_family_key,
-                 resolved_transition_state_key,transition_instance_id,update_id if outcome == "approved_new" else None,rationale,
+                 resolved_transition_state_key,transition_instance_id,update_id if outcome == "approved_new" else None,self.actor_id,rationale,
                  json.dumps(evidence_article_ids),decided_at),
             )
             self._finish()
@@ -928,8 +963,9 @@ class T06Ledger:
         rationale: str = "Human-reviewed reaction relationship",
         decided_at: str,
     ) -> None:
-        if actor_type != "human":
-            raise ValueError("Reaction relationship root requires a human actor")
+        actual_actor_type = self._require_actor_type({"human"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
         if verification_status != "unverified":
             raise ValueError("Reaction creation cannot self-assert verification status")
         if not rationale.strip():
@@ -999,10 +1035,10 @@ class T06Ledger:
                 self.db.execute(
                     """INSERT INTO update_relationship_decision
                     (decision_id,reaction_update_id,decision_action,previous_decision_id,
-                     revokes_decision_id,action,related_update_id,decided_by_actor_type,
+                     revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
                      rationale,evidence_article_ids_json,decided_at)
-                    VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?)""",
-                    ("RELDEC-"+update_id,update_id,related_update_id,rationale,
+                    VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?)""",
+                    ("RELDEC-"+update_id,update_id,related_update_id,self.actor_id,rationale,
                      json.dumps(evidence_article_ids),decided_at),
                 )
             self._finish()
@@ -1016,8 +1052,9 @@ class T06Ledger:
         rationale: str, evidence_article_ids: list[str], decided_at: str,
         actor_type: str = "human",
     ) -> None:
-        if actor_type != "human":
-            raise ValueError("Relationship decisions are human-only")
+        actual_actor_type = self._require_actor_type({"human"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
         if not rationale.strip():
             raise ValueError("Relationship decision rationale is mandatory")
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
@@ -1102,12 +1139,12 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO update_relationship_decision
                 (decision_id,reaction_update_id,decision_action,previous_decision_id,
-                 revokes_decision_id,action,related_update_id,decided_by_actor_type,
+                 revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
                  rationale,evidence_article_ids_json,decided_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (decision_id,reaction_update_id,decision_action,previous_id,
                  projection["decision_id"] if decision_action=="revoke" and projection else None,
-                 action,related_update_id,"human",rationale,
+                 action,related_update_id,"human",self.actor_id,rationale,
                  json.dumps(evidence_article_ids),decided_at),
             )
             # Validate the resulting projection before commit.
@@ -1168,8 +1205,10 @@ class T06Ledger:
     def revoke_publication(self, *, decision_id: str, update_id: str,
                            rationale: str, decided_at: str,
                            actor_type: str = "human") -> None:
-        if actor_type not in {"human","system"}:
-            raise ValueError("Invalid publication decision actor")
+        actual_actor_type = self._require_actor_type({"human", "system"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
+        actor_type = actual_actor_type
         self._begin()
         try:
             rows=self.db.execute("SELECT * FROM update_decision WHERE update_id=?",(update_id,)).fetchall()
@@ -1207,10 +1246,10 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO update_decision
                 (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,rationale,decided_at)
-                VALUES (?,?, 'revoke',?,?,?,?,?,?)""",
+                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
+                VALUES (?,?, 'revoke',?,?,?,?,?,?,?)""",
                 (decision_id,update_id,head["decision_id"],effective["decision_id"],
-                 effective["publication_status"],actor_type,rationale,decided_at),
+                 effective["publication_status"],actor_type,self.actor_id,rationale,decided_at),
             )
             self._finish()
         except BaseException as error:
@@ -1221,8 +1260,10 @@ class T06Ledger:
                 rationale: str, decided_at: str, actor_type: str = "human") -> None:
         if publication_status not in {"published","withheld"}:
             raise ValueError("Invalid publication_status")
-        if actor_type not in {"human","system"}:
-            raise ValueError("Invalid publication decision actor")
+        actual_actor_type = self._require_actor_type({"human", "system"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
+        actor_type = actual_actor_type
         self._begin()
         try:
             if not self._exists("event_update","update_id",update_id):
@@ -1236,10 +1277,10 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO update_decision
                 (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,rationale,decided_at)
-                VALUES (?,?,?, ?,NULL,?,?,?,?)""",
+                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
+                VALUES (?,?,?, ?,NULL,?,?,?,?,?)""",
                 (decision_id,update_id,"assert" if head is None else "supersede",
-                 head["decision_id"] if head else None,publication_status,actor_type,rationale,decided_at),
+                 head["decision_id"] if head else None,publication_status,actor_type,self.actor_id,rationale,decided_at),
             )
             self._finish()
         except BaseException as error:
@@ -1248,8 +1289,9 @@ class T06Ledger:
 
     def void_update(self, *, decision_id: str, update_id: str,
                     rationale: str, decided_at: str, actor_type: str = "human") -> None:
-        if actor_type != "human":
-            raise ValueError("Voiding is human-only")
+        actual_actor_type = self._require_actor_type({"human"})
+        if actor_type != actual_actor_type:
+            raise ValueError("Registered human ACTOR required; caller actor_type does not match registry")
         self._begin()
         try:
             if not self._exists("event_update","update_id",update_id):
@@ -1280,9 +1322,9 @@ class T06Ledger:
                     raise ValueError("Valid reaction dependency blocks void; detach or repoint first")
             self.db.execute(
                 """INSERT INTO update_record_status_decision
-                (decision_id,update_id,status,decided_by_actor_type,rationale,decided_at)
-                VALUES (?,?,'voided','human',?,?)""",
-                (decision_id,update_id,rationale,decided_at),
+                (decision_id,update_id,status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
+                VALUES (?,?,'voided','human',?,?,?)""",
+                (decision_id,update_id,self.actor_id,rationale,decided_at),
             )
             self._finish()
         except BaseException as error:

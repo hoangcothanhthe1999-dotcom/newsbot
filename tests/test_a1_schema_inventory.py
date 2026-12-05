@@ -1,4 +1,4 @@
-﻿"""A1 schema inventory tests: explicitly record the v2 baseline gap."""
+"""A1 schema inventory tests: explicitly record the partial schema gap."""
 from __future__ import annotations
 
 import sqlite3
@@ -20,36 +20,37 @@ A1_REQUIRED_TABLES = {
     "actor", "ledger_clock", "ledger_entry", "ledger_entry_object",
     "decision_subject_seq", "event_object_assignment",
 }
-V2_PARTIAL_TABLES = {
+PARTIAL_SCHEMA_TABLES = {
     "article", "event", "event_article", "event_update", "claim", "evidence",
     "entity", "entity_alias", "assessment", "event_update_review",
     "event_update_review_decision", "update_evidence", "update_decision",
-    "update_record_status_decision", "update_relationship_decision",
+    "update_record_status_decision", "update_relationship_decision", "actor",
+    "transition_fact_path_registry", "transition_family_registry", "transition_state_registry",
 }
 
 def _objects(connection):
     rows = connection.execute("SELECT name, type FROM sqlite_master").fetchall()
     return {row["name"].lower(): row["type"] for row in rows if not row["name"].startswith("sqlite_")}
 
-def test_v2_baseline_is_explicitly_not_a1_complete(tmp_path):
+def test_partial_schema_is_explicitly_not_a1_complete(tmp_path):
     with EventStore(tmp_path / "baseline.sqlite") as store:
         objects = _objects(store.connection)
         assert objects["event"] == "table"
         assert "schema_meta" in objects
         present_required = A1_REQUIRED_TABLES & objects.keys()
         missing_required = A1_REQUIRED_TABLES - objects.keys()
-        assert present_required == V2_PARTIAL_TABLES & A1_REQUIRED_TABLES
-        assert missing_required == A1_REQUIRED_TABLES - V2_PARTIAL_TABLES
+        assert present_required == PARTIAL_SCHEMA_TABLES & A1_REQUIRED_TABLES
+        assert missing_required == A1_REQUIRED_TABLES - PARTIAL_SCHEMA_TABLES
 
-def test_no_v2_domain_table_has_database_wide_ledger_sequence(tmp_path):
+def test_partial_schema_has_no_database_wide_ledger_sequence(tmp_path):
     with EventStore(tmp_path / "baseline.sqlite") as store:
         tables = {row["name"] for row in store.connection.execute("SELECT name FROM sqlite_master WHERE type=?", ("table",))}
-        domain_tables = (A1_REQUIRED_TABLES & tables) | V2_PARTIAL_TABLES
+        domain_tables = (A1_REQUIRED_TABLES & tables) | PARTIAL_SCHEMA_TABLES
         for table in sorted(domain_tables):
             columns = {row["name"] for row in store.connection.execute("PRAGMA table_info(" + table + ")")}
             assert "ledger_seq" not in columns, table
 
-@pytest.mark.parametrize("bad_version", ["1", "2", "999", "missing"])
+@pytest.mark.parametrize("bad_version", ["1", "2", "3", "999", "missing"])
 def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, bad_version):
     path = tmp_path / ("unsupported-" + bad_version + ".sqlite")
     connection = sqlite3.connect(path)
@@ -65,4 +66,3 @@ def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, b
     after = connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
     connection.close()
     assert after == before
-

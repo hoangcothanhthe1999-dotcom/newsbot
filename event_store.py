@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
 # Generic append APIs must never be an alternate write path around those invariants.
@@ -128,6 +129,43 @@ SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS actor (
+    actor_id TEXT PRIMARY KEY,
+    actor_type TEXT NOT NULL CHECK(actor_type IN ('human','system','model')),
+    display_label TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by_actor_id TEXT REFERENCES actor(actor_id)
+);
+CREATE TABLE IF NOT EXISTS transition_fact_path_registry (
+    path_id TEXT PRIMARY KEY,
+    subject_type TEXT NOT NULL,
+    canonical_fact_path TEXT NOT NULL,
+    normalization_version TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    created_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id),
+    created_at TEXT NOT NULL,
+    UNIQUE(subject_type,canonical_fact_path,normalization_version)
+);
+CREATE TABLE IF NOT EXISTS transition_family_registry (
+    family_key TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL REFERENCES event(event_id),
+    path_id TEXT NOT NULL REFERENCES transition_fact_path_registry(path_id),
+    subject_id TEXT NOT NULL,
+    normalization_version TEXT NOT NULL,
+    created_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id),
+    created_at TEXT NOT NULL,
+    UNIQUE(event_id,path_id,subject_id)
+);
+CREATE TABLE IF NOT EXISTS transition_state_registry (
+    state_key TEXT PRIMARY KEY,
+    family_key TEXT NOT NULL REFERENCES transition_family_registry(family_key),
+    normalized_state_json TEXT NOT NULL,
+    normalization_version TEXT NOT NULL,
+    created_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id),
+    created_at TEXT NOT NULL,
+    UNIQUE(family_key,normalized_state_json,normalization_version)
 );
 
 CREATE TABLE IF NOT EXISTS article (
@@ -278,7 +316,8 @@ CREATE TABLE IF NOT EXISTS event_update_t06_identity (
  update_id TEXT PRIMARY KEY REFERENCES event_update(update_id),
  time_precision TEXT NOT NULL CHECK(time_precision IN ('instant','hour','day')),
  source_timezone TEXT, normalized_fact_delta_hash TEXT NOT NULL,
- transition_family_key TEXT, transition_state_key TEXT, transition_instance_id TEXT,
+ transition_family_key TEXT REFERENCES transition_family_registry(family_key),
+ transition_state_key TEXT REFERENCES transition_state_registry(state_key), transition_instance_id TEXT,
  transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
  target_update_id TEXT REFERENCES event_update(update_id),
  related_update_id TEXT REFERENCES event_update(update_id),
@@ -320,7 +359,8 @@ CREATE TABLE IF NOT EXISTS event_update_review (
  proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction','retraction')),
  effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
  source_timezone TEXT, fact_delta_json TEXT NOT NULL, normalized_fact_delta_hash TEXT NOT NULL,
-  transition_family_key TEXT, transition_state_key TEXT, transition_instance_id TEXT,
+  transition_family_key TEXT REFERENCES transition_family_registry(family_key),
+  transition_state_key TEXT REFERENCES transition_state_registry(state_key), transition_instance_id TEXT,
   transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
  review_reason TEXT NOT NULL,
  time_issue TEXT NOT NULL CHECK(time_issue IN ('missing','conflicting','precision_unrepresentable','timezone_uncertain','near_or_overlapping_candidate','insufficient_time_to_distinguish_transitions','transition_mapping_unresolved','other')),
@@ -337,8 +377,10 @@ CREATE TABLE IF NOT EXISTS event_update_review_decision (
  existing_update_id TEXT REFERENCES event_update(update_id), resolved_effective_time TEXT,
  resolved_time_precision TEXT CHECK(resolved_time_precision IS NULL OR resolved_time_precision IN ('instant','hour','day')),
  resolved_source_timezone TEXT, resolved_transition_classification TEXT CHECK(resolved_transition_classification IS NULL OR resolved_transition_classification IN ('transition','non_transition')),
- resolved_transition_family_key TEXT, resolved_transition_state_key TEXT, transition_instance_id TEXT, created_update_id TEXT REFERENCES event_update(update_id),
- decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'), rationale TEXT NOT NULL,
+ resolved_transition_family_key TEXT REFERENCES transition_family_registry(family_key),
+ resolved_transition_state_key TEXT REFERENCES transition_state_registry(state_key), transition_instance_id TEXT, created_update_id TEXT REFERENCES event_update(update_id),
+ decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'),
+ decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id), rationale TEXT NOT NULL,
  evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
 );
 CREATE TABLE IF NOT EXISTS update_decision (
@@ -347,12 +389,13 @@ CREATE TABLE IF NOT EXISTS update_decision (
  previous_decision_id TEXT REFERENCES update_decision(decision_id), revokes_decision_id TEXT REFERENCES update_decision(decision_id),
  publication_status TEXT NOT NULL CHECK(publication_status IN ('published','withheld')), interpretation_status TEXT,
  decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type IN ('human','system')),
+ decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id),
  rationale TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
 );
 CREATE TABLE IF NOT EXISTS update_record_status_decision (
  decision_id TEXT PRIMARY KEY, update_id TEXT NOT NULL UNIQUE REFERENCES event_update(update_id),
  status TEXT NOT NULL CHECK(status='voided'), decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'),
- rationale TEXT NOT NULL, decided_at TEXT NOT NULL
+ decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id), rationale TEXT NOT NULL, decided_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS update_relationship_decision (
  decision_id TEXT PRIMARY KEY, reaction_update_id TEXT NOT NULL REFERENCES event_update(update_id),
@@ -360,7 +403,8 @@ CREATE TABLE IF NOT EXISTS update_relationship_decision (
  previous_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
  revokes_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
  action TEXT NOT NULL CHECK(action IN ('retain','detach','repoint')), related_update_id TEXT REFERENCES event_update(update_id),
- decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'), rationale TEXT NOT NULL,
+ decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'),
+ decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id), rationale TEXT NOT NULL,
  evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id),
  CHECK ((action IN ('retain','repoint') AND related_update_id IS NOT NULL) OR (action='detach' AND related_update_id IS NULL))
 );
@@ -377,11 +421,52 @@ CREATE TABLE IF NOT EXISTS update_evidence (
  update_id TEXT NOT NULL REFERENCES event_update(update_id), article_id TEXT NOT NULL REFERENCES article(article_id),
  created_at TEXT NOT NULL, PRIMARY KEY(update_id, article_id)
 );
+CREATE TRIGGER IF NOT EXISTS t06_review_decision_actor_guard BEFORE INSERT ON event_update_review_decision
+WHEN NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type='human')
+BEGIN SELECT RAISE(ABORT,'review decision requires a registered human ACTOR'); END;
+CREATE TRIGGER IF NOT EXISTS t06_update_decision_actor_guard BEFORE INSERT ON update_decision
+WHEN NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type=NEW.decided_by_actor_type AND actor_type IN ('human','system'))
+BEGIN SELECT RAISE(ABORT,'update decision actor type must match registered ACTOR'); END;
+CREATE TRIGGER IF NOT EXISTS t06_status_decision_actor_guard BEFORE INSERT ON update_record_status_decision
+WHEN NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type='human')
+BEGIN SELECT RAISE(ABORT,'void decision requires a registered human ACTOR'); END;
+CREATE TRIGGER IF NOT EXISTS t06_relationship_decision_actor_guard BEFORE INSERT ON update_relationship_decision
+WHEN NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type='human')
+BEGIN SELECT RAISE(ABORT,'relationship decision requires a registered human ACTOR'); END;
+CREATE TRIGGER IF NOT EXISTS t06_transition_registry_guard
+BEFORE INSERT ON event_update_t06_identity
+WHEN NEW.transition_classification='transition'
+AND NOT EXISTS (
+ SELECT 1 FROM event_update u
+ JOIN transition_family_registry f ON f.family_key=NEW.transition_family_key AND f.event_id=u.event_id
+ JOIN transition_state_registry s ON s.state_key=NEW.transition_state_key AND s.family_key=f.family_key
+ WHERE u.update_id=NEW.update_id
+)
+BEGIN SELECT RAISE(ABORT,'T06 transition keys must resolve through the human-approved registry for this event'); END;
+CREATE TRIGGER IF NOT EXISTS t06_review_transition_registry_guard
+BEFORE INSERT ON event_update_review
+WHEN NEW.transition_classification='transition'
+AND NOT EXISTS (
+ SELECT 1 FROM transition_family_registry f
+ JOIN transition_state_registry s ON s.state_key=NEW.transition_state_key AND s.family_key=f.family_key
+ WHERE f.event_id=NEW.event_id AND f.family_key=NEW.transition_family_key
+)
+BEGIN SELECT RAISE(ABORT,'T06 review transition keys must resolve through the human-approved registry for this event'); END;
+CREATE TRIGGER IF NOT EXISTS t06_review_decision_transition_registry_guard
+BEFORE INSERT ON event_update_review_decision
+WHEN NEW.resolved_transition_classification='transition'
+AND NOT EXISTS (
+ SELECT 1 FROM event_update_review r
+ JOIN transition_family_registry f ON f.event_id=r.event_id AND f.family_key=NEW.resolved_transition_family_key
+ JOIN transition_state_registry s ON s.family_key=f.family_key AND s.state_key=NEW.resolved_transition_state_key
+ WHERE r.review_id=NEW.review_id
+)
+BEGIN SELECT RAISE(ABORT,'T06 review resolution transition keys must resolve through the human-approved registry'); END;
 '''
 
 
 IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
-IMMUTABLE_TABLES += ("event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
+IMMUTABLE_TABLES += ("actor", "transition_fact_path_registry", "transition_family_registry", "transition_state_registry", "event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
 
 
 class EventStore:
@@ -440,6 +525,10 @@ class EventStore:
                     "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
                     "update_evidence": {"update_id","article_id","created_at"},
                     "event_update_review_evidence": {"review_id","article_id","created_at"},
+                    "actor": {"actor_id","actor_type","display_label","created_at","created_by_actor_id"},
+                    "transition_fact_path_registry": {"path_id","subject_type","canonical_fact_path","normalization_version","rationale","created_by_actor_id","created_at"},
+                    "transition_family_registry": {"family_key","event_id","path_id","subject_id","normalization_version","created_by_actor_id","created_at"},
+                    "transition_state_registry": {"state_key","family_key","normalized_state_json","normalization_version","created_by_actor_id","created_at"},
                 })
                 for table, expected_columns in required_columns.items():
                     actual_columns = {
@@ -447,13 +536,13 @@ class EventStore:
                     }
                     if not expected_columns <= actual_columns:
                         raise RuntimeError(
-                            f"Malformed schema v3 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
+                            f"Malformed schema v4 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
                         )
                 expected_triggers = {
                     f"{table}_{suffix}"
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
-                } | {"t06_replaces_guard", "t06_one_valid_identity"}
+                } | {"t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
                 actual_triggers = {
                     row["name"] for row in self.connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
@@ -461,10 +550,10 @@ class EventStore:
                 }
                 if not expected_triggers <= actual_triggers:
                     raise RuntimeError(
-                        f"Malformed schema v3 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
+                        f"Malformed schema v4 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
                     )
                 if self.connection.execute("PRAGMA foreign_key_check").fetchall():
-                    raise RuntimeError("Malformed schema v3 rejected before DDL: foreign-key violations")
+                    raise RuntimeError("Malformed schema v4 rejected before DDL: foreign-key violations")
             self.connection.execute("BEGIN IMMEDIATE")
             self._execute_schema_statements(SCHEMA_SQL)
             for table in IMMUTABLE_TABLES:
@@ -509,6 +598,53 @@ class EventStore:
         else:
             self.connection.rollback()
         self.close()
+
+    def register_actor(
+        self, *, actor_id: str, actor_type: str, display_label: str,
+        created_at: str, created_by_actor_id: str | None = None,
+    ) -> None:
+        """Register an immutable actor; the first row is the explicit bootstrap identity."""
+        if self.connection.in_transaction:
+            raise RuntimeError("actor registration cannot run inside an external transaction")
+        if not all(isinstance(value, str) and value.strip() for value in (actor_id, actor_type, display_label)):
+            raise ValueError("actor_id, actor_type and display_label are required")
+        if actor_type not in {"human", "system", "model"}:
+            raise ValueError("unsupported actor_type")
+        try:
+            parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as error:
+            raise ValueError("created_at must be timezone-aware ISO-8601") from error
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware ISO-8601")
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            existing = self.connection.execute("SELECT * FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
+            if existing is not None:
+                actual = (existing["actor_type"], existing["display_label"], existing["created_at"], existing["created_by_actor_id"])
+                expected = (actor_type, display_label, created_at, created_by_actor_id)
+                if actual != expected:
+                    raise ValueError("actor_id is already registered with different immutable attributes")
+                self.connection.commit()
+                return
+            count = int(self.connection.execute("SELECT count(*) FROM actor").fetchone()[0])
+            if count == 0 and created_by_actor_id is not None:
+                raise ValueError("first actor must be the explicit bootstrap identity")
+            if count > 0:
+                if not created_by_actor_id:
+                    raise ValueError("subsequent actor registration requires created_by_actor_id")
+                creator = self.connection.execute(
+                    "SELECT actor_type FROM actor WHERE actor_id=?", (created_by_actor_id,)
+                ).fetchone()
+                if creator is None or creator["actor_type"] not in {"human", "system"}:
+                    raise ValueError("actor registrar must be a registered human or system actor")
+            self.connection.execute(
+                "INSERT INTO actor(actor_id,actor_type,display_label,created_at,created_by_actor_id) VALUES (?,?,?,?,?)",
+                (actor_id, actor_type, display_label, created_at, created_by_actor_id),
+            )
+            self.connection.commit()
+        except BaseException:
+            self.connection.rollback()
+            raise
 
     def append(self, table: str, record: dict[str, Any]) -> None:
         """Insert one immutable row. Unknown tables/columns and invalid enums fail closed."""

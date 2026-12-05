@@ -13,7 +13,31 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+LEDGER_SCHEMA_VERSION = 2
+HUMAN_ONLY_DECISION_TYPES = frozenset({
+    "event_update_review", "update_record_status", "update_relationship",
+    "event_attribute", "event_article", "event_evidence_eligibility",
+    "claim_evidence_link", "claim_verification", "event_update_verification",
+    "evidence_independence", "entity_alias", "event_operation",
+})
+
 LEDGER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ledger_schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS actor (
+    actor_id TEXT PRIMARY KEY,
+    actor_type TEXT NOT NULL CHECK (actor_type IN ('human','system','model')),
+    display_label TEXT NOT NULL,
+    active INTEGER NOT NULL CHECK (active IN (0,1)),
+    created_at TEXT NOT NULL,
+    created_by_actor_id TEXT REFERENCES actor(actor_id)
+);
+CREATE TRIGGER IF NOT EXISTS actor_no_update
+BEFORE UPDATE ON actor BEGIN SELECT RAISE(ABORT, "actor registry is append-only"); END;
+CREATE TRIGGER IF NOT EXISTS actor_no_delete
+BEFORE DELETE ON actor BEGIN SELECT RAISE(ABORT, "actor registry is append-only"); END;
 CREATE TABLE IF NOT EXISTS ledger_clock (
     clock_id INTEGER PRIMARY KEY CHECK (clock_id = 1),
     last_ledger_seq INTEGER NOT NULL CHECK (last_ledger_seq >= 0)
@@ -34,7 +58,7 @@ CREATE TABLE IF NOT EXISTS ledger_entry (
     batch_id TEXT NOT NULL UNIQUE,
     entry_type TEXT NOT NULL,
     recorded_at TEXT NOT NULL,
-    actor_id TEXT,
+    actor_id TEXT NOT NULL REFERENCES actor(actor_id),
     payload_hash TEXT NOT NULL
 );
 CREATE TRIGGER IF NOT EXISTS ledger_entry_finalize_payload_hash
@@ -65,7 +89,7 @@ CREATE TABLE IF NOT EXISTS decision_record (
     previous_decision_id TEXT REFERENCES decision_record(decision_id),
     revokes_decision_id TEXT REFERENCES decision_record(decision_id),
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
-    decided_by_actor_id TEXT NOT NULL,
+    decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id),
     decided_at TEXT NOT NULL,
     rationale TEXT NOT NULL,
     method_version TEXT NOT NULL,
@@ -92,6 +116,17 @@ CREATE TRIGGER IF NOT EXISTS ledger_entry_object_no_update
 BEFORE UPDATE ON ledger_entry_object BEGIN SELECT RAISE(ABORT, "ledger_entry_object is immutable"); END;
 CREATE TRIGGER IF NOT EXISTS ledger_entry_object_no_delete
 BEFORE DELETE ON ledger_entry_object BEGIN SELECT RAISE(ABORT, "ledger_entry_object is immutable"); END;
+CREATE TRIGGER IF NOT EXISTS decision_record_actor_policy
+BEFORE INSERT ON decision_record
+BEGIN
+    SELECT RAISE(ABORT, "decision actor must be active")
+      WHERE NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND active=1);
+    SELECT RAISE(ABORT, "decision type requires a human actor")
+      WHERE NEW.decision_type IN ('event_update_review','update_record_status','update_relationship',
+        'event_attribute','event_article','event_evidence_eligibility','claim_evidence_link',
+        'claim_verification','event_update_verification','evidence_independence','entity_alias','event_operation')
+        AND NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type='human' AND active=1);
+END;
 CREATE TRIGGER IF NOT EXISTS decision_record_add_subject_guard
 AFTER INSERT ON decision_record
 BEGIN
@@ -141,12 +176,48 @@ class BatchResult:
 
 
 def initialize_ledger(connection: sqlite3.Connection) -> None:
-    """Create the isolated ledger schema atomically; never migrate a domain DB."""
+    """Create/validate the isolated ledger schema; never migrate an older ledger."""
     if connection.in_transaction:
         raise RuntimeError("ledger initialization requires an idle connection")
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA recursive_triggers = ON")
     connection.execute("PRAGMA busy_timeout = 5000")
+    existing = connection.execute(
+        "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    fresh = not existing
+    if not fresh:
+        names = {str(row[1]) for row in existing if str(row[0]) == "table"}
+        if "ledger_schema_meta" not in names:
+            raise RuntimeError("unversioned ledger database rejected before DDL; no migration performed")
+        meta_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(ledger_schema_meta)")}
+        if not {"key", "value"} <= meta_columns:
+            raise RuntimeError("malformed ledger schema metadata rejected before DDL")
+        version = connection.execute(
+            "SELECT value FROM ledger_schema_meta WHERE key='schema_version'"
+        ).fetchone()
+        if version is None or str(version[0]) != str(LEDGER_SCHEMA_VERSION):
+            found = "missing" if version is None else str(version[0])
+            raise RuntimeError(
+                f"unsupported ledger schema version: {found}; expected {LEDGER_SCHEMA_VERSION}; no migration performed"
+            )
+        required = {
+            "actor": {"actor_id", "actor_type", "display_label", "active", "created_at", "created_by_actor_id"},
+            "ledger_clock": {"clock_id", "last_ledger_seq"},
+            "ledger_entry": {"ledger_seq", "batch_id", "entry_type", "recorded_at", "actor_id", "payload_hash"},
+            "decision_record": {"decision_id", "decision_type", "subject_type", "subject_id", "decision_action", "previous_decision_id", "revokes_decision_id", "ledger_seq", "decided_by_actor_id", "decided_at", "rationale", "method_version", "payload_json"},
+            "decision_subject_seq": {"ledger_seq", "subject_type", "subject_id", "decision_id"},
+        }
+        for table, expected in required.items():
+            if table not in names:
+                raise RuntimeError(f"malformed ledger schema rejected before DDL: missing {table}")
+            actual = {str(row[1]) for row in connection.execute(f"PRAGMA table_info(\"{table}\")")}
+            if not expected <= actual:
+                raise RuntimeError(f"malformed ledger schema rejected before DDL: {table} missing {sorted(expected-actual)}")
+        for table, column in (("ledger_entry", "actor_id"), ("decision_record", "decided_by_actor_id")):
+            fks = connection.execute(f"PRAGMA foreign_key_list(\"{table}\")").fetchall()
+            if not any(str(row[2]) == "actor" and str(row[3]) == column and str(row[4]) == "actor_id" for row in fks):
+                raise RuntimeError(f"malformed ledger schema rejected before DDL: {table}.{column} lacks ACTOR FK")
     connection.execute("BEGIN IMMEDIATE")
     try:
         for statement in _statements(LEDGER_SCHEMA):
@@ -156,10 +227,50 @@ def initialize_ledger(connection: sqlite3.Connection) -> None:
             raise sqlite3.IntegrityError("ledger clock singleton is malformed")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise sqlite3.IntegrityError("ledger schema foreign-key check failed")
+        if fresh:
+            connection.execute(
+                "INSERT INTO ledger_schema_meta(key,value) VALUES ('schema_version',?)",
+                (str(LEDGER_SCHEMA_VERSION),),
+            )
         connection.commit()
     except BaseException:
         connection.rollback()
         raise
+
+
+def register_actor(
+    connection: sqlite3.Connection,
+    *,
+    actor_id: str,
+    actor_type: str,
+    display_label: str,
+    created_at: str,
+    created_by_actor_id: str | None = None,
+) -> None:
+    """Register an immutable actor identity; first row is the explicit bootstrap identity."""
+    if connection.in_transaction:
+        raise RuntimeError("actor registration requires an idle connection")
+    if not all(isinstance(value, str) and value.strip() for value in (actor_id, actor_type, display_label)):
+        raise ValueError("actor_id, actor_type and display_label are required")
+    if actor_type not in {"human", "system", "model"}:
+        raise ValueError("unsupported actor_type")
+    _require_aware_timestamp(created_at, "created_at")
+    existing = connection.execute("SELECT count(*) FROM actor").fetchone()[0]
+    if existing == 0 and created_by_actor_id is not None:
+        raise ValueError("first actor must be the explicit bootstrap identity")
+    if existing > 0:
+        if not created_by_actor_id:
+            raise ValueError("subsequent actor registration requires created_by_actor_id")
+        creator = connection.execute(
+            "SELECT actor_type,active FROM actor WHERE actor_id=?", (created_by_actor_id,)
+        ).fetchone()
+        if creator is None or int(creator[1]) != 1 or str(creator[0]) not in {"human", "system"}:
+            raise ValueError("actor registrar must be an active human or system actor")
+    connection.execute(
+        "INSERT INTO actor(actor_id,actor_type,display_label,active,created_at,created_by_actor_id) VALUES (?,?,?,?,?,?)",
+        (actor_id, actor_type, display_label, 1, created_at, created_by_actor_id),
+    )
+    connection.commit()
 
 
 class _WriteCursor:
@@ -304,6 +415,8 @@ def append_batch(
         raise RuntimeError("append_batch requires an idle connection")
     if not isinstance(batch_id, str) or not batch_id.strip() or not isinstance(entry_type, str) or not entry_type.strip():
         raise ValueError("batch_id and entry_type are required")
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        raise ValueError("append batch requires a registered actor_id")
     _require_aware_timestamp(recorded_at, "recorded_at")
     object_rows = tuple(objects)
     decision_rows = tuple(decisions)
@@ -337,6 +450,11 @@ def append_batch(
             raise TypeError("decision payload_json must encode a JSON object")
         if actor_id is None or item.decided_by_actor_id != actor_id:
             raise ValueError("decision actor must match the append-batch actor")
+    registered_actor = connection.execute(
+        "SELECT active FROM actor WHERE actor_id=?", (actor_id,)
+    ).fetchone()
+    if registered_actor is None or int(registered_actor[0]) != 1:
+        raise ValueError("append batch actor must be a registered actor and active")
     used_mappings: set[tuple[str, str]] = set()
     for item in object_rows:
         if item.object_type not in object_table_map:
@@ -356,6 +474,11 @@ def append_batch(
     connection.execute("PRAGMA busy_timeout = 5000")
     connection.execute("BEGIN IMMEDIATE")
     try:
+        batch_actor = connection.execute(
+            "SELECT actor_type,active FROM actor WHERE actor_id=?", (actor_id,)
+        ).fetchone()
+        if batch_actor is None or int(batch_actor[1]) != 1:
+            raise sqlite3.IntegrityError("append batch actor is missing or inactive")
         clock = connection.execute("SELECT last_ledger_seq FROM ledger_clock WHERE clock_id=1").fetchone()
         if clock is None:
             raise sqlite3.IntegrityError("ledger clock singleton missing")
@@ -366,6 +489,13 @@ def append_batch(
         )
         connection.execute("UPDATE ledger_clock SET last_ledger_seq=? WHERE clock_id=1", (seq,))
         for item in decision_rows:
+            decision_actor = connection.execute(
+                "SELECT actor_type,active FROM actor WHERE actor_id=?", (item.decided_by_actor_id,)
+            ).fetchone()
+            if decision_actor is None or int(decision_actor[1]) != 1:
+                raise sqlite3.IntegrityError("decision actor is missing or inactive")
+            if item.decision_type in HUMAN_ONLY_DECISION_TYPES and str(decision_actor[0]) != "human":
+                raise sqlite3.IntegrityError("decision type requires a human actor")
             if item.decision_action not in {"assert", "supersede", "revoke"}:
                 raise sqlite3.IntegrityError("unsupported decision action")
             if item.decision_action == "assert":

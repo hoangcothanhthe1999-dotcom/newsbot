@@ -11,6 +11,7 @@ from event_store_ledger import (
     LedgerObject,
     append_batch,
     initialize_ledger,
+    register_actor,
 )
 
 
@@ -29,8 +30,10 @@ def _append(connection, **kwargs):
     if kwargs.get("recorded_at") == "now":
         kwargs["recorded_at"] = "2026-12-05T00:00:00Z"
     decisions = tuple(kwargs.get("decisions", ()))
-    if decisions:
+    if decisions and kwargs.get("actor_id") is None:
         kwargs["actor_id"] = decisions[0].decided_by_actor_id
+    if kwargs.get("actor_id") is None:
+        kwargs["actor_id"] = "system-1"
     return append_batch(connection, **kwargs)
 
 
@@ -38,6 +41,9 @@ def _db(path: Path):
     connection = sqlite3.connect(path, timeout=5)
     connection.row_factory = sqlite3.Row
     initialize_ledger(connection)
+    register_actor(connection, actor_id="system-1", actor_type="system", display_label="Synthetic system", created_at="2026-12-05T00:00:00Z")
+    register_actor(connection, actor_id="human-1", actor_type="human", display_label="Synthetic reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1")
+    register_actor(connection, actor_id="human-2", actor_type="human", display_label="Synthetic reviewer 2", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1")
     connection.execute("CREATE TABLE IF NOT EXISTS sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
     connection.execute("CREATE TABLE IF NOT EXISTS sample_decision (decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
     connection.commit()
@@ -373,7 +379,7 @@ def test_batch_payload_hash_covers_every_decision_contract_field(tmp_path):
             decision = _decision("D1", "sample_decision", "fact", "F1", **changes)
             result = _append(
                 connection, batch_id=f"B{index}", entry_type="decision", recorded_at="now",
-                actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
+                actor_id=decision.decided_by_actor_id, objects=[LedgerObject("sample_fact", "F1")],
                 decisions=[decision],
                 write=lambda db, seq: (
                     db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
@@ -610,3 +616,57 @@ def test_decision_actor_must_match_batch_actor(tmp_path):
         assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_actor_registry_is_append_only_and_decisions_require_registered_actors(tmp_path):
+    connection = _db(tmp_path / "actor-registry.sqlite")
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE actor SET active=0 WHERE actor_id='human-1'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM actor WHERE actor_id='human-1'")
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE actor SET active=0 WHERE actor_id='human-1'")
+        connection.rollback()
+        with pytest.raises(ValueError, match="registered actor"):
+            append_batch(
+                connection, batch_id="B1", entry_type="test", recorded_at="2026-12-05T00:00:00Z",
+                actor_id="ghost", objects=[LedgerObject("sample_fact", "F1")],
+                object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+                write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+            )
+    finally:
+        connection.close()
+
+
+def test_human_only_decision_type_rejects_system_actor(tmp_path):
+    connection = _db(tmp_path / "human-only.sqlite")
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="human actor"):
+            append_batch(
+                connection, batch_id="B1", entry_type="decision", recorded_at="2026-12-05T00:00:00Z",
+                actor_id="system-1", objects=[LedgerObject("sample_fact", "F1")],
+                object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+                decisions=[_decision("D1", "sample_decision", "fact", "F1", decided_by_actor_id="system-1", decision_type="update_record_status")],
+                write=lambda db, seq: (
+                    db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
+                    db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
+                ),
+            )
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_legacy_ledger_without_schema_version_is_rejected_before_ddl(tmp_path):
+    path = tmp_path / "legacy-ledger.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE ledger_clock (clock_id INTEGER PRIMARY KEY, last_ledger_seq INTEGER NOT NULL)")
+    connection.commit()
+    before = connection.execute("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+    with pytest.raises(RuntimeError, match="unversioned ledger database"):
+        initialize_ledger(connection)
+    after = connection.execute("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+    assert after == before
+    connection.close()
