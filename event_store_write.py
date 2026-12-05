@@ -211,6 +211,11 @@ class SQLiteWriteCoordinator:
         self.__ensure_open()
         return self.__connection.in_transaction
 
+    @property
+    def batch_active(self) -> bool:
+        self.__ensure_open()
+        return self.__active
+
     def execute(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> DetachedCursor:
