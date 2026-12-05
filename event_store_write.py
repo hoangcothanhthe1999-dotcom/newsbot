@@ -341,6 +341,6 @@ class SQLiteWriteCoordinator:
             SQLITE_SELECT,
             SQLITE_READ,
             SQLITE_FUNCTION,
-            getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+            SQLITE_RECURSIVE,
         }
         return SQLITE_OK if action in allowed else SQLITE_DENY
