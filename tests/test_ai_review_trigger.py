@@ -55,7 +55,7 @@ def test_can_soat_label_event_triggers_even_if_pr_label_snapshot_lags():
 def test_concurrency_is_job_scoped_and_uses_only_supported_contexts():
     content = _content()
     assert "\nconcurrency:\n" not in content
-    assert content.count("group: ai-review-${{ github.event.pull_request.number }}") == 2
+    assert content.count("group: ai-review-${{ github.event.pull_request.number }}") == 1
     assert "toJSON(github.event.pull_request.labels)" not in content
 
 
@@ -64,3 +64,6 @@ def test_cancelled_review_does_not_publish_stale_comment():
     comment = content.split("\n  comment:\n", 1)[1]
     assert "needs.review.result == 'success' || needs.review.result == 'failure'" in comment
     assert "needs.review.result != 'skipped'" not in comment
+    assert "concurrency:" not in comment.split("\n    runs-on:", 1)[0]
+    assert "CURRENT_SHA" in comment
+    assert "pulls/${PR}" in comment
