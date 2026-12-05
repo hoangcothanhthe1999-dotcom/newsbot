@@ -140,3 +140,26 @@ Keep all work Draft/unmerged. No production data, Telegram sends, bot import, sc
 - Revert the integration commit(s) or close the draft PR; preserve #219 and all source repair PRs unchanged.
 - Never point `main` or production at this branch until the acceptance gates are satisfied.
 - Existing v4/v5/v6 prototype database compatibility is not assumed. Any migration plan must be separately reviewed and tested against a copy before it is considered.
+
+
+## 9. Implementation slice 1 — coordinator primitive (2026-12-05)
+
+Implemented on this branch:
+- Added `event_store_write.py` with a coordinator-created SQLite connection, no public raw connection attribute, detached cursor facade, read-only query methods, and a scoped `write_batch` capability.
+- The batch authorizer denies DDL, ATTACH/DETACH, transaction control, PRAGMA mutation, extension loading, writes outside the configured table allowlist, and writes to protected schema/ledger tables.
+- A conservative SQL scanner rejects `INSERT OR REPLACE` and `REPLACE INTO`, including forms split by SQL comments.
+- The authorizer is removed only after commit/rollback; exceptions roll back and the connection remains usable.
+- Added `tests/test_event_store_write.py` for ownership surface, allowlist, prohibited statements, replacement bypass, rollback, read-only behavior and nested batches.
+
+**CI evidence on current branch HEAD `91d057afbe2350a029721f324b9140dcf4acbdcb`:**
+- Ruff: PASS.
+- Pyright: PASS (0 errors, 0 warnings, 0 informations).
+- Full pytest: PASS (899 passed, 1 warning).
+- Workflow run: `47504936707`.
+
+**Limitations — do not overstate this slice:**
+- EventStore, T06Ledger and TransitionRegistry have NOT yet been migrated to this coordinator.
+- Existing public/raw connection references remain in the application code.
+- The primitive does not allocate or append database-wide ledger entries, validate object manifests, authenticate ACTOR identities, or provide A1 as-of projections.
+- It is not a production security boundary against another process or hostile code with arbitrary access to the database file/process.
+- Therefore this slice is a tested foundation only; application ownership boundary and A1 remain NOT PASSED.
