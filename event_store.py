@@ -630,10 +630,16 @@ class EventStore:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        if exc_type is None:
-            self.connection.commit()
-        else:
-            self.connection.rollback()
+        if self._writer.batch_active:
+            if exc_type is None:
+                self._writer.commit_batch()
+            else:
+                self._writer.rollback_batch()
+        elif self.connection.in_transaction:
+            if exc_type is None:
+                self.connection.commit()
+            else:
+                self.connection.rollback()
         self.close()
 
     def register_actor(
