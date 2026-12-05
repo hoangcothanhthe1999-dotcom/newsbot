@@ -1066,10 +1066,11 @@ class T06Ledger:
         try:
             if not self._exists("event_update", "update_id", reaction_update_id):
                 raise ValueError("Unknown reaction update")
-            if self.db.execute(
+            reaction_row = self.db.execute(
                 "SELECT update_type FROM event_update WHERE update_id=?",
                 (reaction_update_id,),
-            ).fetchone()["update_type"] != "reaction":
+            ).fetchone()
+            if reaction_row is None or reaction_row["update_type"] != "reaction":
                 raise ValueError("Relationship subject must be a reaction")
             if self._exists("update_record_status_decision", "update_id", reaction_update_id):
                 raise ValueError("Voided reaction cannot receive relationship decisions")
@@ -1081,9 +1082,12 @@ class T06Ledger:
             head = next((row for row in rows if not any(
                 child["previous_decision_id"] == row["decision_id"] for child in rows
             )), None)
-            reaction_event=self.db.execute(
-                "SELECT event_id FROM event_update WHERE update_id=?",(reaction_update_id,)
-            ).fetchone()["event_id"]
+            reaction_event_row = self.db.execute(
+                "SELECT event_id FROM event_update WHERE update_id=?", (reaction_update_id,)
+            ).fetchone()
+            if reaction_event_row is None:
+                raise ValueError("Unknown reaction update")
+            reaction_event = reaction_event_row["event_id"]
             for article_id in evidence_article_ids:
                 if not self.db.execute(
                     "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
