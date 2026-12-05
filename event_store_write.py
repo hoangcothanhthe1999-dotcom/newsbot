@@ -10,19 +10,41 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from sqlite3 import (
+    SQLITE_ALTER_TABLE,
+    SQLITE_ANALYZE,
+    SQLITE_ATTACH,
+    SQLITE_CREATE_INDEX,
+    SQLITE_CREATE_TABLE,
+    SQLITE_CREATE_TEMP_INDEX,
+    SQLITE_CREATE_TEMP_TABLE,
+    SQLITE_CREATE_TEMP_TRIGGER,
+    SQLITE_CREATE_TEMP_VIEW,
+    SQLITE_CREATE_TRIGGER,
+    SQLITE_CREATE_VIEW,
     SQLITE_DELETE,
     SQLITE_DENY,
+    SQLITE_DETACH,
+    SQLITE_DROP_INDEX,
+    SQLITE_DROP_TABLE,
+    SQLITE_DROP_TEMP_INDEX,
+    SQLITE_DROP_TEMP_TABLE,
+    SQLITE_DROP_TEMP_TRIGGER,
+    SQLITE_DROP_TEMP_VIEW,
+    SQLITE_DROP_TRIGGER,
+    SQLITE_DROP_VIEW,
     SQLITE_FUNCTION,
     SQLITE_INSERT,
     SQLITE_OK,
     SQLITE_PRAGMA,
     SQLITE_READ,
+    SQLITE_REINDEX,
     SQLITE_RECURSIVE,
+    SQLITE_SAVEPOINT,
     SQLITE_SELECT,
+    SQLITE_TRANSACTION,
     SQLITE_UPDATE,
     DatabaseError,
 )
-from sqlite3 import Connection as SQLiteConnection
 from sqlite3 import Cursor as SQLiteCursor
 from sqlite3 import Row as SQLiteRow
 from sqlite3 import connect as sqlite_connect
@@ -88,33 +110,6 @@ def _reject_replace(sql: str) -> None:
             raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
         if tokens[index:index + 2] == ["REPLACE", "INTO"]:
             raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
-
-
-_FORBIDDEN_ACTION_NAMES = (
-    "SQLITE_ALTER_TABLE",
-    "SQLITE_ANALYZE",
-    "SQLITE_ATTACH",
-    "SQLITE_CREATE_INDEX",
-    "SQLITE_CREATE_TABLE",
-    "SQLITE_CREATE_TEMP_INDEX",
-    "SQLITE_CREATE_TEMP_TABLE",
-    "SQLITE_CREATE_TEMP_TRIGGER",
-    "SQLITE_CREATE_TEMP_VIEW",
-    "SQLITE_CREATE_TRIGGER",
-    "SQLITE_CREATE_VIEW",
-    "SQLITE_DETACH",
-    "SQLITE_DROP_INDEX",
-    "SQLITE_DROP_TABLE",
-    "SQLITE_DROP_TEMP_INDEX",
-    "SQLITE_DROP_TEMP_TABLE",
-    "SQLITE_DROP_TEMP_TRIGGER",
-    "SQLITE_DROP_TEMP_VIEW",
-    "SQLITE_DROP_TRIGGER",
-    "SQLITE_DROP_VIEW",
-    "SQLITE_REINDEX",
-    "SQLITE_SAVEPOINT",
-    "SQLITE_TRANSACTION",
-)
 
 
 class DetachedCursor:
@@ -308,9 +303,29 @@ class SQLiteWriteCoordinator:
     ) -> int:
         del database, trigger
         forbidden = {
-            getattr(sqlite3, name)
-            for name in _FORBIDDEN_ACTION_NAMES
-            if hasattr(sqlite3, name)
+            SQLITE_ALTER_TABLE,
+            SQLITE_ANALYZE,
+            SQLITE_ATTACH,
+            SQLITE_CREATE_INDEX,
+            SQLITE_CREATE_TABLE,
+            SQLITE_CREATE_TEMP_INDEX,
+            SQLITE_CREATE_TEMP_TABLE,
+            SQLITE_CREATE_TEMP_TRIGGER,
+            SQLITE_CREATE_TEMP_VIEW,
+            SQLITE_CREATE_TRIGGER,
+            SQLITE_CREATE_VIEW,
+            SQLITE_DETACH,
+            SQLITE_DROP_INDEX,
+            SQLITE_DROP_TABLE,
+            SQLITE_DROP_TEMP_INDEX,
+            SQLITE_DROP_TEMP_TABLE,
+            SQLITE_DROP_TEMP_TRIGGER,
+            SQLITE_DROP_TEMP_VIEW,
+            SQLITE_DROP_TRIGGER,
+            SQLITE_DROP_VIEW,
+            SQLITE_REINDEX,
+            SQLITE_SAVEPOINT,
+            SQLITE_TRANSACTION,
         }
         if action in forbidden:
             return SQLITE_DENY
