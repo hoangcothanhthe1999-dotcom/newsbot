@@ -86,7 +86,7 @@ Every historical projection accepts explicit as_of_ledger_seq and filters every 
 8. Full A1 acceptance: run C1â€“H7/T05/T06/P1-R7 and golden scenarios; report PASS/FAIL/NOT VERIFIED with exact evidence.
 No focused green test alone accepts a phase. No A1 PASS until all required tables, APIs, projections, invariants and acceptance cases are covered.
 
-## 9. Refreshed integration snapshot — PR #234 HEAD `11f365af`
+## 9. Refreshed integration snapshot — PR #234 HEAD `24a7c534`
 
 This section supersedes the original physical inventory as the description of the current integration branch. It records implementation status only; it does not change the governing A1 proposal or constitute acceptance.
 
@@ -96,14 +96,14 @@ EventStore schema version is 7. Its 22 application tables are: `actor`, `transit
 
 None of these EventStore tables currently declares the required `ledger_seq` column. The separate `event_store_ledger.py` prototype declares ledger tables and common decisions, but it is not initialized or invoked by EventStore and still accepts caller-owned raw `sqlite3.Connection` arguments. Its schema requires `actor.active`, while EventStore v7's immutable `actor` identity row has no `active` field. The prototype's immutable actor trigger also means `active` cannot itself represent later revocation. This contract conflict must be resolved before kernel integration.
 
-The connection ownership slice is partly implemented: EventStore transfers its bootstrap connection to `SQLiteWriteCoordinator` and has no `_connection` attribute. T06Ledger and TransitionRegistry receive distinct table-scoped capabilities, with insert-only authority and transaction ownership tokens. They still manage their own scoped begin/commit lifecycle; no operation-level batch API allocates a shared sequence or validates the declared manifest yet.
+The connection ownership slice is partly implemented: EventStore transfers its bootstrap connection to `SQLiteWriteCoordinator` and has no `_connection` attribute. T06Ledger and TransitionRegistry receive distinct table-scoped capabilities, with insert-only authority and transaction ownership tokens. Scoped capabilities expose `run_batch()` only; they do not expose begin/commit/rollback controls. T06 operations and transition mutations execute in coordinator-owned batches. No operation-level batch API allocates a shared ledger sequence or validates the declared manifest yet.
 
 ### 9.2 Current gate evidence
 
-- Exact HEAD: `11f365af5147b5602b5521de6e0b4c3a93e9b812` on `feat/event-store-a1-integration-20261205`.
-- GitHub Actions run #903 on that exact head passed Ruff, Pyright and Pytest.
-- Focused local EventStore/T06/transition/schema tests: 116 passed; Ruff and `git diff --check` passed.
-- Full local Windows suite: 902 passed, 8 failed, 1 warning. Re-ran the same eight cases at the original PR #219 HEAD `8f5e6a7e7400ec1cd25fd810c9266007f7d72222`; all eight fail there with the same outcomes. They are pre-existing relative to the integration changes: one RSS/robots test contract, five reader-policy cases, Windows symlink privilege (WinError 1314), and a temporary Git remote push. The RSS/reader cases are not labeled environment failures. CI #904 on the current exact head passed the full configured Ruff/Pyright/Pytest gate on Linux.
+- Exact HEAD: `24a7c534e458e8d469a485fff860dd956ec496c5` on `feat/event-store-a1-integration-20261205`.
+- GitHub Actions run #908 on that exact head passed Ruff, Pyright and Pytest.
+- Focused local EventStore/T06/transition/schema tests: 117 passed; Ruff and `git diff --check` passed.
+- Full local Windows suite: 903 passed, 8 failed, 1 warning. Re-ran the same eight cases at the original PR #219 HEAD `8f5e6a7e7400ec1cd25fd810c9266007f7d72222`; all eight fail there with the same outcomes. They are pre-existing relative to the integration changes: one RSS/robots test contract, five reader-policy cases, Windows symlink privilege (WinError 1314), and a temporary Git remote push. The RSS/reader cases are not labeled environment failures. CI #908 on the current exact head passed the full configured Ruff/Pyright/Pytest gate on Linux.
 - PR #219 and PR #234 remain open Drafts. No independent review has accepted A1 on this head.
 
 ### 9.3 A1 remains NOT PASSED
