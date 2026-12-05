@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
 # Generic append APIs must never be an alternate write path around those invariants.
@@ -344,6 +344,7 @@ BEGIN
   WHERE n.update_id=NEW.update_id AND u.event_id=n.event_id
     AND u.update_type=n.update_type AND u.effective_time=n.effective_time
     AND i.time_precision=NEW.time_precision
+    AND i.source_timezone IS NEW.source_timezone
     AND i.normalized_fact_delta_hash=NEW.normalized_fact_delta_hash
     AND i.target_update_id IS NEW.target_update_id
     AND i.transition_classification=NEW.transition_classification
@@ -517,9 +518,9 @@ class EventStore:
                     table: set(columns) for table, columns in TABLE_COLUMNS.items()
                 }
                 required_columns.update({
-                    "event_update_t06_identity": {"update_id","time_precision","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id","replaces_voided_update_id"},
-                    "event_update_review": {"review_id","review_reason","time_issue","transition_classification","transition_family_key","transition_state_key","transition_instance_id","replaces_voided_update_id"},
-                    "event_update_review_decision": {"decision_id","review_id","decision_action","previous_decision_id","revokes_decision_id","outcome","decided_by_actor_type","created_update_id"},
+                    "event_update_t06_identity": {"update_id","time_precision","source_timezone","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id","replaces_voided_update_id"},
+                    "event_update_review": {"review_id","source_timezone","review_reason","time_issue","transition_classification","transition_family_key","transition_state_key","transition_instance_id","replaces_voided_update_id"},
+                    "event_update_review_decision": {"decision_id","review_id","decision_action","previous_decision_id","revokes_decision_id","outcome","resolved_source_timezone","decided_by_actor_type","created_update_id"},
                     "update_decision": {"decision_id","update_id","decision_action","previous_decision_id","revokes_decision_id","publication_status"},
                     "update_record_status_decision": {"decision_id","update_id","status"},
                     "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
@@ -536,7 +537,7 @@ class EventStore:
                     }
                     if not expected_columns <= actual_columns:
                         raise RuntimeError(
-                            f"Malformed schema v4 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
+                            f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
                         )
                 expected_triggers = {
                     f"{table}_{suffix}"
@@ -550,10 +551,10 @@ class EventStore:
                 }
                 if not expected_triggers <= actual_triggers:
                     raise RuntimeError(
-                        f"Malformed schema v4 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
+                        f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
                     )
                 if self.connection.execute("PRAGMA foreign_key_check").fetchall():
-                    raise RuntimeError("Malformed schema v4 rejected before DDL: foreign-key violations")
+                    raise RuntimeError(f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: foreign-key violations")
             self.connection.execute("BEGIN IMMEDIATE")
             self._execute_schema_statements(SCHEMA_SQL)
             for table in IMMUTABLE_TABLES:
