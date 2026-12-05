@@ -3311,16 +3311,113 @@ def has_cambo_scope_override(it):
         )
     )
     formal_mou = re.search(r"\bmou\b", text) is not None
+    tourist_arrivals = any(w in title for w in (
+        "tourist arrivals", "international tourist arrivals", "tourism arrivals",
+    ))
     return (
         foreign_assistance
         or ambassador_meeting
         or formal_mou
+        or tourist_arrivals
         or any(w in title for w in TAX_POLICY_EXCEPTIONS)
         or any(w in text for w in TAX_POLICY_BODY_EXCEPTIONS)
         or any(w in text for w in TOURISM_POLICY_EXCEPTIONS)
         or any(w in text for w in TOURISM_DIPLOMACY_EXCEPTIONS)
         or any(w in text for w in PROVINCIAL_EVENT_SUBSTANCE_MARKERS)
     )
+
+
+COURTESY_PHRASES = (
+    "letter of thanks", "thank-you letter", "thank you letter", "message of thanks",
+    "congratulatory letter", "congratulatory message", "sends greetings",
+    "sends congratulations", "send congratulations", "điện chúc mừng",
+    "gửi điện mừng", "trao điện mừng", "thư cảm ơn", "thư chúc mừng",
+    "លិខិតថ្លែងអំណរគុណ", "សារថ្លែងអំណរគុណ", "សារអបអរសាទរ",
+    "ส่งสารแสดงความยินดี", "จดหมายแสดงความยินดี", "致贺电", "贺信", "感谢信",
+)
+COURTESY_CEREMONY_MARKERS = (
+    "national day", "independence day", "birthday", "re-election", "reelection",
+    "anniversary", "new year", "inauguration", "วันชาติ", "วันเอกราช",
+    "ថ្ងៃបុណ្យជាតិ", "ទិវាឯករាជ្យ", "国庆", "独立日", "新年",
+    "ngày quốc khánh", "ngày độc lập", "sinh nhật", "kỷ niệm",
+)
+COURTESY_SUBSTANTIVE_MARKERS = (
+    "border", "demarcation", "boundary", "sovereignty", "ceasefire", "military",
+    "army", "troops", "prisoner of war", "prisoners of war", "pow", "tariff",
+    "tax", "trade", "loan", "funding", "investment", "agreement", "treaty",
+    "sanction", "fatf", "scam", "fraud", "trafficking", "security", "defense",
+    "defence", "policy", "law", "legislation", "hydropower", "project",
+    "aid", "assistance", "support", "cooperation", "crackdown", "arrest",
+    "កិច្ចព្រមព្រៀង", "ព្រំដែន", "អធិបតេយ្យ", "ឥណទាន", "ពន្ធ",
+    "ชายแดน", "ภาษี", "เงินกู้", "ความมั่นคง", "边境", "关税", "贷款",
+    "政策", "协议", "主权",
+    "biên giới", "phân giới", "thuế", "khoản vay", "vay vốn", "an ninh",
+    "thỏa thuận", "hiệp định", "chính sách", "hỗ trợ", "hợp tác",
+)
+
+
+def is_pure_courtesy_title(it):
+    """Hard-drop only standalone ceremonial courtesy headlines, never mixed factual developments."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    title = title.replace("\u200b", "").replace("\u2060", "").replace("\ufeff", "")
+    title = re.sub(r"\s+", " ", title).strip()
+    if not title:
+        return False
+    has_courtesy = any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
+        r"(?<![a-z])congratulat(?:e|es|ed|ions)(?![a-z])", title
+    ) is not None
+    if not has_courtesy:
+        return False
+    evidence_text = title + " " + unicodedata.normalize(
+        "NFKC", str(it.get("desc", ""))[:300]
+    ).casefold()
+    if any(marker in evidence_text for marker in COURTESY_SUBSTANTIVE_MARKERS):
+        return False
+    return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
+        phrase in title for phrase in COURTESY_PHRASES
+    )
+
+
+RED_CROSS_MARKERS = ("red cross", "international committee of the red cross", "icrc", "កាកបាទក្រហម", "កាកបាទក្រហមកម្ពុជា")
+RED_CROSS_ROUTINE_ACTIONS = (
+    "blood donation", "blood drive", "donation drive", "fundraising", "fund-raising",
+    "charity event", "charity campaign", "distributes relief supplies", "relief distribution",
+    "hands over relief supplies", "donates supplies", "donation of supplies",
+    "marks its anniversary", "celebrates its anniversary", "anniversary ceremony",
+    "hiv/aids response", "hiv aids response", "aids response", "hiv response",
+    "មេរោគអេដស៍", "ជំងឺអេដស៍", "ឆ្លើយតបមេរោគអេដស៍",
+    "បរិច្ចាគឈាម", "បរិច្ចាគ", "កម្មវិធីសប្បុរសធម៌",
+)
+RED_CROSS_PROTECTED_CONTEXT = (
+    "border", "prisoner of war", "prisoners of war", "pow", "soldier", "soldiers",
+    "detained", "held in thailand", "military", "army", "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
+    "displaced", "evacuation", "human trafficking", "transnational", "scam",
+    "sovereignty", "national emergency", "កងទ័ព", "ព្រំដែន", "ថៃ", "ชายแดน",
+    "ทหาร", "边境", "战俘",
+)
+
+
+def has_protected_red_cross_context(it):
+    """Identify Red Cross reporting that mentions security, military, POW or border context."""
+    text = unicodedata.normalize(
+        "NFKC", (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300])
+    ).casefold()
+    return (
+        any(marker in text for marker in RED_CROSS_MARKERS)
+        and any(marker in text for marker in RED_CROSS_PROTECTED_CONTEXT)
+    )
+
+
+def is_routine_red_cross_activity(it):
+    """Drop only clearly routine fundraising/donation/ceremonial items; preserve security and POW reporting."""
+    text = unicodedata.normalize(
+        "NFKC", (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300])
+    ).casefold()
+    if not any(marker in text for marker in RED_CROSS_MARKERS):
+        return False
+    if any(marker in text for marker in RED_CROSS_PROTECTED_CONTEXT):
+        return False
+    return any(marker in text for marker in RED_CROSS_ROUTINE_ACTIONS)
 
 
 def pre_decide(tag, it):
@@ -3330,7 +3427,7 @@ def pre_decide(tag, it):
         return None
     if is_out_of_scope_cambo_content(it):
         return False
-    if is_greeting_only(it):
+    if is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -3338,7 +3435,8 @@ def pre_decide(tag, it):
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
     if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
-            and not has_cambo_scope_override(it)):
+            and not has_cambo_scope_override(it)
+            and not has_protected_red_cross_context(it)):
         return False
     if has_core and any(w in text for w in _KH_WORDS):
         # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
@@ -3359,8 +3457,12 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "international relations", "sovereignty", "territorial integrity",
     "export", "exports", "import", "imports", "trade balance", "reserve requirement",
     "canal", "hydropower", "waterway", "strategic infrastructure",
+    "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
+    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
+    "red cross", "កាកបាទក្រហម",
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
@@ -3374,7 +3476,9 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
+    "tourist arrivals", "fuel price", "prisoner of war", "prisoners of war",
+    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
     "envoy", "delegation", "bilateral", "diplomatic", "prime minister",
@@ -3394,6 +3498,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
+    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)):
+        return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
         return False
