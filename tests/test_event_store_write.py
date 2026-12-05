@@ -58,6 +58,7 @@ def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
         "SELECT load_extension('untrusted')",
         "INSERT OR REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
         "REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
+        "INSERT /* comment */ OR /* comment */ REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
     ],
 )
 def test_batch_authorizer_denies_schema_and_transaction_control(
