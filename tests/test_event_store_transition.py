@@ -91,11 +91,11 @@ def test_transition_registry_is_append_only_and_unregistered_paths_fail_closed(t
             normalization_version="v1", rationale="Reviewed path", actor_id="human:reviewer",
             created_at="2026-12-05T00:01:00Z")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute("UPDATE transition_fact_path_registry SET rationale='tampered' WHERE path_id='access'")
-        store.connection.rollback()
+            store._connection.execute("UPDATE transition_fact_path_registry SET rationale='tampered' WHERE path_id='access'")
+        store._connection.rollback()
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute("DELETE FROM actor WHERE actor_id='human:reviewer'")
-        store.connection.rollback()
+            store._connection.execute("DELETE FROM actor WHERE actor_id='human:reviewer'")
+        store._connection.rollback()
 
 
 
