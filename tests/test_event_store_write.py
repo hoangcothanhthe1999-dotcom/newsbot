@@ -53,6 +53,7 @@ def test_write_capability_is_invalid_outside_batch(tmp_path):
         "BEGIN",
         "COMMIT",
         "SAVEPOINT nested",
+        "SELECT load_extension('untrusted')",
     ],
 )
 def test_batch_authorizer_denies_schema_and_transaction_control(tmp_path, statement):
