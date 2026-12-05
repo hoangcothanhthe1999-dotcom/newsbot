@@ -13,6 +13,15 @@ from typing import Any, Self
 
 SCHEMA_VERSION = 3
 
+# These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
+# Generic append APIs must never be an alternate write path around those invariants.
+CONTROLLED_WRITE_TABLES = frozenset({
+    "event_update", "event_operation", "event_update_t06_identity",
+    "event_update_review", "event_update_review_evidence", "event_update_review_decision",
+    "update_decision", "update_record_status_decision", "update_relationship_decision",
+    "update_evidence",
+})
+
 TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "article": (
         "article_id", "canonical_url", "original_url", "title_original",
@@ -503,6 +512,8 @@ class EventStore:
 
     def append(self, table: str, record: dict[str, Any]) -> None:
         """Insert one immutable row. Unknown tables/columns and invalid enums fail closed."""
+        if table in CONTROLLED_WRITE_TABLES:
+            raise ValueError(f"{table} is controlled by T06/A1 and cannot use the generic append API")
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
         columns = TABLE_COLUMNS[table]
@@ -581,6 +592,9 @@ class EventStore:
         """Append multiple rows atomically; any validation/SQL error rolls back the batch."""
         if self.connection.in_transaction:
             raise RuntimeError("append_batch cannot run inside an existing transaction")
+        blocked = sorted({table for table, _ in records if table in CONTROLLED_WRITE_TABLES})
+        if blocked:
+            raise ValueError(f"T06/A1-controlled tables cannot use generic append_batch: {blocked}")
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             for table, record in records:

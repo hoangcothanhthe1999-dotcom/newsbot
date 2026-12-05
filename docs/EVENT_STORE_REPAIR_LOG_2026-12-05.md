@@ -1,0 +1,48 @@
+# Event Store T06/A1 repair log — 2026-12-05
+
+## Scope and provenance
+
+- Repair branch: `fix/event-store-t06-a1-20261205`
+- Isolated worktree: `C:\\AI-Hub\\worktrees\\newsbot-event-store-repair-20261205`
+- Base commit: `fd3a72a9d2c73d4fba5c7ec349ecfd07ea545ba7`
+- PR #219 and its branch were not modified by this repair work.
+- The pre-existing uncommitted `event_store_ledger.py` from the original checkout was copied, together with its binary diff and base commit, to `C:\\AI-Hub\\backups\\event-store-pr219-pre-repair-20261205`. It was not overwritten or discarded.
+- All tests use disposable SQLite databases and synthetic fixtures. No production/runtime database, Telegram bot, workflow, secret, or `bot.py` was changed.
+
+## T06 changes
+
+1. `normalized_fact_delta_hash` is now derived inside T06 from canonical JSON (`ensure_ascii=False`, sorted keys, compact separators, NaN rejected) with the explicit version prefix `canonical-json-v1`. Caller-supplied hashes cannot alias different fact deltas.
+2. A caller-supplied `transition_instance_id` can no longer create a new recurrence. It must resolve to one existing occurrence and match that occurrence's complete logical identity (event, type, effective time, precision, fact hash, target, transition family/state). This still permits later evidence to attach to an already human-approved recurrence. A voided occurrence can only enter the replacement-review path; it cannot receive evidence directly.
+3. Local `hour` and `day` times are resolved against the IANA source timezone. Ambiguous or nonexistent local wall times are rejected rather than silently assigned an offset. Hour intervals are compared on the UTC timeline.
+4. Reaction creation cannot self-assert `verification_status=verified`; it must start `unverified`. A contextual reaction parent is checked through the full relationship chain for missing, voided, or cyclic dependencies. Reaction fact hashes use the same canonical normalization version as other T06 updates.
+
+## A1 kernel changes
+
+1. `DecisionIdentity` no longer manufactures actor/time/rationale/method/payload/decision-type placeholders. Those fields are required; known placeholder values are rejected. Decision and batch timestamps must be timezone-aware ISO-8601 values; payload JSON must be an object; a decision actor must match the append-batch actor.
+2. `append_batch` now requires an explicit `object_table_map`. Each manifest item must resolve to exactly one row in a mapped table; the key must be unique, the table must carry a `ledger_seq` FK, and the row's sequence cannot be in the future.
+3. The ledger payload hash now includes the actual mapped domain-row snapshots, batch metadata, object manifest, declared decision contract, and actual decision extension rows. The hash is finalized once after domain writes; the ledger row is immutable after finalization.
+4. The callback receives a restricted SQL/cursor facade. An SQLite authorizer blocks transaction/savepoint control, PRAGMA changes, DDL, attach/detach, UPDATE/DELETE, writes outside the declared object/decision tables, and direct writes to kernel-owned ledger tables while the callback runs. The facade also rejects SQLite `REPLACE` conflict actions, which the SQLite authorizer alone does not reliably identify. A callback cannot commit a partial domain write and then raise; the kernel retains rollback ownership.
+5. The kernel verifies that the canonical decision rows at the allocated sequence exactly match the decisions declared by the batch. Domain decision extension rows must have the common-decision FK and ledger-sequence FK, match the declared subject/sequence, and are included in the payload hash. New domain rows at the allocated sequence must exactly match the manifest; unmanifested inserts fail closed. The callback cursor facade does not expose the underlying SQLite connection.
+6. Generic `EventStore.append` / `append_batch` reject T06-managed write tables and `event_operation`. A1 merge/split/undo operations therefore fail closed before generic writes.
+
+## Verification
+
+Record exact results from the latest run before changing this section:
+
+- Focused suite: pending final run.
+- Full suite: pending final run.
+- Ruff: pending final run.
+- Pyright: NOT VERIFIED — `pyright` executable is not installed/available in the laptop environment.
+- `git diff --check`: pending final run.
+
+The Windows symlink test may fail with `WinError 1314` when Windows Developer Mode or the required privilege is unavailable. Do not classify that environment limitation as a code PASS.
+
+## Remaining gaps — do not claim T06/A1 acceptance
+
+- The database-wide ledger kernel remains an isolated prototype. It is not wired into EventStore v3, T06, all domain write paths, or runtime code.
+- The complete A1 physical inventory, ACTOR registry/FK, every domain object mapping, every decision stream's §4 chain semantics, as-of projections, and all A1 C1–H7/T05/T06/P1–R7 acceptance requirements are not complete.
+- The offline store records an asserted human actor identity; it cannot authenticate the human or prove an approval. T06 review rows still use a caller-asserted `actor_type="human"` and are not tied to an ACTOR registry/FK. An external identity/authentication boundary is required before production.
+- T06 transition family/state keys are still caller-supplied rather than derived from a versioned canonical fact-path registry. The `canonical-json-v1` normalization version is included in the hash preimage but is not stored in a dedicated schema column. Non-transition classification also remains an upstream assertion that requires an explicit trusted classification boundary.
+- Direct access to the raw SQLite connection remains available to offline test/internal code; generic public append APIs are gated, but this is not a production security boundary.
+- The A1 payload-hash approach and common decision-row design still require independent review against the governing proposal.
+- PR #219 remains Draft and unmerged. No production deployment is authorized by this repair log.

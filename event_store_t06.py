@@ -8,6 +8,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
+
 
 class T06Ledger:
     """Transactional helpers for reaction relationships and publication decisions."""
@@ -33,23 +35,48 @@ class T06Ledger:
         ).fetchone() is not None
 
     @staticmethod
+    def _normalized_fact_delta_hash(fact_delta: dict[str, Any]) -> str:
+        if not isinstance(fact_delta, dict):
+            raise TypeError("fact_delta must be a JSON object")
+        canonical = json.dumps(
+            fact_delta, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        payload = (FACT_DELTA_NORMALIZATION_VERSION + "\n" + canonical).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    @staticmethod
     def _time_interval(value: str, precision: str, source_timezone: str | None) -> tuple[datetime, datetime]:
         if precision not in {"instant","hour","day"}:
             raise ValueError("Unsupported effective-time precision")
         if precision in {"hour","day"} and not source_timezone:
             raise ValueError("hour/day precision requires an IANA source timezone")
         zone=ZoneInfo(source_timezone) if source_timezone else None
+        def resolve_local(naive: datetime) -> datetime:
+            if zone is None:
+                raise ValueError("local precision requires an IANA source timezone")
+            candidates = [naive.replace(tzinfo=zone, fold=fold) for fold in (0, 1)]
+            valid = [candidate for candidate in candidates
+                     if candidate.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) == naive]
+            if not valid:
+                raise ValueError("effective time falls in a nonexistent local-time interval")
+            offsets = {candidate.utcoffset() for candidate in valid}
+            if len(offsets) > 1:
+                raise ValueError("effective time is ambiguous in the source timezone")
+            return valid[0]
         if precision=="day":
             local_date=date.fromisoformat(value)
-            start=datetime.combine(local_date,time.min,tzinfo=zone)
-            end=datetime.combine(local_date+timedelta(days=1),time.min,tzinfo=zone)
+            start=resolve_local(datetime.combine(local_date,time.min))
+            end=resolve_local(datetime.combine(local_date+timedelta(days=1),time.min))
         elif precision=="hour":
             date_part, hour_part=value.split("T",1)
+            if len(hour_part) != 2 or not hour_part.isdigit():
+                raise ValueError("hour precision must use YYYY-MM-DDTHH")
             local_date=date.fromisoformat(date_part)
-            start=datetime(
-                local_date.year,local_date.month,local_date.day,int(hour_part),tzinfo=zone
-            )
-            end=start+timedelta(hours=1)
+            start=resolve_local(datetime(
+                local_date.year,local_date.month,local_date.day,int(hour_part),tzinfo=timezone.utc
+            ).replace(tzinfo=None))
+            end=start.astimezone(timezone.utc)+timedelta(hours=1)
+            end=end.astimezone(zone)
         else:
             start=datetime.fromisoformat(value.replace("Z","+00:00"))
             if start.tzinfo is None or start.utcoffset() is None:
@@ -68,6 +95,8 @@ class T06Ledger:
     ) -> dict[str, Any]:
         if update_type == "reaction":
             raise ValueError("Use create_reaction so reaction relationship review is explicit")
+        # Never trust a caller-supplied digest: derive the identity hash from the stored fact delta.
+        normalized_fact_delta_hash = self._normalized_fact_delta_hash(fact_delta)
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
             raise ValueError("Candidate requires a non-empty unique evidence list")
         if update_type not in {"substantive_update","correction","retraction"}:
@@ -95,6 +124,31 @@ class T06Ledger:
         try:
             if not self._exists("event","event_id",event_id):
                 raise ValueError("Unknown event")
+            if transition_instance_id is not None:
+                approved_instance = self.db.execute(
+                    """SELECT u.update_id,u.event_id,u.update_type,u.effective_time,i.time_precision,
+                              i.normalized_fact_delta_hash,i.target_update_id,i.transition_classification,
+                              i.transition_family_key,i.transition_state_key
+                       FROM event_update u JOIN event_update_t06_identity i USING(update_id)
+                       WHERE i.transition_instance_id=?""",
+                    (transition_instance_id,),
+                ).fetchall()
+                if len(approved_instance) != 1:
+                    raise ValueError("transition_instance_id must reference one existing human-approved occurrence")
+                occurrence = approved_instance[0]
+                expected_identity = (
+                    event_id, update_type, effective_time, time_precision,
+                    normalized_fact_delta_hash, target_update_id, transition_classification,
+                    transition_family_key, transition_state_key,
+                )
+                stored_identity = (
+                    occurrence["event_id"], occurrence["update_type"], occurrence["effective_time"],
+                    occurrence["time_precision"], occurrence["normalized_fact_delta_hash"],
+                    occurrence["target_update_id"], occurrence["transition_classification"],
+                    occurrence["transition_family_key"], occurrence["transition_state_key"],
+                )
+                if stored_identity != expected_identity:
+                    raise ValueError("transition_instance_id may only identify the exact approved recurrence key")
             for article_id in evidence_article_ids:
                 if not self.db.execute(
                     "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
@@ -399,6 +453,8 @@ class T06Ledger:
     ) -> str:
         if not review_reason.strip():
             raise ValueError("review_reason is mandatory")
+        # Candidate/review identity is always tied to canonical fact content, not caller metadata.
+        normalized_fact_delta_hash = self._normalized_fact_delta_hash(fact_delta)
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
             raise ValueError("Review requires a non-empty unique evidence list")
         if transition_classification == "transition":
@@ -874,6 +930,8 @@ class T06Ledger:
     ) -> None:
         if actor_type != "human":
             raise ValueError("Reaction relationship root requires a human actor")
+        if verification_status != "unverified":
+            raise ValueError("Reaction creation cannot self-assert verification status")
         if not rationale.strip():
             raise ValueError("Reaction relationship rationale is mandatory")
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
@@ -884,12 +942,29 @@ class T06Ledger:
                 raise ValueError("Unknown event")
             if related_update_id is not None:
                 target=self.db.execute(
-                    "SELECT event_id FROM event_update WHERE update_id=?",(related_update_id,)
+                    "SELECT event_id,update_type FROM event_update WHERE update_id=?",(related_update_id,)
                 ).fetchone()
                 if target is None or target["event_id"] != event_id:
                     raise ValueError("Reaction related_update_id must exist in the same event")
                 if self._exists("update_record_status_decision", "update_id", related_update_id):
                     raise ValueError("Reaction cannot relate to a voided update")
+                cursor = related_update_id
+                visited = {update_id}
+                while cursor is not None:
+                    if cursor in visited:
+                        raise ValueError("Reaction relationship dependency cycle rejected")
+                    visited.add(cursor)
+                    current = self.db.execute(
+                        "SELECT update_type FROM event_update WHERE update_id=?", (cursor,)
+                    ).fetchone()
+                    if current is None:
+                        raise ValueError("Reaction relationship target is missing")
+                    if self._exists("update_record_status_decision", "update_id", cursor):
+                        raise ValueError("Reaction relationship chain reaches a voided update")
+                    if current["update_type"] != "reaction":
+                        break
+                    parent = self.relationship_projection(cursor)
+                    cursor = parent["related_update_id"] if parent else None
             for article_id in evidence_article_ids:
                 if not self.db.execute(
                     "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
@@ -911,7 +986,7 @@ class T06Ledger:
                 (update_id,time_precision,normalized_fact_delta_hash,
                  transition_classification,related_update_id)
                 VALUES (?,?,?,?,?)""",
-                (update_id,"instant",hashlib.sha256(json.dumps(fact_delta,ensure_ascii=False,sort_keys=True).encode("utf-8")).hexdigest(),
+                (update_id,"instant",self._normalized_fact_delta_hash(fact_delta),
                  "non_transition",related_update_id),
             )
             for article_id in evidence_article_ids:

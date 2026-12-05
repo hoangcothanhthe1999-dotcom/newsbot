@@ -65,53 +65,28 @@ def test_schema_creates_all_logical_tables_and_integrity_is_clean(tmp_path):
         assert store.foreign_key_check() == []
 
 
-def test_article_event_and_update_rows_are_appended_without_overwriting(tmp_path):
+def test_t06_update_rows_are_appended_without_overwriting(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
-        store.append("article", article_record())
-        store.append("event", event_record())
-        store.append(
-            "event_article",
-            {
-                "relation_id": "REL-001",
-                "event_id": "EVT-001",
-                "article_id": "ART-001",
-                "classification": "new_event",
-                "match_confidence": "high",
-                "decision_rationale": "First event record.",
-                "review_status": "reviewed",
-                "created_at": "2026-12-01T08:03:00Z",
-            },
+        _seed_candidate_event(store, "EVT-001", ("ART-001",))
+        ledger = T06Ledger(store)
+        first = ledger.record_candidate(
+            update_id="UPD-001", review_id="REV-001", event_id="EVT-001",
+            update_type="substantive_update", effective_time="2026-12-01T10:00:00Z",
+            time_precision="instant", source_timezone="UTC", fact_delta={"meeting":"completed"},
+            normalized_fact_delta_hash="caller-hash-ignored", evidence_article_ids=["ART-001"],
+            reported_time="2026-12-01T10:05:00Z", created_at="2026-12-01T10:06:00Z",
+            transition_classification="non_transition",
         )
-        store.append(
-            "event_update",
-            {
-                "update_id": "UPD-001",
-                "event_id": "EVT-001",
-                "update_type": "substantive_update",
-                "effective_time": "2026-12-01T10:00:00Z",
-                "reported_time": "2026-12-01T10:05:00Z",
-                "fact_delta_json": {"meeting": "completed"},
-                "evidence_article_ids_json": ["ART-001"],
-                "confidence_band": "high",
-                "verification_status": "partially_verified",
-            },
+        second = ledger.record_candidate(
+            update_id="UPD-002", review_id="REV-002", event_id="EVT-001",
+            update_type="correction", effective_time="2026-12-01T11:00:00Z",
+            time_precision="instant", source_timezone="UTC",
+            fact_delta={"meeting_date":{"old":"Dec 1","new":"Dec 2"}},
+            normalized_fact_delta_hash="caller-hash-ignored", evidence_article_ids=["ART-001"],
+            reported_time="2026-12-01T11:05:00Z", created_at="2026-12-01T11:06:00Z",
+            transition_classification="non_transition", target_update_id="UPD-001",
         )
-        store.append(
-            "event_update",
-            {
-                "update_id": "UPD-002",
-                "event_id": "EVT-001",
-                "update_type": "correction",
-                "effective_time": "2026-12-01T10:00:00Z",
-                "reported_time": "2026-12-01T11:00:00Z",
-                "fact_delta_json": {"meeting_date": {"old": "Dec 1", "new": "Dec 2"}},
-                "evidence_article_ids_json": ["ART-001"],
-                "confidence_band": "high",
-                "verification_status": "verified",
-                "supersedes_update_id": "UPD-001",
-            },
-        )
-
+        assert first["action"] == second["action"] == "created"
         updates = store.rows("event_update")
         assert [row["update_id"] for row in updates] == ["UPD-001", "UPD-002"]
         assert updates[0]["fact_delta_json"] == '{"meeting": "completed"}'
@@ -122,35 +97,17 @@ def test_article_event_and_update_rows_are_appended_without_overwriting(tmp_path
 
 def test_event_update_rejects_evidence_not_linked_to_same_event(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
-        store.append("article", article_record("ART-001"))
-        store.append("article", article_record("ART-002", original_url="https://example.org/other"))
-        store.append("event", event_record())
-        store.append(
-            "event_article",
-            {
-                "relation_id": "REL-001",
-                "event_id": "EVT-001",
-                "article_id": "ART-001",
-                "classification": "new_event",
-                "match_confidence": "high",
-                "decision_rationale": "Linked source.",
-                "review_status": "reviewed",
-                "created_at": "2026-12-01T08:03:00Z",
-            },
-        )
+        _seed_candidate_event(store, "EVT-001", ("ART-001", "ART-002"))
+        # ART-002 is linked to the event by this fixture; create a second event with no ART-002 link.
+        store.append("event", event_record("EVT-002"))
         with pytest.raises(ValueError, match="not linked to event"):
-            store.append(
-                "event_update",
-                {
-                    "update_id": "UPD-ORPHAN",
-                    "event_id": "EVT-001",
-                    "update_type": "substantive_update",
-                    "reported_time": "2026-12-01T10:00:00Z",
-                    "fact_delta_json": {"status": "changed"},
-                    "evidence_article_ids_json": ["ART-002"],
-                    "confidence_band": "medium",
-                    "verification_status": "unverified",
-                },
+            T06Ledger(store).record_candidate(
+                update_id="UPD-ORPHAN", review_id="REV-ORPHAN", event_id="EVT-002",
+                update_type="substantive_update", effective_time="2026-12-01T10:00:00Z",
+                time_precision="instant", source_timezone="UTC", fact_delta={"status":"changed"},
+                normalized_fact_delta_hash="caller-hash", evidence_article_ids=["ART-002"],
+                reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:01:00Z",
+                transition_classification="non_transition",
             )
 
 
@@ -252,55 +209,36 @@ def test_claims_and_evidence_keep_attribution_and_source_independence(tmp_path):
         assert evidence["independence_group"] == "same-official-statement-001"
 
 
-def test_merge_and_split_are_explicit_audited_operations(tmp_path):
+def test_merge_and_split_are_rejected_in_a1_before_writes(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
         for event_id in ("EVT-OLD-1", "EVT-OLD-2", "EVT-MERGED", "EVT-NEW-1", "EVT-NEW-2"):
             store.append("event", event_record(event_id))
-        store.append(
-            "event_operation",
-            {
-                "operation_id": "OP-001",
-                "operation_type": "merge",
-                "source_event_ids_json": ["EVT-OLD-1", "EVT-OLD-2"],
-                "resulting_event_ids_json": ["EVT-MERGED"],
-                "rationale": "Reviewed duplicate event records.",
-                "created_at": "2026-12-01T12:00:00Z",
-            },
-        )
-        store.append(
-            "event_operation",
-            {
-                "operation_id": "OP-002",
-                "operation_type": "split",
-                "source_event_ids_json": ["EVT-MERGED"],
-                "resulting_event_ids_json": ["EVT-NEW-1", "EVT-NEW-2"],
-                "rationale": "Two distinct operations were previously conflated.",
-                "created_at": "2026-12-01T13:00:00Z",
-            },
-        )
-
-        operations = store.rows("event_operation")
-        assert len(operations) == 2
-        assert operations[0]["operation_type"] == "merge"
-        assert operations[1]["operation_type"] == "split"
+        for operation_type, sources, targets in (
+            ("merge", ["EVT-OLD-1", "EVT-OLD-2"], ["EVT-MERGED"]),
+            ("split", ["EVT-MERGED"], ["EVT-NEW-1", "EVT-NEW-2"]),
+            ("undo", ["EVT-MERGED"], ["EVT-OLD-1", "EVT-OLD-2"]),
+        ):
+            with pytest.raises(ValueError, match="controlled by T06/A1"):
+                store.append("event_operation", {
+                    "operation_id": f"OP-{operation_type}", "operation_type": operation_type,
+                    "source_event_ids_json": sources, "resulting_event_ids_json": targets,
+                    "rationale": "A1 must reject operations before writes.",
+                    "created_at": "2026-12-01T12:00:00Z",
+                })
+        assert store.count("event_operation") == 0
 
 
-def test_event_operation_rejects_unknown_event_references(tmp_path):
-    with (
-        EventStore(tmp_path / "events.sqlite") as store,
-        pytest.raises(ValueError, match="unknown event ID"),
-    ):
-        store.append(
-            "event_operation",
-            {
-                "operation_id": "OP-BAD",
-                "operation_type": "merge",
+def test_event_operation_rejects_all_generic_writes_in_a1(tmp_path):
+    with EventStore(tmp_path / "events.sqlite") as store:
+        with pytest.raises(ValueError, match="controlled by T06/A1"):
+            store.append("event_operation", {
+                "operation_id": "OP-BAD", "operation_type": "merge",
                 "source_event_ids_json": ["EVT-MISSING"],
                 "resulting_event_ids_json": ["EVT-ALSO-MISSING"],
-                "rationale": "Must fail closed.",
+                "rationale": "A1 rejects before object validation or writes.",
                 "created_at": "2026-12-01T12:00:00Z",
-            },
-        )
+            })
+        assert store.count("event_operation") == 0
 
 
 def test_invalid_enum_unknown_column_and_unknown_table_fail_closed(tmp_path):
@@ -335,35 +273,26 @@ def test_event_store_rejects_unsupported_schema_version(tmp_path):
 
 def test_correction_cannot_supersede_an_update_from_another_event(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
-        store.append("event", event_record("EVT-001"))
-        store.append("event", event_record("EVT-002"))
-        store.append(
-            "event_update",
-            {
-                "update_id": "UPD-001",
-                "event_id": "EVT-001",
-                "update_type": "substantive_update",
-                "reported_time": "2026-12-01T10:00:00Z",
-                "fact_delta_json": {"status": "ongoing"},
-                "evidence_article_ids_json": [],
-                "confidence_band": "medium",
-                "verification_status": "unverified",
-            },
+        _seed_candidate_event(store, "EVT-001", ("ART-001",))
+        _seed_candidate_event(store, "EVT-002", ("ART-002",))
+        ledger = T06Ledger(store)
+        ledger.record_candidate(
+            update_id="UPD-001", review_id="REV-001", event_id="EVT-001",
+            update_type="substantive_update", effective_time="2026-12-01T10:00:00Z",
+            time_precision="instant", source_timezone="UTC", fact_delta={"status":"ongoing"},
+            normalized_fact_delta_hash="caller-hash", evidence_article_ids=["ART-001"],
+            reported_time="2026-12-01T10:00:00Z", created_at="2026-12-01T10:01:00Z",
+            transition_classification="non_transition",
         )
-        with pytest.raises(sqlite3.IntegrityError, match="same event"):
-            store.append(
-                "event_update",
-                {
-                    "update_id": "UPD-002",
-                    "event_id": "EVT-002",
-                    "update_type": "correction",
-                    "reported_time": "2026-12-01T11:00:00Z",
-                    "fact_delta_json": {"date": {"old": "Dec 1", "new": "Dec 2"}},
-                    "evidence_article_ids_json": [],
-                    "confidence_band": "high",
-                    "verification_status": "verified",
-                    "supersedes_update_id": "UPD-001",
-                },
+        with pytest.raises(ValueError, match="same event"):
+            ledger.record_candidate(
+                update_id="UPD-002", review_id="REV-002", event_id="EVT-002",
+                update_type="correction", effective_time="2026-12-01T11:00:00Z",
+                time_precision="instant", source_timezone="UTC",
+                fact_delta={"date":{"old":"Dec 1","new":"Dec 2"}},
+                normalized_fact_delta_hash="caller-hash", evidence_article_ids=["ART-002"],
+                reported_time="2026-12-01T11:00:00Z", created_at="2026-12-01T11:01:00Z",
+                transition_classification="non_transition", target_update_id="UPD-001",
             )
 
 
@@ -542,6 +471,19 @@ def _seed_t06_events(store):
                 '{}','[]','medium','unverified')"""
     )
     store.connection.commit()
+
+
+def test_t06_reaction_cannot_self_assert_verified_status(tmp_path):
+    with EventStore(tmp_path / "t06-reaction-verification-gate.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1",))
+        with pytest.raises(ValueError, match="cannot self-assert verification status"):
+            T06Ledger(store).create_reaction(
+                update_id="REACTION-VERIFIED", event_id="EVT-CANDIDATE",
+                reported_time="2026-12-05T00:00:00Z", fact_delta={"reaction":"confirmed"},
+                evidence_article_ids=["ART-C1"], verification_status="verified",
+                rationale="Synthetic test", decided_at="2026-12-05T00:01:00Z",
+            )
+        assert store.count("event_update") == 0
 
 
 def test_reaction_with_null_related_update_creates_no_relationship_root(tmp_path):
@@ -780,12 +722,13 @@ def test_publication_revoke_rejected_when_it_would_restore_published_voided_reco
 def test_void_rejected_while_valid_correction_dependency_exists(tmp_path):
     with EventStore(tmp_path / "t06-void.sqlite") as store:
         _seed_t06_events(store)
-        store.append("event_update", {
-            "update_id":"UPD-CORRECTION", "event_id":"EVT-T06", "update_type":"correction",
-            "reported_time":"2026-12-04T10:00:00Z", "fact_delta_json":{"corrected":True},
-            "evidence_article_ids_json":[], "confidence_band":"high",
-            "verification_status":"unverified",
-        })
+        store.connection.execute(
+            """INSERT INTO event_update
+            (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,
+             confidence_band,verification_status)
+            VALUES ('UPD-CORRECTION','EVT-T06','correction','2026-12-04T10:00:00Z',
+                    '{"corrected":true}','[]','high','unverified')"""
+        )
         store.connection.execute(
             """INSERT INTO event_update_t06_identity
             (update_id,time_precision,normalized_fact_delta_hash,transition_classification,target_update_id)
@@ -800,6 +743,23 @@ def test_void_rejected_while_valid_correction_dependency_exists(tmp_path):
         assert store.connection.execute(
             "SELECT COUNT(*) FROM update_record_status_decision WHERE update_id='UPD-PARENT'"
         ).fetchone()[0] == 0
+
+def test_generic_append_cannot_bypass_t06_or_a1_operation_gates(tmp_path):
+    with EventStore(tmp_path / "generic-write-guard.sqlite") as store:
+        for table in (
+            "event_update", "event_update_t06_identity", "event_update_review",
+            "event_update_review_evidence", "event_update_review_decision",
+            "update_decision", "update_record_status_decision",
+            "update_relationship_decision", "update_evidence", "event_operation",
+        ):
+            with pytest.raises(ValueError, match="controlled by T06/A1"):
+                store.append(table, {})
+        with pytest.raises(ValueError, match="generic append_batch"):
+            store.append_batch([("event_operation", {})])
+        assert not store.connection.in_transaction
+        assert store.count("event_update") == 0
+        assert store.connection.execute("SELECT COUNT(*) FROM event_operation").fetchone()[0] == 0
+
 
 def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
     path = tmp_path / "reopen.sqlite"
@@ -872,6 +832,27 @@ def _record_transition(ledger, *, update_id, review_id, state, day, article_id,
     )
 
 
+def test_t06_caller_cannot_mint_transition_instance_id(tmp_path):
+    with EventStore(tmp_path / "t06-no-forged-instance.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        with pytest.raises(ValueError, match="existing human-approved occurrence"):
+            _record_transition(
+                ledger, update_id="UPD-FORGED", review_id="REV-FORGED",
+                state="closed", day="2026-12-01", article_id="ART-C1",
+                instance_id="CALLER-INVENTED-ID",
+            )
+        assert store.count("event_update") == 0
+        assert store.connection.execute("SELECT COUNT(*) FROM event_update_review").fetchone()[0] == 0
+
+
+def test_t06_rejects_ambiguous_and_nonexistent_local_hours():
+    with pytest.raises(ValueError, match="ambiguous"):
+        T06Ledger._time_interval("2026-11-01T01", "hour", "America/New_York")
+    with pytest.raises(ValueError, match="nonexistent"):
+        T06Ledger._time_interval("2026-03-08T02", "hour", "America/New_York")
+
+
 def test_t06_close_open_close_day_precision_routes_third_transition_to_review(tmp_path):
     with EventStore(tmp_path / "t06-transition.sqlite") as store:
         _seed_candidate_event(store)
@@ -901,6 +882,33 @@ def test_t06_close_open_close_day_precision_routes_third_transition_to_review(tm
         assert review["transition_family_key"] == "EVT-CANDIDATE|checkpoint-X|access-status"
         assert review["transition_state_key"] == "closed"
         assert review["time_precision"] == "day"
+
+
+def test_t06_caller_hash_cannot_alias_different_fact_deltas(tmp_path):
+    with EventStore(tmp_path / "t06-caller-hash.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        common = {
+            "event_id": "EVT-CANDIDATE", "update_type": "substantive_update",
+            "effective_time": "2026-12-01", "time_precision": "day",
+            "source_timezone": "Asia/Phnom_Penh", "normalized_fact_delta_hash": "same-caller-hash",
+            "evidence_article_ids": ["ART-C1"], "reported_time": "2026-12-01T10:00:00Z",
+            "created_at": "2026-12-01T10:05:00Z", "transition_classification": "non_transition",
+        }
+        first = ledger.record_candidate(
+            update_id="UPD-HASH-A", review_id="REV-HASH-A", fact_delta={"status":"closed"}, **common
+        )
+        second = ledger.record_candidate(
+            update_id="UPD-HASH-B", review_id="REV-HASH-B", fact_delta={"status":"open"},
+            **{**common, "evidence_article_ids": ["ART-C2"]},
+        )
+        assert first["action"] == "created"
+        assert second["action"] == "created"
+        hashes = store.connection.execute(
+            "SELECT normalized_fact_delta_hash FROM event_update_t06_identity "
+            "WHERE update_id IN ('UPD-HASH-A','UPD-HASH-B') ORDER BY update_id"
+        ).fetchall()
+        assert hashes[0][0] != hashes[1][0]
 
 
 def test_t06_exact_transition_duplicate_adds_evidence_without_new_update(tmp_path):
@@ -1752,30 +1760,48 @@ def test_t06_replacement_chain_uses_voided_tail_and_preserves_audit_links(tmp_pa
 
 def test_t06_replacement_inherits_transition_instance_after_void_without_collision(tmp_path):
     with EventStore(tmp_path / "t06-transition-replacement.sqlite") as store:
-        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2", "ART-C3", "ART-C4"))
         ledger = T06Ledger(store)
-        original = _record_transition(
-            ledger, update_id="UPD-TRANS-OLD", review_id="REV-TRANS-OLD",
+        _record_transition(
+            ledger, update_id="UPD-TRANS-CLOSE-1", review_id="REV-TRANS-CLOSE-1",
             state="closed", day="2026-12-01", article_id="ART-C1",
-            instance_id="INSTANCE-CLOSE-1",
         )
-        assert original["action"] == "created"
+        _record_transition(
+            ledger, update_id="UPD-TRANS-OPEN", review_id="REV-TRANS-OPEN",
+            state="open", day="2026-12-02", article_id="ART-C2",
+        )
+        recurrence = _record_transition(
+            ledger, update_id="UPD-TRANS-OLD", review_id="REV-TRANS-OLD",
+            state="closed", day="2026-12-03", article_id="ART-C3",
+        )
+        assert recurrence["action"] == "manual_review"
+        ledger.decide_review(
+            decision_id="REVDEC-TRANS-OLD", review_id=recurrence["review_id"],
+            outcome="approved_new", update_id="UPD-TRANS-OLD",
+            rationale="Human approves a distinct recurrence",
+            evidence_article_ids=["ART-C3"], decided_at="2026-12-03T10:00:00Z",
+            resolved_effective_time="2026-12-03", resolved_time_precision="day",
+            resolved_source_timezone="Asia/Phnom_Penh",
+            resolved_transition_classification="transition",
+            resolved_transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+            resolved_transition_state_key="closed", transition_instance_id="INSTANCE-CLOSE-1",
+        )
         ledger.void_update(
             decision_id="VOID-TRANS-OLD", update_id="UPD-TRANS-OLD",
-            rationale="Invalid original transition", decided_at="2026-12-02T10:00:00Z",
+            rationale="Invalid original transition", decided_at="2026-12-04T10:00:00Z",
         )
         candidate = _record_transition(
             ledger, update_id="UPD-TRANS-NEW-CANDIDATE", review_id="REV-TRANS-NEW",
-            state="closed", day="2026-12-01", article_id="ART-C2",
+            state="closed", day="2026-12-03", article_id="ART-C4",
             instance_id="INSTANCE-CLOSE-1",
         )
         assert candidate["action"] == "manual_review"
         ledger.decide_review(
             decision_id="REVDEC-TRANS-NEW", review_id=candidate["review_id"],
             outcome="approved_new", update_id="UPD-TRANS-NEW",
-            rationale="Human approves replacement of the voided transition",
-            evidence_article_ids=["ART-C2"], decided_at="2026-12-03T10:00:00Z",
-            resolved_effective_time="2026-12-01", resolved_time_precision="day",
+            rationale="Human approves replacement of the voided recurrence",
+            evidence_article_ids=["ART-C4"], decided_at="2026-12-04T10:00:00Z",
+            resolved_effective_time="2026-12-03", resolved_time_precision="day",
             resolved_source_timezone="Asia/Phnom_Penh",
             resolved_transition_classification="transition",
             resolved_transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
