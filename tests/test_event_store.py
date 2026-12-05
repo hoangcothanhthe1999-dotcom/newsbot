@@ -352,7 +352,7 @@ def test_event_store_rejects_remote_database_urls(tmp_path):
         EventStore("https://database.example/events.sqlite")
 
 
-@pytest.mark.parametrize("unsupported_version", ["5", "999"])
+@pytest.mark.parametrize("unsupported_version", ["4", "5", "6", "999"])
 def test_event_store_rejects_unsupported_schema_version(tmp_path, unsupported_version):
     path = tmp_path / "old.sqlite"
     connection = sqlite3.connect(path)
