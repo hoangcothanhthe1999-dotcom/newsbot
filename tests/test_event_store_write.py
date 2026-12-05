@@ -126,7 +126,7 @@ def test_public_read_surface_rejects_write_statements(tmp_path: Path) -> None:
 def test_nested_batch_rejected(tmp_path: Path) -> None:
     path = tmp_path / "nested.sqlite"
     create_database(path)
-    with (
+    with (  # noqa: SIM117 - nested batches are the behavior under test
         SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
         store.write_batch(),
     ):
