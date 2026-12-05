@@ -260,12 +260,13 @@ def test_event_store_rejects_remote_database_urls(tmp_path):
         EventStore("https://database.example/events.sqlite")
 
 
-def test_event_store_rejects_unsupported_schema_version(tmp_path):
+@pytest.mark.parametrize("unsupported_version", ["5", "999"])
+def test_event_store_rejects_unsupported_schema_version(tmp_path, unsupported_version):
     path = tmp_path / "old.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     connection.execute(
-        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', '999')"
+        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)", (unsupported_version,)
     )
     connection.commit()
     connection.close()
@@ -425,7 +426,20 @@ def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
         assert {"review_reason", "time_issue", "transition_classification"} <= review_columns
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "5"
+        ).fetchone()["value"] == "6"
+
+
+def test_schema_meta_is_immutable(tmp_path):
+    with EventStore(tmp_path / "schema-meta.sqlite") as store:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only table: schema_meta"):
+            store.connection.execute("UPDATE schema_meta SET value='999' WHERE key='schema_version'")
+        store.connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="append-only table: schema_meta"):
+            store.connection.execute("DELETE FROM schema_meta WHERE key='schema_version'")
+        store.connection.rollback()
+        assert store.connection.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()["value"] == "6"
 
 
 def test_unversioned_nonempty_database_is_rejected_before_ddl(tmp_path):
@@ -811,27 +825,27 @@ def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
     with EventStore(path) as first:
         assert first.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "5"
+        ).fetchone()["value"] == "6"
     with EventStore(path) as second:
         assert second.integrity_check() == "ok"
         assert second.foreign_key_check() == []
         assert second.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "5"
+        ).fetchone()["value"] == "6"
 
 
-def test_malformed_v5_schema_is_rejected_before_repair_ddl(tmp_path):
+def test_malformed_v6_schema_is_rejected_before_repair_ddl(tmp_path):
     path = tmp_path / "malformed.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','5')")
+    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','6')")
     connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY)")
     connection.commit()
     before = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
     ).fetchall()
     connection.close()
-    with pytest.raises(RuntimeError, match="Malformed schema v5"):
+    with pytest.raises(RuntimeError, match="Malformed schema v6"):
         EventStore(path)
     connection = sqlite3.connect(path)
     after = connection.execute(
