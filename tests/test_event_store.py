@@ -194,6 +194,7 @@ def test_claims_and_evidence_keep_attribution_and_source_independence(tmp_path):
             "evidence",
             {
                 "evidence_id": "EVD-001",
+                "event_id": "EVT-001",
                 "article_id": "ART-001",
                 "claim_id": "CLM-001",
                 "evidence_type": "official_statement",
@@ -209,6 +210,97 @@ def test_claims_and_evidence_keep_attribution_and_source_independence(tmp_path):
         assert claim["attribution"] == "Cambodian Government said"
         assert claim["verification_status"] == "unverified"
         assert evidence["independence_group"] == "same-official-statement-001"
+
+
+def test_claim_can_link_cross_article_evidence_only_within_same_event(tmp_path):
+    with EventStore(tmp_path / "cross-article-evidence.sqlite") as store:
+        store.append("article", article_record("ART-CLAIM"))
+        store.append("article", article_record("ART-EVIDENCE", source_family="independent-wire"))
+        store.append("article", article_record("ART-OTHER"))
+        store.append("entity", {
+            "entity_id": "ACTOR-CPC", "entity_type": "government",
+            "canonical_name": "Cambodian Government", "created_at": "2026-12-01T08:00:00Z",
+        })
+        store.append("event", event_record("EVT-001"))
+        store.append("event", event_record("EVT-OTHER"))
+        for relation_id, event_id, article_id in (
+            ("REL-CLAIM", "EVT-001", "ART-CLAIM"),
+            ("REL-EVIDENCE", "EVT-001", "ART-EVIDENCE"),
+            ("REL-OTHER", "EVT-OTHER", "ART-OTHER"),
+        ):
+            store.append("event_article", {
+                "relation_id": relation_id, "event_id": event_id, "article_id": article_id,
+                "classification": "duplicate", "match_confidence": "high",
+                "decision_rationale": "Membership explicitly linked to event.",
+                "review_status": "reviewed", "created_at": "2026-12-01T08:03:00Z",
+            })
+        store.append("claim", {
+            "claim_id": "CLM-CROSS", "event_id": "EVT-001", "article_id": "ART-CLAIM",
+            "subject_id": "ACTOR-CPC", "predicate": "announced", "object_value": "ceasefire talks",
+            "valid_time": "2026-12-01T08:00:00Z", "reported_time": "2026-12-01T08:02:00Z",
+            "attribution": "Cambodian Government said", "verification_status": "unverified",
+        })
+        store.append("evidence", {
+            "evidence_id": "EVD-CROSS", "event_id": "EVT-001", "article_id": "ART-EVIDENCE",
+            "claim_id": "CLM-CROSS", "evidence_type": "independent_report",
+            "source_family": "independent-wire", "independence_group": "wire-report-2",
+            "excerpt_or_locator": "paragraph 4", "captured_at": "2026-12-01T08:04:00Z",
+        })
+        assert store.rows("evidence")[0]["article_id"] == "ART-EVIDENCE"
+
+        with pytest.raises(sqlite3.IntegrityError):
+            store.append("evidence", {
+                "evidence_id": "EVD-WRONG-EVENT", "event_id": "EVT-OTHER",
+                "article_id": "ART-OTHER", "claim_id": "CLM-CROSS",
+                "evidence_type": "independent_report", "source_family": "other",
+                "independence_group": "other-group", "excerpt_or_locator": "paragraph 1",
+                "captured_at": "2026-12-01T08:05:00Z",
+            })
+
+
+def test_claim_verification_fails_closed_without_supported_scope_and_eligibility(tmp_path):
+    with EventStore(tmp_path / "verification-guard.sqlite") as store:
+        store.append("article", article_record())
+        store.append("entity", {
+            "entity_id": "ACTOR-CPC", "entity_type": "government",
+            "canonical_name": "Cambodian Government", "created_at": "2026-12-01T08:00:00Z",
+        })
+        store.append("event", event_record())
+        store.append("event_article", {
+            "relation_id": "REL-VERIFY", "event_id": "EVT-001", "article_id": "ART-001",
+            "classification": "new_event", "match_confidence": "high",
+            "decision_rationale": "Article is linked to this event.",
+            "review_status": "reviewed", "created_at": "2026-12-01T08:03:00Z",
+        })
+        claim = {
+            "claim_id": "CLM-VERIFY", "event_id": "EVT-001", "article_id": "ART-001",
+            "subject_id": "ACTOR-CPC", "predicate": "announced", "object_value": "ceasefire talks",
+            "valid_time": "2026-12-01T08:00:00Z", "reported_time": "2026-12-01T08:02:00Z",
+            "attribution": "Cambodian Government said",
+        }
+        for status in ("verified", "partially_verified"):
+            with pytest.raises(ValueError, match="supported scope"):
+                store.append("claim", {
+                    **claim, "claim_id": "CLM-" + status, "verification_status": status
+                })
+
+        with pytest.raises(sqlite3.IntegrityError, match="qualifying evidence"):
+            store.connection.execute(
+                "INSERT INTO claim(claim_id,event_id,article_id,subject_id,predicate,object_value,"
+                "valid_time,reported_time,attribution,verification_status) "
+                "VALUES ('CLM-DIRECT','EVT-001','ART-001','ACTOR-CPC','announced','talks',"
+                "'2026-12-01T08:00:00Z','2026-12-01T08:02:00Z','Cambodian Government said','verified')"
+            )
+        store.connection.rollback()
+
+        with pytest.raises(sqlite3.IntegrityError, match="qualifying evidence"):
+            store.connection.execute(
+                "INSERT INTO event_update(update_id,event_id,update_type,effective_time,reported_time,"
+                "fact_delta_json,evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id) "
+                "VALUES ('UPD-DIRECT','EVT-001','substantive_update','2026-12-01',"
+                "'2026-12-01T08:04:00Z','{}','[]','high','partially_verified',NULL)"
+            )
+        store.connection.rollback()
 
 
 def test_merge_and_split_are_rejected_in_a1_before_writes(tmp_path):
@@ -352,6 +444,7 @@ def test_claim_and_evidence_must_match_the_same_event_article(tmp_path):
                 "evidence",
                 {
                     "evidence_id": "EVD-WRONG-ARTICLE",
+                    "event_id": "EVT-001",
                     "article_id": "ART-002",
                     "claim_id": "CLM-001",
                     "evidence_type": "official_statement",
@@ -426,7 +519,7 @@ def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
         assert {"review_reason", "time_issue", "transition_classification"} <= review_columns
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "6"
+        ).fetchone()["value"] == "7"
 
 
 def test_schema_meta_is_immutable(tmp_path):
@@ -439,7 +532,7 @@ def test_schema_meta_is_immutable(tmp_path):
         store.connection.rollback()
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "6"
+        ).fetchone()["value"] == "7"
 
 
 def test_unversioned_nonempty_database_is_rejected_before_ddl(tmp_path):
@@ -825,27 +918,27 @@ def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
     with EventStore(path) as first:
         assert first.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "6"
+        ).fetchone()["value"] == "7"
     with EventStore(path) as second:
         assert second.integrity_check() == "ok"
         assert second.foreign_key_check() == []
         assert second.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "6"
+        ).fetchone()["value"] == "7"
 
 
-def test_malformed_v6_schema_is_rejected_before_repair_ddl(tmp_path):
+def test_malformed_v7_schema_is_rejected_before_repair_ddl(tmp_path):
     path = tmp_path / "malformed.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','6')")
+    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','7')")
     connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY)")
     connection.commit()
     before = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
     ).fetchall()
     connection.close()
-    with pytest.raises(RuntimeError, match="Malformed schema v6"):
+    with pytest.raises(RuntimeError, match="Malformed schema v7"):
         EventStore(path)
     connection = sqlite3.connect(path)
     after = connection.execute(
@@ -1771,7 +1864,7 @@ def test_t06_sql_triggers_reject_active_duplicate_identity_and_nonvoided_replace
             "fact_delta_json,evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id) "
             "VALUES ('UPD-SQL-DUP','EVT-CANDIDATE','substantive_update','2026-12-01','2026-12-01T10:00:00Z',"
             "'{\"checkpoint\":\"X\",\"status\":\"closed\"}','[\"ART-C2\"]',"
-            "'high','verified',NULL)"
+            "'high','unverified',NULL)"
         )
         with pytest.raises(sqlite3.IntegrityError, match="active T06 identity already exists"):
             db.execute(
