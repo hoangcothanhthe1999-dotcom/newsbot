@@ -10,7 +10,8 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from re import DOTALL, IGNORECASE, compile as re_compile
+from re import DOTALL, IGNORECASE
+from re import compile as re_compile
 from types import TracebackType
 from typing import Any, Self
 
