@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
 # Generic append APIs must never be an alternate write path around those invariants.
@@ -55,7 +55,7 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "valid_from", "valid_to", "created_at",
     ),
     "evidence": (
-        "evidence_id", "article_id", "claim_id", "evidence_type", "source_family",
+        "evidence_id", "event_id", "article_id", "claim_id", "evidence_type", "source_family",
         "independence_group", "excerpt_or_locator", "captured_at",
     ),
     "assessment": (
@@ -256,20 +256,23 @@ CREATE TABLE IF NOT EXISTS claim (
     reported_time TEXT NOT NULL,
     attribution TEXT NOT NULL,
     verification_status TEXT NOT NULL CHECK (verification_status IN ('unverified','partially_verified','verified','disputed','retracted')),
-    UNIQUE(claim_id, article_id),
+    UNIQUE(claim_id, event_id),
     FOREIGN KEY(event_id, article_id) REFERENCES event_article(event_id, article_id)
 );
 
 CREATE TABLE IF NOT EXISTS evidence (
     evidence_id TEXT PRIMARY KEY,
+    event_id TEXT,
     article_id TEXT NOT NULL REFERENCES article(article_id),
-    claim_id TEXT REFERENCES claim(claim_id),
+    claim_id TEXT,
     evidence_type TEXT NOT NULL,
     source_family TEXT NOT NULL,
     independence_group TEXT NOT NULL,
     excerpt_or_locator TEXT NOT NULL,
     captured_at TEXT NOT NULL,
-    FOREIGN KEY(claim_id, article_id) REFERENCES claim(claim_id, article_id)
+    CHECK (claim_id IS NULL OR event_id IS NOT NULL),
+    FOREIGN KEY(event_id, article_id) REFERENCES event_article(event_id, article_id),
+    FOREIGN KEY(claim_id, event_id) REFERENCES claim(claim_id, event_id)
 );
 
 CREATE TABLE IF NOT EXISTS assessment (
@@ -296,6 +299,20 @@ CREATE INDEX IF NOT EXISTS idx_event_article_article ON event_article(article_id
 CREATE INDEX IF NOT EXISTS idx_event_update_event_time ON event_update(event_id, reported_time);
 CREATE INDEX IF NOT EXISTS idx_claim_event ON claim(event_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_independence ON evidence(independence_group);
+
+CREATE TRIGGER IF NOT EXISTS claim_verification_fail_closed
+BEFORE INSERT ON claim
+WHEN NEW.verification_status IN ('verified','partially_verified')
+BEGIN
+    SELECT RAISE(ABORT, 'claim verification requires a supported scope and currently eligible qualifying evidence');
+END;
+
+CREATE TRIGGER IF NOT EXISTS event_update_verification_fail_closed
+BEFORE INSERT ON event_update
+WHEN NEW.verification_status IN ('verified','partially_verified')
+BEGIN
+    SELECT RAISE(ABORT, 'update verification requires a supported scope and currently eligible qualifying evidence');
+END;
 
 CREATE TRIGGER IF NOT EXISTS event_update_supersedes_same_event
 BEFORE INSERT ON event_update
@@ -543,7 +560,7 @@ class EventStore:
                     f"{table}_{suffix}"
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
-                } | {"t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
+                } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "schema_meta_immutable_no_update", "schema_meta_immutable_no_delete", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
                 actual_triggers = {
                     row["name"] for row in self.connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
@@ -653,6 +670,16 @@ class EventStore:
             raise ValueError(f"{table} is controlled by T06/A1 and cannot use the generic append API")
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
+        if table == "claim" and record.get("verification_status") in {"verified", "partially_verified"}:
+            raise ValueError(
+                "claim verification requires a supported scope and currently eligible qualifying evidence"
+            )
+        if table == "event_update" and record.get("verification_status") in {"verified", "partially_verified"}:
+            raise ValueError(
+                "update verification requires a supported scope and currently eligible qualifying evidence"
+            )
+        if table == "evidence" and record.get("claim_id") is not None and not record.get("event_id"):
+            raise ValueError("claim-linked evidence requires event_id")
         columns = TABLE_COLUMNS[table]
         unknown = set(record) - set(columns)
         if unknown:
