@@ -270,7 +270,8 @@ class T06Ledger:
                  transition_family_key,transition_state_key),
             ).fetchall()
         except BaseException:
-            self.db.rollback()
+            if self.db.batch_active:
+                self.db.rollback_batch()
             raise
 
         exact = None
@@ -459,8 +460,8 @@ class T06Ledger:
             if transaction_already_open:
                 self._finish()
         except BaseException:
-            if transaction_already_open and self.db.in_transaction:
-                self.db.rollback()
+            if transaction_already_open and self.db.batch_active:
+                self.db.rollback_batch()
             raise
         return {"action":"manual_review","review_id":actual_review_id,"reason":time_issue}
 
