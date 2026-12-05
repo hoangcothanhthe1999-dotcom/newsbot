@@ -1,0 +1,249 @@
+"""Connection-owning SQLite transaction boundary for the offline EventStore.
+
+This module is an integration building block. EventStore has not yet been
+migrated to it; do not claim the application write boundary is closed until
+all raw connection references are removed and the service APIs use this owner.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, Sequence
+
+
+_PROTECTED_TABLES = frozenset(
+    {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
+)
+_FORBIDDEN_ACTION_NAMES = (
+    "SQLITE_ALTER_TABLE",
+    "SQLITE_ANALYZE",
+    "SQLITE_ATTACH",
+    "SQLITE_CREATE_INDEX",
+    "SQLITE_CREATE_TABLE",
+    "SQLITE_CREATE_TEMP_INDEX",
+    "SQLITE_CREATE_TEMP_TABLE",
+    "SQLITE_CREATE_TEMP_TRIGGER",
+    "SQLITE_CREATE_TEMP_VIEW",
+    "SQLITE_CREATE_TRIGGER",
+    "SQLITE_CREATE_VIEW",
+    "SQLITE_DETACH",
+    "SQLITE_DROP_INDEX",
+    "SQLITE_DROP_TABLE",
+    "SQLITE_DROP_TEMP_INDEX",
+    "SQLITE_DROP_TEMP_TABLE",
+    "SQLITE_DROP_TEMP_TRIGGER",
+    "SQLITE_DROP_TEMP_VIEW",
+    "SQLITE_DROP_TRIGGER",
+    "SQLITE_DROP_VIEW",
+    "SQLITE_REINDEX",
+    "SQLITE_SAVEPOINT",
+    "SQLITE_TRANSACTION",
+)
+
+
+class DetachedCursor:
+    """Small cursor facade that never exposes sqlite3.Cursor.connection."""
+
+    __slots__ = ("__cursor",)
+
+    def __init__(self, cursor: sqlite3.Cursor):
+        self.__cursor = cursor
+
+    @property
+    def rowcount(self) -> int:
+        return self.__cursor.rowcount
+
+    @property
+    def lastrowid(self) -> int | None:
+        return self.__cursor.lastrowid
+
+    @property
+    def description(self) -> tuple[Any, ...] | None:
+        return self.__cursor.description
+
+    def fetchone(self) -> sqlite3.Row | None:
+        return self.__cursor.fetchone()
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return self.__cursor.fetchall()
+
+
+class WriteSession:
+    """Transaction-scoped SQL capability; valid only during its parent batch."""
+
+    __slots__ = ("__owner",)
+
+    def __init__(self, owner: SQLiteWriteCoordinator):
+        self.__owner = owner
+
+    def execute(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> DetachedCursor:
+        return self.__owner._execute_in_batch(sql, parameters)
+
+
+class SQLiteWriteCoordinator:
+    """Own one SQLite connection and expose read methods plus scoped write batches.
+
+    This is an in-process capability boundary, not a sandbox against hostile
+    code with arbitrary access to the database file or Python process.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        allowed_write_tables: set[str] | frozenset[str],
+        busy_timeout_ms: int = 3000,
+    ) -> None:
+        if busy_timeout_ms < 0:
+            raise ValueError("busy_timeout_ms must be non-negative")
+        allowed = frozenset(allowed_write_tables)
+        protected = allowed & _PROTECTED_TABLES
+        if protected:
+            raise ValueError(
+                f"protected tables cannot be granted to ordinary writers: {sorted(protected)}"
+            )
+        self.__allowed_write_tables = allowed
+        self.__connection = sqlite3.connect(Path(path), isolation_level=None)
+        self.__connection.row_factory = sqlite3.Row
+        self.__connection.execute("PRAGMA foreign_keys = ON")
+        self.__connection.execute("PRAGMA recursive_triggers = ON")
+        self.__connection.execute(
+            "PRAGMA busy_timeout = ?", (busy_timeout_ms,)
+        )
+        self.__active = False
+        self.__closed = False
+
+    @property
+    def in_transaction(self) -> bool:
+        self.__ensure_open()
+        return self.__connection.in_transaction
+
+    def read_one(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> sqlite3.Row | None:
+        rows = self.read_all(sql, parameters)
+        return rows[0] if rows else None
+
+    def read_all(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> list[sqlite3.Row]:
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("public reads cannot escape an active write batch")
+        self.__connection.set_authorizer(self.__authorize_read_only)
+        try:
+            cursor = self.__connection.execute(sql, parameters)
+            return cursor.fetchall()
+        finally:
+            self.__connection.set_authorizer(None)
+
+    @contextmanager
+    def write_batch(self) -> Iterator[WriteSession]:
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("write batches cannot be nested")
+        self.__connection.execute("BEGIN IMMEDIATE")
+        self.__active = True
+        self.__connection.set_authorizer(self.__authorize_batch)
+        try:
+            yield WriteSession(self)
+            self.__connection.set_authorizer(None)
+            self.__connection.commit()
+        except BaseException:
+            self.__connection.set_authorizer(None)
+            if self.__connection.in_transaction:
+                self.__connection.rollback()
+            raise
+        finally:
+            self.__connection.set_authorizer(None)
+            self.__active = False
+
+    def close(self) -> None:
+        if self.__closed:
+            return
+        if self.__connection.in_transaction:
+            self.__connection.rollback()
+        self.__connection.close()
+        self.__closed = True
+
+    def __enter__(self) -> SQLiteWriteCoordinator:
+        self.__ensure_open()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: Any,
+    ) -> None:
+        self.close()
+
+    def __ensure_open(self) -> None:
+        if self.__closed:
+            raise RuntimeError("SQLite write coordinator is closed")
+
+    def __execute_in_batch(
+        self, sql: str, parameters: Sequence[Any]
+    ) -> DetachedCursor:
+        self.__ensure_open()
+        if not self.__active or not self.__connection.in_transaction:
+            raise RuntimeError("write capability is valid only inside write_batch")
+        cursor = self.__connection.execute(sql, parameters)
+        return DetachedCursor(cursor)
+
+    def _execute_in_batch(
+        self, sql: str, parameters: Sequence[Any]
+    ) -> DetachedCursor:
+        return self.__execute_in_batch(sql, parameters)
+
+    @staticmethod
+    def __authorize_read_only(
+        action: int,
+        arg1: str | None,
+        arg2: str | None,
+        database: str | None,
+        trigger: str | None,
+    ) -> int:
+        del arg1, arg2, database, trigger
+        allowed = {
+            sqlite3.SQLITE_SELECT,
+            sqlite3.SQLITE_READ,
+            sqlite3.SQLITE_FUNCTION,
+            getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+        }
+        return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+    def __authorize_batch(
+        self,
+        action: int,
+        arg1: str | None,
+        arg2: str | None,
+        database: str | None,
+        trigger: str | None,
+    ) -> int:
+        del arg2, database, trigger
+        forbidden = {
+            getattr(sqlite3, name)
+            for name in _FORBIDDEN_ACTION_NAMES
+            if hasattr(sqlite3, name)
+        }
+        if action in forbidden:
+            return sqlite3.SQLITE_DENY
+        if action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}:
+            if arg1 in self.__allowed_write_tables:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
+            return sqlite3.SQLITE_DENY
+        allowed = {
+            sqlite3.SQLITE_SELECT,
+            sqlite3.SQLITE_READ,
+            sqlite3.SQLITE_FUNCTION,
+            getattr(sqlite3, "SQLITE_RECURSIVE", -1),
+        }
+        return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
