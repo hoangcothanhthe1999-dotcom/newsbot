@@ -118,14 +118,13 @@ def test_append_only_triggers_reject_update_and_delete(tmp_path):
         store.append("article", article_record())
 
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute(
-                "UPDATE article SET title_original = 'overwritten' WHERE article_id = 'ART-001'"
+            store._connection.execute("UPDATE article SET title_original = 'overwritten' WHERE article_id = 'ART-001'"
             )
-        store.connection.rollback()
+        store._connection.rollback()
 
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute("DELETE FROM article WHERE article_id = 'ART-001'")
-        store.connection.rollback()
+            store._connection.execute("DELETE FROM article WHERE article_id = 'ART-001'")
+        store._connection.rollback()
 
         assert store.rows("article")[0]["title_original"].startswith("Cambodia and Thailand")
 
@@ -285,22 +284,20 @@ def test_claim_verification_fails_closed_without_supported_scope_and_eligibility
                 })
 
         with pytest.raises(sqlite3.IntegrityError, match="qualifying evidence"):
-            store.connection.execute(
-                "INSERT INTO claim(claim_id,event_id,article_id,subject_id,predicate,object_value,"
+            store._connection.execute("INSERT INTO claim(claim_id,event_id,article_id,subject_id,predicate,object_value,"
                 "valid_time,reported_time,attribution,verification_status) "
                 "VALUES ('CLM-DIRECT','EVT-001','ART-001','ACTOR-CPC','announced','talks',"
                 "'2026-12-01T08:00:00Z','2026-12-01T08:02:00Z','Cambodian Government said','verified')"
             )
-        store.connection.rollback()
+        store._connection.rollback()
 
         with pytest.raises(sqlite3.IntegrityError, match="qualifying evidence"):
-            store.connection.execute(
-                "INSERT INTO event_update(update_id,event_id,update_type,effective_time,reported_time,"
+            store._connection.execute("INSERT INTO event_update(update_id,event_id,update_type,effective_time,reported_time,"
                 "fact_delta_json,evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id) "
                 "VALUES ('UPD-DIRECT','EVT-001','substantive_update','2026-12-01',"
                 "'2026-12-01T08:04:00Z','{}','[]','high','partially_verified',NULL)"
             )
-        store.connection.rollback()
+        store._connection.rollback()
 
 
 def test_merge_and_split_are_rejected_in_a1_before_writes(tmp_path):
@@ -489,10 +486,10 @@ def test_append_batch_rolls_back_all_rows_when_later_insert_fails(tmp_path):
 
 def test_append_batch_rejects_nested_transaction_without_writing(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
-        store.connection.execute("BEGIN")
+        store._connection.execute("BEGIN")
         with pytest.raises(RuntimeError, match="existing transaction"):
             store.append_batch([("article", article_record())])
-        store.connection.rollback()
+        store._connection.rollback()
         assert store.count("article") == 0
 
 def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
@@ -525,11 +522,11 @@ def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
 def test_schema_meta_is_immutable(tmp_path):
     with EventStore(tmp_path / "schema-meta.sqlite") as store:
         with pytest.raises(sqlite3.IntegrityError, match="append-only table: schema_meta"):
-            store.connection.execute("UPDATE schema_meta SET value='999' WHERE key='schema_version'")
-        store.connection.rollback()
+            store._connection.execute("UPDATE schema_meta SET value='999' WHERE key='schema_version'")
+        store._connection.rollback()
         with pytest.raises(sqlite3.IntegrityError, match="append-only table: schema_meta"):
-            store.connection.execute("DELETE FROM schema_meta WHERE key='schema_version'")
-        store.connection.rollback()
+            store._connection.execute("DELETE FROM schema_meta WHERE key='schema_version'")
+        store._connection.rollback()
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()["value"] == "7"
@@ -615,14 +612,13 @@ class T06Ledger(_T06Ledger):
 
 def _seed_t06_events(store):
     _seed_candidate_event(store, "EVT-T06", ("ART-T06",))
-    store.connection.execute(
-        """INSERT INTO event_update
+    store._connection.execute("""INSERT INTO event_update
         (update_id,event_id,update_type,reported_time,fact_delta_json,
          evidence_article_ids_json,confidence_band,verification_status)
         VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z',
                 '{}','[]','medium','unverified')"""
     )
-    store.connection.commit()
+    store._connection.commit()
 
 
 def test_t06_reaction_cannot_self_assert_verified_status(tmp_path):
@@ -874,19 +870,17 @@ def test_publication_revoke_rejected_when_it_would_restore_published_voided_reco
 def test_void_rejected_while_valid_correction_dependency_exists(tmp_path):
     with EventStore(tmp_path / "t06-void.sqlite") as store:
         _seed_t06_events(store)
-        store.connection.execute(
-            """INSERT INTO event_update
+        store._connection.execute("""INSERT INTO event_update
             (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,
              confidence_band,verification_status)
             VALUES ('UPD-CORRECTION','EVT-T06','correction','2026-12-04T10:00:00Z',
                     '{"corrected":true}','[]','high','unverified')"""
         )
-        store.connection.execute(
-            """INSERT INTO event_update_t06_identity
+        store._connection.execute("""INSERT INTO event_update_t06_identity
             (update_id,time_precision,normalized_fact_delta_hash,transition_classification,target_update_id)
             VALUES ('UPD-CORRECTION','day','correction-hash','non_transition','UPD-PARENT')"""
         )
-        store.connection.commit()
+        store._connection.commit()
         with pytest.raises(ValueError, match="correction/retraction dependency"):
             T06Ledger(store).void_update(
                 decision_id="VOID-PARENT", update_id="UPD-PARENT",
@@ -1532,10 +1526,9 @@ def test_relationship_revoke_chain_can_revoke_restored_assertion_and_reassert(tm
 def test_review_approved_reaction_creates_relationship_root_and_blocks_void_parent(tmp_path):
     with EventStore(tmp_path / "t06-review-reaction-root.sqlite") as store:
         _seed_candidate_event(store, "EVT-T06", ("ART-C1",))
-        store.connection.execute(
-            "INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
+        store._connection.execute("INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
         )
-        store.connection.commit()
+        store._connection.commit()
         ledger = T06Ledger(store)
         ledger.submit_review(
             review_id="REV-REACTION", event_id="EVT-T06",
@@ -1567,10 +1560,9 @@ def test_review_approved_reaction_creates_relationship_root_and_blocks_void_pare
 def test_review_approved_reaction_rejects_void_parent(tmp_path):
     with EventStore(tmp_path / "t06-review-reaction-void-parent.sqlite") as store:
         _seed_candidate_event(store, "EVT-T06", ("ART-C1",))
-        store.connection.execute(
-            "INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
+        store._connection.execute("INSERT INTO event_update (update_id,event_id,update_type,reported_time,fact_delta_json,evidence_article_ids_json,confidence_band,verification_status) VALUES ('UPD-PARENT','EVT-T06','substantive_update','2026-12-04T08:00:00Z','{}','[]','medium','unverified')"
         )
-        store.connection.commit()
+        store._connection.commit()
         ledger = T06Ledger(store)
         ledger.void_update(
             decision_id="VOID-PARENT-FIRST", update_id="UPD-PARENT",
@@ -1855,7 +1847,7 @@ def test_t06_sql_triggers_reject_active_duplicate_identity_and_nonvoided_replace
             state="closed", day="2026-12-01", article_id="ART-C1",
         )
         assert created["action"] == "created"
-        db = store.connection
+        db = store._connection
         identity = db.execute(
             "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-SQL-BASE'"
         ).fetchone()
@@ -2005,8 +1997,7 @@ def test_t06_replacement_chain_uses_voided_tail_and_preserves_audit_links(tmp_pa
             "UPD-CHAIN-1":None, "UPD-CHAIN-2":"UPD-CHAIN-1", "UPD-CHAIN-3":"UPD-CHAIN-2"
         }
         # Direct SQL must not be able to create a second successor to the same voided row.
-        store.connection.execute(
-            """INSERT INTO event_update(update_id,event_id,update_type,effective_time,reported_time,
+        store._connection.execute("""INSERT INTO event_update(update_id,event_id,update_type,effective_time,reported_time,
                fact_delta_json,evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id)
                VALUES ('UPD-CHAIN-DUP-SUCCESSOR','EVT-CANDIDATE','substantive_update','2026-12-01',
                '2026-12-06T10:00:00Z','{\"meeting\":\"held\"}','[\"ART-C4\"]','medium','unverified',NULL)"""
@@ -2015,8 +2006,7 @@ def test_t06_replacement_chain_uses_voided_tail_and_preserves_audit_links(tmp_pa
             "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-CHAIN-2'"
         ).fetchone()
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
-            store.connection.execute(
-                """INSERT INTO event_update_t06_identity
+            store._connection.execute("""INSERT INTO event_update_t06_identity
                    (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
                     transition_family_key,transition_state_key,transition_instance_id,
                     transition_classification,target_update_id,related_update_id,replaces_voided_update_id)
@@ -2104,8 +2094,7 @@ def test_t06_two_concurrent_review_approvals_cannot_create_duplicate_identity(tm
             transition_classification="non_transition", effective_time="2026-12-01",
             time_precision="day", source_timezone="Asia/Phnom_Penh", created_at="2026-12-04T08:00:00Z",
         )
-        store.connection.execute(
-            """INSERT INTO event_update_review
+        store._connection.execute("""INSERT INTO event_update_review
                (review_id,event_id,proposed_update_type,effective_time,time_precision,source_timezone,
                 fact_delta_json,normalized_fact_delta_hash,transition_family_key,transition_state_key,
                 transition_classification,review_reason,time_issue,related_update_id,
@@ -2116,10 +2105,9 @@ def test_t06_two_concurrent_review_approvals_cannot_create_duplicate_identity(tm
                 replaces_voided_update_id,'["ART-C2"]',created_at
                FROM event_update_review WHERE review_id='REV-RACE-1'"""
         )
-        store.connection.execute(
-            "INSERT INTO event_update_review_evidence(review_id,article_id,created_at) VALUES ('REV-RACE-2','ART-C2','2026-12-04T08:00:00Z')"
+        store._connection.execute("INSERT INTO event_update_review_evidence(review_id,article_id,created_at) VALUES ('REV-RACE-2','ART-C2','2026-12-04T08:00:00Z')"
         )
-        store.connection.commit()
+        store._connection.commit()
 
     def approve(review_id, decision_id, update_id, article_id):
         with EventStore(database) as local_store:
@@ -2173,8 +2161,7 @@ def test_t06_separate_process_review_approvals_serialize_duplicate_identity(tmp_
             effective_time="2026-12-01", time_precision="day",
             source_timezone="Asia/Phnom_Penh", created_at="2026-12-04T08:00:00Z",
         )
-        store.connection.execute(
-            """INSERT INTO event_update_review
+        store._connection.execute("""INSERT INTO event_update_review
                (review_id,event_id,proposed_update_type,effective_time,time_precision,source_timezone,
                 fact_delta_json,normalized_fact_delta_hash,transition_family_key,transition_state_key,
                 transition_classification,review_reason,time_issue,related_update_id,
@@ -2185,10 +2172,9 @@ def test_t06_separate_process_review_approvals_serialize_duplicate_identity(tmp_
                 replaces_voided_update_id,'[\"ART-C2\"]',created_at
                FROM event_update_review WHERE review_id='REV-PROC-1'"""
         )
-        store.connection.execute(
-            "INSERT INTO event_update_review_evidence(review_id,article_id,created_at) VALUES ('REV-PROC-2','ART-C2','2026-12-04T08:00:00Z')"
+        store._connection.execute("INSERT INTO event_update_review_evidence(review_id,article_id,created_at) VALUES ('REV-PROC-2','ART-C2','2026-12-04T08:00:00Z')"
         )
-        store.connection.commit()
+        store._connection.commit()
 
     worker = '''
 import sys, time
@@ -2478,7 +2464,7 @@ def test_t06_sql_replacement_guard_accepts_valid_voided_successor_and_rejects_mi
             decision_id="VOID-GUARD-OLD", update_id="UPD-GUARD-OLD",
             rationale="Synthetic invalid source", decided_at="2026-12-02T10:00:00Z",
         )
-        db = store.connection
+        db = store._connection
         old = db.execute(
             "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-GUARD-OLD'"
         ).fetchone()
@@ -2549,7 +2535,7 @@ def test_t06_sql_identity_guard_ignores_voided_rows_but_preserves_reaction_excep
             decision_id="VOID-IDENTITY-OLD", update_id="UPD-IDENTITY-OLD",
             rationale="Synthetic invalid source", decided_at="2026-12-02T10:00:00Z",
         )
-        db = store.connection
+        db = store._connection
         old = db.execute(
             "SELECT * FROM event_update_t06_identity WHERE update_id='UPD-IDENTITY-OLD'"
         ).fetchone()
@@ -2629,7 +2615,7 @@ def test_t06_review_fingerprint_preserves_timezone_and_transition_classification
 def test_t06_submit_review_rejects_external_deferred_transaction(tmp_path):
     with EventStore(tmp_path / "t06-review-external-transaction.sqlite") as store:
         _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1",))
-        store.connection.execute("BEGIN")
+        store._connection.execute("BEGIN")
         try:
             with pytest.raises(RuntimeError, match="externally opened transaction"):
                 T06Ledger(store).submit_review(
@@ -2642,5 +2628,5 @@ def test_t06_submit_review_rejects_external_deferred_transaction(tmp_path):
                     source_timezone="Asia/Phnom_Penh", created_at="2026-12-04T08:00:00Z",
                 )
         finally:
-            store.connection.rollback()
+            store._connection.rollback()
         assert store.connection.execute("SELECT COUNT(*) FROM event_update_review").fetchone()[0] == 0
