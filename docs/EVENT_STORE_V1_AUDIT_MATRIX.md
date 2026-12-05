@@ -56,3 +56,10 @@ A2 also requires versioned canonical relations, fresh unresolved/ineligible elig
 - `EVENT_OBJECT_ASSIGNMENT` remains part of the model. A1 permits initial/root assignments only; reassignment is A2-only.
 - A1 passing never implies A2 passing.
 - No test result, implementation status or production readiness is asserted by this matrix.
+
+## 2026-12-05 implementation checkpoint — combined schema v7 (review-only)
+
+- C1 structural repair: claim-linked evidence now records its event and article membership independently from the claim's originating article. Composite foreign keys require both the claim and evidence article to resolve to the same event; evidence from an unrelated event is rejected.
+- H4 fail-closed guard: verified and partially_verified claims/updates are rejected by both the append path and SQLite insert triggers. The current schema still lacks declared verification scope, evidence-eligibility decisions and effective independence/revocation projections; therefore this guard prevents unsupported positive verification but does not implement the complete verification workflow.
+- This branch combines the C1/H4 changes with the prior T06 timezone and schema_meta immutability changes. The combined EventStore schema version is v7; versions 4, 5 and 6 are rejected without automatic migration.
+- This checkpoint is not A1 acceptance. C1 eligibility/history and complete H4 verification remain NOT VERIFIED until the database-wide ledger and decision/projection model is implemented and tested.
