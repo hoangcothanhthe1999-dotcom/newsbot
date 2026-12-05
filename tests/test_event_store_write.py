@@ -151,8 +151,12 @@ def test_scoped_writer_cannot_write_outside_its_table_subset(tmp_path: Path) -> 
         with pytest.raises(sqlite3.DatabaseError):
             article_writer.execute("DELETE FROM article WHERE article_id='A1'")
         article_writer.commit_batch()
-        assert store.read_one("SELECT article_id FROM article")["article_id"] == "A1"
-        assert store.read_one("SELECT value FROM ledger_clock")["value"] == 0
+        article = store.read_one("SELECT article_id FROM article")
+        clock = store.read_one("SELECT value FROM ledger_clock")
+        assert article is not None
+        assert clock is not None
+        assert article["article_id"] == "A1"
+        assert clock["value"] == 0
 
 
 def test_scoped_writer_cannot_finish_another_transaction(tmp_path: Path) -> None:
