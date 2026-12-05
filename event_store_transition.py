@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from event_store_write import ScopedWriteCapability
+from event_store_write import ScopedWriteCapability, WriteSession
 
 TRANSITION_WRITE_TABLES = frozenset({
     "transition_fact_path_registry", "transition_family_registry",
@@ -43,10 +43,10 @@ class TransitionRegistry:
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware ISO-8601")
 
-    def _require_human(self, actor_id: str) -> None:
+    def _require_human(self, actor_id: str, session: WriteSession) -> None:
         if not isinstance(actor_id, str) or not actor_id.strip():
             raise ValueError("registered human actor_id is required")
-        row = self.db.execute("SELECT actor_type FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
+        row = session.execute("SELECT actor_type FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
         if row is None or row["actor_type"] != "human":
             raise PermissionError("transition registry changes require a registered human actor")
 
@@ -89,11 +89,10 @@ class TransitionRegistry:
         if not all(isinstance(value, str) and value.strip() for value in values):
             raise ValueError("path identity, normalization version and rationale are required")
         self._timestamp(created_at)
-        self._require_human(actor_id)
         canonical_fact_path = unicodedata.normalize("NFC", canonical_fact_path.strip())
-        self.db.begin()
-        try:
-            existing = self.db.execute(
+        def register(session: WriteSession) -> None:
+            self._require_human(actor_id, session)
+            existing = session.execute(
                 "SELECT * FROM transition_fact_path_registry WHERE path_id=?", (path_id,)
             ).fetchone()
             if existing is not None:
@@ -108,19 +107,14 @@ class TransitionRegistry:
                 )
                 if actual != expected:
                     raise ValueError("path_id is already bound to different immutable path metadata")
-                self.db.commit_batch()
                 return
-            self.db.execute(
+            session.execute(
                 """INSERT INTO transition_fact_path_registry
                 (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at)
                 VALUES (?,?,?,?,?,?,?)""",
                 (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at),
             )
-            self.db.commit_batch()
-        except BaseException:
-            if self.db.in_transaction:
-                self.db.rollback_batch()
-            raise
+        self.db.run_batch(register)
 
     def derive_keys(self, *, event_id: str, path_id: str, subject_id: str, state_value: Any, actor_id: str, created_at: str) -> TransitionKeys:
         if self.db.in_transaction:
@@ -130,22 +124,35 @@ class TransitionRegistry:
         if subject_id != subject_id.strip():
             raise ValueError("subject_id must not contain surrounding whitespace")
         self._timestamp(created_at)
-        self._require_human(actor_id)
-        if self.db.execute("SELECT 1 FROM event WHERE event_id=?", (event_id,)).fetchone() is None:
-            raise ValueError("transition family requires an existing event identity")
-        path = self.db.execute("SELECT subject_type,canonical_fact_path,normalization_version FROM transition_fact_path_registry WHERE path_id=?", (path_id,)).fetchone()
-        if path is None:
-            raise ValueError("transition fact path is not registered")
-        version = str(path["normalization_version"])
-        family_payload = {"event_id": event_id, "subject_type": str(path["subject_type"]), "subject_id": unicodedata.normalize("NFC", subject_id), "canonical_fact_path": str(path["canonical_fact_path"]), "normalization_version": version}
-        family_key = self._digest("tf1:", family_payload)
         normalized_state_json = self._canonical_json(state_value)
-        state_key = self._digest("ts1:", {"family_key": family_key, "state": json.loads(normalized_state_json), "normalization_version": version})
-        self.db.begin()
-        try:
-            existing_family = self.db.execute("SELECT * FROM transition_family_registry WHERE family_key=?", (family_key,)).fetchone()
+
+        def derive(session: WriteSession) -> TransitionKeys:
+            self._require_human(actor_id, session)
+            if session.execute("SELECT 1 FROM event WHERE event_id=?", (event_id,)).fetchone() is None:
+                raise ValueError("transition family requires an existing event identity")
+            path = session.execute(
+                "SELECT subject_type,canonical_fact_path,normalization_version FROM transition_fact_path_registry WHERE path_id=?",
+                (path_id,),
+            ).fetchone()
+            if path is None:
+                raise ValueError("transition fact path is not registered")
+            version = str(path["normalization_version"])
+            family_payload = {
+                "event_id": event_id,
+                "subject_type": str(path["subject_type"]),
+                "subject_id": unicodedata.normalize("NFC", subject_id),
+                "canonical_fact_path": str(path["canonical_fact_path"]),
+                "normalization_version": version,
+            }
+            family_key = self._digest("tf1:", family_payload)
+            state_key = self._digest("ts1:", {
+                "family_key": family_key,
+                "state": json.loads(normalized_state_json),
+                "normalization_version": version,
+            })
+            existing_family = session.execute("SELECT * FROM transition_family_registry WHERE family_key=?", (family_key,)).fetchone()
             if existing_family is None:
-                self.db.execute("""INSERT INTO transition_family_registry
+                session.execute("""INSERT INTO transition_family_registry
                     (family_key,event_id,path_id,subject_id,normalization_version,created_by_actor_id,created_at)
                     VALUES (?,?,?,?,?,?,?)""", (family_key,event_id,path_id,family_payload["subject_id"],version,actor_id,created_at))
             else:
@@ -153,9 +160,9 @@ class TransitionRegistry:
                 expected=(event_id,path_id,family_payload["subject_id"],version)
                 if actual != expected:
                     raise sqlite3.IntegrityError("derived transition family key collision")
-            existing_state = self.db.execute("SELECT * FROM transition_state_registry WHERE state_key=?", (state_key,)).fetchone()
+            existing_state = session.execute("SELECT * FROM transition_state_registry WHERE state_key=?", (state_key,)).fetchone()
             if existing_state is None:
-                self.db.execute("""INSERT INTO transition_state_registry
+                session.execute("""INSERT INTO transition_state_registry
                     (state_key,family_key,normalized_state_json,normalization_version,created_by_actor_id,created_at)
                     VALUES (?,?,?,?,?,?)""", (state_key,family_key,normalized_state_json,version,actor_id,created_at))
             else:
@@ -163,11 +170,9 @@ class TransitionRegistry:
                 expected=(family_key,normalized_state_json,version)
                 if actual != expected:
                     raise sqlite3.IntegrityError("derived transition state key collision")
-            self.db.commit_batch()
-        except BaseException:
-            self.db.rollback_batch()
-            raise
-        return TransitionKeys(family_key,state_key,version)
+            return TransitionKeys(family_key,state_key,version)
+
+        return self.db.run_batch(derive)
 
     def validate_keys(self, *, event_id: str, family_key: str, state_key: str) -> bool:
         row = self.db.execute("""SELECT 1 FROM transition_family_registry f

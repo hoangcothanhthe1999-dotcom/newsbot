@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from event_store_write import SQLiteWriteCoordinator
+from event_store_write import SQLiteWriteCoordinator, WriteSession
 
 
 def create_database(path: Path) -> None:
@@ -173,3 +173,33 @@ def test_scoped_writer_cannot_finish_another_transaction(tmp_path: Path) -> None
         with pytest.raises(sqlite3.DatabaseError):
             other.execute("INSERT INTO article(article_id,title) VALUES ('A1','Title')")
         first.rollback_batch()
+
+
+def test_scoped_run_batch_commits_or_rolls_back_without_exposing_controls(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scoped-run-batch.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        writer = store.scoped_writer({"article"})
+
+        def insert(session: WriteSession) -> str:
+            assert not hasattr(session, "commit_batch")
+            assert not hasattr(session, "rollback_batch")
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            return "committed"
+
+        assert writer.run_batch(insert) == "committed"
+
+        def fail_after_insert(session: WriteSession) -> None:
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A2", "Partial")
+            )
+            raise RuntimeError("injected")
+
+        with pytest.raises(RuntimeError, match="injected"):
+            writer.run_batch(fail_after_insert)
+        rows = store.read_all("SELECT article_id FROM article ORDER BY article_id")
+        assert [row["article_id"] for row in rows] == ["A1"]

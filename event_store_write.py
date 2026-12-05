@@ -7,7 +7,7 @@ hostile code with arbitrary access to the process or database file.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from sqlite3 import (
@@ -51,11 +51,12 @@ from sqlite3 import Cursor as SQLiteCursor
 from sqlite3 import Row as SQLiteRow
 from sqlite3 import connect as sqlite_connect
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, TypeVar
 
 _PROTECTED_TABLES = frozenset(
     {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
 )
+_Result = TypeVar("_Result")
 
 
 def _sql_without_comments(sql: str) -> str:
@@ -164,14 +165,19 @@ class ReadOnlyConnection:
 class WriteSession:
     """Transaction-scoped SQL capability; valid only during its parent batch."""
 
-    __slots__ = ("__owner",)
+    __slots__ = ("__owner", "__token")
 
-    def __init__(self, owner: SQLiteWriteCoordinator):
+    def __init__(
+        self, owner: SQLiteWriteCoordinator, token: object | None = None
+    ):
         self.__owner = owner
+        self.__token = token
 
     def execute(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> DetachedCursor:
+        if self.__token is not None:
+            return self.__owner._execute_scoped(self.__token, sql, parameters)
         return self.__owner._execute_in_batch(sql, parameters)
 
 
@@ -193,6 +199,10 @@ class ScopedWriteCapability:
     def batch_active(self) -> bool:
         return self.__owner.batch_active
 
+    @property
+    def owns_batch(self) -> bool:
+        return self.__owner._owns_scoped_batch(self.__token)
+
     def execute(self, sql: str, parameters: Sequence[Any] = ()) -> DetachedCursor:
         return self.__owner._execute_scoped(self.__token, sql, parameters)
 
@@ -204,6 +214,24 @@ class ScopedWriteCapability:
 
     def rollback_batch(self) -> None:
         self.__owner._rollback_scoped(self.__token)
+
+    @contextmanager
+    def write_batch(self) -> Iterator[WriteSession]:
+        """Run one scoped transaction and yield SQL-only access to its callback."""
+        self.begin()
+        try:
+            yield WriteSession(self.__owner, self.__token)
+        except BaseException:
+            if self.batch_active:
+                self.rollback_batch()
+            raise
+        else:
+            self.commit_batch()
+
+    def run_batch(self, operation: Callable[[WriteSession], _Result]) -> _Result:
+        """Execute a domain operation without exposing transaction controls."""
+        with self.write_batch() as session:
+            return operation(session)
 
 
 class SQLiteWriteCoordinator:
@@ -302,6 +330,10 @@ class SQLiteWriteCoordinator:
 
     def _begin_scoped(self, token: object, tables: frozenset[str]) -> None:
         self.__begin(token, tables)
+
+    def _owns_scoped_batch(self, token: object) -> bool:
+        self.__ensure_open()
+        return self.__active and self.__active_capability is token
 
     def __begin(self, token: object | None, tables: frozenset[str]) -> None:
         self.__ensure_open()

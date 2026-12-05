@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date, datetime, time, timedelta, timezone
+from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,6 +18,19 @@ T06_WRITE_TABLES = frozenset({
     "event_update_review_decision", "update_relationship_decision",
     "update_record_status_decision",
 })
+
+
+def _coordinated_batch(method: Any) -> Any:
+    """Make a T06 write operation one coordinator-owned transaction."""
+    @wraps(method)
+    def wrapped(self: T06Ledger, *args: Any, **kwargs: Any) -> Any:
+        if self.db.owns_batch:
+            return method(self, *args, **kwargs)
+        if self.db.in_transaction:
+            raise RuntimeError("T06 operation cannot join an externally opened transaction")
+        return self.db.run_batch(lambda _session: method(self, *args, **kwargs))
+
+    return wrapped
 
 
 class T06Ledger:
@@ -40,11 +54,15 @@ class T06Ledger:
         return str(row["actor_type"])
 
     def _begin(self) -> None:
+        if self.db.owns_batch:
+            return
         if self.db.in_transaction:
             raise RuntimeError("T06 operation cannot be nested in an external transaction")
         self.db.begin()
 
     def _finish(self, error: BaseException | None = None) -> None:
+        if self.db.owns_batch:
+            return
         if error is None:
             self.db.commit_batch()
         else:
@@ -105,6 +123,7 @@ class T06Ledger:
             end=start
         return start.astimezone(timezone.utc),end.astimezone(timezone.utc)
 
+    @_coordinated_batch
     def record_candidate(
         self, *, update_id: str, review_id: str, event_id: str, update_type: str,
         effective_time: str, time_precision: str, source_timezone: str | None,
@@ -467,11 +486,12 @@ class T06Ledger:
             if transaction_already_open:
                 self._finish()
         except BaseException:
-            if transaction_already_open and self.db.batch_active:
+            if transaction_already_open and self.db.batch_active and not self.db.owns_batch:
                 self.db.rollback_batch()
             raise
         return {"action":"manual_review","review_id":actual_review_id,"reason":time_issue}
 
+    @_coordinated_batch
     def submit_review(
         self, *, review_id: str, event_id: str, proposed_update_type: str,
         fact_delta: dict[str, Any], normalized_fact_delta_hash: str,
@@ -504,7 +524,7 @@ class T06Ledger:
             raise ValueError("Unmapped transition must remain unresolved until human review")
         if transition_classification == "non_transition" and transition_instance_id is not None:
             raise ValueError("non_transition review cannot carry transition_instance_id")
-        if self.db.in_transaction and not _internal_transaction:
+        if self.db.in_transaction and not _internal_transaction and not self.db.owns_batch:
             raise RuntimeError("submit_review cannot join an externally opened transaction")
         if _internal_transaction and not self.db.in_transaction:
             raise RuntimeError("internal submit_review requires the caller's active transaction")
@@ -584,6 +604,7 @@ class T06Ledger:
                 self._finish(error)
             raise
 
+    @_coordinated_batch
     def decide_review(
         self, *, decision_id: str, review_id: str, outcome: str, rationale: str,
         evidence_article_ids: list[str], decided_at: str,
@@ -964,6 +985,7 @@ class T06Ledger:
             raise RuntimeError("Effective relationship resolves to a voided update")
         return current
 
+    @_coordinated_batch
     def create_reaction(
         self, *, update_id: str, event_id: str, reported_time: str,
         fact_delta: dict[str, Any], evidence_article_ids: list[str],
@@ -1055,6 +1077,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def decide_relationship(
         self, *, decision_id: str, reaction_update_id: str,
         decision_action: str, action: str, related_update_id: str | None,
@@ -1215,6 +1238,7 @@ class T06Ledger:
             raise RuntimeError("Publication chain head is revoked without a revoke successor")
         return current
 
+    @_coordinated_batch
     def revoke_publication(self, *, decision_id: str, update_id: str,
                            rationale: str, decided_at: str,
                            actor_type: str = "human") -> None:
@@ -1269,6 +1293,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def publish(self, *, decision_id: str, update_id: str, publication_status: str,
                 rationale: str, decided_at: str, actor_type: str = "human") -> None:
         if publication_status not in {"published","withheld"}:
@@ -1300,6 +1325,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def void_update(self, *, decision_id: str, update_id: str,
                     rationale: str, decided_at: str, actor_type: str = "human") -> None:
         actual_actor_type = self._require_actor_type({"human"})
