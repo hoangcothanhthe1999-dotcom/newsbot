@@ -10,8 +10,6 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from re import DOTALL, IGNORECASE
-from re import compile as re_compile
 from types import TracebackType
 from typing import Any, Self
 
@@ -19,8 +17,59 @@ from typing import Any, Self
 _PROTECTED_TABLES = frozenset(
     {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
 )
-_REPLACE_SQL = re_compile(r"\b(?:INSERT\s+OR\s+REPLACE|REPLACE\s+INTO)\b", IGNORECASE)
-_SQL_COMMENTS = re_compile(r"/\*.*?\*/|--[^\r\n]*", DOTALL)
+def _sql_without_comments(sql: str) -> str:
+    parts: list[str] = []
+    index = 0
+    quote: str | None = None
+    while index < len(sql):
+        char = sql[index]
+        if quote is not None:
+            parts.append(char)
+            if char == quote:
+                if index + 1 < len(sql) and sql[index + 1] == quote:
+                    parts.append(sql[index + 1])
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"', "`"}:
+            quote = char
+            parts.append(char)
+            index += 1
+            continue
+        if char == "[":
+            quote = "]"
+            parts.append(char)
+            index += 1
+            continue
+        if sql.startswith("--", index):
+            newline = sql.find("\\n", index)
+            if newline < 0:
+                break
+            parts.append(" ")
+            index = newline + 1
+            continue
+        if sql.startswith("/*", index):
+            end = sql.find("*/", index + 2)
+            if end < 0:
+                parts.append(sql[index:])
+                break
+            parts.append(" ")
+            index = end + 2
+            continue
+        parts.append(char)
+        index += 1
+    return "".join(parts)
+
+
+def _reject_replace(sql: str) -> None:
+    tokens = " ".join(_sql_without_comments(sql).upper().split()).split()
+    for index in range(len(tokens)):
+        if tokens[index:index + 3] == ["INSERT", "OR", "REPLACE"]:
+            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
+        if tokens[index:index + 2] == ["REPLACE", "INTO"]:
+            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
 _FORBIDDEN_ACTION_NAMES = (
     "SQLITE_ALTER_TABLE",
     "SQLITE_ANALYZE",
@@ -203,9 +252,7 @@ class SQLiteWriteCoordinator:
         self.__ensure_open()
         if not self.__active or not self.__connection.in_transaction:
             raise RuntimeError("write capability is valid only inside write_batch")
-        normalized_sql = _SQL_COMMENTS.sub(" ", sql)
-        if _REPLACE_SQL.search(normalized_sql):
-            raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
+        _reject_replace(sql)
         cursor = self.__connection.execute(sql, parameters)
         return DetachedCursor(cursor)
 
