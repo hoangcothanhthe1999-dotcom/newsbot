@@ -38,8 +38,7 @@ def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
     path = tmp_path / "scope.sqlite"
     create_database(path)
     with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
-        with pytest.raises(AttributeError):
-            store.execute("DELETE FROM article")
+        assert not hasattr(store, "execute")
         with pytest.raises(RuntimeError, match="only inside write_batch"):
             store._execute_in_batch("DELETE FROM article", ())
 
