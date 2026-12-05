@@ -602,6 +602,67 @@ def test_domain_writer_cannot_insert_unmanifested_extra_rows(tmp_path):
         connection.close()
 
 
+def test_domain_writer_cannot_smuggle_unmanifested_row_with_older_ledger_seq(tmp_path):
+    connection = _db(tmp_path / "older-sequence-extra-row.sqlite")
+    try:
+        _append(
+            connection, batch_id="B1", entry_type="test", recorded_at="now",
+            actor_id=None, objects=[LedgerObject("sample_fact", "F1")],
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "declared-first", seq)
+            ),
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="current batch sequence"):
+            _append(
+                connection, batch_id="B2", entry_type="test", recorded_at="now",
+                actor_id=None, objects=[LedgerObject("sample_fact", "F2")],
+                write=lambda db, seq: (
+                    db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F2", "declared-second", seq)),
+                    db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F3", "unmanifested-old-seq", 1)),
+                ),
+            )
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
+        assert [row[0] for row in connection.execute("SELECT fact_id FROM sample_fact ORDER BY fact_id")] == ["F1"]
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM ledger_entry_object").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_existing_ledger_schema_rejects_malformed_entry_object_before_ddl(tmp_path):
+    connection = _db(tmp_path / "malformed-entry-object.sqlite")
+    try:
+        connection.execute("DROP TABLE ledger_entry_object")
+        connection.execute("CREATE TABLE ledger_entry_object (wrong_column TEXT)")
+        connection.commit()
+        before = connection.execute(
+            "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+        ).fetchall()
+        with pytest.raises(RuntimeError, match="ledger_entry_object missing"):
+            initialize_ledger(connection)
+        after = connection.execute(
+            "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+        ).fetchall()
+        assert after == before
+    finally:
+        connection.close()
+
+
+def test_ledger_schema_metadata_is_immutable(tmp_path):
+    connection = _db(tmp_path / "schema-meta-immutable.sqlite")
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="schema metadata is immutable"):
+            connection.execute(
+                "UPDATE ledger_schema_meta SET value='999' WHERE key='schema_version'"
+            )
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="schema metadata is immutable"):
+            connection.execute("DELETE FROM ledger_schema_meta WHERE key='schema_version'")
+        connection.rollback()
+    finally:
+        connection.close()
+
+
 def test_decision_actor_must_match_batch_actor(tmp_path):
     connection = _db(tmp_path / "actor-mismatch.sqlite")
     try:
@@ -657,6 +718,25 @@ def test_human_only_decision_type_rejects_system_actor(tmp_path):
         assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_previous_ledger_schema_version_is_rejected_before_ddl(tmp_path):
+    path = tmp_path / "ledger-v2.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE ledger_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute("INSERT INTO ledger_schema_meta(key,value) VALUES ('schema_version','2')")
+    connection.execute("CREATE TABLE legacy_ledger_table (id TEXT PRIMARY KEY)")
+    connection.commit()
+    before = connection.execute(
+        "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+    ).fetchall()
+    with pytest.raises(RuntimeError, match="expected 3; no migration performed"):
+        initialize_ledger(connection)
+    after = connection.execute(
+        "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+    ).fetchall()
+    assert after == before
+    connection.close()
 
 
 def test_legacy_ledger_without_schema_version_is_rejected_before_ddl(tmp_path):

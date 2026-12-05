@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from event_store_write import SQLiteWriteCoordinator, WriteSession
+
+
+def create_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY, title TEXT NOT NULL)")
+    connection.execute("CREATE TABLE ledger_clock (clock_id INTEGER PRIMARY KEY, value INTEGER NOT NULL)")
+    connection.execute("INSERT INTO ledger_clock VALUES (1, 0)")
+    connection.commit()
+    connection.close()
+
+
+def test_coordinator_owns_connection_and_returns_detached_rows(tmp_path: Path) -> None:
+    path = tmp_path / "owned.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        assert not hasattr(store, "connection")
+        assert store.read_one("SELECT article_id FROM article") is None
+        with store.write_batch() as writer:
+            cursor = writer.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            assert cursor.rowcount == 1
+            assert not hasattr(cursor, "connection")
+        row = store.read_one("SELECT title FROM article WHERE article_id='A1'")
+        assert row is not None
+        assert row["title"] == "Title"
+
+
+def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
+    path = tmp_path / "scope.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        with pytest.raises(sqlite3.DatabaseError):
+            store.execute("DELETE FROM article")
+        with pytest.raises(RuntimeError, match="only inside write_batch"):
+            store._execute_in_batch("DELETE FROM article", ())
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE TABLE injected (id INTEGER)",
+        "DROP TABLE article",
+        "ATTACH DATABASE ':memory:' AS injected",
+        "DETACH DATABASE main",
+        "PRAGMA foreign_keys = OFF",
+        "BEGIN",
+        "COMMIT",
+        "SAVEPOINT nested",
+        "SELECT load_extension('untrusted')",
+        "INSERT OR REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
+        "REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
+        "INSERT /* comment */ OR /* comment */ REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
+    ],
+)
+def test_batch_authorizer_denies_schema_and_transaction_control(
+    tmp_path: Path, statement: str
+) -> None:
+    path = tmp_path / "deny.sqlite"
+    create_database(path)
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        pytest.raises(sqlite3.DatabaseError),
+        store.write_batch() as writer,
+    ):
+        writer.execute(statement)
+
+
+def test_batch_authorizer_denies_unlisted_and_ledger_tables(tmp_path: Path) -> None:
+    path = tmp_path / "allowlist.sqlite"
+    create_database(path)
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        pytest.raises(sqlite3.DatabaseError),
+        store.write_batch() as writer,
+    ):
+        writer.execute("UPDATE ledger_clock SET value=1 WHERE clock_id=1")
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        pytest.raises(sqlite3.DatabaseError),
+        store.write_batch() as writer,
+    ):
+        writer.execute("INSERT INTO ledger_clock VALUES (2, 1)")
+
+
+def test_failed_batch_rolls_back_and_connection_remains_usable(tmp_path: Path) -> None:
+    path = tmp_path / "rollback.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        with (
+            pytest.raises(RuntimeError, match="injected"),
+            store.write_batch() as writer,
+        ):
+            writer.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            raise RuntimeError("injected")
+        assert store.read_one("SELECT article_id FROM article") is None
+        with store.write_batch() as writer:
+            writer.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A2", "Next")
+            )
+        row = store.read_one("SELECT article_id FROM article")
+        assert row is not None
+        assert row["article_id"] == "A2"
+
+
+def test_public_read_surface_rejects_write_statements(tmp_path: Path) -> None:
+    path = tmp_path / "readonly.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        with pytest.raises(sqlite3.DatabaseError):
+            store.read_all("DELETE FROM article")
+        row = store.read_one("SELECT value FROM ledger_clock")
+        assert row is not None
+        assert row["value"] == 0
+
+
+def test_nested_batch_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "nested.sqlite"
+    create_database(path)
+    with (  # noqa: SIM117 - nested batches are the behavior under test
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        store.write_batch(),
+    ):
+        with pytest.raises(RuntimeError, match="cannot be nested"), store.write_batch():
+            pass
+
+
+def test_scoped_writer_cannot_write_outside_its_table_subset(tmp_path: Path) -> None:
+    path = tmp_path / "scoped-writer.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article", "other"}) as store:
+        article_writer = store.scoped_writer({"article"})
+        assert not hasattr(article_writer, "begin")
+        assert not hasattr(article_writer, "commit_batch")
+        assert not hasattr(article_writer, "rollback_batch")
+
+        def scoped_write(session: WriteSession) -> None:
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("UPDATE ledger_clock SET value=1 WHERE clock_id=1")
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("UPDATE article SET title='Changed' WHERE article_id='A1'")
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("DELETE FROM article WHERE article_id='A1'")
+
+        article_writer.run_batch(scoped_write)
+        article = store.read_one("SELECT article_id FROM article")
+        clock = store.read_one("SELECT value FROM ledger_clock")
+        assert article is not None
+        assert clock is not None
+        assert article["article_id"] == "A1"
+        assert clock["value"] == 0
+
+
+def test_scoped_writer_cannot_finish_another_transaction(tmp_path: Path) -> None:
+    path = tmp_path / "scoped-transaction.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        first = store.scoped_writer({"article"})
+        other = store.scoped_writer({"article"})
+        assert not hasattr(first, "begin")
+        assert not hasattr(other, "begin")
+
+        def nested(_: WriteSession) -> None:
+            with pytest.raises(RuntimeError, match="cannot be nested"):
+                other.run_batch(lambda __: None)
+            with pytest.raises(sqlite3.DatabaseError):
+                other.execute("INSERT INTO article(article_id,title) VALUES ('A1','Title')")
+
+        first.run_batch(nested)
+
+
+def test_scoped_run_batch_commits_or_rolls_back_without_exposing_controls(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scoped-run-batch.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        writer = store.scoped_writer({"article"})
+
+        def insert(session: WriteSession) -> str:
+            assert not hasattr(session, "commit_batch")
+            assert not hasattr(session, "rollback_batch")
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            return "committed"
+
+        assert writer.run_batch(insert) == "committed"
+
+        def fail_after_insert(session: WriteSession) -> None:
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A2", "Partial")
+            )
+            raise RuntimeError("injected")
+
+        with pytest.raises(RuntimeError, match="injected"):
+            writer.run_batch(fail_after_insert)
+        rows = store.read_all("SELECT article_id FROM article ORDER BY article_id")
+        assert [row["article_id"] for row in rows] == ["A1"]

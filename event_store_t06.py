@@ -3,22 +3,44 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from datetime import date, datetime, time, timedelta, timezone
+from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from event_store_transition import TransitionRegistry
+from event_store_transition import TRANSITION_WRITE_TABLES, TransitionRegistry
+from event_store_write import ScopedWriteCapability
 
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
+T06_WRITE_TABLES = frozenset({
+    "event_update", "event_update_t06_identity", "update_decision",
+    "update_evidence", "event_update_review", "event_update_review_evidence",
+    "event_update_review_decision", "update_relationship_decision",
+    "update_record_status_decision",
+})
+
+
+def _coordinated_batch(method: Any) -> Any:
+    """Make a T06 write operation one coordinator-owned transaction."""
+    @wraps(method)
+    def wrapped(self: T06Ledger, *args: Any, **kwargs: Any) -> Any:
+        if self.db.owns_batch:
+            return method(self, *args, **kwargs)
+        if self.db.in_transaction:
+            raise RuntimeError("T06 operation cannot join an externally opened transaction")
+        return self.db.run_batch(lambda _session: method(self, *args, **kwargs))
+
+    return wrapped
 
 
 class T06Ledger:
     """Transactional helpers for reaction relationships and publication decisions."""
 
     def __init__(self, store: Any, *, actor_id: str, system_actor_id: str):
-        self.store = store
-        self.db: sqlite3.Connection = store.connection
+        self.db: ScopedWriteCapability = store._writer.scoped_writer(T06_WRITE_TABLES)
+        self.transition_registry = TransitionRegistry(
+            store._writer.scoped_writer(TRANSITION_WRITE_TABLES)
+        )
         self.actor_id = actor_id
         self.system_actor_id = system_actor_id
         self._require_actor_type({"human", "system", "model"})
@@ -32,15 +54,14 @@ class T06Ledger:
         return str(row["actor_type"])
 
     def _begin(self) -> None:
-        if self.db.in_transaction:
-            raise RuntimeError("T06 operation cannot be nested in an external transaction")
-        self.db.execute("BEGIN IMMEDIATE")
+        if self.db.owns_batch:
+            return
+        raise RuntimeError("T06 writes must run inside a coordinator-owned batch")
 
     def _finish(self, error: BaseException | None = None) -> None:
-        if error is None:
-            self.db.commit()
-        else:
-            self.db.rollback()
+        if self.db.owns_batch:
+            return
+        raise RuntimeError("T06 writes must run inside a coordinator-owned batch")
 
     def _exists(self, table: str, key: str, value: str) -> bool:
         return self.db.execute(
@@ -97,6 +118,7 @@ class T06Ledger:
             end=start
         return start.astimezone(timezone.utc),end.astimezone(timezone.utc)
 
+    @_coordinated_batch
     def record_candidate(
         self, *, update_id: str, review_id: str, event_id: str, update_type: str,
         effective_time: str, time_precision: str, source_timezone: str | None,
@@ -127,7 +149,7 @@ class T06Ledger:
                     target_update_id=target_update_id,
                     transition_instance_id=transition_instance_id,
                 )
-            if not TransitionRegistry(self.store).validate_keys(
+            if not self.transition_registry.validate_keys(
                 event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
             ):
                 return self._route_candidate_to_review(
@@ -151,7 +173,7 @@ class T06Ledger:
                 raise ValueError("Unknown event")
             if transition_instance_id is not None:
                 approved_instance = self.db.execute(
-                    """SELECT u.update_id,u.event_id,u.update_type,u.effective_time,i.time_precision,
+                    """SELECT u.update_id,u.event_id,u.update_type,u.effective_time,i.time_precision,i.source_timezone,
                               i.normalized_fact_delta_hash,i.target_update_id,i.transition_classification,
                               i.transition_family_key,i.transition_state_key
                        FROM event_update u JOIN event_update_t06_identity i USING(update_id)
@@ -162,13 +184,13 @@ class T06Ledger:
                     raise ValueError("transition_instance_id must reference one existing human-approved occurrence")
                 occurrence = approved_instance[0]
                 expected_identity = (
-                    event_id, update_type, effective_time, time_precision,
+                    event_id, update_type, effective_time, time_precision, source_timezone,
                     normalized_fact_delta_hash, target_update_id, transition_classification,
                     transition_family_key, transition_state_key,
                 )
                 stored_identity = (
                     occurrence["event_id"], occurrence["update_type"], occurrence["effective_time"],
-                    occurrence["time_precision"], occurrence["normalized_fact_delta_hash"],
+                    occurrence["time_precision"], occurrence["source_timezone"], occurrence["normalized_fact_delta_hash"],
                     occurrence["target_update_id"], occurrence["transition_classification"],
                     occurrence["transition_family_key"], occurrence["transition_state_key"],
                 )
@@ -258,20 +280,19 @@ class T06Ledger:
                 """SELECT u.update_id FROM event_update u
                    JOIN event_update_t06_identity i USING(update_id)
                    WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
-                     AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                     AND i.time_precision=? AND i.source_timezone IS ? AND i.normalized_fact_delta_hash=?
                      AND COALESCE(i.target_update_id,'')=COALESCE(?,'')
                      AND COALESCE(i.transition_instance_id,'')=COALESCE(?,'')
                      AND i.transition_classification=?
                      AND COALESCE(i.transition_family_key,'')=COALESCE(?,'')
                      AND COALESCE(i.transition_state_key,'')=COALESCE(?,'')""",
-                (event_id,update_type,effective_time,time_precision,normalized_fact_delta_hash,
+                (event_id,update_type,effective_time,time_precision,source_timezone,normalized_fact_delta_hash,
                  target_update_id,transition_instance_id,transition_classification,
                  transition_family_key,transition_state_key),
             ).fetchall()
-        except BaseException:
-            self.db.rollback()
+        except BaseException as error:
+            self._finish(error)
             raise
-
         exact = None
         if exact_rows:
             exact_ids = {row["update_id"] for row in exact_rows}
@@ -443,8 +464,7 @@ class T06Ledger:
         replaces_voided_update_id: str | None = None,
         transition_instance_id: str | None = None) -> dict[str,Any]:
         transaction_already_open = self.db.in_transaction
-        try:
-            actual_review_id = self.submit_review(
+        actual_review_id = self.submit_review(
                 review_id=review_id,event_id=event_id,proposed_update_type=update_type,
                 fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
                 evidence_article_ids=evidence_article_ids,review_reason=review_reason,
@@ -455,14 +475,11 @@ class T06Ledger:
                 transition_instance_id=transition_instance_id,
                 _internal_transaction=transaction_already_open, created_at=created_at,
             )
-            if transaction_already_open:
-                self._finish()
-        except BaseException:
-            if transaction_already_open and self.db.in_transaction:
-                self.db.rollback()
-            raise
+        if transaction_already_open:
+            self._finish()
         return {"action":"manual_review","review_id":actual_review_id,"reason":time_issue}
 
+    @_coordinated_batch
     def submit_review(
         self, *, review_id: str, event_id: str, proposed_update_type: str,
         fact_delta: dict[str, Any], normalized_fact_delta_hash: str,
@@ -485,7 +502,7 @@ class T06Ledger:
         if transition_classification == "transition":
             if not transition_family_key or not transition_state_key:
                 raise ValueError("Mapped transition requires family and state keys")
-            if not TransitionRegistry(self.store).validate_keys(
+            if not self.transition_registry.validate_keys(
                 event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
             ):
                 raise ValueError("Transition review keys must come from a human-registered canonical fact path")
@@ -495,7 +512,7 @@ class T06Ledger:
             raise ValueError("Unmapped transition must remain unresolved until human review")
         if transition_classification == "non_transition" and transition_instance_id is not None:
             raise ValueError("non_transition review cannot carry transition_instance_id")
-        if self.db.in_transaction and not _internal_transaction:
+        if self.db.in_transaction and not _internal_transaction and not self.db.owns_batch:
             raise RuntimeError("submit_review cannot join an externally opened transaction")
         if _internal_transaction and not self.db.in_transaction:
             raise RuntimeError("internal submit_review requires the caller's active transaction")
@@ -575,6 +592,7 @@ class T06Ledger:
                 self._finish(error)
             raise
 
+    @_coordinated_batch
     def decide_review(
         self, *, decision_id: str, review_id: str, outcome: str, rationale: str,
         evidence_article_ids: list[str], decided_at: str,
@@ -648,7 +666,7 @@ class T06Ledger:
                 if resolved_transition_classification == "transition":
                     if not resolved_transition_family_key or not resolved_transition_state_key:
                         raise ValueError("Resolved transition requires family and state keys")
-                    if not TransitionRegistry(self.store).validate_keys(
+                    if not self.transition_registry.validate_keys(
                         event_id=review["event_id"], family_key=resolved_transition_family_key,
                         state_key=resolved_transition_state_key,
                     ):
@@ -706,13 +724,13 @@ class T06Ledger:
                 duplicate = self.db.execute(
                     """SELECT u.update_id FROM event_update u JOIN event_update_t06_identity i USING(update_id)
                        WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
-                         AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                         AND i.time_precision=? AND i.source_timezone IS ? AND i.normalized_fact_delta_hash=?
                          AND i.target_update_id IS ? AND i.transition_classification=?
                          AND i.transition_family_key IS ? AND i.transition_state_key IS ?
                          AND i.transition_instance_id IS ?
                          AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v WHERE v.update_id=u.update_id)""",
                     (review["event_id"],review["proposed_update_type"],resolved_effective_time,
-                     resolved_time_precision,review["normalized_fact_delta_hash"],
+                     resolved_time_precision,resolved_source_timezone,review["normalized_fact_delta_hash"],
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None,
                      resolved_transition_classification,resolved_transition_family_key,resolved_transition_state_key,
                      transition_instance_id),
@@ -955,6 +973,7 @@ class T06Ledger:
             raise RuntimeError("Effective relationship resolves to a voided update")
         return current
 
+    @_coordinated_batch
     def create_reaction(
         self, *, update_id: str, event_id: str, reported_time: str,
         fact_delta: dict[str, Any], evidence_article_ids: list[str],
@@ -1046,6 +1065,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def decide_relationship(
         self, *, decision_id: str, reaction_update_id: str,
         decision_action: str, action: str, related_update_id: str | None,
@@ -1065,10 +1085,11 @@ class T06Ledger:
         try:
             if not self._exists("event_update", "update_id", reaction_update_id):
                 raise ValueError("Unknown reaction update")
-            if self.db.execute(
+            reaction_row = self.db.execute(
                 "SELECT update_type FROM event_update WHERE update_id=?",
                 (reaction_update_id,),
-            ).fetchone()["update_type"] != "reaction":
+            ).fetchone()
+            if reaction_row is None or reaction_row["update_type"] != "reaction":
                 raise ValueError("Relationship subject must be a reaction")
             if self._exists("update_record_status_decision", "update_id", reaction_update_id):
                 raise ValueError("Voided reaction cannot receive relationship decisions")
@@ -1080,9 +1101,12 @@ class T06Ledger:
             head = next((row for row in rows if not any(
                 child["previous_decision_id"] == row["decision_id"] for child in rows
             )), None)
-            reaction_event=self.db.execute(
-                "SELECT event_id FROM event_update WHERE update_id=?",(reaction_update_id,)
-            ).fetchone()["event_id"]
+            reaction_event_row = self.db.execute(
+                "SELECT event_id FROM event_update WHERE update_id=?", (reaction_update_id,)
+            ).fetchone()
+            if reaction_event_row is None:
+                raise ValueError("Unknown reaction update")
+            reaction_event = reaction_event_row["event_id"]
             for article_id in evidence_article_ids:
                 if not self.db.execute(
                     "SELECT 1 FROM event_article WHERE event_id=? AND article_id=?",
@@ -1202,6 +1226,7 @@ class T06Ledger:
             raise RuntimeError("Publication chain head is revoked without a revoke successor")
         return current
 
+    @_coordinated_batch
     def revoke_publication(self, *, decision_id: str, update_id: str,
                            rationale: str, decided_at: str,
                            actor_type: str = "human") -> None:
@@ -1256,6 +1281,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def publish(self, *, decision_id: str, update_id: str, publication_status: str,
                 rationale: str, decided_at: str, actor_type: str = "human") -> None:
         if publication_status not in {"published","withheld"}:
@@ -1287,6 +1313,7 @@ class T06Ledger:
             self._finish(error)
             raise
 
+    @_coordinated_batch
     def void_update(self, *, decision_id: str, update_id: str,
                     rationale: str, decided_at: str, actor_type: str = "human") -> None:
         actual_actor_type = self._require_actor_type({"human"})

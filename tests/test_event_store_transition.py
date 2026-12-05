@@ -1,11 +1,33 @@
 from __future__ import annotations
 
 import sqlite3
+import weakref
 
 import pytest
 
 from event_store import EventStore
+from event_store_t06 import T06Ledger
 from event_store_transition import TransitionRegistry
+
+_EXTERNAL_CONNECTIONS: dict[int, sqlite3.Connection] = {}
+
+
+def _close_external_connection(key: int, connection: sqlite3.Connection) -> None:
+    _EXTERNAL_CONNECTIONS.pop(key, None)
+    connection.close()
+
+
+def _external_connection(store: EventStore) -> sqlite3.Connection:
+    key = id(store)
+    connection = _EXTERNAL_CONNECTIONS.get(key)
+    if connection is None:
+        connection = sqlite3.connect(store.path, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA recursive_triggers = ON")
+        _EXTERNAL_CONNECTIONS[key] = connection
+        weakref.finalize(store, _close_external_connection, key, connection)
+    return connection
 
 
 def _seed(store: EventStore) -> None:
@@ -90,8 +112,25 @@ def test_transition_registry_is_append_only_and_unregistered_paths_fail_closed(t
             normalization_version="v1", rationale="Reviewed path", actor_id="human:reviewer",
             created_at="2026-12-05T00:01:00Z")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute("UPDATE transition_fact_path_registry SET rationale='tampered' WHERE path_id='access'")
-        store.connection.rollback()
+            _external_connection(store).execute("UPDATE transition_fact_path_registry SET rationale='tampered' WHERE path_id='access'")
+        _external_connection(store).rollback()
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            store.connection.execute("DELETE FROM actor WHERE actor_id='human:reviewer'")
-        store.connection.rollback()
+            _external_connection(store).execute("DELETE FROM actor WHERE actor_id='human:reviewer'")
+        _external_connection(store).rollback()
+
+
+
+def test_t06_and_transition_registry_receive_only_coordinator_capability(tmp_path):
+    with EventStore(tmp_path / "coordinator-handoff.sqlite") as store:
+        _seed(store)
+        ledger = T06Ledger(
+            store, actor_id="human:reviewer", system_actor_id="system:bootstrap"
+        )
+        registry = TransitionRegistry(store)
+        assert ledger.db is not store._writer
+        assert registry.db is not store._writer
+        assert not hasattr(ledger, "store")
+        assert not hasattr(registry, "store")
+        assert not hasattr(ledger.db, "connection")
+        assert not hasattr(registry.db, "connection")
+        assert ledger.db is not registry.db
