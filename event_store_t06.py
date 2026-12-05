@@ -151,7 +151,7 @@ class T06Ledger:
                 raise ValueError("Unknown event")
             if transition_instance_id is not None:
                 approved_instance = self.db.execute(
-                    """SELECT u.update_id,u.event_id,u.update_type,u.effective_time,i.time_precision,
+                    """SELECT u.update_id,u.event_id,u.update_type,u.effective_time,i.time_precision,i.source_timezone,
                               i.normalized_fact_delta_hash,i.target_update_id,i.transition_classification,
                               i.transition_family_key,i.transition_state_key
                        FROM event_update u JOIN event_update_t06_identity i USING(update_id)
@@ -162,13 +162,13 @@ class T06Ledger:
                     raise ValueError("transition_instance_id must reference one existing human-approved occurrence")
                 occurrence = approved_instance[0]
                 expected_identity = (
-                    event_id, update_type, effective_time, time_precision,
+                    event_id, update_type, effective_time, time_precision, source_timezone,
                     normalized_fact_delta_hash, target_update_id, transition_classification,
                     transition_family_key, transition_state_key,
                 )
                 stored_identity = (
                     occurrence["event_id"], occurrence["update_type"], occurrence["effective_time"],
-                    occurrence["time_precision"], occurrence["normalized_fact_delta_hash"],
+                    occurrence["time_precision"], occurrence["source_timezone"], occurrence["normalized_fact_delta_hash"],
                     occurrence["target_update_id"], occurrence["transition_classification"],
                     occurrence["transition_family_key"], occurrence["transition_state_key"],
                 )
@@ -258,13 +258,13 @@ class T06Ledger:
                 """SELECT u.update_id FROM event_update u
                    JOIN event_update_t06_identity i USING(update_id)
                    WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
-                     AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                     AND i.time_precision=? AND i.source_timezone IS ? AND i.normalized_fact_delta_hash=?
                      AND COALESCE(i.target_update_id,'')=COALESCE(?,'')
                      AND COALESCE(i.transition_instance_id,'')=COALESCE(?,'')
                      AND i.transition_classification=?
                      AND COALESCE(i.transition_family_key,'')=COALESCE(?,'')
                      AND COALESCE(i.transition_state_key,'')=COALESCE(?,'')""",
-                (event_id,update_type,effective_time,time_precision,normalized_fact_delta_hash,
+                (event_id,update_type,effective_time,time_precision,source_timezone,normalized_fact_delta_hash,
                  target_update_id,transition_instance_id,transition_classification,
                  transition_family_key,transition_state_key),
             ).fetchall()
@@ -706,13 +706,13 @@ class T06Ledger:
                 duplicate = self.db.execute(
                     """SELECT u.update_id FROM event_update u JOIN event_update_t06_identity i USING(update_id)
                        WHERE u.event_id=? AND u.update_type=? AND u.effective_time=?
-                         AND i.time_precision=? AND i.normalized_fact_delta_hash=?
+                         AND i.time_precision=? AND i.source_timezone IS ? AND i.normalized_fact_delta_hash=?
                          AND i.target_update_id IS ? AND i.transition_classification=?
                          AND i.transition_family_key IS ? AND i.transition_state_key IS ?
                          AND i.transition_instance_id IS ?
                          AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v WHERE v.update_id=u.update_id)""",
                     (review["event_id"],review["proposed_update_type"],resolved_effective_time,
-                     resolved_time_precision,review["normalized_fact_delta_hash"],
+                     resolved_time_precision,resolved_source_timezone,review["normalized_fact_delta_hash"],
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None,
                      resolved_transition_classification,resolved_transition_family_key,resolved_transition_state_key,
                      transition_instance_id),

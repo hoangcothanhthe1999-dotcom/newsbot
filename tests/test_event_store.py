@@ -425,7 +425,7 @@ def test_v2_schema_has_t06_review_relationship_and_decision_ledgers(tmp_path):
         assert {"review_reason", "time_issue", "transition_classification"} <= review_columns
         assert store.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "4"
+        ).fetchone()["value"] == "5"
 
 
 def test_unversioned_nonempty_database_is_rejected_before_ddl(tmp_path):
@@ -811,27 +811,27 @@ def test_v2_database_reopen_validates_schema_without_changing_version(tmp_path):
     with EventStore(path) as first:
         assert first.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "4"
+        ).fetchone()["value"] == "5"
     with EventStore(path) as second:
         assert second.integrity_check() == "ok"
         assert second.foreign_key_check() == []
         assert second.connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()["value"] == "4"
+        ).fetchone()["value"] == "5"
 
 
-def test_malformed_v2_schema_is_rejected_before_repair_ddl(tmp_path):
+def test_malformed_v5_schema_is_rejected_before_repair_ddl(tmp_path):
     path = tmp_path / "malformed.sqlite"
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','4')")
+    connection.execute("INSERT INTO schema_meta(key,value) VALUES ('schema_version','5')")
     connection.execute("CREATE TABLE article (article_id TEXT PRIMARY KEY)")
     connection.commit()
     before = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
     ).fetchall()
     connection.close()
-    with pytest.raises(RuntimeError, match="Malformed schema v4"):
+    with pytest.raises(RuntimeError, match="Malformed schema v5"):
         EventStore(path)
     connection = sqlite3.connect(path)
     after = connection.execute(
@@ -1086,6 +1086,123 @@ def test_t06_non_transition_exact_match_uses_explicit_null_transition_keys(tmp_p
         assert identity["transition_classification"] == "non_transition"
         assert identity["transition_family_key"] is None
         assert identity["transition_state_key"] is None
+
+def test_t06_candidate_exact_identity_keeps_different_source_timezones_separate(tmp_path):
+    with EventStore(tmp_path / "t06-timezone-candidate-identity.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2", "ART-C3"))
+        ledger = T06Ledger(store)
+        common = {
+            "event_id": "EVT-CANDIDATE", "update_type": "substantive_update",
+            "effective_time": "2026-12-01", "time_precision": "day",
+            "fact_delta": {"status": "held"}, "normalized_fact_delta_hash": "caller-hash",
+            "reported_time": "2026-12-01T10:00:00Z", "created_at": "2026-12-01T10:05:00Z",
+            "transition_classification": "non_transition",
+        }
+        first = ledger.record_candidate(
+            update_id="UPD-TZ-PNH", review_id="REV-TZ-PNH",
+            source_timezone="Asia/Phnom_Penh", evidence_article_ids=["ART-C1"], **common,
+        )
+        distinct_timezone = ledger.record_candidate(
+            update_id="UPD-TZ-UTC", review_id="REV-TZ-UTC",
+            source_timezone="UTC", evidence_article_ids=["ART-C2"], **common,
+        )
+        same_timezone = ledger.record_candidate(
+            update_id="UPD-TZ-PNH-DUP", review_id="REV-TZ-PNH-DUP",
+            source_timezone="Asia/Phnom_Penh", evidence_article_ids=["ART-C3"], **common,
+        )
+        assert first["action"] == "created"
+        assert distinct_timezone["action"] == "created"
+        assert same_timezone == {"action": "merged_evidence", "update_id": "UPD-TZ-PNH"}
+        assert store.count("event_update") == 2
+        rows = store.connection.execute(
+            "SELECT update_id,source_timezone FROM event_update_t06_identity ORDER BY update_id"
+        ).fetchall()
+        assert [(row["update_id"], row["source_timezone"]) for row in rows] == [
+            ("UPD-TZ-PNH", "Asia/Phnom_Penh"), ("UPD-TZ-UTC", "UTC")
+        ]
+
+
+def test_t06_review_approval_duplicate_guard_includes_resolved_timezone(tmp_path):
+    with EventStore(tmp_path / "t06-timezone-approval-identity.sqlite") as store:
+        _seed_candidate_event(store, "EVT-CANDIDATE", ("ART-C1", "ART-C2"))
+        ledger = T06Ledger(store)
+        common = {
+            "event_id": "EVT-CANDIDATE", "proposed_update_type": "substantive_update",
+            "fact_delta": {"status": "held"}, "normalized_fact_delta_hash": "same-fact",
+            "review_reason": "Timezone identity regression", "time_issue": "other",
+            "effective_time": "2026-12-01", "time_precision": "day",
+            "transition_classification": "non_transition", "created_at": "2026-12-01T08:00:00Z",
+        }
+        ledger.submit_review(
+            review_id="REV-TZ-APPROVE-PNH", source_timezone="Asia/Phnom_Penh",
+            evidence_article_ids=["ART-C1"], **common,
+        )
+        ledger.submit_review(
+            review_id="REV-TZ-APPROVE-UTC", source_timezone="UTC",
+            evidence_article_ids=["ART-C2"], **common,
+        )
+        for review_id, decision_id, update_id, article_id, zone in (
+            ("REV-TZ-APPROVE-PNH", "DEC-TZ-PNH", "UPD-TZ-PNH", "ART-C1", "Asia/Phnom_Penh"),
+            ("REV-TZ-APPROVE-UTC", "DEC-TZ-UTC", "UPD-TZ-UTC", "ART-C2", "UTC"),
+        ):
+            ledger.decide_review(
+                decision_id=decision_id, review_id=review_id, outcome="approved_new",
+                update_id=update_id, rationale="Distinct source timezone is part of the identity",
+                evidence_article_ids=[article_id], decided_at="2026-12-02T08:00:00Z",
+                resolved_effective_time="2026-12-01", resolved_time_precision="day",
+                resolved_source_timezone=zone, resolved_transition_classification="non_transition",
+            )
+        assert store.count("event_update") == 2
+        rows = store.connection.execute(
+            "SELECT update_id,source_timezone FROM event_update_t06_identity ORDER BY update_id"
+        ).fetchall()
+        assert [(row["update_id"], row["source_timezone"]) for row in rows] == [
+            ("UPD-TZ-PNH", "Asia/Phnom_Penh"), ("UPD-TZ-UTC", "UTC")
+        ]
+
+
+def test_t06_transition_instance_id_requires_matching_source_timezone(tmp_path):
+    with EventStore(tmp_path / "t06-timezone-instance-identity.sqlite") as store:
+        _seed_candidate_event(store)
+        ledger = T06Ledger(store)
+        _record_transition(
+            ledger, update_id="UPD-TZ-CLOSE-1", review_id="REV-TZ-CLOSE-1",
+            state="closed", day="2026-12-01", article_id="ART-C1",
+        )
+        _record_transition(
+            ledger, update_id="UPD-TZ-OPEN", review_id="REV-TZ-OPEN",
+            state="open", day="2026-12-02", article_id="ART-C2",
+        )
+        routed = _record_transition(
+            ledger, update_id="UPD-TZ-CLOSE-2", review_id="REV-TZ-CLOSE-2",
+            state="closed", day="2026-12-03", article_id="ART-C3",
+        )
+        assert routed["action"] == "manual_review"
+        ledger.decide_review(
+            decision_id="DEC-TZ-CLOSE-2", review_id="REV-TZ-CLOSE-2",
+            outcome="approved_new", update_id="UPD-TZ-CLOSE-2",
+            rationale="A distinct later recurrence", evidence_article_ids=["ART-C3"],
+            decided_at="2026-12-04T10:00:00Z",
+            resolved_effective_time="2026-12-03", resolved_time_precision="day",
+            resolved_source_timezone="Asia/Phnom_Penh",
+            resolved_transition_classification="transition",
+            resolved_transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+            resolved_transition_state_key="closed",
+            transition_instance_id="INSTANCE-CLOSE-2",
+        )
+        with pytest.raises(ValueError, match="exact approved recurrence key"):
+            ledger.record_candidate(
+                update_id="UPD-TZ-CLOSE-2-WRONG-ZONE", review_id="REV-TZ-CLOSE-2-WRONG-ZONE",
+                event_id="EVT-CANDIDATE", update_type="substantive_update",
+                effective_time="2026-12-03", time_precision="day", source_timezone="UTC",
+                fact_delta={"checkpoint": "X", "status": "closed"}, normalized_fact_delta_hash="ignored",
+                evidence_article_ids=["ART-C4"], reported_time="2026-12-03T10:00:00Z",
+                created_at="2026-12-03T10:05:00Z", transition_classification="transition",
+                transition_family_key="EVT-CANDIDATE|checkpoint-X|access-status",
+                transition_state_key="closed", transition_instance_id="INSTANCE-CLOSE-2",
+            )
+        assert store.count("event_update") == 3
+
 
 def test_t06_needs_more_evidence_can_only_advance_with_new_linked_evidence(tmp_path):
     with EventStore(tmp_path / "t06-more-evidence.sqlite") as store:
