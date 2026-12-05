@@ -139,6 +139,24 @@ class DetachedCursor:
         return self.__cursor.fetchall()
 
 
+class ReadOnlyConnection:
+    """Public compatibility facade that can execute reads but never mutate."""
+
+    __slots__ = ("__owner",)
+
+    def __init__(self, owner: SQLiteWriteCoordinator):
+        self.__owner = owner
+
+    @property
+    def in_transaction(self) -> bool:
+        return self.__owner.in_transaction
+
+    def execute(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> DetachedCursor:
+        return self.__owner.execute_read(sql, parameters)
+
+
 class WriteSession:
     """Transaction-scoped SQL capability; valid only during its parent batch."""
 
@@ -262,6 +280,23 @@ class SQLiteWriteCoordinator:
         finally:
             self.__active = False
 
+    @property
+    def read_only_connection(self) -> ReadOnlyConnection:
+        self.__ensure_open()
+        return ReadOnlyConnection(self)
+
+    def execute_read(
+        self, sql: str, parameters: Sequence[Any] = ()
+    ) -> DetachedCursor:
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("public reads cannot escape an active transaction")
+        self.__connection.set_authorizer(self.__authorize_read_only)
+        try:
+            return DetachedCursor(self.__connection.execute(sql, parameters))
+        finally:
+            self.__connection.set_authorizer(None)
+
     def read_one(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> SQLiteRow | None:
@@ -277,15 +312,7 @@ class SQLiteWriteCoordinator:
     def read_all(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> list[SQLiteRow]:
-        self.__ensure_open()
-        if self.__active or self.__connection.in_transaction:
-            raise RuntimeError("public reads cannot escape an active write batch")
-        self.__connection.set_authorizer(self.__authorize_read_only)
-        try:
-            cursor = self.__connection.execute(sql, parameters)
-            return cursor.fetchall()
-        finally:
-            self.__connection.set_authorizer(None)
+        return self.execute_read(sql, parameters).fetchall()
 
     @contextmanager
     def write_batch(self) -> Iterator[WriteSession]:
@@ -353,6 +380,10 @@ class SQLiteWriteCoordinator:
             SQLITE_FUNCTION,
             SQLITE_RECURSIVE,
         }
+        if action == SQLITE_PRAGMA and arg1 in {
+            "table_info", "integrity_check", "foreign_key_check"
+        }:
+            return SQLITE_OK
         return SQLITE_OK if action in allowed else SQLITE_DENY
 
     def __authorize_batch(
