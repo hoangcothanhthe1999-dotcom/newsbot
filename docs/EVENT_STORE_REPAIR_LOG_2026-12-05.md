@@ -5,7 +5,7 @@
 - Repair branch: `fix/event-store-t06-a1-20261205`
 - Isolated worktree: `C:\\AI-Hub\\worktrees\\newsbot-event-store-repair-20261205`
 - Base commit: `fd3a72a9d2c73d4fba5c7ec349ecfd07ea545ba7`
-- PR #219 and its branch were not modified by this repair work.
+- PR #219 remains Draft and unmerged. Its existing branch `feat/offline-event-store-v0.1-20261204` was fast-forwarded from the base commit to repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a`; no merge or production deployment occurred.
 - The pre-existing uncommitted `event_store_ledger.py` from the original checkout was copied, together with its binary diff and base commit, to `C:\\AI-Hub\\backups\\event-store-pr219-pre-repair-20261205`. It was not overwritten or discarded.
 - All tests use disposable SQLite databases and synthetic fixtures. No production/runtime database, Telegram bot, workflow, secret, or `bot.py` was changed.
 
@@ -27,16 +27,15 @@
 
 ## Verification
 
-Record exact results from the latest run before changing this section:
+- Focused suite (`tests/test_event_store.py`, `tests/test_event_store_ledger.py`, `tests/test_a1_schema_inventory.py`): **103 passed**.
+- Full suite on Windows (`python -m pytest -q`): **858 passed, 1 failed, 1 warning** in 49.18s. The sole failure is `tests/test_openrouter_review.py::test_collect_changed_context_rejects_symlinked_changed_file`; Windows raises `WinError 1314` while creating the symlink before application code runs. The failure reproduced consistently in clean and repaired worktrees.
+- Ruff on all changed Python files: **PASS**.
+- Pyright: unavailable on the laptop, but **PASS in GitHub CI**.
+- GitHub Actions CI run `47486239860` for repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` on Ubuntu: **Ruff PASS, Pyright PASS, Pytest PASS**; job completed successfully in 38 seconds.
+- `git diff --check`: **PASS** before the repair commit.
+- Independent AI review: **NOT VERIFIED**. Configured AI-review workflow run `47486236639` ended `startup_failure` with no jobs and no logs; it produced no review verdict. PR remains Draft; do not treat it as independently approved.
 
-- Focused suite: pending final run.
-- Full suite: pending final run.
-- Ruff: pending final run.
-- Pyright: NOT VERIFIED — `pyright` executable is not installed/available in the laptop environment.
-- `git diff --check`: pending final run.
-
-The Windows symlink test may fail with `WinError 1314` when Windows Developer Mode or the required privilege is unavailable. Do not classify that environment limitation as a code PASS.
-
+The Windows symlink failure is an environment limitation, not a code PASS. Linux CI is the authoritative full-suite confirmation for this commit.
 ## Remaining gaps — do not claim T06/A1 acceptance
 
 - The database-wide ledger kernel remains an isolated prototype. It is not wired into EventStore v3, T06, all domain write paths, or runtime code.
