@@ -1,6 +1,7 @@
 # A1 database-wide ledger implementation plan
 **Status:** design checkpoint only â€” not implemented, not accepted.
 **Baseline update (2026-12-05):** current `main` is `1be82feb5fff283c992022ca64513bb100ae8c98` (includes PR #224 AI-review permission repair); PR #219 was synchronized with this main commit in isolated worktree commit `cb17385`. Current EventStore constructor declares `SCHEMA_VERSION = 3`; its v3 schema remains a partial Event Store/T06 schema, not A1-complete.
+**Current integration baseline (2026-12-05, supersedes the historical line above):** `main` is `d2c857b24854afd163f4905fa96dd2f608b23e90`; PR #219 HEAD is `8f5e6a7e7400ec1cd25fd810c9266007f7d72222`, and integration PR #234 HEAD is `11f365af5147b5602b5521de6e0b4c3a93e9b812`. PR #219 is one main-side probe commit behind; §9 records the current integration branch details. This document is still a design checkpoint, not acceptance evidence.
 **Scope:** offline SQLite prototype only. No bot.py, Telegram, workflows, secrets, runtime-state or production DB changes.
 
 ## 1. Governing invariants
@@ -54,7 +55,7 @@ Legend: PARTIAL = similar physical table exists but does not meet the required c
 | ENTITY_ALIAS_DECISION | MISSING | Add human-reviewed alias decision chain. |
 | ASSESSMENT | PARTIAL assessment | Add ledger sequence and provenance; never overwrite facts. |
 | ASSESSMENT_INPUT | MISSING | Add immutable input membership and ledger sequence. |
-| ACTOR | MISSING | Add actor registry; human-only approval references actor rows. |
+| ACTOR | PARTIAL actor | EventStore v7 has an immutable identity registry, but it lacks the ledger FK/sequence contract. The isolated ledger kernel expects a different `active` column; resolve identity versus eligibility/revocation before integration. |
 | LEDGER_CLOCK | MISSING | Singleton clock row (clock_id=1, last_ledger_seq). |
 | LEDGER_ENTRY | MISSING | Immutable batch registry: sequence PK, unique batch ID, type, time, actor, payload hash. |
 | LEDGER_ENTRY_OBJECT | MISSING | Map batch sequence to every affected object and role. |
@@ -84,6 +85,30 @@ Every historical projection accepts explicit as_of_ledger_seq and filters every 
 7. Failure/concurrency: inject failure after each write boundary; prove rollback and connection reuse; two connections serialize without duplicate sequence, partial batches or decision-subject collisions.
 8. Full A1 acceptance: run C1â€“H7/T05/T06/P1-R7 and golden scenarios; report PASS/FAIL/NOT VERIFIED with exact evidence.
 No focused green test alone accepts a phase. No A1 PASS until all required tables, APIs, projections, invariants and acceptance cases are covered.
+
+## 9. Refreshed integration snapshot — PR #234 HEAD `11f365af`
+
+This section supersedes the original physical inventory as the description of the current integration branch. It records implementation status only; it does not change the governing A1 proposal or constitute acceptance.
+
+### 9.1 Current physical schema and write boundary
+
+EventStore schema version is 7. Its 22 application tables are: `actor`, `transition_fact_path_registry`, `transition_family_registry`, `transition_state_registry`, `article`, `event`, `event_article`, `event_update`, `entity`, `entity_alias`, `claim`, `evidence`, `assessment`, `event_operation`, `event_update_t06_identity`, `event_update_review`, `event_update_review_decision`, `update_decision`, `update_record_status_decision`, `update_relationship_decision`, `event_update_review_evidence`, and `update_evidence`; `schema_meta` is the schema metadata table.
+
+None of these EventStore tables currently declares the required `ledger_seq` column. The separate `event_store_ledger.py` prototype declares ledger tables and common decisions, but it is not initialized or invoked by EventStore and still accepts caller-owned raw `sqlite3.Connection` arguments. Its schema requires `actor.active`, while EventStore v7's immutable `actor` identity row has no `active` field. The prototype's immutable actor trigger also means `active` cannot itself represent later revocation. This contract conflict must be resolved before kernel integration.
+
+The connection ownership slice is partly implemented: EventStore transfers its bootstrap connection to `SQLiteWriteCoordinator` and has no `_connection` attribute. T06Ledger and TransitionRegistry receive distinct table-scoped capabilities, with insert-only authority and transaction ownership tokens. They still manage their own scoped begin/commit lifecycle; no operation-level batch API allocates a shared sequence or validates the declared manifest yet.
+
+### 9.2 Current gate evidence
+
+- Exact HEAD: `11f365af5147b5602b5521de6e0b4c3a93e9b812` on `feat/event-store-a1-integration-20261205`.
+- GitHub Actions run #903 on that exact head passed Ruff, Pyright and Pytest.
+- Focused local EventStore/T06/transition/schema tests: 116 passed; Ruff and `git diff --check` passed.
+- Full local Windows suite: 902 passed, 8 failed, 1 warning. The failures are one RSS/robots expectation, five reader-fallback cases, the Windows symlink privilege error, and the temporary Git remote push case. They remain failures until a reproducible baseline proves otherwise.
+- PR #219 and PR #234 remain open Drafts. No independent review has accepted A1 on this head.
+
+### 9.3 A1 remains NOT PASSED
+
+The missing A1 tables/fields from §3 remain missing or partial. In particular, there is no database-wide sequence/FK on every fact, decision and assignment; no enforced actual-write object manifest; no complete common decision-chain contract; no explicit `as_of_ledger_seq` projections; no actor identity/eligibility/authentication boundary; and no complete evidence eligibility, verification-scope or source-independence history. The T05/T06/H1–H7/P1–R7 acceptance matrix and final independent exact-SHA review are also outstanding.
 
 ## 6. Non-goals and safety
 - No merge/split/undo/redirect/canonical relation operation in A1.
