@@ -50,7 +50,7 @@ def test_partial_schema_has_no_database_wide_ledger_sequence(tmp_path):
             columns = {row["name"] for row in store.connection.execute("PRAGMA table_info(" + table + ")")}
             assert "ledger_seq" not in columns, table
 
-@pytest.mark.parametrize("bad_version", ["1", "2", "3", "999", "missing"])
+@pytest.mark.parametrize("bad_version", ["1", "2", "3", "4", "999", "missing"])
 def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, bad_version):
     path = tmp_path / ("unsupported-" + bad_version + ".sqlite")
     connection = sqlite3.connect(path)
