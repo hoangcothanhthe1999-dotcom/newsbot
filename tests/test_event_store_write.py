@@ -115,14 +115,12 @@ def test_failed_batch_rolls_back_and_connection_remains_usable(tmp_path: Path) -
 def test_public_read_surface_rejects_write_statements(tmp_path: Path) -> None:
     path = tmp_path / "readonly.sqlite"
     create_database(path)
-    with (
-        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
-        pytest.raises(sqlite3.DatabaseError),
-    ):
-        store.read_all("DELETE FROM article")
-    row = store.read_one("SELECT value FROM ledger_clock")
-    assert row is not None
-    assert row["value"] == 0
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:  # noqa: SIM117
+        with pytest.raises(sqlite3.DatabaseError):
+            store.read_all("DELETE FROM article")
+        row = store.read_one("SELECT value FROM ledger_clock")
+        assert row is not None
+        assert row["value"] == 0
 
 
 def test_nested_batch_rejected(tmp_path: Path) -> None:
