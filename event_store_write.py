@@ -223,7 +223,7 @@ class SQLiteWriteCoordinator:
         if self.__active:
             return self.__execute_in_batch(sql, parameters)
         if self.__connection.in_transaction:
-            raise RuntimeError("unmanaged transaction detected outside coordinator")
+            raise RuntimeError("externally opened transaction detected outside coordinator")
         self.__connection.set_authorizer(self.__authorize_read_only)
         try:
             return DetachedCursor(self.__connection.execute(sql, parameters))
