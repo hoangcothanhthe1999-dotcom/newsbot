@@ -111,6 +111,7 @@ except ValueError:
     CF_MAX_TOKENS = 2048
 IS_ACTIONS = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"   # trên Actions không tự gán chủ bot cho người nhắn đầu tiên
 ALLOWED_USERS = {x.strip() for x in os.environ.get("ALLOWED_USERS", "").split(",") if x.strip()}
+NEWS_CHAT_ID = os.environ.get("NEWS_CHAT_ID", "").strip()   # nhóm nhận tin thay cho chat riêng của chủ bot (trống = như cũ)
 CHECK_INTERVAL = env_int("CHECK_INTERVAL", 60)       # giây giữa 2 lần quét
 RSS_EVERY = env_int("RSS_EVERY", 60)                 # RSS báo: tải lại tối đa mỗi 60 giây (nhanh nhất)
 GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phút (tránh bị Google chặn)
@@ -4146,7 +4147,7 @@ def process_pending_summaries():
         p["tries"] += 1
         if _summary_cache.get(p["it"]["id"], {}).get("summary"):
             store_item(p["it"], p["cid"], p["tags"])
-            edit(p["cid"], p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
+            edit(news_target(p["cid"]), p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
     _pending_sum[:] = [p for p in _pending_sum if p["tries"] < 4 and time.time() - p["at"] < 6 * 3600
                        and not _summary_cache.get(p["it"]["id"], {}).get("summary")]
 
@@ -4271,7 +4272,18 @@ def is_night_item(it):
     return h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR
 
 
+def news_target(cid):
+    """Nơi gửi TIN của chat cid. Chỉ tin của chủ bot được chuyển vào NEWS_CHAT_ID; lệnh và cảnh báo vẫn ở chat riêng,
+    sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ."""
+    if NEWS_CHAT_ID and str(cid) == str(_owner_target()):
+        return NEWS_CHAT_ID
+    return cid
+
+
 def deliver(cid, cs, c, entries, now):
+    to = news_target(cid)
+    if NEWS_CHAT_ID:
+        log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
@@ -4283,7 +4295,7 @@ def deliver(cid, cs, c, entries, now):
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         night_ok = True
         for part in format_item_batch(night, night=True):
-            night_ok = bool(send(cid, part, silent=True)) and night_ok
+            night_ok = bool(send(to, part, silent=True)) and night_ok
         for pos, (it, tags) in enumerate(night, 1):
             trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags), pos=pos, of=len(night),
@@ -4296,7 +4308,7 @@ def deliver(cid, cs, c, entries, now):
     if overflow:
         over_ok = True
         for part in format_item_batch(overflow):
-            over_ok = bool(send(cid, part, silent=True)) and over_ok
+            over_ok = bool(send(to, part, silent=True)) and over_ok
         for it, tags in overflow:
             trace("send", "sent" if over_ok else "error", "sent_overflow_list" if over_ok else "send_error", it,
                   chat=str(cid), tags=sorted(tags))
@@ -4310,7 +4322,7 @@ def deliver(cid, cs, c, entries, now):
             break
         if not claim_send(cs, it):
             continue
-        r = send(cid, fmt_item(it, tags, c["summary"]), item_kb(it), silent=not should_ring(cs, it))
+        r = send(to, fmt_item(it, tags, c["summary"]), item_kb(it), silent=not should_ring(cs, it))
         trace("send", "sent" if r else "error", "sent" if r else "send_error", it, chat=str(cid), tags=sorted(tags),
               msg=(r or {}).get("message_id") if isinstance(r, dict) else None)
         if not r:
