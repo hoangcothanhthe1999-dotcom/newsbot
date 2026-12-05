@@ -6,10 +6,10 @@ all raw connection references are removed and the service APIs use this owner.
 """
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 from types import TracebackType
 from typing import Any, Self
 
