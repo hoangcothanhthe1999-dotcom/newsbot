@@ -29,11 +29,6 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  # Sự kiện bị bỏ qua (nháp không nhãn can-soat, gắn nhãn khác) dùng nhóm riêng để không hủy lượt soát đang chạy.
-  group: ai-review-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'can-soat') || (github.event.pull_request.draft && !(contains(toJSON(github.event.pull_request.labels), 'can-soat') || (github.event.action == 'labeled' && github.event.label.name == 'can-soat')))) && format('-bo-qua-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
-
 jobs:
   review:
     # PR từ fork không có Secrets; không chạy. PR nháp chỉ soát khi có nhãn can-soat;
@@ -46,6 +41,11 @@ jobs:
         || (github.event.action == 'labeled' && github.event.label.name == 'can-soat')
         || contains(github.event.pull_request.labels.*.name, 'can-soat')
       )
+    # Job-level gate: skipped events never enter this concurrency group.
+    # Share the PR group so a newer review can cancel stale comment publication.
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -302,7 +302,10 @@ jobs:
 
   comment:
     needs: review
-    if: always() && needs.review.result != 'skipped'
+    if: always() && (needs.review.result == 'success' || needs.review.result == 'failure')
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
