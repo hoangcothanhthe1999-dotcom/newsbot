@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
 # Generic append APIs must never be an alternate write path around those invariants.
@@ -467,7 +467,7 @@ BEGIN SELECT RAISE(ABORT,'T06 review resolution transition keys must resolve thr
 
 
 IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
-IMMUTABLE_TABLES += ("actor", "transition_fact_path_registry", "transition_family_registry", "transition_state_registry", "event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
+IMMUTABLE_TABLES += ("schema_meta", "actor", "transition_fact_path_registry", "transition_family_registry", "transition_state_registry", "event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
 
 
 class EventStore:
