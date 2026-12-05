@@ -237,8 +237,8 @@ class SQLiteWriteCoordinator:
     def close(self) -> None:
         if self.__closed:
             return
-        if self.__connection.in_transaction:
-            self.__connection.rollback()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("cannot close the coordinator during a write batch")
         self.__connection.close()
         self.__closed = True
 
