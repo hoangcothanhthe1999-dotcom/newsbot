@@ -51,7 +51,6 @@ from sqlite3 import connect as sqlite_connect
 from types import TracebackType
 from typing import Any, Self
 
-
 _PROTECTED_TABLES = frozenset(
     {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
 )
