@@ -492,7 +492,8 @@ IMMUTABLE_TABLES += ("schema_meta", "actor", "transition_fact_path_registry", "t
 class EventStore:
     """Small local SQLite ledger; all domain tables are append-only."""
 
-    def _execute_schema_statements(self, script: str) -> None:
+    @staticmethod
+    def _execute_schema_statements(script: str, connection: sqlite3.Connection) -> None:
         """Execute complete SQL statements inside the caller's explicit transaction."""
         pending = ""
         for line in script.splitlines():
@@ -500,32 +501,37 @@ class EventStore:
             if sqlite3.complete_statement(pending):
                 statement = pending.strip()
                 if statement:
-                    self._connection.execute(statement)
+                    connection.execute(statement)
                 pending = ""
         if pending.strip():
             raise RuntimeError("Incomplete SQL statement in EventStore schema")
+
+    def _integrity_checks_ok(self, connection: sqlite3.Connection) -> bool:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()
+        foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+        return integrity is not None and str(integrity[0]) == "ok" and not foreign_key_errors
 
     def __init__(self, path: str | Path):
         self.path = str(path)
         if self.path.startswith(("http://", "https://")):
             raise ValueError("EventStore chỉ nhận đường dẫn SQLite cục bộ")
-        self._connection = sqlite3.connect(self.path, isolation_level=None)
-        self._connection.row_factory = sqlite3.Row
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._connection.execute("PRAGMA recursive_triggers = ON")
-        self._connection.execute("PRAGMA busy_timeout = 3000")
+        connection = sqlite3.connect(self.path, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA recursive_triggers = ON")
+        connection.execute("PRAGMA busy_timeout = 3000")
         try:
-            existing_objects = self._connection.execute(
+            existing_objects = connection.execute(
                 "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
             ).fetchall()
             if existing_objects:
                 meta_exists = any(row["type"] == "table" and row["name"] == "schema_meta" for row in existing_objects)
                 if not meta_exists:
                     raise RuntimeError("Unversioned non-empty EventStore database rejected before DDL")
-                columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(schema_meta)")}
+                columns = {row["name"] for row in connection.execute("PRAGMA table_info(schema_meta)")}
                 if not {"key", "value"} <= columns:
                     raise RuntimeError("Malformed schema_meta rejected before DDL")
-                version_row = self._connection.execute(
+                version_row = connection.execute(
                     "SELECT value FROM schema_meta WHERE key = ?", ("schema_version",)
                 ).fetchone()
                 if version_row is None or str(version_row["value"]) != str(SCHEMA_VERSION):
@@ -552,7 +558,7 @@ class EventStore:
                 })
                 for table, expected_columns in required_columns.items():
                     actual_columns = {
-                        row["name"] for row in self._connection.execute(f"PRAGMA table_info({table})")
+                        row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
                     }
                     if not expected_columns <= actual_columns:
                         raise RuntimeError(
@@ -564,7 +570,7 @@ class EventStore:
                     for suffix in ("no_update","no_delete")
                 } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
                 actual_triggers = {
-                    row["name"] for row in self._connection.execute(
+                    row["name"] for row in connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
                     )
                 }
@@ -572,37 +578,38 @@ class EventStore:
                     raise RuntimeError(
                         f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
                     )
-                if self._connection.execute("PRAGMA foreign_key_check").fetchall():
+                if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise RuntimeError(f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: foreign-key violations")
-            self._connection.execute("BEGIN IMMEDIATE")
-            self._execute_schema_statements(SCHEMA_SQL)
+            connection.execute("BEGIN IMMEDIATE")
+            self._execute_schema_statements(SCHEMA_SQL, connection)
             for table in IMMUTABLE_TABLES:
-                self._connection.execute(
+                connection.execute(
                     f"CREATE TRIGGER IF NOT EXISTS {table}_no_update "
                     f"BEFORE UPDATE ON {table} "
                     f"BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END"
                 )
-                self._connection.execute(
+                connection.execute(
                     f"CREATE TRIGGER IF NOT EXISTS {table}_no_delete "
                     f"BEFORE DELETE ON {table} "
                     f"BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END"
                 )
-            if self.integrity_check() != "ok" or self.foreign_key_check():
+            if not self._integrity_checks_ok(connection):
                 raise RuntimeError("New EventStore schema failed integrity checks")
             if not existing_objects:
-                self._connection.execute(
+                connection.execute(
                     "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
                 )
-            self._connection.commit()
+            connection.commit()
         except BaseException:
-            if self._connection.in_transaction:
-                self._connection.rollback()
-            self._connection.close()
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
             raise
         self._writer = SQLiteWriteCoordinator.from_connection(
-            self._connection,
-            allowed_write_tables={
+            connection,
+            allowed_write_tables=(set(TABLE_COLUMNS) - {"event_operation"}) | {
+                "actor",
                 "event_update",
                 "event_update_t06_identity",
                 "update_decision",
@@ -624,6 +631,8 @@ class EventStore:
         return self._writer.read_only_connection
 
     def close(self) -> None:
+        if self._writer.batch_active:
+            self._writer.rollback_batch()
         self._writer.close()
 
     def __enter__(self) -> Self:
@@ -640,11 +649,6 @@ class EventStore:
                 self._writer.commit_batch()
             else:
                 self._writer.rollback_batch()
-        elif self._connection.in_transaction:
-            if exc_type is None:
-                self._connection.commit()
-            else:
-                self._connection.rollback()
         self.close()
 
     def register_actor(
@@ -652,7 +656,7 @@ class EventStore:
         created_at: str, created_by_actor_id: str | None = None,
     ) -> None:
         """Register an immutable actor; the first row is the explicit bootstrap identity."""
-        if self._connection.in_transaction:
+        if self._writer.in_transaction:
             raise RuntimeError("actor registration cannot run inside an external transaction")
         if not all(isinstance(value, str) and value.strip() for value in (actor_id, actor_type, display_label)):
             raise ValueError("actor_id, actor_type and display_label are required")
@@ -664,34 +668,35 @@ class EventStore:
             raise ValueError("created_at must be timezone-aware ISO-8601") from error
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware ISO-8601")
-        self._connection.execute("BEGIN IMMEDIATE")
+        self._writer.begin()
         try:
-            existing = self._connection.execute("SELECT * FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
+            existing = self._writer.execute("SELECT * FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
             if existing is not None:
                 actual = (existing["actor_type"], existing["display_label"], existing["created_at"], existing["created_by_actor_id"])
                 expected = (actor_type, display_label, created_at, created_by_actor_id)
                 if actual != expected:
                     raise ValueError("actor_id is already registered with different immutable attributes")
-                self._connection.commit()
+                self._writer.commit_batch()
                 return
-            count = int(self._connection.execute("SELECT count(*) FROM actor").fetchone()[0])
+            count = int(self._writer.execute("SELECT count(*) FROM actor").fetchone()[0])
             if count == 0 and created_by_actor_id is not None:
                 raise ValueError("first actor must be the explicit bootstrap identity")
             if count > 0:
                 if not created_by_actor_id:
                     raise ValueError("subsequent actor registration requires created_by_actor_id")
-                creator = self._connection.execute(
+                creator = self._writer.execute(
                     "SELECT actor_type FROM actor WHERE actor_id=?", (created_by_actor_id,)
                 ).fetchone()
                 if creator is None or creator["actor_type"] not in {"human", "system"}:
                     raise ValueError("actor registrar must be a registered human or system actor")
-            self._connection.execute(
+            self._writer.execute(
                 "INSERT INTO actor(actor_id,actor_type,display_label,created_at,created_by_actor_id) VALUES (?,?,?,?,?)",
                 (actor_id, actor_type, display_label, created_at, created_by_actor_id),
             )
-            self._connection.commit()
+            self._writer.commit_batch()
         except BaseException:
-            self._connection.rollback()
+            if self._writer.batch_active:
+                self._writer.rollback_batch()
             raise
 
     def append(self, table: str, record: dict[str, Any]) -> None:
@@ -729,7 +734,7 @@ class EventStore:
             if len(evidence_ids) != len(set(evidence_ids)):
                 raise ValueError("event_update evidence article IDs must be unique")
             for article_id in evidence_ids:
-                linked = self._connection.execute(
+                linked = self._writer.execute(
                     "SELECT 1 FROM event_article WHERE event_id = ? AND article_id = ?",
                     (record["event_id"], article_id),
                 ).fetchone()
@@ -749,7 +754,7 @@ class EventStore:
                 if len(ids) != len(set(ids)):
                     raise ValueError(f"event_operation.{field} must contain unique event IDs")
                 for event_id in ids:
-                    exists = self._connection.execute(
+                    exists = self._writer.execute(
                         "SELECT 1 FROM event WHERE event_id = ?", (event_id,)
                     ).fetchone()
                     if exists is None:
@@ -774,47 +779,55 @@ class EventStore:
             values.append(value)
         placeholders = ", ".join("?" for _ in columns)
         names = ", ".join(columns)
-        owns_transaction = not self._connection.in_transaction
-        self._connection.execute(
-            f"INSERT INTO {table} ({names}) VALUES ({placeholders})",
-            values,
-        )
+        owns_transaction = not self._writer.batch_active
         if owns_transaction:
-            self._connection.commit()
+            self._writer.begin()
+        try:
+            self._writer.execute(
+                f"INSERT INTO {table} ({names}) VALUES ({placeholders})",
+                values,
+            )
+            if owns_transaction:
+                self._writer.commit_batch()
+        except BaseException:
+            if owns_transaction and self._writer.batch_active:
+                self._writer.rollback_batch()
+            raise
 
     def append_batch(self, records: list[tuple[str, dict[str, Any]]]) -> None:
         """Append multiple rows atomically; any validation/SQL error rolls back the batch."""
-        if self._connection.in_transaction:
+        if self._writer.in_transaction:
             raise RuntimeError("append_batch cannot run inside an existing transaction")
         blocked = sorted({table for table, _ in records if table in CONTROLLED_WRITE_TABLES})
         if blocked:
             raise ValueError(f"T06/A1-controlled tables cannot use generic append_batch: {blocked}")
-        self._connection.execute("BEGIN IMMEDIATE")
+        self._writer.begin()
         try:
             for table, record in records:
                 self.append(table, record)
-            self._connection.commit()
+            self._writer.commit_batch()
         except BaseException:
-            self._connection.rollback()
+            if self._writer.batch_active:
+                self._writer.rollback_batch()
             raise
 
     def rows(self, table: str) -> list[dict[str, Any]]:
         """Read rows from a known domain table; no arbitrary SQL is accepted."""
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
-        result = self._connection.execute(f"SELECT * FROM {table}").fetchall()
+        result = self._writer.execute(f"SELECT * FROM {table}").fetchall()
         return [dict(row) for row in result]
 
     def count(self, table: str) -> int:
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
-        row = self._connection.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
+        row = self._writer.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
         return int(row["n"])
 
     def integrity_check(self) -> str:
-        row = self._connection.execute("PRAGMA integrity_check").fetchone()
+        row = self._writer.execute("PRAGMA integrity_check").fetchone()
         return str(row[0])
 
     def foreign_key_check(self) -> list[dict[str, Any]]:
-        rows = self._connection.execute("PRAGMA foreign_key_check").fetchall()
+        rows = self._writer.execute("PRAGMA foreign_key_check").fetchall()
         return [dict(row) for row in rows]
