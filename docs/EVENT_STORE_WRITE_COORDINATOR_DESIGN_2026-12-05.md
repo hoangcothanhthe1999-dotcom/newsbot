@@ -192,7 +192,7 @@ This patch addresses the one failure in run `47506733189`; the exact updated SHA
 
 ## 12. Implementation slice 4 — scoped child writers (2026-12-05)
 
-On integration branch commit `81bb666c2d7a4cab41c6e208e5e1d21c2a6b294f`, EventStore transferred its bootstrap connection to the coordinator and no longer keeps a `_connection` attribute. The following local, not-yet-committed slice further narrows child-service access:
+On integration branch commit `81bb666c2d7a4cab41c6e208e5e1d21c2a6b294f`, EventStore transferred its bootstrap connection to the coordinator and no longer keeps a `_connection` attribute. Follow-up commit `5238dcd` further narrows child-service access:
 
 - T06Ledger receives a scoped writer limited to the T06 decision/evidence tables and no longer retains the EventStore object.
 - TransitionRegistry receives a separate writer limited to its three registry tables and no longer retains the EventStore object.
