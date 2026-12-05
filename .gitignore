@@ -8,3 +8,11 @@ decisions.jsonl
 
 state.json
 state.json.tmp
+
+# Local Event Store databases and SQLite sidecar files (never commit runtime data)
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*-journal
