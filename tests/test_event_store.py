@@ -113,6 +113,31 @@ def test_event_update_rejects_evidence_not_linked_to_same_event(tmp_path):
             )
 
 
+def test_public_connection_is_read_only_and_external_writer_hits_database_guards(tmp_path):
+    path = tmp_path / "readonly-public-connection.sqlite"
+    with EventStore(path) as store:
+        store.append("article", article_record())
+        public_connection = store.connection
+        assert not hasattr(public_connection, "connection")
+        assert not hasattr(public_connection, "commit")
+        assert not hasattr(public_connection, "rollback")
+        with pytest.raises(sqlite3.DatabaseError):
+            public_connection.execute(
+                "UPDATE article SET title_original='public bypass' WHERE article_id='ART-001'"
+            )
+
+        external = sqlite3.connect(path)
+        try:
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                external.execute(
+                    "UPDATE article SET title_original='external bypass' WHERE article_id='ART-001'"
+                )
+            external.rollback()
+        finally:
+            external.close()
+        assert store.rows("article")[0]["title_original"] == article_record()["title_original"]
+
+
 def test_append_only_triggers_reject_update_and_delete(tmp_path):
     with EventStore(tmp_path / "events.sqlite") as store:
         store.append("article", article_record())
