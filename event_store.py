@@ -560,7 +560,7 @@ class EventStore:
                     f"{table}_{suffix}"
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
-                } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "schema_meta_immutable_no_update", "schema_meta_immutable_no_delete", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
+                } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
                 actual_triggers = {
                     row["name"] for row in self.connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
