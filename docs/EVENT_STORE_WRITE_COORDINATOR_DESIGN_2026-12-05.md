@@ -86,13 +86,13 @@ A raw connection deliberately opened by a hostile external process is outside th
 8. Add the complete A1 fact/decision/assignment `ledger_seq` coverage and FK constraints.
 9. Implement explicit `as_of_ledger_seq` projections for every projection listed in the A1 contract. Filter every contributing table before resolving append-only chains.
 10. Add ACTOR authentication boundary. A registered/asserted `actor_id` is not authenticated identity. Offline tests may use a test identity provider; production authentication remains NOT VERIFIED.
-11. Reconcile #230 C1/H4 changes and the #231–#233 ledger/T06/schema hardening into one schema definition and one version. Do not resolve version conflicts by merely choosing the largest number; inventory the combined DDL, constraints, triggers, and validation contract first.
+11. Reconcile #230 C1/H4 changes and the #231–#233 ledger/T06/schema hardening into one schema definition and one version. **Completed in integration slice 2:** combined schema v7, with v4/v5/v6 rejected without automatic migration.
 
 ## 5. PR integration map
 
 | Source | Required content | Integration rule |
 |---|---|---|
-| #230 | Cross-article claim/evidence link; verified claim requires eligible evidence; associated tests/schema inventory | Cherry-pick the logical changes onto the #233-derived integration branch, resolve conflicts manually and preserve both sides' tests |
+| #230 | Cross-article claim/evidence link; verified claim requires eligible evidence; associated tests/schema inventory | Logical changes manually ported into this branch; combined with #231–#233 as schema v7. Source PR #230 remains open/unmerged |
 | #231 | Ledger manifest and schema validation hardening; ledger schema v3; tests | Retain, then integrate into EventStore coordinator rather than leaving a standalone kernel |
 | #232 | T06 source_timezone in identity and dedup/review logic; tests | Retain; check every T06 identity read/write path |
 | #233 | schema_meta append-only triggers and EventStore v6 validation/tests | Retain; reconcile with #230's independent EventStore v5 change |
@@ -163,3 +163,21 @@ Implemented on this branch:
 - The primitive does not allocate or append database-wide ledger entries, validate object manifests, authenticate ACTOR identities, or provide A1 as-of projections.
 - It is not a production security boundary against another process or hostile code with arbitrary access to the database file/process.
 - Therefore this slice is a tested foundation only; application ownership boundary and A1 remain NOT PASSED.
+
+
+## 10. Implementation slice 2 — port C1/H4 and unify schema (2026-12-05)
+
+Implemented:
+- Ported #230's cross-article C1 schema change and regression test. Evidence now has its own `event_id`/article membership; composite foreign keys ensure the claim and evidence resolve to the same event while allowing different source articles.
+- Ported H4 fail-closed append checks and SQLite insert triggers for both `claim` and `event_update` with `verified` or `partially_verified` status.
+- Combined the #230 DDL with #232 timezone identity and #233 schema_meta immutability into EventStore schema v7. Expected trigger inventory includes the new C1/H4 guards and derives schema_meta immutability trigger names from `IMMUTABLE_TABLES`.
+- Added direct SQL trigger tests, cross-article corroboration test, unrelated-event rejection test, and unsupported schema version checks for v4/v5/v6.
+- Updated direct T06 duplicate-identity test to use `unverified` so H4 does not mask the T06 assertion being tested.
+
+**CI evidence on code HEAD `d4673d89a4da0d022046d0a54197da907bdf1730`:**
+- Ruff: PASS.
+- Pyright: PASS (0 errors, 0 warnings, 0 informations).
+- Full pytest: PASS (906 passed, 1 warning).
+- Workflow run: `47505410402`.
+
+**Limitations:** this ports the C1/H4 repair slice, not complete C1 evidence eligibility/history or H4 verification workflow. No verification scope, effective evidence-eligibility/revocation projection, or database-wide ledger integration is supplied yet. A1 remains NOT PASSED. PR #230 remains open/unmerged as a source repair; this branch contains its logical changes in the combined schema.
