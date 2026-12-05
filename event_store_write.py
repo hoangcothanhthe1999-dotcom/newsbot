@@ -124,8 +124,14 @@ class SQLiteWriteCoordinator:
     def read_one(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> sqlite3.Row | None:
-        rows = self.read_all(sql, parameters)
-        return rows[0] if rows else None
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("public reads cannot escape an active write batch")
+        self.__connection.set_authorizer(self.__authorize_read_only)
+        try:
+            return self.__connection.execute(sql, parameters).fetchone()
+        finally:
+            self.__connection.set_authorizer(None)
 
     def read_all(
         self, sql: str, parameters: Sequence[Any] = ()
@@ -238,7 +244,7 @@ class SQLiteWriteCoordinator:
             return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_PRAGMA:
             return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
+        if action == sqlite3.SQLITE_FUNCTION and (arg1 or "").lower() == "load_extension":
             return sqlite3.SQLITE_DENY
         allowed = {
             sqlite3.SQLITE_SELECT,
