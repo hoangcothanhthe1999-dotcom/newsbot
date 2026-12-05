@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from event_store_write import SQLiteWriteCoordinator
+
 
 @dataclass(frozen=True)
 class TransitionKeys:
@@ -20,7 +22,7 @@ class TransitionRegistry:
     """Derive transition keys from registered fact paths; callers cannot choose keys."""
     def __init__(self, store: Any) -> None:
         self.store = store
-        self.db: sqlite3.Connection = store.connection
+        self.db: SQLiteWriteCoordinator = store._writer
 
     @staticmethod
     def _timestamp(value: str) -> None:
@@ -79,17 +81,36 @@ class TransitionRegistry:
         self._timestamp(created_at)
         self._require_human(actor_id)
         canonical_fact_path = unicodedata.normalize("NFC", canonical_fact_path.strip())
-        existing = self.db.execute("SELECT * FROM transition_fact_path_registry WHERE path_id=?", (path_id,)).fetchone()
-        if existing is not None:
-            expected = (subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at)
-            actual = (existing["subject_type"], existing["canonical_fact_path"], existing["normalization_version"], existing["rationale"], existing["created_by_actor_id"], existing["created_at"])
-            if actual == expected:
+        self.db.begin()
+        try:
+            existing = self.db.execute(
+                "SELECT * FROM transition_fact_path_registry WHERE path_id=?", (path_id,)
+            ).fetchone()
+            if existing is not None:
+                expected = (
+                    subject_type, canonical_fact_path, normalization_version,
+                    rationale, actor_id, created_at,
+                )
+                actual = (
+                    existing["subject_type"], existing["canonical_fact_path"],
+                    existing["normalization_version"], existing["rationale"],
+                    existing["created_by_actor_id"], existing["created_at"],
+                )
+                if actual != expected:
+                    raise ValueError("path_id is already bound to different immutable path metadata")
+                self.db.commit_batch()
                 return
-            raise ValueError("path_id is already bound to different immutable path metadata")
-        self.db.execute("""INSERT INTO transition_fact_path_registry
-            (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at)
-            VALUES (?,?,?,?,?,?,?)""", (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at))
-        self.db.commit()
+            self.db.execute(
+                """INSERT INTO transition_fact_path_registry
+                (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at)
+                VALUES (?,?,?,?,?,?,?)""",
+                (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at),
+            )
+            self.db.commit_batch()
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.rollback_batch()
+            raise
 
     def derive_keys(self, *, event_id: str, path_id: str, subject_id: str, state_value: Any, actor_id: str, created_at: str) -> TransitionKeys:
         if self.db.in_transaction:
@@ -110,7 +131,7 @@ class TransitionRegistry:
         family_key = self._digest("tf1:", family_payload)
         normalized_state_json = self._canonical_json(state_value)
         state_key = self._digest("ts1:", {"family_key": family_key, "state": json.loads(normalized_state_json), "normalization_version": version})
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin()
         try:
             existing_family = self.db.execute("SELECT * FROM transition_family_registry WHERE family_key=?", (family_key,)).fetchone()
             if existing_family is None:
@@ -132,9 +153,9 @@ class TransitionRegistry:
                 expected=(family_key,normalized_state_json,version)
                 if actual != expected:
                     raise sqlite3.IntegrityError("derived transition state key collision")
-            self.db.commit()
+            self.db.commit_batch()
         except BaseException:
-            self.db.rollback()
+            self.db.rollback_batch()
             raise
         return TransitionKeys(family_key,state_key,version)
 
