@@ -132,11 +132,14 @@ class DetachedCursor:
     def description(self) -> tuple[Any, ...] | None:
         return self.__cursor.description
 
-    def fetchone(self) -> SQLiteRow | None:
+    def fetchone(self) -> Any:
         return self.__cursor.fetchone()
 
-    def fetchall(self) -> list[SQLiteRow]:
+    def fetchall(self) -> list[Any]:
         return self.__cursor.fetchall()
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.__cursor)
 
 
 class ReadOnlyConnection:
