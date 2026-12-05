@@ -5,7 +5,7 @@
 - Repair branch: `fix/event-store-t06-a1-20261205`
 - Isolated worktree: `C:\\AI-Hub\\worktrees\\newsbot-event-store-repair-20261205`
 - Base commit: `fd3a72a9d2c73d4fba5c7ec349ecfd07ea545ba7`
-- PR #219 remains Draft and unmerged. Its branch `feat/offline-event-store-v0.1-20261204` contains repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` and documentation commit `36ddbeb0c0cd54c4d8b715b479e57f62782bd9d5`. On 2026-12-05, G synchronized merged `main` commit `4d0251f0408a6a87e37f21ee58c62dd0bf293f86` into the isolated repair branch without conflicts; local sync commit was `cb17385` before this log update. No production or Telegram action occurred.
+- PR #219 remains Draft and unmerged. Its branch `feat/offline-event-store-v0.1-20261204` contains repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` and documentation commit `36ddbeb0c0cd54c4d8b715b479e57f62782bd9d5`. On 2026-12-05, G synchronized merged `main` commit `4d0251f0408a6a87e37f21ee58c62dd0bf293f86` and later AI-review permission fix `1be82feb5fff283c992022ca64513bb100ae8c98` into the isolated repair branch without conflicts; local sync commit was `cb17385` before this log update. No production or Telegram action occurred.
 - The pre-existing uncommitted `event_store_ledger.py` from the original checkout was copied, together with its binary diff and base commit, to `C:\\AI-Hub\\backups\\event-store-pr219-pre-repair-20261205`. It was not overwritten or discarded.
 - All tests use disposable SQLite databases and synthetic fixtures. No production/runtime database, Telegram bot, workflow, secret, or `bot.py` was changed.
 
@@ -34,7 +34,7 @@
 - Pyright: unavailable on the laptop, but **PASS in GitHub CI**.
 - GitHub Actions CI run `47486239860` for repair commit `9777cf41eb054160852f21e7bcb46d83a0d3b73a` on Ubuntu: **Ruff PASS, Pyright PASS, Pytest PASS**; job completed successfully in 38 seconds.
 - `git diff --check`: **PASS** before the repair commit.
-- Independent AI review: **NOT VERIFIED**. Configured AI-review workflow run `47486236639` ended `startup_failure` with no jobs and no logs; it produced no review verdict. PR remains Draft; do not treat it as independently approved.
+- Independent AI review: **PENDING RETEST** after merging PR #224, which added read-only Actions metadata permission to the workflow. Earlier runs `47486236639`, `47486626707`, `47487772183`, `47489105436`, `47489486410` ended `startup_failure` with no jobs and no logs; none produced a review verdict. The next synchronize event on PR #219 must prove the workflow now starts before review can be considered available.
 
 The Windows symlink failure is an environment limitation, not a code PASS. Linux CI is the authoritative full-suite confirmation for the exact pushed commit after the main sync.
 ## Remaining gaps — do not claim T06/A1 acceptance
