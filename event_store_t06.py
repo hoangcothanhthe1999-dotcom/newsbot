@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from event_store_transition import TransitionRegistry
+from event_store_write import SQLiteWriteCoordinator
 
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
 
@@ -18,7 +19,7 @@ class T06Ledger:
 
     def __init__(self, store: Any, *, actor_id: str, system_actor_id: str):
         self.store = store
-        self.db: sqlite3.Connection = store.connection
+        self.db: SQLiteWriteCoordinator = store._writer
         self.actor_id = actor_id
         self.system_actor_id = system_actor_id
         self._require_actor_type({"human", "system", "model"})
@@ -34,13 +35,13 @@ class T06Ledger:
     def _begin(self) -> None:
         if self.db.in_transaction:
             raise RuntimeError("T06 operation cannot be nested in an external transaction")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin()
 
     def _finish(self, error: BaseException | None = None) -> None:
         if error is None:
-            self.db.commit()
+            self.db.commit_batch()
         else:
-            self.db.rollback()
+            self.db.rollback_batch()
 
     def _exists(self, table: str, key: str, value: str) -> bool:
         return self.db.execute(
