@@ -56,17 +56,12 @@ class T06Ledger:
     def _begin(self) -> None:
         if self.db.owns_batch:
             return
-        if self.db.in_transaction:
-            raise RuntimeError("T06 operation cannot be nested in an external transaction")
-        self.db.begin()
+        raise RuntimeError("T06 writes must run inside a coordinator-owned batch")
 
     def _finish(self, error: BaseException | None = None) -> None:
         if self.db.owns_batch:
             return
-        if error is None:
-            self.db.commit_batch()
-        else:
-            self.db.rollback_batch()
+        raise RuntimeError("T06 writes must run inside a coordinator-owned batch")
 
     def _exists(self, table: str, key: str, value: str) -> bool:
         return self.db.execute(
@@ -295,11 +290,9 @@ class T06Ledger:
                  target_update_id,transition_instance_id,transition_classification,
                  transition_family_key,transition_state_key),
             ).fetchall()
-        except BaseException:
-            if self.db.batch_active:
-                self.db.rollback_batch()
+        except BaseException as error:
+            self._finish(error)
             raise
-
         exact = None
         if exact_rows:
             exact_ids = {row["update_id"] for row in exact_rows}
@@ -471,8 +464,7 @@ class T06Ledger:
         replaces_voided_update_id: str | None = None,
         transition_instance_id: str | None = None) -> dict[str,Any]:
         transaction_already_open = self.db.in_transaction
-        try:
-            actual_review_id = self.submit_review(
+        actual_review_id = self.submit_review(
                 review_id=review_id,event_id=event_id,proposed_update_type=update_type,
                 fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
                 evidence_article_ids=evidence_article_ids,review_reason=review_reason,
@@ -483,12 +475,8 @@ class T06Ledger:
                 transition_instance_id=transition_instance_id,
                 _internal_transaction=transaction_already_open, created_at=created_at,
             )
-            if transaction_already_open:
-                self._finish()
-        except BaseException:
-            if transaction_already_open and self.db.batch_active and not self.db.owns_batch:
-                self.db.rollback_batch()
-            raise
+        if transaction_already_open:
+            self._finish()
         return {"action":"manual_review","review_id":actual_review_id,"reason":time_issue}
 
     @_coordinated_batch

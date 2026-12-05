@@ -196,37 +196,24 @@ class ScopedWriteCapability:
         return self.__owner.in_transaction
 
     @property
-    def batch_active(self) -> bool:
-        return self.__owner.batch_active
-
-    @property
     def owns_batch(self) -> bool:
         return self.__owner._owns_scoped_batch(self.__token)
 
     def execute(self, sql: str, parameters: Sequence[Any] = ()) -> DetachedCursor:
         return self.__owner._execute_scoped(self.__token, sql, parameters)
 
-    def begin(self) -> None:
-        self.__owner._begin_scoped(self.__token, self.__tables)
-
-    def commit_batch(self) -> None:
-        self.__owner._commit_scoped(self.__token)
-
-    def rollback_batch(self) -> None:
-        self.__owner._rollback_scoped(self.__token)
-
     @contextmanager
     def write_batch(self) -> Iterator[WriteSession]:
         """Run one scoped transaction and yield SQL-only access to its callback."""
-        self.begin()
+        self.__owner._begin_scoped(self.__token, self.__tables)
         try:
             yield WriteSession(self.__owner, self.__token)
         except BaseException:
-            if self.batch_active:
-                self.rollback_batch()
+            if self.__owner._owns_scoped_batch(self.__token):
+                self.__owner._rollback_scoped(self.__token)
             raise
         else:
-            self.commit_batch()
+            self.__owner._commit_scoped(self.__token)
 
     def run_batch(self, operation: Callable[[WriteSession], _Result]) -> _Result:
         """Execute a domain operation without exposing transaction controls."""

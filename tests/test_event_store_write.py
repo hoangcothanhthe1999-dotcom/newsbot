@@ -140,17 +140,22 @@ def test_scoped_writer_cannot_write_outside_its_table_subset(tmp_path: Path) -> 
     create_database(path)
     with SQLiteWriteCoordinator(path, allowed_write_tables={"article", "other"}) as store:
         article_writer = store.scoped_writer({"article"})
-        article_writer.begin()
-        article_writer.execute(
-            "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
-        )
-        with pytest.raises(sqlite3.DatabaseError):
-            article_writer.execute("UPDATE ledger_clock SET value=1 WHERE clock_id=1")
-        with pytest.raises(sqlite3.DatabaseError):
-            article_writer.execute("UPDATE article SET title='Changed' WHERE article_id='A1'")
-        with pytest.raises(sqlite3.DatabaseError):
-            article_writer.execute("DELETE FROM article WHERE article_id='A1'")
-        article_writer.commit_batch()
+        assert not hasattr(article_writer, "begin")
+        assert not hasattr(article_writer, "commit_batch")
+        assert not hasattr(article_writer, "rollback_batch")
+
+        def scoped_write(session: WriteSession) -> None:
+            session.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+            )
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("UPDATE ledger_clock SET value=1 WHERE clock_id=1")
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("UPDATE article SET title='Changed' WHERE article_id='A1'")
+            with pytest.raises(sqlite3.DatabaseError):
+                session.execute("DELETE FROM article WHERE article_id='A1'")
+
+        article_writer.run_batch(scoped_write)
         article = store.read_one("SELECT article_id FROM article")
         clock = store.read_one("SELECT value FROM ledger_clock")
         assert article is not None
@@ -165,14 +170,16 @@ def test_scoped_writer_cannot_finish_another_transaction(tmp_path: Path) -> None
     with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
         first = store.scoped_writer({"article"})
         other = store.scoped_writer({"article"})
-        first.begin()
-        with pytest.raises(RuntimeError, match="cannot commit another capability"):
-            other.commit_batch()
-        with pytest.raises(RuntimeError, match="cannot commit another capability"):
-            store.commit_batch()
-        with pytest.raises(sqlite3.DatabaseError):
-            other.execute("INSERT INTO article(article_id,title) VALUES ('A1','Title')")
-        first.rollback_batch()
+        assert not hasattr(first, "begin")
+        assert not hasattr(other, "begin")
+
+        def nested(_: WriteSession) -> None:
+            with pytest.raises(RuntimeError, match="cannot be nested"):
+                other.run_batch(lambda __: None)
+            with pytest.raises(sqlite3.DatabaseError):
+                other.execute("INSERT INTO article(article_id,title) VALUES ('A1','Title')")
+
+        first.run_batch(nested)
 
 
 def test_scoped_run_batch_commits_or_rolls_back_without_exposing_controls(
