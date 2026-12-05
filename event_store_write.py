@@ -291,9 +291,7 @@ class SQLiteWriteCoordinator:
     def execute_read(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> DetachedCursor:
-        self.__ensure_open()
-        if self.__active or self.__connection.in_transaction:
-            raise RuntimeError("public reads cannot escape an active transaction")
+        self.__ensure_public_read_allowed()
         self.__connection.set_authorizer(self.__authorize_read_only)
         try:
             return DetachedCursor(self.__connection.execute(sql, parameters))
@@ -303,9 +301,7 @@ class SQLiteWriteCoordinator:
     def read_one(
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> SQLiteRow | None:
-        self.__ensure_open()
-        if self.__active or self.__connection.in_transaction:
-            raise RuntimeError("public reads cannot escape an active write batch")
+        self.__ensure_public_read_allowed()
         self.__connection.set_authorizer(self.__authorize_read_only)
         try:
             return self.__connection.execute(sql, parameters).fetchone()
@@ -352,6 +348,15 @@ class SQLiteWriteCoordinator:
     def __ensure_open(self) -> None:
         if self.__closed:
             raise RuntimeError("SQLite write coordinator is closed")
+
+    def __ensure_public_read_allowed(self) -> None:
+        self.__ensure_open()
+        if self.__active:
+            raise RuntimeError("public reads cannot escape an active write batch")
+        if self.__connection.in_transaction:
+            raise RuntimeError(
+                "externally opened transaction detected outside coordinator"
+            )
 
     def __execute_in_batch(
         self, sql: str, parameters: Sequence[Any]

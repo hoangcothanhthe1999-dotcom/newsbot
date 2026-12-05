@@ -181,3 +181,11 @@ Implemented:
 - Workflow run: `47505410402`.
 
 **Limitations:** this ports the C1/H4 repair slice, not complete C1 evidence eligibility/history or H4 verification workflow. No verification scope, effective evidence-eligibility/revocation projection, or database-wide ledger integration is supplied yet. A1 remains NOT PASSED. PR #230 remains open/unmerged as a source repair; this branch contains its logical changes in the combined schema.
+
+## 11. Implementation slice 3 — reject externally opened transactions (2026-12-05)
+
+At integration HEAD `b0f124d470986dc9b80fa2ba1d649ac965280a2c`, GitHub Actions run `47506733189` passed Ruff and Pyright but failed one coordinator ownership regression. A caller-opened transaction reached a public read path and was reported as a generic active transaction, instead of being identified as an external transaction.
+
+The public read guard now distinguishes coordinator-owned batches from any transaction opened outside the coordinator and rejects the latter with the explicit external-transaction error. The existing EventStore/T06 regression and coordinator tests then passed locally: **19 passed**; Ruff passed; `git diff --check` passed. Pyright is not installed in the Windows workspace. The full Windows suite reported **900 passed, 8 failed, 1 warning**: one WinError 1314 while creating a symlink; five `test_reader_fallback_policy` cases and one `test_audit_fixes` case fail in existing bot reader behavior; and one `test_review_base_resolution` case cannot push to a temporary local Git remote in this sandbox. These failures were not modified or skipped. The five bot-reader failures and the sandbox push failure were not covered by the prior Linux CI summary and remain unresolved pending reproduction in the CI environment.
+
+This patch addresses the one failure in run `47506733189`; the exact updated SHA must receive a fresh GitHub Actions run. This is a narrow defect repair only. EventStore still retains its private raw SQLite handle, T06Ledger/TransitionRegistry still receive the coordinator object, and the coordinator does not allocate database-wide ledger entries. A1 remains NOT PASSED.
