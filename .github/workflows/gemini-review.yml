@@ -27,10 +27,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   # Keep group construction simple and avoid object-filter evaluation during workflow startup.
-  group: ai-review-${{ github.event.pull_request.number }}${{ (github.event.action == 'labeled' && github.event.label.name != 'can-soat') && format('-bo-qua-{0}', github.run_id) || '' }}
+  group: ai-review-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'can-soat') || (github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'can-soat') && !(github.event.action == 'labeled' && github.event.label.name == 'can-soat'))) && format('-bo-qua-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
