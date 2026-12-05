@@ -41,8 +41,9 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          # Workers AI c? th? t?nh ph? theo Neurons tr?n g?i Paid. Ch? c?p th?ng tin x?c th?c khi ch? repo b?t opt-in r? r?ng.
+          CF_ACCOUNT_ID: ${{ vars.CF_EVAL_ENABLED == 'true' && secrets.CF_ACCOUNT_ID || '' }}
+          CF_API_TOKEN: ${{ vars.CF_EVAL_ENABLED == 'true' && secrets.CF_API_TOKEN || '' }}
         # Ngưỡng: sót 0% (recall 1.0), chính xác ≥ 90%, AI phải chấm đủ. Đỏ khi ≥ 2/3 lần đo không đạt (chịu được 1 lần AI dao động).
         run: |
           fails=0
