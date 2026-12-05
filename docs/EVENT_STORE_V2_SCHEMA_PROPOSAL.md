@@ -566,3 +566,29 @@ Known A1 gaps — NOT PASSED: no database-wide LEDGER_CLOCK / LEDGER_ENTRY / led
 The constructor no longer calls sqlite3.executescript for schema creation. It begins an explicit BEGIN IMMEDIATE transaction, executes complete SQL statements individually using sqlite3.complete_statement (including trigger bodies), installs immutable-table triggers, runs integrity and foreign-key checks, writes schema_meta only after successful checks, and commits. Any failure rolls back the DDL and metadata together. A regression test forces the integrity check to fail and verifies that the new database contains no partially created schema objects.
 
 This change hardens schema initialization only. It does not implement the database-wide LEDGER_CLOCK / LEDGER_ENTRY / ledger_seq contract; that remains a blocking A1 gap.
+
+
+### 14.7 T06 lifecycle and review hardening — implementation status (2026-12-05)
+
+**Implemented on the offline PR #222 worktree; not independently accepted:**
+
+- Schema version 3 adds an explicit transition_instance_id to immutable review candidates, a canonical event_update_review_evidence relation, a one-successor replacement guard, and a database trigger that rejects duplicate active non-reaction logical identities. Unsupported v2 databases are rejected before schema DDL; no migration is performed.
+- Candidate reads and state/family/duplicate/void/dependency checks are performed under BEGIN IMMEDIATE. Routing a candidate to review keeps that write lock until the review row and all evidence links are committed. The public review API rejects joining an externally opened transaction.
+- Review deduplication now distinguishes source timezone, transition classification, recurrence instance, time issue and review reason; repeated scans with the same complete fingerprint accumulate unique evidence on one review.
+- Review approval preserves the candidate recurrence identity, validates exact active identity again under the write lock, requires explicit human transition resolution, and prevents a merge into a different update type, correction target, reaction parent, or transition family/state.
+- Reaction creation requires non-empty unique evidence and writes canonical UPDATE_EVIDENCE rows in the same transaction. A NULL contextual parent still creates no relationship root. Relationship decisions require human rationale and linked evidence.
+- Correction/retraction replacement after a system void is a human-review path. The replacement must preserve event, update type and original target; one successor per voided row is enforced, and stale replacement reviews are rejected.
+- Tests cover 200 concurrent candidate calls across eight workers, concurrent review approvals in threads and separate processes, write-lock retention while routing to review, replacement-chain tails, SQL guards, reaction evidence, review-fingerprint separation and external-transaction rejection.
+
+**Local verification on LAPTOP-EA29T66P (Windows, Python 3.12.10; SQLite runtime supplied by Python):**
+- Focused tests: tests/test_event_store.py and tests/test_a1_schema_inventory.py — 72 passed.
+- Ruff: PASS.
+- Pyright: 0 errors, 0 warnings, 0 informations.
+- git diff --check: PASS.
+- Full suite: 842 passed, 1 failed, 1 warning. The sole failure is tests/test_openrouter_review.py::test_collect_changed_context_rejects_symlinked_changed_file, blocked by Windows WinError 1314 when creating a symlink. The test was not skipped or modified. Linux CI remains required to verify this environment-specific case.
+
+**Still NOT PASSED / NOT VERIFIED:**
+- T06 requires independent review of the exact pushed head and the full applicable acceptance matrix. The local results above are not an independent acceptance.
+- Callback commit-then-raise atomicity (CR2) remains an A1 ledger-kernel gap and is not fixed by this T06 change.
+- The common database-wide §4 decision ledger, ledger_seq/as-of projections, all T06/A1 decision-stream conformance, exhaustive fault injection and all A1 C1–H7/T05/P1-R7 requirements remain outside this implementation slice and are not accepted.
+- No production/runtime integration, Telegram, workflow, secrets, main branch or runtime database was changed.

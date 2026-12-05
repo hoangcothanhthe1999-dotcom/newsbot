@@ -11,7 +11,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "article": (
@@ -273,19 +273,49 @@ CREATE TABLE IF NOT EXISTS event_update_t06_identity (
  transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
  target_update_id TEXT REFERENCES event_update(update_id),
  related_update_id TEXT REFERENCES event_update(update_id),
+ replaces_voided_update_id TEXT REFERENCES event_update(update_id) CHECK(replaces_voided_update_id IS NULL OR replaces_voided_update_id <> update_id),
  CHECK ((transition_classification='transition' AND transition_family_key IS NOT NULL AND transition_state_key IS NOT NULL)
  OR (transition_classification IN ('non_transition','unresolved') AND transition_family_key IS NULL AND transition_state_key IS NULL))
 );
+CREATE TRIGGER IF NOT EXISTS t06_replaces_guard BEFORE INSERT ON event_update_t06_identity
+WHEN NEW.replaces_voided_update_id IS NOT NULL
+BEGIN
+ SELECT RAISE(ABORT,'replaced record is not voided') WHERE NOT EXISTS (SELECT 1 FROM update_record_status_decision WHERE update_id=NEW.replaces_voided_update_id AND status='voided');
+ SELECT RAISE(ABORT,'replacement must keep event, type and target') WHERE NOT EXISTS (
+  SELECT 1 FROM event_update n JOIN event_update o ON o.update_id=NEW.replaces_voided_update_id
+  JOIN event_update_t06_identity oi ON oi.update_id=o.update_id
+  WHERE n.update_id=NEW.update_id AND n.event_id=o.event_id AND n.update_type=o.update_type
+    AND oi.target_update_id IS NEW.target_update_id);
+END;
+CREATE TRIGGER IF NOT EXISTS t06_one_valid_identity BEFORE INSERT ON event_update_t06_identity
+WHEN (SELECT update_type FROM event_update WHERE update_id=NEW.update_id) <> 'reaction'
+BEGIN
+ SELECT RAISE(ABORT,'active T06 identity already exists') WHERE EXISTS (
+  SELECT 1 FROM event_update n JOIN event_update_t06_identity i
+  JOIN event_update u ON u.update_id=i.update_id
+  WHERE n.update_id=NEW.update_id AND u.event_id=n.event_id
+    AND u.update_type=n.update_type AND u.effective_time=n.effective_time
+    AND i.time_precision=NEW.time_precision
+    AND i.normalized_fact_delta_hash=NEW.normalized_fact_delta_hash
+    AND i.target_update_id IS NEW.target_update_id
+    AND i.transition_classification=NEW.transition_classification
+    AND i.transition_family_key IS NEW.transition_family_key
+    AND i.transition_state_key IS NEW.transition_state_key
+    AND i.transition_instance_id IS NEW.transition_instance_id
+    AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v
+                    WHERE v.update_id=u.update_id AND v.status='voided')
+ );
+END;
 CREATE TABLE IF NOT EXISTS event_update_review (
  review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event(event_id),
  proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction','retraction')),
  effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
  source_timezone TEXT, fact_delta_json TEXT NOT NULL, normalized_fact_delta_hash TEXT NOT NULL,
- transition_family_key TEXT, transition_state_key TEXT,
- transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
+  transition_family_key TEXT, transition_state_key TEXT, transition_instance_id TEXT,
+  transition_classification TEXT NOT NULL CHECK(transition_classification IN ('transition','non_transition','unresolved')),
  review_reason TEXT NOT NULL,
  time_issue TEXT NOT NULL CHECK(time_issue IN ('missing','conflicting','precision_unrepresentable','timezone_uncertain','near_or_overlapping_candidate','insufficient_time_to_distinguish_transitions','transition_mapping_unresolved','other')),
- related_update_id TEXT REFERENCES event_update(update_id), evidence_article_ids_json TEXT NOT NULL, created_at TEXT NOT NULL,
+ related_update_id TEXT REFERENCES event_update(update_id), replaces_voided_update_id TEXT REFERENCES event_update(update_id), evidence_article_ids_json TEXT NOT NULL, created_at TEXT NOT NULL,
  CHECK ((transition_classification='transition' AND transition_family_key IS NOT NULL AND transition_state_key IS NOT NULL)
  OR (transition_classification IN ('non_transition','unresolved') AND transition_family_key IS NULL AND transition_state_key IS NULL))
 );
@@ -298,7 +328,7 @@ CREATE TABLE IF NOT EXISTS event_update_review_decision (
  existing_update_id TEXT REFERENCES event_update(update_id), resolved_effective_time TEXT,
  resolved_time_precision TEXT CHECK(resolved_time_precision IS NULL OR resolved_time_precision IN ('instant','hour','day')),
  resolved_source_timezone TEXT, resolved_transition_classification TEXT CHECK(resolved_transition_classification IS NULL OR resolved_transition_classification IN ('transition','non_transition')),
- resolved_transition_family_key TEXT, resolved_transition_state_key TEXT, transition_instance_id TEXT,
+ resolved_transition_family_key TEXT, resolved_transition_state_key TEXT, transition_instance_id TEXT, created_update_id TEXT REFERENCES event_update(update_id),
  decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'), rationale TEXT NOT NULL,
  evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
 );
@@ -325,9 +355,15 @@ CREATE TABLE IF NOT EXISTS update_relationship_decision (
  evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id),
  CHECK ((action IN ('retain','repoint') AND related_update_id IS NOT NULL) OR (action='detach' AND related_update_id IS NULL))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_t06_replaces ON event_update_t06_identity(replaces_voided_update_id) WHERE replaces_voided_update_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_review_created ON event_update_review_decision(created_update_id) WHERE created_update_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decision_root ON event_update_review_decision(review_id) WHERE previous_decision_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_update_decision_root ON update_decision(update_id) WHERE previous_decision_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_relationship_decision_root ON update_relationship_decision(reaction_update_id) WHERE previous_decision_id IS NULL;
+CREATE TABLE IF NOT EXISTS event_update_review_evidence (
+ review_id TEXT NOT NULL REFERENCES event_update_review(review_id), article_id TEXT NOT NULL REFERENCES article(article_id),
+ created_at TEXT NOT NULL, PRIMARY KEY(review_id, article_id)
+);
 CREATE TABLE IF NOT EXISTS update_evidence (
  update_id TEXT NOT NULL REFERENCES event_update(update_id), article_id TEXT NOT NULL REFERENCES article(article_id),
  created_at TEXT NOT NULL, PRIMARY KEY(update_id, article_id)
@@ -336,7 +372,7 @@ CREATE TABLE IF NOT EXISTS update_evidence (
 
 
 IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
-IMMUTABLE_TABLES += ("event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence")
+IMMUTABLE_TABLES += ("event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
 
 
 class EventStore:
@@ -387,13 +423,14 @@ class EventStore:
                     table: set(columns) for table, columns in TABLE_COLUMNS.items()
                 }
                 required_columns.update({
-                    "event_update_t06_identity": {"update_id","time_precision","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id"},
-                    "event_update_review": {"review_id","review_reason","time_issue","transition_classification","transition_family_key","transition_state_key"},
-                    "event_update_review_decision": {"decision_id","review_id","decision_action","previous_decision_id","revokes_decision_id","outcome","decided_by_actor_type"},
+                    "event_update_t06_identity": {"update_id","time_precision","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id","replaces_voided_update_id"},
+                    "event_update_review": {"review_id","review_reason","time_issue","transition_classification","transition_family_key","transition_state_key","transition_instance_id","replaces_voided_update_id"},
+                    "event_update_review_decision": {"decision_id","review_id","decision_action","previous_decision_id","revokes_decision_id","outcome","decided_by_actor_type","created_update_id"},
                     "update_decision": {"decision_id","update_id","decision_action","previous_decision_id","revokes_decision_id","publication_status"},
                     "update_record_status_decision": {"decision_id","update_id","status"},
                     "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
                     "update_evidence": {"update_id","article_id","created_at"},
+                    "event_update_review_evidence": {"review_id","article_id","created_at"},
                 })
                 for table, expected_columns in required_columns.items():
                     actual_columns = {
@@ -401,13 +438,13 @@ class EventStore:
                     }
                     if not expected_columns <= actual_columns:
                         raise RuntimeError(
-                            f"Malformed schema v2 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
+                            f"Malformed schema v3 rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
                         )
                 expected_triggers = {
                     f"{table}_{suffix}"
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
-                }
+                } | {"t06_replaces_guard", "t06_one_valid_identity"}
                 actual_triggers = {
                     row["name"] for row in self.connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
@@ -415,10 +452,10 @@ class EventStore:
                 }
                 if not expected_triggers <= actual_triggers:
                     raise RuntimeError(
-                        f"Malformed schema v2 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
+                        f"Malformed schema v3 rejected before DDL: missing triggers {sorted(expected_triggers - actual_triggers)}"
                     )
                 if self.connection.execute("PRAGMA foreign_key_check").fetchall():
-                    raise RuntimeError("Malformed schema v2 rejected before DDL: foreign-key violations")
+                    raise RuntimeError("Malformed schema v3 rejected before DDL: foreign-key violations")
             self.connection.execute("BEGIN IMMEDIATE")
             self._execute_schema_statements(SCHEMA_SQL)
             for table in IMMUTABLE_TABLES:
