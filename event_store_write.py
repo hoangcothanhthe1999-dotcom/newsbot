@@ -1,8 +1,9 @@
 """Connection-owning SQLite transaction boundary for the offline EventStore.
 
-This module is an integration building block. EventStore has not yet been
-migrated to it; do not claim the application write boundary is closed until
-all raw connection references are removed and the service APIs use this owner.
+EventStore owns the connection. Domain services receive scoped capabilities
+that can write only their assigned tables and cannot finish another capability's
+transaction. This remains an in-process API boundary, not a sandbox against
+hostile code with arbitrary access to the process or database file.
 """
 from __future__ import annotations
 
@@ -174,6 +175,37 @@ class WriteSession:
         return self.__owner._execute_in_batch(sql, parameters)
 
 
+class ScopedWriteCapability:
+    """A table-scoped writer that cannot access the owner's raw connection."""
+
+    __slots__ = ("__owner", "__tables", "__token")
+
+    def __init__(self, owner: SQLiteWriteCoordinator, tables: frozenset[str]) -> None:
+        self.__owner = owner
+        self.__tables = tables
+        self.__token = object()
+
+    @property
+    def in_transaction(self) -> bool:
+        return self.__owner.in_transaction
+
+    @property
+    def batch_active(self) -> bool:
+        return self.__owner.batch_active
+
+    def execute(self, sql: str, parameters: Sequence[Any] = ()) -> DetachedCursor:
+        return self.__owner._execute_scoped(self.__token, sql, parameters)
+
+    def begin(self) -> None:
+        self.__owner._begin_scoped(self.__token, self.__tables)
+
+    def commit_batch(self) -> None:
+        self.__owner._commit_scoped(self.__token)
+
+    def rollback_batch(self) -> None:
+        self.__owner._rollback_scoped(self.__token)
+
+
 class SQLiteWriteCoordinator:
     """Own one SQLite connection and expose read methods plus scoped write batches.
 
@@ -203,6 +235,8 @@ class SQLiteWriteCoordinator:
         self.__connection.execute("PRAGMA recursive_triggers = ON")
         self.__connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         self.__active = False
+        self.__active_write_tables: frozenset[str] | None = None
+        self.__active_capability: object | None = None
         self.__closed = False
 
     @classmethod
@@ -224,6 +258,8 @@ class SQLiteWriteCoordinator:
         owner.__allowed_write_tables = allowed
         owner.__connection = connection
         owner.__active = False
+        owner.__active_write_tables = None
+        owner.__active_capability = None
         owner.__closed = False
         return owner
 
@@ -241,8 +277,10 @@ class SQLiteWriteCoordinator:
         self, sql: str, parameters: Sequence[Any] = ()
     ) -> DetachedCursor:
         self.__ensure_open()
-        if self.__active:
+        if self.__active and self.__active_capability is None:
             return self.__execute_in_batch(sql, parameters)
+        if self.__active:
+            raise RuntimeError("owner SQL cannot join a scoped service batch")
         if self.__connection.in_transaction:
             raise RuntimeError("externally opened transaction detected outside coordinator")
         self.__connection.set_authorizer(self.__authorize_read_only)
@@ -252,17 +290,41 @@ class SQLiteWriteCoordinator:
             self.__connection.set_authorizer(None)
 
     def begin(self) -> None:
+        self.__begin(None, self.__allowed_write_tables)
+
+    def scoped_writer(self, tables: set[str] | frozenset[str]) -> ScopedWriteCapability:
+        """Issue a child writer restricted to a subset of the owner's tables."""
+        self.__ensure_open()
+        allowed = frozenset(tables)
+        if not allowed or not allowed <= self.__allowed_write_tables:
+            raise ValueError("scoped writer tables must be a non-empty subset of the owner allowlist")
+        return ScopedWriteCapability(self, allowed)
+
+    def _begin_scoped(self, token: object, tables: frozenset[str]) -> None:
+        self.__begin(token, tables)
+
+    def __begin(self, token: object | None, tables: frozenset[str]) -> None:
         self.__ensure_open()
         if self.__active or self.__connection.in_transaction:
             raise RuntimeError("write batches cannot be nested")
         self.__connection.execute("BEGIN IMMEDIATE")
         self.__active = True
+        self.__active_write_tables = tables
+        self.__active_capability = token
         self.__connection.set_authorizer(self.__authorize_batch)
 
     def commit_batch(self) -> None:
+        self.__commit(None)
+
+    def _commit_scoped(self, token: object) -> None:
+        self.__commit(token)
+
+    def __commit(self, token: object | None) -> None:
         self.__ensure_open()
         if not self.__active or not self.__connection.in_transaction:
             raise RuntimeError("no coordinator-owned write batch is active")
+        if self.__active_capability is not token:
+            raise RuntimeError("write capability cannot commit another capability's batch")
         self.__connection.set_authorizer(None)
         try:
             self.__connection.commit()
@@ -272,16 +334,28 @@ class SQLiteWriteCoordinator:
             raise
         finally:
             self.__active = False
+            self.__active_write_tables = None
+            self.__active_capability = None
 
     def rollback_batch(self) -> None:
+        self.__rollback(None)
+
+    def _rollback_scoped(self, token: object) -> None:
+        self.__rollback(token)
+
+    def __rollback(self, token: object | None) -> None:
         self.__ensure_open()
         if not self.__active or not self.__connection.in_transaction:
             raise RuntimeError("no coordinator-owned write batch is active")
+        if self.__active_capability is not token:
+            raise RuntimeError("write capability cannot roll back another capability's batch")
         self.__connection.set_authorizer(None)
         try:
             self.__connection.rollback()
         finally:
             self.__active = False
+            self.__active_write_tables = None
+            self.__active_capability = None
 
     @property
     def read_only_connection(self) -> ReadOnlyConnection:
@@ -373,6 +447,19 @@ class SQLiteWriteCoordinator:
     ) -> DetachedCursor:
         return self.__execute_in_batch(sql, parameters)
 
+    def _execute_scoped(
+        self, token: object, sql: str, parameters: Sequence[Any]
+    ) -> DetachedCursor:
+        if not self.__active:
+            return self.execute_read(sql, parameters)
+        if self.__active_capability is not token:
+            self.__connection.set_authorizer(self.__authorize_read_only)
+            try:
+                return DetachedCursor(self.__connection.execute(sql, parameters))
+            finally:
+                self.__connection.set_authorizer(self.__authorize_batch)
+        return self.__execute_in_batch(sql, parameters)
+
     @staticmethod
     def __authorize_read_only(
         action: int,
@@ -431,9 +518,13 @@ class SQLiteWriteCoordinator:
         if action in forbidden:
             return SQLITE_DENY
         if action in {SQLITE_INSERT, SQLITE_UPDATE, SQLITE_DELETE}:
-            if arg1 in self.__allowed_write_tables:
-                return SQLITE_OK
-            return SQLITE_DENY
+            if self.__active_write_tables is None or arg1 not in self.__active_write_tables:
+                return SQLITE_DENY
+            # Child services are append-only: even on their own table set they
+            # may insert, but cannot rewrite or delete prior rows.
+            if self.__active_capability is not None and action != SQLITE_INSERT:
+                return SQLITE_DENY
+            return SQLITE_OK
         if action == SQLITE_PRAGMA:
             return SQLITE_DENY
         if action == SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":

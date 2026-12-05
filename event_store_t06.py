@@ -7,18 +7,26 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from event_store_transition import TransitionRegistry
-from event_store_write import SQLiteWriteCoordinator
+from event_store_transition import TRANSITION_WRITE_TABLES, TransitionRegistry
+from event_store_write import ScopedWriteCapability
 
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
+T06_WRITE_TABLES = frozenset({
+    "event_update", "event_update_t06_identity", "update_decision",
+    "update_evidence", "event_update_review", "event_update_review_evidence",
+    "event_update_review_decision", "update_relationship_decision",
+    "update_record_status_decision",
+})
 
 
 class T06Ledger:
     """Transactional helpers for reaction relationships and publication decisions."""
 
     def __init__(self, store: Any, *, actor_id: str, system_actor_id: str):
-        self.store = store
-        self.db: SQLiteWriteCoordinator = store._writer
+        self.db: ScopedWriteCapability = store._writer.scoped_writer(T06_WRITE_TABLES)
+        self.transition_registry = TransitionRegistry(
+            store._writer.scoped_writer(TRANSITION_WRITE_TABLES)
+        )
         self.actor_id = actor_id
         self.system_actor_id = system_actor_id
         self._require_actor_type({"human", "system", "model"})
@@ -127,7 +135,7 @@ class T06Ledger:
                     target_update_id=target_update_id,
                     transition_instance_id=transition_instance_id,
                 )
-            if not TransitionRegistry(self.store).validate_keys(
+            if not self.transition_registry.validate_keys(
                 event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
             ):
                 return self._route_candidate_to_review(
@@ -486,7 +494,7 @@ class T06Ledger:
         if transition_classification == "transition":
             if not transition_family_key or not transition_state_key:
                 raise ValueError("Mapped transition requires family and state keys")
-            if not TransitionRegistry(self.store).validate_keys(
+            if not self.transition_registry.validate_keys(
                 event_id=event_id, family_key=transition_family_key, state_key=transition_state_key
             ):
                 raise ValueError("Transition review keys must come from a human-registered canonical fact path")
@@ -649,7 +657,7 @@ class T06Ledger:
                 if resolved_transition_classification == "transition":
                     if not resolved_transition_family_key or not resolved_transition_state_key:
                         raise ValueError("Resolved transition requires family and state keys")
-                    if not TransitionRegistry(self.store).validate_keys(
+                    if not self.transition_registry.validate_keys(
                         event_id=review["event_id"], family_key=resolved_transition_family_key,
                         state_key=resolved_transition_state_key,
                     ):

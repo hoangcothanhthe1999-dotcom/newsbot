@@ -9,7 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from event_store_write import SQLiteWriteCoordinator
+from event_store_write import ScopedWriteCapability
+
+TRANSITION_WRITE_TABLES = frozenset({
+    "transition_fact_path_registry", "transition_family_registry",
+    "transition_state_registry",
+})
 
 
 @dataclass(frozen=True)
@@ -20,9 +25,14 @@ class TransitionKeys:
 
 class TransitionRegistry:
     """Derive transition keys from registered fact paths; callers cannot choose keys."""
-    def __init__(self, store: Any) -> None:
-        self.store = store
-        self.db: SQLiteWriteCoordinator = store._writer
+    def __init__(self, writer: Any) -> None:
+        # Accept an EventStore for existing callers, but retain only a scoped
+        # capability, never the store or its unscoped coordinator.
+        if hasattr(writer, "_writer"):
+            writer = writer._writer.scoped_writer(TRANSITION_WRITE_TABLES)
+        if not isinstance(writer, ScopedWriteCapability):
+            raise TypeError("TransitionRegistry requires a scoped write capability")
+        self.db = writer
 
     @staticmethod
     def _timestamp(value: str) -> None:

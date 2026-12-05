@@ -189,3 +189,21 @@ At integration HEAD `b0f124d470986dc9b80fa2ba1d649ac965280a2c`, GitHub Actions r
 The public read guard now distinguishes coordinator-owned batches from any transaction opened outside the coordinator and rejects the latter with the explicit external-transaction error. The existing EventStore/T06 regression and coordinator tests then passed locally: **19 passed**; Ruff passed; `git diff --check` passed. Pyright is not installed in the Windows workspace. The full Windows suite reported **900 passed, 8 failed, 1 warning**: one WinError 1314 while creating a symlink; five `test_reader_fallback_policy` cases and one `test_audit_fixes` case fail in existing bot reader behavior; and one `test_review_base_resolution` case cannot push to a temporary local Git remote in this sandbox. These failures were not modified or skipped. The five bot-reader failures and the sandbox push failure were not covered by the prior Linux CI summary and remain unresolved pending reproduction in the CI environment.
 
 This patch addresses the one failure in run `47506733189`; the exact updated SHA must receive a fresh GitHub Actions run. This is a narrow defect repair only. EventStore still retains its private raw SQLite handle, T06Ledger/TransitionRegistry still receive the coordinator object, and the coordinator does not allocate database-wide ledger entries. A1 remains NOT PASSED.
+
+## 12. Implementation slice 4 — scoped child writers (2026-12-05)
+
+On integration branch commit `81bb666c2d7a4cab41c6e208e5e1d21c2a6b294f`, EventStore transferred its bootstrap connection to the coordinator and no longer keeps a `_connection` attribute. The following local, not-yet-committed slice further narrows child-service access:
+
+- T06Ledger receives a scoped writer limited to the T06 decision/evidence tables and no longer retains the EventStore object.
+- TransitionRegistry receives a separate writer limited to its three registry tables and no longer retains the EventStore object.
+- Scoped service transactions are bound to an unforgeable in-process token. A different capability or the owner cannot commit or roll back them, and scoped writers cannot write outside their table set or update/delete rows.
+- A scoped service may perform read-only queries while another scoped capability owns the active transaction. The SQLite authorizer remains read-only for that query and is restored to the batch guard immediately afterward.
+- Regression tests cover table-scope denial, append-only behavior, cross-capability transaction control and service hand-off.
+
+Validation for the current uncommitted slice:
+- Focused EventStore, T06, transition and schema-inventory tests: **116 passed**.
+- Ruff: **PASS**; `git diff --check`: **PASS**.
+- Full local Windows suite: **902 passed, 8 failed, 1 warning**. The same failures remain: one RSS/robots expectation, five reader-fallback cases, Windows symlink privilege, and temporary Git remote push. This suite is not green.
+- Local Pyright is unavailable; the next exact-SHA CI run must supply type-check evidence.
+
+**Limitations:** T06 and TransitionRegistry still manage their scoped transactions through begin/commit calls. This is a reduced, table-scoped capability, not the final operation-level API described in section 3.2. It does not allocate ledger sequences, validate object manifests, reconcile the ACTOR identity/eligibility contract, or provide as-of projections. L1 and A1 remain NOT PASSED.

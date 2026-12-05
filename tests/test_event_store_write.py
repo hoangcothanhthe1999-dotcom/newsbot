@@ -133,3 +133,39 @@ def test_nested_batch_rejected(tmp_path: Path) -> None:
     ):
         with pytest.raises(RuntimeError, match="cannot be nested"), store.write_batch():
             pass
+
+
+def test_scoped_writer_cannot_write_outside_its_table_subset(tmp_path: Path) -> None:
+    path = tmp_path / "scoped-writer.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article", "other"}) as store:
+        article_writer = store.scoped_writer({"article"})
+        article_writer.begin()
+        article_writer.execute(
+            "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Title")
+        )
+        with pytest.raises(sqlite3.DatabaseError):
+            article_writer.execute("UPDATE ledger_clock SET value=1 WHERE clock_id=1")
+        with pytest.raises(sqlite3.DatabaseError):
+            article_writer.execute("UPDATE article SET title='Changed' WHERE article_id='A1'")
+        with pytest.raises(sqlite3.DatabaseError):
+            article_writer.execute("DELETE FROM article WHERE article_id='A1'")
+        article_writer.commit_batch()
+        assert store.read_one("SELECT article_id FROM article")["article_id"] == "A1"
+        assert store.read_one("SELECT value FROM ledger_clock")["value"] == 0
+
+
+def test_scoped_writer_cannot_finish_another_transaction(tmp_path: Path) -> None:
+    path = tmp_path / "scoped-transaction.sqlite"
+    create_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store:
+        first = store.scoped_writer({"article"})
+        other = store.scoped_writer({"article"})
+        first.begin()
+        with pytest.raises(RuntimeError, match="cannot commit another capability"):
+            other.commit_batch()
+        with pytest.raises(RuntimeError, match="cannot commit another capability"):
+            store.commit_batch()
+        with pytest.raises(sqlite3.DatabaseError):
+            other.execute("INSERT INTO article(article_id,title) VALUES ('A1','Title')")
+        first.rollback_batch()

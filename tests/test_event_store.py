@@ -618,6 +618,7 @@ from event_store_t06 import T06Ledger as _T06Ledger
 class T06Ledger(_T06Ledger):
     """Test adapter maps legacy fixture labels through the production registry API."""
     def __init__(self, store):
+        self._fixture_store = store
         if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:bootstrap'").fetchone() is None:
             store.register_actor(actor_id="test:bootstrap", actor_type="system", display_label="Synthetic test bootstrap", created_at="2026-12-05T00:00:00Z")
         if store.connection.execute("SELECT 1 FROM actor WHERE actor_id='test:human'").fetchone() is None:
@@ -627,7 +628,7 @@ class T06Ledger(_T06Ledger):
     def _fixture_transition_keys(self, event_id, family_label, state_label, created_at):
         path_hash = hashlib.sha256(family_label.encode("utf-8")).hexdigest()[:16]
         path_id = "test-path-" + path_hash
-        registry = TransitionRegistry(self.store)
+        registry = TransitionRegistry(self._fixture_store)
         registry.register_path(
             path_id=path_id, subject_type="test_subject", canonical_fact_path=family_label,
             normalization_version="test-path-v1", rationale="Synthetic test fixture path",

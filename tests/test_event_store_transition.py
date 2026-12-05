@@ -127,7 +127,10 @@ def test_t06_and_transition_registry_receive_only_coordinator_capability(tmp_pat
             store, actor_id="human:reviewer", system_actor_id="system:bootstrap"
         )
         registry = TransitionRegistry(store)
-        assert ledger.db is store._writer
-        assert registry.db is store._writer
+        assert ledger.db is not store._writer
+        assert registry.db is not store._writer
+        assert not hasattr(ledger, "store")
+        assert not hasattr(registry, "store")
         assert not hasattr(ledger.db, "connection")
         assert not hasattr(registry.db, "connection")
+        assert ledger.db is not registry.db
