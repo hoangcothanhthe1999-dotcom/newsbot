@@ -17,6 +17,8 @@ from typing import Any, Self
 _PROTECTED_TABLES = frozenset(
     {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
 )
+
+
 def _sql_without_comments(sql: str) -> str:
     parts: list[str] = []
     index = 0
@@ -44,7 +46,7 @@ def _sql_without_comments(sql: str) -> str:
             index += 1
             continue
         if sql.startswith("--", index):
-            newline = sql.find("\\n", index)
+            newline = sql.find("\n", index)
             if newline < 0:
                 break
             parts.append(" ")
@@ -70,6 +72,8 @@ def _reject_replace(sql: str) -> None:
             raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
         if tokens[index:index + 2] == ["REPLACE", "INTO"]:
             raise sqlite3.DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
+
+
 _FORBIDDEN_ACTION_NAMES = (
     "SQLITE_ALTER_TABLE",
     "SQLITE_ANALYZE",
