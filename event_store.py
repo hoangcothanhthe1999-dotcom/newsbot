@@ -12,6 +12,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from event_store_write import SQLiteWriteCoordinator
+
 SCHEMA_VERSION = 7
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
@@ -598,9 +600,26 @@ class EventStore:
                 self.connection.rollback()
             self.connection.close()
             raise
+        self._writer = SQLiteWriteCoordinator.from_connection(
+            self.connection,
+            allowed_write_tables={
+                "event_update",
+                "event_update_t06_identity",
+                "update_decision",
+                "event_update_review",
+                "event_update_review_evidence",
+                "event_update_review_decision",
+                "update_evidence",
+                "update_relationship_decision",
+                "update_record_status_decision",
+                "transition_fact_path_registry",
+                "transition_family_registry",
+                "transition_state_registry",
+            },
+        )
 
     def close(self) -> None:
-        self.connection.close()
+        self._writer.close()
 
     def __enter__(self) -> Self:
         return self
