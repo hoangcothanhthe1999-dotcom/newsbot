@@ -553,7 +553,7 @@ def test_product_launch_with_substantive_export_agreement_remains_eligible():
 
 def test_product_launch_with_large_manufacturing_investment_remains_eligible():
     story = _story(
-        "Cambodian company unveils new product",
+        "Cambodian company product launch",
         "The launch accompanies a large-scale manufacturing plant investment project.",
         domain="khmertimeskh.com",
         source="Khmer Times",
