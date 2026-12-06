@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from event_store import EventStore
+from event_store_ledger import initialize_ledger
 
 A1_REQUIRED_TABLES = {
     "article", "article_identity", "event_identity", "event_candidate_decision",
@@ -127,3 +128,33 @@ def test_a1_write_path_mapping_covers_all_direct_sql_mutations() -> None:
     actual = _direct_sql_mutation_callsites(root)
     assert len(actual) == 37
     assert documented == actual
+
+
+def test_isolated_ledger_rejects_eventstore_actor_schema_before_ddl(tmp_path) -> None:
+    """The kernel's ACTOR.active contract must not mutate EventStore v7."""
+    path = tmp_path / "actor-contract-conflict.sqlite"
+    with EventStore(path):
+        pass
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "CREATE TABLE ledger_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO ledger_schema_meta(key, value) VALUES ('schema_version', '3')"
+        )
+        connection.commit()
+        before = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+
+        with pytest.raises(RuntimeError, match="actor missing.*active"):
+            initialize_ledger(connection)
+
+        after = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+        assert after == before
+    finally:
+        connection.close()
