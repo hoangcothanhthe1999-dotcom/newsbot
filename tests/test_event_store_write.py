@@ -294,7 +294,16 @@ def test_batch_authorizer_denies_virtual_table_drop(tmp_path: Path) -> None:
 
     with (
         SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
-        pytest.raises(sqlite3.DatabaseError, match="not authorized"),
+        pytest.raises(sqlite3.DatabaseError) as error,
         store.write_batch() as writer,
     ):
         writer.execute("DROP TABLE injected")
+    assert getattr(error.value, "sqlite_errorcode", None) == sqlite3.SQLITE_AUTH
+
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE name='injected'"
+        ).fetchone() is not None
+    finally:
+        connection.close()
