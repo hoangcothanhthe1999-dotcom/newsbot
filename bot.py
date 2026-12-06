@@ -4758,9 +4758,6 @@ def run_cycle():
             out = sorted(trimmed, key=lambda x: x[0]["ts"] or now)
         if out:
             plan[cid] = out
-        elif should_release_morning_queue(now) and cs.get("pending"):
-            # Vẫn chạy bước xả hàng đợi kể cả khi phiên sáng không tìm thấy bài mới.
-            plan[cid] = []
     if has_cambodia_discovery:
         global_ids = {
             str(item.get("id") or "")
@@ -4782,18 +4779,25 @@ def run_cycle():
         summarize(list(need.values()))
         log.info("Tóm tắt %d bài trong %.1fs", len(need), time.time() - t0)
 
+    # Chốt khung giờ tại thời điểm chuẩn bị gửi, sau khi tải nguồn và xử lý AI xong.
+    dispatch_now = time.time()
+    if should_release_morning_queue(dispatch_now):
+        for cid in active:
+            if chat_state(cid).get("pending"):
+                plan.setdefault(cid, [])
+
     for cid, lst in plan.items():
         cs = chat_state(cid)
         lst = apply_hot_filter(cs, active[cid], lst, now)
-        if should_defer_to_morning(now):
-            queued = queue_deferred_entries(cs, lst, now)
+        if should_defer_to_morning(dispatch_now):
+            queued = queue_deferred_entries(cs, lst, dispatch_now)
             if queued:
                 log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
         else:
-            if should_release_morning_queue(now) and cs.get("pending"):
-                deliver_deferred(cid, cs, pending_entries(cs), now)
+            if should_release_morning_queue(dispatch_now) and cs.get("pending"):
+                deliver_deferred(cid, cs, pending_entries(cs), dispatch_now)
             if lst:
-                deliver(cid, cs, active[cid], lst, now)
+                deliver(cid, cs, active[cid], lst, dispatch_now)
     prune_state()
     save_state()
 
