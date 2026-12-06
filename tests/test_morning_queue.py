@@ -39,7 +39,7 @@ def local_ts(bot, hour, minute):
         (12, 0, False),
     ],
 )
-def test_after_hours_discoveries_are_queued_until_0604(bot, hour, minute, expected):
+def test_after_hours_discoveries_are_queued_until_0600(bot, hour, minute, expected):
     assert bot.should_defer_to_morning(local_ts(bot, hour, minute)) is expected
 
 
@@ -167,6 +167,7 @@ def test_pending_chat_is_not_added_before_morning_release(bot, monkeypatch):
     )
 
     assert result == {}
+
 
 def test_pending_queue_is_released_at_start_of_day_window(bot, monkeypatch):
     cs = {"pending": {"night-1": {"item": sample_item(bot), "tags": ["campuchia"]}}}
