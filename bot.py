@@ -1777,7 +1777,7 @@ def global_discovery_urls(key):
 
 def topic_urls(key, intl=True):
     t = TOPICS[key]
-    return topic_feeds(key) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + global_discovery_urls(key)
+    return topic_feeds(key) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
 
 
 SENTENCE_START = re.compile(r"^(tin|tin tức|thông tin|tình hình|diễn biến|liên quan|cập nhật|theo dõi|các|những|về|bài)\b")
