@@ -57,3 +57,20 @@ def test_user_geographic_scope_toggle_remains_available(bot):
 def test_global_domain_deny_and_trust_lists_are_removed():
     assert not hasattr(sources, "BLOCK_DOMAINS")
     assert not hasattr(sources, "TRUSTED_DOMAINS")
+
+def test_custom_source_receive_all_is_not_hard_blocked_by_domain(bot, monkeypatch):
+    url = "https://vnexpress.net/rss"
+    item = {"domain": "vnexpress.net", "vn": True, "title": "Cambodia border report"}
+    monkeypatch.setattr(bot, "eff_topics", lambda _c: [])
+    monkeypatch.setattr(bot, "fresh", lambda _item, _now, _max_age=None: True)
+    chat = {
+        "langs": [],
+        "scope": {"vn": False, "intl": False, "trusted": True},
+        "keywords": [],
+        "sources": [{"url": url, "name": "Custom source", "all": True}],
+    }
+
+    subs = bot.chat_subs(chat, {"src:" + url: [item]}, now=1_800_000_000)
+
+    assert len(subs) == 1
+    assert subs[0][2] == [item]
