@@ -1,7 +1,10 @@
 """A1 schema inventory tests: explicitly record the partial schema gap."""
 from __future__ import annotations
 
+import ast
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -66,3 +69,61 @@ def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, b
     after = connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
     connection.close()
     assert after == before
+
+
+MUTATION_SOURCE_FILES = (
+    "event_store.py",
+    "event_store_t06.py",
+    "event_store_transition.py",
+    "event_store_ledger.py",
+)
+
+
+def _direct_sql_mutation_callsites(root: Path) -> set[str]:
+    """Find literal INSERT/UPDATE call sites in the four inventoried modules."""
+    pattern = re.compile(
+        r"^\s*(?:INSERT\s+(?:OR\s+IGNORE\s+)?INTO|UPDATE)\s+"
+        r"([A-Za-z_][A-Za-z0-9_]*|\{dynamic\})",
+        re.IGNORECASE,
+    )
+    found: set[str] = set()
+    for filename in MUTATION_SOURCE_FILES:
+        source = (root / filename).read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=filename)
+        for node in ast.walk(tree):
+            if (
+                not isinstance(node, ast.Call)
+                or not isinstance(node.func, ast.Attribute)
+                or node.func.attr not in {"execute", "executemany"}
+                or not node.args
+            ):
+                continue
+            argument = node.args[0]
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                sql = argument.value
+            elif isinstance(argument, ast.JoinedStr):
+                sql = "".join(
+                    value.value
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str)
+                    else "{dynamic}"
+                    for value in argument.values
+                )
+            else:
+                continue
+            if pattern.match(sql):
+                found.add(f"{filename}:{node.lineno}")
+    return found
+
+
+def test_a1_write_path_mapping_covers_all_direct_sql_mutations() -> None:
+    """Keep the DRAFT inventory synchronized with direct SQL mutation sites."""
+    root = Path(__file__).resolve().parents[1]
+    mapping = root / "docs" / "A1_WRITE_PATH_MAPPING_2026-12-06.md"
+    documented = {
+        match.group(1)
+        for line in mapping.read_text(encoding="utf-8").splitlines()
+        if (match := re.match(r"^\|\s*([a-z0-9_]+\.py:\d+)\s*\|", line))
+    }
+    actual = _direct_sql_mutation_callsites(root)
+    assert len(actual) == 37
+    assert documented == actual
