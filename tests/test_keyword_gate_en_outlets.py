@@ -190,7 +190,7 @@ def test_khmer_anchor_requires_smart_cambodia_and_approved_source(bot):
 
     # Cùng tiêu đề trên kênh Telegram được duyệt vẫn qua cổng.
     approved = item(now, title, "t.me", "https://t.me/freshnewsasia/6818")
-    assert bot.collect_keyword(KW, {"tgch:freshnewsasia": [approved]}, now) == [title]
+    assert [x["title"] for x in bot.collect_keyword(KW, {"tgch:freshnewsasia": [approved]}, now)] == [title]
 
     # Smart query khác Campuchia không được kích hoạt bộ neo này.
     other_kw = "Thái Lan: chính trị – quân sự"
