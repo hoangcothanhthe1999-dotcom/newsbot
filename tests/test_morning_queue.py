@@ -34,21 +34,21 @@ def local_ts(bot, hour, minute):
         (20, 30, True),
         (23, 59, True),
         (0, 0, True),
-        (6, 3, True),
-        (6, 4, False),
+        (5, 59, True),
+        (6, 0, False),
         (12, 0, False),
     ],
 )
-def test_after_hours_discoveries_are_queued_until_0604(bot, hour, minute, expected):
+def test_after_hours_discoveries_are_queued_until_0600(bot, hour, minute, expected):
     assert bot.should_defer_to_morning(local_ts(bot, hour, minute)) is expected
 
 
 @pytest.mark.parametrize(
     ("hour", "minute", "expected"),
     [
-        (6, 3, False),
-        (6, 4, True),
-        (6, 5, True),
+        (5, 59, False),
+        (6, 0, True),
+        (6, 1, True),
         (15, 59, True),
         (16, 0, False),
     ],
@@ -163,7 +163,23 @@ def test_pending_chat_is_not_added_before_morning_release(bot, monkeypatch):
     active = {"123": {"summary": False, "hot_only": False}}
 
     result = bot.include_pending_chats_for_morning_release(
-        plan, active, local_ts(bot, 6, 3)
+        plan, active, local_ts(bot, 5, 59)
     )
 
     assert result == {}
+
+
+def test_pending_queue_is_released_at_start_of_day_window(bot, monkeypatch):
+    cs = {"pending": {"night-1": {"item": sample_item(bot), "tags": ["campuchia"]}}}
+    delivered = []
+    monkeypatch.setattr(bot, "chat_state", lambda cid: cs)
+    monkeypatch.setattr(
+        bot, "deliver_deferred",
+        lambda cid, state, entries, now: delivered.append((cid, len(entries), now)),
+    )
+
+    bot.release_pending_queues({"123": {"summary": False}}, local_ts(bot, 5, 59))
+    assert delivered == []
+
+    bot.release_pending_queues({"123": {"summary": False}}, local_ts(bot, 6, 0))
+    assert delivered == [("123", 1, local_ts(bot, 6, 0))]
