@@ -305,7 +305,11 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Quốc phòng Thái Lan", "url": "https://www.mod.go.th/"},
 
     {"name": "Cục Hải quan Thái Lan", "url": "https://www.customs.go.th/"},
+    # Danh mục tin trực tiếp; trang chủ có thể trả 403 từ runner.
+    {"name": "Cục Hải quan Thái Lan – tin mới (TH)", "url": "https://www.customs.go.th/th/what-s-new"},
     {"name": "Ngân hàng Trung ương Thái Lan (BOT)", "url": "https://www.bot.or.th/"},
+    # Danh mục tin và thông cáo của BOT, thay vì chỉ poll trang chủ JS.
+    {"name": "Ngân hàng Trung ương Thái Lan – tin tức", "url": "https://www.bot.or.th/th/news-and-media/news.html"},
     # Direct polling đã kiểm tra robots + HTML parser ngày 29/11/2026.
     {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/en/"},
     {"name": "Cảnh sát Hoàng gia Thái Lan", "url": "https://royalthaipolice.go.th/th/main"},
@@ -405,6 +409,8 @@ FOREIGN_OFFICIAL_DOMAINS = ['state.gov', 'treasury.gov', 'justice.gov', 'fincen.
 # Kênh Telegram CÔNG KHAI đọc qua t.me/s/<tên> (web_reader.py) – đã kiểm chứng 21/11/2026, không cần tài khoản phụ.
 # official=True: nguồn chính thức; False: báo chí. Chỉ nạp 1 lần vào state["channels"] khi bot chưa có kênh nào.
 DEFAULT_CHANNELS = [
+    # AKP News – kênh công khai đã xác minh liên kết ngược về akp.gov.kh.
+    {"u": "TheAKP", "title": "AKP News – Thông tấn xã Campuchia", "official": True},
     {"u": "modgovkhm", "title": "Bộ Quốc phòng Campuchia", "official": True},
     {"u": "moi_news", "title": "Bộ Nội vụ Campuchia", "official": True},
     {"u": "MFAICNEWS", "title": "Bộ Ngoại giao Campuchia (MFAIC)", "official": True},
