@@ -95,6 +95,7 @@ def _patch_rss_response(bot, monkeypatch, content):
 def test_rss_poll_with_new_item_updates_endpoint_health(bot, monkeypatch):
     xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description><item><title>New headline</title><link>https://rss.example/story/1</link><description>Story</description></item></channel></rss>"""
     url = _patch_rss_response(bot, monkeypatch, xml)
+    bot.ALL_FEEDS = [url]
     items = bot._fetch_feed(url)
     assert len(items) == 1
     assert bot.health(url)["last_items"] == 1
@@ -104,6 +105,7 @@ def test_rss_poll_with_new_item_updates_endpoint_health(bot, monkeypatch):
 def test_rss_poll_with_valid_empty_feed_updates_no_new_items(bot, monkeypatch):
     xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description></channel></rss>"""
     url = _patch_rss_response(bot, monkeypatch, xml)
+    bot.ALL_FEEDS = [url]
     assert bot._fetch_feed(url) == []
     assert bot.health(url)["fail"] == 0
     assert bot.health(url)["last_items"] == 0
@@ -875,5 +877,5 @@ def test_removed_historical_proxy_child_does_not_degrade_parent(bot, monkeypatch
     assert len(bot.fetch_proxy("px:docho")) == 1
     assert bot.health("px:REMOVED_ENDPOINT")["last_attempt"] == previous_attempt
     rows = {row["key"]: row for row in bot.source_health_snapshot()}
-    assert rows["px:REMOVED_ENDPOINT"]["status"] == "failed"
+    assert "px:REMOVED_ENDPOINT" not in rows
     assert rows["px:docho"]["status"] == "healthy"
