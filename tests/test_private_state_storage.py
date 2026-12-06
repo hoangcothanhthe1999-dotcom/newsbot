@@ -50,7 +50,7 @@ def test_private_state_access_check_is_read_only_and_uses_scoped_secret():
     assert "secrets.NEWSBOT_STATE_TOKEN" in workflow
     assert "persist-credentials: false" in workflow
     assert "Private state access and structural validation: PASS." in workflow
-    assert re.search(r"(?m)^  pull_request\\s*:", workflow) is None
+    assert re.search(r"(?m)^  pull_request\s*:", workflow) is None
     assert "if: github.ref == 'refs/heads/main'" in workflow
     assert "ref: main" in workflow
     assert "git push" not in workflow
