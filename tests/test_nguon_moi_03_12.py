@@ -15,8 +15,9 @@ def test_yonhap_va_scmp_co_truy_van_site_rieng():
     assert "Cambodia site:scmp.com" in en
 
 
-def test_yonhap_va_scmp_khong_can_allowlist_nguon():
-    assert not hasattr(sources, "TRUSTED_DOMAINS")
+def test_yonhap_va_scmp_duoc_ghi_nhan_trong_metadata_nguon():
+    assert "yna.co.kr" in sources.TRUSTED_DOMAINS
+    assert "scmp.com" in sources.TRUSTED_DOMAINS
     assert "Cambodia site:en.yna.co.kr" in _all("gnews_en")
     assert "Cambodia site:scmp.com" in _all("gnews_en")
 
