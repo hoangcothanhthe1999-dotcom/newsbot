@@ -510,6 +510,7 @@ def test_event_update_golden_matrix_has_16_unique_cases_and_explicit_expectation
         "expected_policy_action", "expected_verification_status", "must_preserve",
     }
     assert all(required <= set(case) for case in cases)
+    assert all("expected" not in case for case in cases)
     assert all(case["facts"] and case["must_preserve"] for case in cases)
     classifications = {
         "new_event", "duplicate", "substantive_update", "correction", "reaction",
