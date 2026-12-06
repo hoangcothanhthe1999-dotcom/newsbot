@@ -2141,11 +2141,7 @@ OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
 
 def scope_ok(it, scope):
     """Chỉ áp dụng lựa chọn nhóm tin nội địa/quốc tế; không chặn theo tên miền hoặc nền tảng."""
-    if it.get("vn", False) and not scope.get("vn", True):
-        return False
-    if not it.get("vn", False) and not scope.get("intl", True):
-        return False
-    return True
+    return scope.get("vn", True) if it.get("vn", False) else scope.get("intl", True)
 
 
 def chat_urls(c):
