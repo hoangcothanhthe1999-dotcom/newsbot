@@ -86,7 +86,7 @@ So sánh phải dùng cùng khoảng thời gian, cùng phạm vi chủ đề v�
 | Nguồn | Endpoint | Giá trị | Kiểm soát truy cập |
 |---|---|---|---|
 | GDCE – Cổng thống kê thương mại quốc tế | `https://stats.customs.gov.kh/en` | Thống kê xuất nhập khẩu, cán cân thương mại theo đối tác và mặt hàng | `.gov.kh`; fetcher vẫn kiểm tra robots trước khi đọc |
-| Tổng thống Pháp – Élysée | `https://www.elysee.fr/en` | Thăm cấp nhà nước, gặp gỡ lãnh đạo, tuyên bố và thỏa thuận Pháp–Campuchia | Đã kiểm tra robots.txt: chặn các đường dẫn tìm kiếm, không cấm trang tiếng Anh gốc |
+| Phủ Tổng thống Pháp – Élysée | `https://www.elysee.fr/en` | Thăm cấp nhà nước, gặp gỡ lãnh đạo, tuyên bố và thỏa thuận Pháp–Campuchia | Đã kiểm tra robots.txt: chặn các đường dẫn tìm kiếm, không cấm trang tiếng Anh gốc |
 | Tổ chức Quốc tế Pháp ngữ (OIF) | `https://www.francophonie.org/` | Hội nghị cấp cao, tuyên bố và văn kiện đa phương liên quan Campuchia | robots.txt chưa xác minh được qua nguồn tra cứu; fetcher phải tự kiểm tra và không được vượt chặn |
 | Thủ tướng Canada | `https://pm.gc.ca/en/news.rss` | Thông cáo chính thức về quan hệ Canada–Campuchia và hoạt động cấp Thủ tướng | Website công bố RSS chính thức; fetcher vẫn kiểm tra robots trước khi đọc |
 
