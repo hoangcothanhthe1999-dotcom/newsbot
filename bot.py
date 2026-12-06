@@ -3467,8 +3467,8 @@ FOREIGN_ASSISTANCE_MARKERS = (
 PRODUCT_PROMOTION_EVENT_MARKERS = (
     "product launch", "product-launch", "launch of its product",
     "launch of a new product", "launches its product", "launches a new product",
-    "launches new products", "new product unveiling", "product unveiling",
-    "product showcase", "product exhibition",
+    "launches new products", "unveils new product", "unveiling a new product",
+    "new product unveiling", "product unveiling", "product showcase", "product exhibition",
 )
 BUSINESS_EVENT_SUBSTANCE_MARKERS = (
     "trade agreement", "export agreement", "export contract", "export deal",
