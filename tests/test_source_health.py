@@ -358,3 +358,49 @@ def test_valid_empty_rss_is_not_reported_as_endpoint_failure(bot, monkeypatch):
     assert child["last_items"] == 0
     assert bot.SESSION_STATS["src"]["rss:" + endpoint]["ok"] == 1
     assert bot.SESSION_STATS["src"]["src:" + home]["ok"] == 1
+
+
+
+def test_akp_channel_migrates_into_legacy_state_without_seeded_ch(bot, tmp_path):
+    legacy_state = {
+        "channels": [
+            {"u": "existing_official", "title": "Existing channel", "official": True}
+        ],
+        "meta": {},
+    }
+    state_file = tmp_path / "legacy-state.json"
+    state_file.write_text(json.dumps(legacy_state), encoding="utf-8")
+    bot.STATE_FILE = str(state_file)
+
+    migrated = bot.load_state()
+
+    akp = [c for c in migrated["channels"] if c.get("u", "").lower() == "theakp"]
+    assert akp == [{
+        "u": "TheAKP",
+        "title": "AKP News – Thông tấn xã Campuchia",
+        "official": True,
+    }]
+    assert migrated["meta"]["seed_akp_channel_20261207"] == 1
+
+    # Migration is idempotent and must not duplicate a channel on later loads.
+    state_file.write_text(json.dumps(migrated), encoding="utf-8")
+    reloaded = bot.load_state()
+    assert sum(c.get("u", "").lower() == "theakp" for c in reloaded["channels"]) == 1
+
+
+def test_akp_channel_migration_does_not_duplicate_existing_case_insensitive_channel(bot, tmp_path):
+    legacy_state = {
+        "channels": [
+            {"u": "theakp", "title": "AKP already configured", "official": True}
+        ],
+        "meta": {},
+    }
+    state_file = tmp_path / "legacy-state-existing-akp.json"
+    state_file.write_text(json.dumps(legacy_state), encoding="utf-8")
+    bot.STATE_FILE = str(state_file)
+
+    migrated = bot.load_state()
+
+    assert sum(c.get("u", "").lower() == "theakp" for c in migrated["channels"]) == 1
+    assert migrated["channels"][0]["title"] == "AKP already configured"
+    assert migrated["meta"]["seed_akp_channel_20261207"] == 1
