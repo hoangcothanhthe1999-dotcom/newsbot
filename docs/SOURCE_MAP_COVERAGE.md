@@ -58,3 +58,22 @@
 - `bot.py`: `global_discovery_urls`, `topic_urls`, publisher registry và source-health pipeline.
 
 **Giới hạn của tài liệu:** đây là source map cấu hình ban đầu. Cần đối chiếu log/runtime Source Health để xác nhận trạng thái hiện tại của từng endpoint; tài liệu không tuyên bố tất cả nguồn đang sống hoặc đã được kiểm chứng nội dung.
+
+
+## 7. Cách chạy benchmark
+
+Chuẩn bị ba tệp JSONL cùng một khoảng thời gian quan sát:
+
+- `golden.jsonl`: sự kiện trọng yếu đã được người kiểm tra lập danh sách và gán `event_id`.
+- `baseline.jsonl`: bài thu từ các nguồn cấu hình hiện hữu.
+- `discovery.jsonl`: bài thu từ Google News/GDELT.
+
+Mỗi bài được gán `event_id` chỉ sau khi người kiểm tra xác nhận nó thuộc sự kiện nào. Không gán ID theo suy đoán tự động. Có thể thêm `relevant: true/false` cho từng bài để tính precision; nếu thiếu nhãn ở bất kỳ bài nào, precision sẽ để `null`.
+
+Chạy:
+
+```powershell
+python scripts/benchmark_global_discovery.py --golden golden.jsonl --baseline baseline.jsonl --discovery discovery.jsonl
+```
+
+So sánh phải dùng cùng khoảng thời gian, cùng phạm vi chủ đề và cùng quy tắc gán nhãn. Không so sánh số bài của hai nguồn khác cửa sổ thời gian rồi kết luận recall.
