@@ -184,3 +184,60 @@ def test_discovery_prunes_expired_registry_and_caps_size(bot):
 
     assert "old-candidate.example" not in bot.STATE["discovery_publishers"]
     assert len(bot.STATE["discovery_publishers"]) <= bot.DISCOVERY_PUBLISHER_MAX_TRACKED
+
+
+def test_active_publishers_are_excluded_when_international_scope_is_off(bot):
+    home = "https://publisher-scope.example/"
+    bot.STATE["discovery_publishers"]["publisher-scope.example"] = {
+        "status": "active", "home_url": home, "source_name": "Publisher Scope",
+        "first_seen": bot.time.time(), "last_seen": bot.time.time(), "seen_ids": ["a", "b"],
+    }
+
+    assert "src:" + home in bot.topic_urls("campuchia", intl=True)
+    assert "src:" + home not in bot.topic_urls("campuchia", intl=False)
+    assert "src:" + home not in bot.topic_urls("anninh_khuvuc", intl=True)
+
+
+def test_active_publishers_are_in_source_health_inventory(bot):
+    home = "https://publisher-health.example/"
+    bot.STATE["discovery_publishers"]["publisher-health.example"] = {
+        "status": "active", "home_url": home, "source_name": "Publisher Health",
+        "first_seen": bot.time.time(), "last_seen": bot.time.time(), "seen_ids": ["a", "b"],
+    }
+
+    row = bot.source_health_inventory()["src:" + home]
+    assert row["kind"] == "discovered_source"
+    assert row["label"] == "Publisher Health"
+
+
+def test_blocked_publisher_can_be_reconsidered_after_cooldown(bot):
+    now = 1_800_000_000
+    domain = "publisher-retry.example"
+    bot.STATE["discovery_publishers"][domain] = {
+        "status": "blocked", "first_seen": now - 600, "last_seen": now - 100,
+        "seen_ids": ["a", "b"], "attempts": 1, "next_probe": now - 1,
+    }
+    url = bot.global_discovery_urls("campuchia")[-1]
+    bot.observe_discovery_publishers({url: [_item(domain, "c")]}, now=now)
+
+    assert bot.STATE["discovery_publishers"][domain]["status"] == "candidate"
+    assert len(bot.STATE["discovery_publishers"][domain]["seen_ids"]) == 3
+
+
+def test_active_publisher_limit_prevents_more_probes(bot, monkeypatch):
+    now = 1_800_000_000
+    for i in range(bot.DISCOVERY_PUBLISHER_MAX_ACTIVE):
+        domain = f"active-{i}.example"
+        bot.STATE["discovery_publishers"][domain] = {
+            "status": "active", "home_url": f"https://{domain}/",
+            "first_seen": now - 600, "last_seen": now, "seen_ids": ["a", "b"],
+        }
+    bot.STATE["discovery_publishers"]["publisher-overflow.example"] = {
+        "status": "candidate", "first_seen": now - 600, "last_seen": now,
+        "seen_ids": ["a", "b"], "attempts": 0, "next_probe": 0,
+    }
+    calls = []
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: calls.append(1) or True)
+
+    assert bot.probe_discovery_publishers({}, now=now) == 0
+    assert calls == []
