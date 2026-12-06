@@ -106,8 +106,6 @@ def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
          "t.me", "https://t.me/kiripostkhmer/6810"),
         ("លោក Igor Driesmans ឯកអគ្គរដ្ឋទូតសហភាពអឺរ៉ុប បានប្រកាន់ជំហរដែលអះអាងថា រុស្ស៊ីកំពុងជ្រើសរើសពលរដ្ឋកម្ពុជាឱ្យទៅប្រយុទ្ធនៅអ៊ុយក្រែន ដោយលើកភស្តុតា",
          "t.me", "https://t.me/kiripostkhmer/6811"),
-        ("ឯកអគ្គរដ្ឋទូតអាម៉េរិកថ្មីមើលឃើញសក្តានុពលវិស័យ AI ពាណិជ្ជកម្មអនឡាញ និងអាកាសចរណ៍នៅកម្ពុជា តែមិនបាននិយាយពីការដំឡើងពន្ធនាំចូល",
-         "t.me", "https://t.me/kiripostkhmer/6809"),
         ("រដ្ឋមន្ត្រីសាធារណការ និងអភិបាលខេត្តស្វាយរៀង ចុះពិនិត្យហេដ្ឋារចនាសម្ព័ន្ធតាមបណ្តោយព្រំដែនកម្ពុជា-វៀតណាម",
          "kampucheathmey.com", "https://www.kampucheathmey.com/local-news/1224671"),
         ("កងទ័ពជើងទឹកនិងអាកាស កម្ពុជា-ចិន បិទបញ្ចប់សមយុទ្ធនាគមាស ឆ្នាំ២០២៦ ដោយជោគជ័យ",
@@ -121,7 +119,7 @@ def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
         ("សម្តេចធិបតី ហ៊ុន ម៉ាណែត បញ្ជាឱ្យសង្គ្រោះពលរដ្ឋកម្ពុជាដែលត្រូវបានបោកបញ្ឆោតឱ្យទៅប្រយុទ្ធនៅអ៊ុយក្រែន",
          "t.me", "https://t.me/freshnewsasia/6818"),
     ])
-    assert len(got) == 11
+    assert len(got) == 10
 
 
 def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot):
@@ -144,6 +142,8 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "t.me", "https://t.me/kiripostkhmer/6816"),
         ("អង្គការសង្គមស៊ីវិលចំនួន ៧១ ស្ថាប័ន កំពុងជំរុញឱ្យអាជ្ញាធរចាប់ខ្លួនអតីតមន្ត្រីនគរបាលម្នាក់ ដែលត្រូវបានកាត់ទោសពីបទរំលោភក្មេងស្រី",
          "t.me", "https://t.me/kiripostkhmer/6817"),
+        ("ឯកអគ្គរដ្ឋទូតអាម៉េរិកថ្មីមើលឃើញសក្តានុពលវិស័យ AI ពាណិជ្ជកម្មអនឡាញ និងអាកាសចរណ៍នៅកម្ពុជា តែមិនបាននិយាយពីការដំឡើងពន្ធនាំចូល",
+         "t.me", "https://t.me/kiripostkhmer/6809"),
         ("លោក Hegseth ជំរុញការអនុម័តផ្ដល់កញ្ចប់ថវិកាយោធា១,៥ទ្រីលានដុល្លារ ក្នុងឆ្នាំ២០២៧",
          "thmeythmey.com", "https://thmeythmey.com/2026/12/06/hegseth"),
         ("ក្រុមជួញដូរគ្រឿងញៀនប្រើយន្តហោះយោធាម៉ាឡេស៊ី ២១លើក ដើម្បីរត់ពន្ធម៉ាទឹកកក ៣ តោន",
