@@ -838,3 +838,21 @@ def test_health_report_counts_stale_sources_and_shows_last_poll(bot, monkeypatch
     assert sent
     assert "quá 24h chưa polling 1" in sent[0]
     assert "stale: Stale source (lần poll cuối" in sent[0]
+
+
+def test_removed_historical_proxy_child_does_not_degrade_parent(bot, monkeypatch):
+    bot.ALL_FEEDS = ["px:docho"]
+    bot.PX_NEED = {"ADB": []}
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/mock/exec")
+    bot.mark_fail("px:REMOVED_ENDPOINT", "HTTP 502")
+    previous_attempt = bot.health("px:REMOVED_ENDPOINT")["last_attempt"]
+
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: _proxy_response([
+        {"source": "ADB", "title": "Cambodia update", "link": "https://adb.example/story"},
+    ]))
+
+    assert len(bot.fetch_proxy("px:docho")) == 1
+    assert bot.health("px:REMOVED_ENDPOINT")["last_attempt"] == previous_attempt
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+    assert rows["px:REMOVED_ENDPOINT"]["status"] == "failed"
+    assert rows["px:docho"]["status"] == "healthy"
