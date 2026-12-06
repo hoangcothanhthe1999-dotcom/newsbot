@@ -3447,8 +3447,6 @@ OUT_OF_SCOPE_HEALTH_BODY_MARKERS = (
     "private health services", "private healthcare services",
     "private health care services", "private medical services",
     "private healthcare providers", "private health care providers",
-    "digital health platform", "healthcare platform", "health care platform",
-    "health services platform", "medical services platform",
 )
 TOURISM_PROMOTION_MARKERS = (
     "tourism potential", "tourism roadshow", "tourism promotion",
