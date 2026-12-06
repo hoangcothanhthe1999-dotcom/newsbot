@@ -181,7 +181,7 @@ def test_collect_topic_includes_global_discovery_candidates(bot_module, monkeypa
         "vn": False,
         "lang": "en",
     }
-    monkeypatch.setattr(bot_module, "topic_feeds", lambda _key: [])
+    monkeypatch.setattr(bot_module, "topic_feeds", lambda _key, _intl=True: [])
     monkeypatch.setattr(bot_module, "topic_gnews", lambda _key, _intl=True: [])
     monkeypatch.setattr(bot_module, "global_discovery_urls", lambda _key: ["gdelt:cambodia"])
 
