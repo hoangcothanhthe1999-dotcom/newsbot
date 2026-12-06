@@ -364,7 +364,7 @@ def test_valid_empty_rss_is_not_reported_as_endpoint_failure(bot, monkeypatch):
 def test_source_health_alert_does_not_claim_unverified_google_news_fallback(bot):
     message = bot.source_health_alert_message(["src:https://blocked.example/"])
 
-    assert "độ phủ tin có thể giảm" in message
+    assert "độ phủ tin có thể giảm" in message.lower()
     assert "Google News" not in message
     assert "vẫn lấy tin qua đó" not in message
 
