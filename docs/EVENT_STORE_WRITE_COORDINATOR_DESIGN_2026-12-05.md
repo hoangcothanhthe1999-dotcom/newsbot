@@ -219,3 +219,15 @@ Validation for the current uncommitted slice:
 - No exact-SHA GitHub CI result exists for this unpushed local commit. PR #219 remains Draft/open/unmerged.
 
 **Limitations unchanged:** this slice does not integrate the database-wide ledger into EventStore/T06 writes, add `ledger_seq` to domain facts/decisions, complete actual-row object manifests or `as_of_ledger_seq` projections, resolve the ACTOR trust boundary, or complete the A1 acceptance matrix. A1 remains **NOT PASSED**. No Telegram, bot, workflow, secret, runtime-state or production database changes.
+
+
+## 14. Implementation slice 6 - close virtual-table DDL and extension-loading gaps (2026-12-06)
+
+- The coordinator batch authorizer now denies SQLite SQLITE_CREATE_VTABLE and SQLITE_DROP_VTABLE actions, in addition to ordinary/temp table, index, trigger and view DDL.
+- The isolated ledger-kernel writer authorizer applies the same virtual-table DDL denial and explicitly denies the load_extension SQL function.
+- Regression tests cover virtual-table creation through both write boundaries, virtual-table drop through the coordinator, and extension loading through the ledger writer. Failed ledger writes leave the sequence and ledger_entry unchanged.
+- Focused local validation on the affected schema/coordinator/ledger tests: **74 passed**; Ruff **PASS**; git diff --check **PASS**.
+- GitHub CI on exact HEAD 2126fd85ac51782d79186e93c3b31de5c0a27c5a: **SUCCESS** for Ruff, Pyright and Pytest.
+- A previous CI run on the intermediate virtual-table patch failed two assertions: the AST inventory had become stale after line shifts, and SQLite's virtual-table drop denial surfaced a platform-specific error message. The inventory was synchronized and the drop test now asserts SQLITE_AUTH plus table preservation. The corrected exact HEAD CI is green.
+
+**Limitations unchanged:** this is write-boundary hardening only. It does not integrate the ledger kernel with EventStore/T06, resolve ACTOR eligibility/authentication, add database-wide ledger_seq to domain rows, or implement as-of projections. A1 remains **NOT PASSED**. No Telegram, bot, workflow, secret, runtime-state or production database changes.
