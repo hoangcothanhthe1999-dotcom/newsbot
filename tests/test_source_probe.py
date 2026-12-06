@@ -175,3 +175,97 @@ def test_probe_rejects_nonstandard_ports_before_dns(monkeypatch):
     monkeypatch.setattr(probe.socket, "getaddrinfo", lambda *_a, **_k: pytest.fail("must reject port before DNS"))
     assert probe._public_url_ok("https://example.com:8443/feed") is False
     assert probe._public_url_ok("http://example.com:8080/feed") is False
+
+
+
+def test_probe_redirect_loop_is_bounded(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", public_dns)
+    calls = []
+
+    class RedirectConnection:
+        def __init__(self, host, port, connect_ip, timeout):
+            calls.append((host, connect_ip))
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            return FakeResponse(status=302, headers={"Location": "/same"})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", RedirectConnection)
+    assert probe.probe("https://public.example/start") == ("302", "-")
+    assert len(calls) == probe.MAX_REDIRECTS + 1
+
+
+def test_probe_caps_oversized_response(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", public_dns)
+
+    class LargeConnection:
+        def __init__(self, *_args):
+            pass
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            return FakeResponse(status=200, body=b"x" * (probe.MAX_BYTES + 1))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", LargeConnection)
+    assert probe.probe("https://public.example/large") == (
+        "200", f"vượt giới hạn {probe.MAX_BYTES} byte"
+    )
+
+
+def test_probe_preserves_server_error_status(monkeypatch):
+    monkeypatch.setattr(probe.socket, "getaddrinfo", public_dns)
+
+    class ErrorConnection:
+        def __init__(self, *_args):
+            pass
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            return FakeResponse(status=500)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(probe, "PinnedHTTPSConnection", ErrorConnection)
+    status, item_count = probe.probe("https://public.example/error")
+    assert status == "500"
+    assert item_count == "1"
+
+
+def test_ipv6_literal_without_explicit_port_uses_https_default():
+    target = probe._resolve_target("https://[2606:4700:4700::1111]/feed")
+    assert target is not None
+    parsed, host, port, connect_ip = target
+    assert parsed.scheme == "https"
+    assert host == "2606:4700:4700::1111"
+    assert port == 443
+    assert connect_ip == "2606:4700:4700::1111"
+
+
+def test_unicode_hostname_is_pinned_without_second_dns_resolution(monkeypatch):
+    seen = {}
+
+    def unicode_dns(host, port, **_kwargs):
+        seen.update(host=host, port=port)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(probe.socket, "getaddrinfo", unicode_dns)
+    target = probe._resolve_target("https://例え.テスト/feed")
+    assert target is not None
+    _, host, port, connect_ip = target
+    assert host == "例え.テスト"
+    assert port == 443
+    assert connect_ip == "93.184.216.34"
+    assert seen == {"host": "例え.テスト", "port": 443}
