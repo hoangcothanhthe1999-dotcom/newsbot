@@ -28,10 +28,13 @@ TOPICS = {
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
         # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
-                           "https://www.straitstimes.com/news/asia/rss.xml"],
+                           "https://www.straitstimes.com/news/asia/rss.xml",
+                           # MBC Gangwon Yeongdong – kênh tin chính thức, RSS YouTube theo channel ID xác minh.
+                           "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"],
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
-                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា"],
+                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",
+                   "캄보디아", "캄보디아 대사", "김창룡", "온라인 스캠", "온라인 사기"],
         "gnews": [],
         "gnews_en": ["site:mfaic.gov.kh", "site:thaigov.go.th Cambodia", "site:khmertimeskh.com", "site:kiripost.com", "site:misti.gov.kh", "site:phnompenhpost.com", "site:freshnewsasia.com", "site:freshnews.com.kh", "Cambodia site:asean.org", "Cambodia site:nationthailand.com", "Cambodia site:en.thairath.co.th", "site:en.kampucheathmey.com", "Cambodia site:thestar.com.my", "Cambodia site:scmp.com", "Cambodia site:en.yna.co.kr", "Cambodia site:adb.org", "Cambodia politics", "Cambodia military", "Cambodia royal decree", "Cambodia sub-decree", "Cambodia appoints minister", "Cambodia military appointment general", "Cambodia cabinet reshuffle", "Thailand army chief reshuffle", "Thai military reshuffle", "Cambodia Thailand border", "Hun Manet", "site:afp.com Cambodia", "Cambodia site:eng.mod.gov.cn", "Cambodia site:mea.gov.in", "Cambodia site:mid.ru", "Cambodia site:consilium.europa.eu", "Cambodia site:mofa.gov.sg",
                      "Hun Sen", "Cambodia economy", "Cambodia foreign minister", "Cambodia China", "Ream naval base",
@@ -187,8 +190,8 @@ TOPICS = {
     },
 }
 
-# Các tên miền được coi là "báo chính thống" khi lấy tin qua Google News.
-# Bài từ trang KHÔNG nằm trong danh sách này sẽ bị bỏ qua (nếu TRUSTED_ONLY=1).
+# Metadata nhận diện các nhà xuất bản đã được xác minh/uy tín để phục vụ phân tích nguồn.
+# Danh sách này TUYỆT ĐỐI KHÔNG được dùng để chặn hoặc loại bài viết.
 TRUSTED_DOMAINS = [
     # Quốc tế
     "bbc.com", "bbc.co.uk", "rfi.fr", "voatiengviet.com",
@@ -221,6 +224,7 @@ TRUSTED_DOMAINS = [
     "kyodonews.net", "yna.co.kr", "chosun.com", "joongang.co.kr", "hani.co.kr", "ria.ru", "rbc.ru", "kommersant.ru",
     "interfax.ru", "lefigaro.fr", "liberation.fr", "spiegel.de", "faz.net", "elpais.com", "bbc.com",
 ]
+
 
 
 # =====================================================================================
@@ -360,12 +364,6 @@ STATEMENT_WORDS = ["សេចក្តីថ្លែងការណ៍", "ស�
                    "សេចក្តីជូនដំណឹង", "សេចក្ដីជូនដំណឹង", "ព្រឹត្តិបត្រព័ត៌មាន", "សេចក្តីប្រកាស", "សារលិខិត",
                    "ថ្លែងការណ៍រួម", "press release", "statement", "joint statement", "communiqué", "announcement",
                    "thông cáo", "tuyên bố chung", "แถลงการณ์", "ประกาศ", "声明", "公告", "新闻公报"]
-
-# Khi bật "chỉ báo uy tín": chặn mạng xã hội & trang tổng hợp lại tin của báo khác
-BLOCK_DOMAINS = ["facebook.com", "fb.com", "fb.watch", "headtopics.com", "today.line.me", "line.me",
-                 "msn.com", "yahoo.com", "newsbreak.com", "flipboard.com", "youtube.com", "tiktok.com",
-                 "x.com", "twitter.com", "instagram.com", "pinterest.com", "scribd.com", "ground.news",
-                 "news.google.com", "inf.news", "baomoi.com", "24h.com.vn", "soha.vn", "kenh14.vn"]
 
 # Kênh Telegram: bot gợi ý tìm theo các tên này (chỉ nên thêm kênh có dấu ✔️ chính thức / đúng tên cơ quan)
 TG_PRESET_SEARCHES = ["Hun Manet", "Hun Sen", "Fresh News", "MFAIC", "Ministry of Foreign Affairs Cambodia",

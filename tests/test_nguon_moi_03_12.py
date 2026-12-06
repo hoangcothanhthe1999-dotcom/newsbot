@@ -1,5 +1,4 @@
-"""Nguồn mới 03/12 (T8b): bảng thô 16:25 có 2 tin ĐÁNG GỬI bot không thấy (Yonhap, SCMP); cả hai miền đã nằm trong
-TRUSTED_DOMAINS nhưng chưa có truy vấn site: riêng (SCMP chỉ nằm trong một truy vấn OR nhiều miền)."""
+"""Coverage checks for Yonhap and SCMP query discovery without a source trust allowlist."""
 import sources
 
 
@@ -16,9 +15,11 @@ def test_yonhap_va_scmp_co_truy_van_site_rieng():
     assert "Cambodia site:scmp.com" in en
 
 
-def test_hai_mien_la_nguon_tin_cay():
+def test_yonhap_va_scmp_duoc_ghi_nhan_trong_metadata_nguon():
     assert "yna.co.kr" in sources.TRUSTED_DOMAINS
     assert "scmp.com" in sources.TRUSTED_DOMAINS
+    assert "Cambodia site:en.yna.co.kr" in _all("gnews_en")
+    assert "Cambodia site:scmp.com" in _all("gnews_en")
 
 
 def test_khong_trung_truy_van():

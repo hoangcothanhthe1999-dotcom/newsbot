@@ -30,7 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-from sources import TOPICS, TRUSTED_DOMAINS
+from sources import TOPICS
 
 try:
     from sources import LANG_SOURCES
@@ -38,7 +38,6 @@ except ImportError:
     LANG_SOURCES = {}
 try:
     from sources import (
-        BLOCK_DOMAINS,
         CAMBODIA_EN_CHANNELS,
         CAMBODIA_EN_OUTLETS,
         DEFAULT_CHANNELS,
@@ -51,12 +50,14 @@ try:
         PROBATION_URLS,
         STATEMENT_WORDS,
         TG_PRESET_SEARCHES,
+        TRUSTED_DOMAINS,
     )
 except ImportError:
     OFFICIAL_SITES, OFFICIAL_DOMAINS, MAINSTREAM_KH, STATEMENT_WORDS = [], [], [], []
+    TRUSTED_DOMAINS = []
     PROBATION_UNTIL, PROBATION_URLS = 0, []
     FOREIGN_OFFICIAL_DOMAINS = []
-    BLOCK_DOMAINS, TG_PRESET_SEARCHES, GLOSSARY = [], [], {}
+    TG_PRESET_SEARCHES, GLOSSARY = [], {}
     DEFAULT_CHANNELS = []
     CAMBODIA_EN_OUTLETS, CAMBODIA_EN_CHANNELS = [], []
 try:
@@ -134,7 +135,6 @@ def end_ts_today():
         return now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0).timestamp()
     except Exception:
         return None
-TRUSTED_ONLY = env_int("TRUSTED_ONLY", 1)            # 1 = chỉ lấy báo chính thống từ Google News
 INIT_COUNT = env_int("INIT_COUNT", 5)                # số tin gửi ngay khi vừa đăng ký chủ đề/từ khoá
 MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp phần dư thành 1 tin danh sách
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
@@ -373,7 +373,7 @@ def chat_state(cid):
         c.setdefault("titles", [])
         if not isinstance(c.get("pending"), dict):
             c["pending"] = {}
-        c.setdefault("scope", {"vn": True, "intl": True, "trusted": bool(TRUSTED_ONLY)})
+        c.setdefault("scope", {"vn": True, "intl": True})
         c.setdefault("hot_only", False)
         c.setdefault("notify", "all")      # all | hot | off
         c.setdefault("quiet", True)        # yên lặng 23h-6h (trừ tin khẩn)
@@ -598,11 +598,8 @@ def is_statement(it):
     return any_match_ml(STATEMENT_WORDS, text)
 
 
-def blocked(domain):
-    return domain_in(domain, BLOCK_DOMAINS)
-
-
 def trusted(domain):
+    """Metadata nhận diện nguồn đã biết; không được dùng để loại bài viết."""
     return domain_in(domain, TRUSTED_DOMAINS)
 
 
@@ -2143,12 +2140,6 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
     return [it for it in res if fresh(it, now, max_age)]
 
 
-def vn_press(it):
-    """Báo/trang có nguồn từ Việt Nam (đuôi .vn, vnexpress.net, baomoi.com…): Boss không cần đọc, chặn cứng bất kể cài đặt chat.
-    Chủ đề Việt Nam–Campuchia vẫn quan tâm, nhưng chỉ lấy từ nguồn Campuchia và nước ngoài."""
-    return is_vn(it.get("domain") or "")
-
-
 OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
     d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
     if d.endswith((".gov.kh", ".org.kh")) or domain_in(d, OFFICIAL_DOMAINS)
@@ -2156,17 +2147,8 @@ OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
 
 
 def scope_ok(it, scope):
-    if vn_press(it):
-        return False
-    """Lọc theo cài đặt nguồn của người dùng: trong nước / nước ngoài / chỉ báo uy tín."""
-    if it["vn"] and not scope.get("vn", True):
-        return False
-    if not it["vn"] and not scope.get("intl", True):
-        return False
-    # Tin Google News từ mọi nguồn chính thức đã cấu hình vẫn được nhận khi bật "chỉ báo uy tín".
-    # Bao gồm cơ quan Campuchia, cơ quan Thái Lan và tổ chức quốc tế; không mở cho domain giả mạo.
-    return not (scope.get("trusted", True) and (blocked(it.get("domain", "")) or (
-        it["gnews"] and not trusted(it["domain"]) and not domain_in(it["domain"], OFFICIAL_SOURCE_DOMAINS))))
+    """Chỉ áp dụng lựa chọn nhóm tin nội địa/quốc tế; không chặn theo tên miền hoặc nền tảng."""
+    return scope.get("vn", True) if it.get("vn", False) else scope.get("intl", True)
 
 
 def chat_urls(c):
@@ -2199,7 +2181,7 @@ def chat_subs(c, fetched, now, max_age=None):
             subs.append(("s:" + src["url"], "📡 " + src.get("name", domain_of(src["url"])), items))
     out = []
     for k, tag, items in subs:
-        keep = [it for it in items if not vn_press(it) and (tag.startswith("📡") or scope_ok(it, c["scope"]))]
+        keep = [it for it in items if tag.startswith("📡") or scope_ok(it, c["scope"])]
         out.append((k, tag, keep))
     return out
 
