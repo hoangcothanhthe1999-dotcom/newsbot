@@ -89,3 +89,27 @@ def test_tin_gnews_la_van_bi_loai(bot, domain):
 
 def test_cai_dat_khong_chi_bao_uy_tin_khong_doi(bot):
     assert bot.scope_ok(_gnews_item("random-blog.example"), {"vn": True, "intl": True, "trusted": False})
+
+@pytest.mark.parametrize(
+    ("source", "domain"),
+    [
+        (MEF, "mef.gov.kh"),
+        ("src:https://www.interior.gov.kh/en", "interior.gov.kh"),
+        ("src:https://www.bot.or.th/", "bot.or.th"),
+    ],
+)
+def test_keyword_only_chat_gets_official_site_fallback_after_two_failures(bot, source, domain):
+    bot.STATE["health"].pop(source, None)
+    chat = {
+        "scope": {"intl": True},
+        "langs": [],
+        "topics": [],
+        "keywords": ["Cambodia border"],
+        "sources": [],
+    }
+
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert not _site_queries(bot.chat_urls(chat), domain)
+
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert _site_queries(bot.chat_urls(chat), domain)
