@@ -96,3 +96,28 @@ def test_gdelt_fetch_uses_bounded_recent_query_without_live_network():
     assert session.params["maxrecords"] == 50
     assert session.params["timespan"] == "24h"
     assert session.timeout == (5, 18)
+
+
+def test_gdelt_accepts_iso_timestamp_and_discards_missing_or_malformed_dates():
+    payload = {"articles": [
+        {
+            "title": "ISO timestamp",
+            "url": "https://example.org/iso",
+            "seendate": "2026-12-06T10:15:00Z",
+            "language": "English",
+        },
+        {
+            "title": "Missing timestamp",
+            "url": "https://example.org/missing",
+            "language": "English",
+        },
+        {
+            "title": "Malformed timestamp",
+            "url": "https://example.org/bad",
+            "seendate": "not-a-date",
+            "language": "English",
+        },
+    ]}
+    items = normalize_gdelt_articles(payload)
+    assert [item["title"] for item in items] == ["ISO timestamp"]
+    assert items[0]["ts"] > 0

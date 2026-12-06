@@ -50,9 +50,15 @@ def _timestamp(value: object) -> int:
     if not value:
         return 0
     try:
-        return int(datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp())
-    except (TypeError, ValueError):
-        return 0
+        parsed = datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return 0
+    return int(parsed.timestamp())
 
 
 def normalize_gdelt_articles(payload):
@@ -71,6 +77,11 @@ def normalize_gdelt_articles(payload):
         if link in seen:
             continue
         seen.add(link)
+        # GDELT seendate is the index's observed timestamp; never let a missing or
+        # malformed value become epoch 0 and silently disappear in Newsbot freshness.
+        timestamp = _timestamp(article.get("seendate"))
+        if timestamp <= 0:
+            continue
         domain = str(article.get("domain") or parsed.hostname).lower().strip()
         raw_language = str(article.get("language") or "").strip().lower()
         items.append({
@@ -80,7 +91,7 @@ def normalize_gdelt_articles(payload):
             "desc": "",
             "source": domain,
             "domain": domain,
-            "ts": _timestamp(article.get("seendate")),
+            "ts": timestamp,
             "gnews": False,
             "vn": domain.endswith((".vn", ".com.vn")),
             "lang": _LANGUAGE_CODES.get(raw_language, "unknown"),
