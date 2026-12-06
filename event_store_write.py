@@ -464,19 +464,34 @@ class SQLiteWriteCoordinator:
         write: Callable[[Any, int], Any],
         decisions: Iterable[Any] = (),
     ) -> Any:
-        """Run the ledger kernel inside this coordinator-owned connection/transaction.
+        """Run one ledger batch on this coordinator-owned connection/transaction.
 
-        The kernel receives no raw connection from the caller. It receives only
-        its restricted write facade; this coordinator starts, commits and rolls
-        back the single BEGIN IMMEDIATE transaction.
+        The raw connection remains private to the coordinator. The caller's
+        write callback receives only the ledger kernel's restricted SQL facade.
         """
         self.__ensure_open()
         if self.__active or self.__connection.in_transaction:
             raise RuntimeError("ledger batches cannot be nested or join external transactions")
+        object_rows = tuple(objects)
+        decision_rows = tuple(decisions)
+        if not isinstance(object_table_map, Mapping):
+            raise TypeError("object_table_map must be a mapping")
+        requested_tables: set[str] = set()
+        for item in object_rows:
+            mapping = object_table_map.get(item.object_type)
+            if not isinstance(mapping, tuple) or len(mapping) != 2:
+                raise ValueError(f"missing or malformed object table mapping: {item.object_type}")
+            requested_tables.add(mapping[0])
+        requested_tables.update(item.decision_table for item in decision_rows)
+        if not requested_tables <= self.__allowed_write_tables:
+            denied = sorted(requested_tables - self.__allowed_write_tables)
+            raise PermissionError(
+                f"ledger batch tables are outside coordinator allowlist: {denied}"
+            )
         self.__connection.execute("BEGIN IMMEDIATE")
         token = object()
         self.__active = True
-        self.__active_write_tables = self.__allowed_write_tables
+        self.__active_write_tables = frozenset(requested_tables)
         self.__active_capability = token
         try:
             from event_store_ledger import append_batch
@@ -487,9 +502,9 @@ class SQLiteWriteCoordinator:
                 entry_type=entry_type,
                 recorded_at=recorded_at,
                 actor_id=actor_id,
-                objects=objects,
+                objects=object_rows,
                 object_table_map=object_table_map,
-                decisions=decisions,
+                decisions=decision_rows,
                 write=write,
                 _coordinator_managed=True,
             )

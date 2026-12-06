@@ -326,6 +326,10 @@ def _create_ledger_coordinator_database(path: Path) -> None:
         "CREATE TABLE sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, "
         "ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))"
     )
+    connection.execute(
+        "CREATE TABLE other_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, "
+        "ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))"
+    )
     connection.commit()
     connection.close()
 
@@ -418,3 +422,25 @@ def test_coordinator_rejects_nested_ledger_batch(tmp_path: Path) -> None:
             object_table_map={"sample_fact": ("sample_fact", "fact_id")},
             write=lambda db, seq: None,
         )
+
+
+
+def test_coordinator_rejects_ledger_tables_outside_owner_allowlist(tmp_path: Path) -> None:
+    path = tmp_path / "coordinator-ledger-allowlist.sqlite"
+    _create_ledger_coordinator_database(path)
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"sample_fact"}) as store:
+        with pytest.raises(PermissionError, match="outside coordinator allowlist"):
+            store.run_ledger_batch(
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="2026-12-06T00:01:00Z",
+                actor_id="system-1",
+                objects=[LedgerObject("other_fact", "O1")],
+                object_table_map={"other_fact": ("other_fact", "fact_id")},
+                write=lambda db, seq: db.execute(
+                    "INSERT INTO other_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                    ("O1", "must-not-write", seq),
+                ),
+            )
+        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 0
+        assert store.read_one("SELECT fact_id FROM other_fact") is None
