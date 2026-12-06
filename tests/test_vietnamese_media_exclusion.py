@@ -89,6 +89,14 @@ def test_mbc_youtube_feed_passes_topic_filter_and_event_dedupe_still_works(bot, 
     subscriptions = bot.chat_subs(chat, {feed: [story]}, now=now)
     assert subscriptions[0][2] == [story]
 
+    unrelated = {
+        **story,
+        "id": "mbc-local-news",
+        "title": "강릉시 도로 보수 공사와 지역 행사 안내",
+        "desc": "지역 생활 뉴스",
+    }
+    assert bot.collect_topic("campuchia", {feed: [unrelated]}, now) == []
+
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries: (entries, []))
     monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _recent: (entries, []))
     state = {"_id": "test", "titles": [], "sent": {}}
