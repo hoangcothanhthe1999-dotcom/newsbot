@@ -60,22 +60,25 @@ def test_global_domain_denylist_is_removed_and_reputation_metadata_is_non_blocki
     item = {"domain": "unknown-publisher.example", "vn": False, "gnews": True}
     assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
 
-def test_youtube_story_passes_topic_subscription_and_event_dedupe_still_works(bot, monkeypatch):
+def test_mbc_youtube_feed_passes_topic_filter_and_event_dedupe_still_works(bot, monkeypatch):
     now = 1_800_000_000
+    feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"
+    assert feed in sources.TOPICS["campuchia"]["filtered_feeds"]
+    assert "캄보디아" in sources.TOPICS["campuchia"]["filter"]
+
     story = {
         "id": "mbc-video-1",
-        "title": "Cambodia ambassador reports success in online scam crackdown with Korea",
-        "desc": "Cambodia and Korea cooperate to combat online scams",
+        "title": "한국인 범죄 집중 단속… 캄보디아 김창룡 대사, 온라인 스캠 성과 보고",
+        "desc": "캄보디아 주재 김창룡 대사가 온라인 스캠 대응 성과를 보고했다.",
         "domain": "youtube.com",
         "source": "MBC Gangwon Yeongdong",
         "link": "https://www.youtube.com/watch?v=example",
         "ts": now,
         "vn": False,
-        "gnews": True,
-        "lang": "en",
+        "gnews": False,
+        "lang": "ko",
     }
     monkeypatch.setattr(bot, "eff_topics", lambda _chat: ["campuchia"])
-    monkeypatch.setattr(bot, "collect_topic", lambda *_args, **_kwargs: [story])
     chat = {
         "scope": {"vn": True, "intl": True, "trusted": True},
         "langs": [],
@@ -83,7 +86,7 @@ def test_youtube_story_passes_topic_subscription_and_event_dedupe_still_works(bo
         "sources": [],
     }
 
-    subscriptions = bot.chat_subs(chat, {}, now=now)
+    subscriptions = bot.chat_subs(chat, {feed: [story]}, now=now)
     assert subscriptions[0][2] == [story]
 
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries: (entries, []))
