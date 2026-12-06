@@ -528,6 +528,40 @@ def test_public_health_policy_is_not_caught_by_private_health_service_filter():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
+def test_national_policy_body_mentions_public_healthcare_without_being_dropped():
+    story = _story(
+        "Cambodia announces nationwide public service reforms",
+        "The government will strengthen public healthcare and improve healthcare delivery nationwide.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_health_ministry_national_policy_is_not_dropped_for_launch_wording():
+    story = _story(
+        "Ministry of Health launches nationwide health policy reforms",
+        "The policy strengthens healthcare delivery and public healthcare access across Cambodia.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_private_health_platform_mentioned_in_body_is_out_of_scope():
+    story = _story(
+        "Cambodia expands digital service access",
+        "The initiative launches a digital health platform for private healthcare providers.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.is_out_of_scope_cambo_content(story) is True
+
+
+
 def test_official_attendance_at_corporate_product_launch_is_out_of_scope():
     story = _story(
         "Cambodian trade official attends BIFOCO product launch in Vietnam",
