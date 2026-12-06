@@ -54,9 +54,11 @@ def test_user_geographic_scope_toggle_remains_available(bot):
     assert bot.scope_ok(international, {"vn": True, "intl": False}) is False
 
 
-def test_global_domain_deny_and_trust_lists_are_removed():
+def test_global_domain_denylist_is_removed_and_reputation_metadata_is_non_blocking(bot):
     assert not hasattr(sources, "BLOCK_DOMAINS")
-    assert not hasattr(sources, "TRUSTED_DOMAINS")
+    assert hasattr(sources, "TRUSTED_DOMAINS")
+    item = {"domain": "unknown-publisher.example", "vn": False, "gnews": True}
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
 
 def test_custom_source_receive_all_is_not_hard_blocked_by_domain(bot, monkeypatch):
     url = "https://vnexpress.net/rss"
