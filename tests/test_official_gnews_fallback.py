@@ -82,10 +82,79 @@ def test_tin_gnews_cua_trang_chinh_thuc_campuchia_qua_scope(bot, domain):
     assert bot.scope_ok(_gnews_item(domain), SCOPE)
 
 
-@pytest.mark.parametrize("domain", ["random-blog.example", "evilmef.gov.kh", "mef.gov.kh.evil.example", "adb.org", "worldbank.org"])
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "random-blog.example",
+        "evilmef.gov.kh",
+        "mef.gov.kh.evil.example",
+        "adb.org.evil.example",
+        "worldbank.org.evil.example",
+        "asean.org.evil.example",
+        "opendevelopmentcambodia.net",
+    ],
+)
 def test_tin_gnews_la_van_bi_loai(bot, domain):
     assert not bot.scope_ok(_gnews_item(domain), SCOPE)
 
 
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "mod.go.th",
+        "thaigov.go.th",
+        "thailand.prd.go.th",
+        "kh.usembassy.gov",
+        "asean.org",
+        "adb.org",
+        "worldbank.org",
+        "bot.or.th",
+    ],
+)
+def test_tin_gnews_tu_nguon_chinh_thuc_quoc_te_qua_scope(bot, domain):
+    assert bot.scope_ok(_gnews_item(domain), SCOPE)
+
+
 def test_cai_dat_khong_chi_bao_uy_tin_khong_doi(bot):
     assert bot.scope_ok(_gnews_item("random-blog.example"), {"vn": True, "intl": True, "trusted": False})
+
+
+
+@pytest.mark.parametrize(
+    ("source", "domain"),
+    [
+        (MEF, "mef.gov.kh"),
+        ("src:https://www.interior.gov.kh/en", "interior.gov.kh"),
+        ("src:https://www.bot.or.th/", "bot.or.th"),
+    ],
+)
+def test_keyword_only_chat_gets_official_site_fallback_after_two_failures(bot, source, domain):
+    bot.STATE["health"].clear()
+    chat = {
+        "scope": {"intl": True},
+        "langs": [],
+        "topics": [],
+        "keywords": ["Cambodia border"],
+        "sources": [],
+    }
+
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert not _site_queries(bot.chat_urls(chat), domain)
+
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert _site_queries(bot.chat_urls(chat), domain)
+
+
+def test_non_official_odc_aggregator_does_not_get_official_site_fallback(bot):
+    bot.STATE["health"].clear()
+    source = "src:https://opendevelopmentcambodia.net/en/public_announcement_source/government"
+    chat = {
+        "scope": {"intl": True},
+        "langs": [],
+        "topics": [],
+        "keywords": ["Cambodia border"],
+        "sources": [],
+    }
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert not _site_queries(bot.chat_urls(chat), "opendevelopmentcambodia.net")

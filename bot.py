@@ -1737,6 +1737,16 @@ def topic_gnews(key, intl=True):
     return urls
 
 
+def official_gnews_fallback_urls():
+    """Bù Google News cho nguồn chính thức lỗi kéo dài, kể cả chat chỉ đăng ký từ khóa."""
+    domains = sorted({
+        domain_of(url[4:])
+        for url in official_urls()
+        if is_unhealthy(url) and domain_in(domain_of(url[4:]), OFFICIAL_SOURCE_DOMAINS)
+    })
+    return [gnews_url(f"site:{domain}", "en") for domain in domains]
+
+
 def topic_feeds(key):
     """Nguồn lấy HẾT của chủ đề. Chủ đề Campuchia: trang cơ quan nhà nước + kênh Telegram chính thức đứng đầu."""
     t = TOPICS[key]
@@ -2144,8 +2154,10 @@ def vn_press(it):
     return is_vn(it.get("domain") or "")
 
 
-KH_OFFICIAL_SITE_DOMAINS = tuple(sorted({d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
-                                         if d.endswith((".gov.kh", ".org.kh"))}))   # trang cơ quan nhà nước Campuchia bot theo dõi (MEF, Nội vụ, mpwt…)
+OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
+    d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
+    if d.endswith((".gov.kh", ".org.kh")) or domain_in(d, OFFICIAL_DOMAINS)
+}))  # miền nguồn chính thức đã cấu hình; không bao gồm nguồn tổng hợp như ODC
 
 
 def scope_ok(it, scope):
@@ -2156,9 +2168,10 @@ def scope_ok(it, scope):
         return False
     if not it["vn"] and not scope.get("intl", True):
         return False
-    # tin Google News của chính trang cơ quan nhà nước Campuchia (đường bù site: khi trang bị chặn) vẫn được nhận dù không nằm trong TRUSTED_DOMAINS
+    # Tin Google News từ mọi nguồn chính thức đã cấu hình vẫn được nhận khi bật "chỉ báo uy tín".
+    # Bao gồm cơ quan Campuchia, cơ quan Thái Lan và tổ chức quốc tế; không mở cho domain giả mạo.
     return not (scope.get("trusted", True) and (blocked(it.get("domain", "")) or (
-        it["gnews"] and not trusted(it["domain"]) and not domain_in(it["domain"], KH_OFFICIAL_SITE_DOMAINS))))
+        it["gnews"] and not trusted(it["domain"]) and not domain_in(it["domain"], OFFICIAL_SOURCE_DOMAINS))))
 
 
 def chat_urls(c):
@@ -2172,6 +2185,8 @@ def chat_urls(c):
         urls += keyword_gnews_urls(kw, "1d", intl, langs)
     if c["keywords"]:
         urls += ALL_FEEDS + lang_source_urls(langs) + channel_urls()
+        # Chat chỉ theo dõi từ khóa vẫn poll ALL_FEEDS; phải có đường bù cho nguồn chính thức lỗi.
+        urls += official_gnews_fallback_urls()
     urls += custom_source_urls(c)
     return urls
 
