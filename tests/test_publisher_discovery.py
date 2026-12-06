@@ -1,5 +1,6 @@
 """Tests for bounded publisher discovery; all network access is mocked."""
 import importlib
+import json
 import os
 import sys
 from urllib.parse import urlparse
@@ -267,3 +268,19 @@ def test_stale_active_publisher_is_not_polled_after_thirty_days(bot):
     }
 
     assert "src:" + home not in bot.topic_feeds("campuchia", intl=True)
+
+
+def test_load_state_sanitizes_publisher_registry_fields(bot, monkeypatch, tmp_path):
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({
+        "discovery_publishers": {
+            "publisher-state.example": {"seen_ids": [1, None, "article-2"]},
+        },
+        "discovery_publisher_probes": "invalid",
+    }), encoding="utf-8")
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_file))
+
+    state = bot.load_state()
+
+    assert state["discovery_publishers"]["publisher-state.example"]["seen_ids"] == ["1", "article-2"]
+    assert state["discovery_publisher_probes"] == []
