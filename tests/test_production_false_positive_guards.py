@@ -541,8 +541,8 @@ def test_national_policy_body_mentions_public_healthcare_without_being_dropped()
 
 def test_health_ministry_national_policy_is_not_dropped_for_launch_wording():
     story = _story(
-        "Ministry of Health launches nationwide health policy reforms",
-        "The policy strengthens healthcare delivery and public healthcare access across Cambodia.",
+        "Cambodia public health policy overhaul announced by PM Hun Manet",
+        "The Ministry of Health launches reforms that strengthen healthcare delivery and public healthcare access nationwide.",
         domain="akp.gov.kh",
         source="AKP",
     )
