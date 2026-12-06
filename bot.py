@@ -1783,7 +1783,10 @@ def topic_gnews(key, intl=True):
     t = TOPICS[key]
     urls = [gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)]
     hint = t.get("hint", "")
-    for u in topic_feeds(key, intl):   # topic_feeds gồm cả OFFICIAL_SITES; tôn trọng phạm vi intl khi thêm publisher discovery
+    discovered_only = set() if intl else set(discovered_publisher_urls())
+    for u in topic_feeds(key):   # topic_feeds gồm cả OFFICIAL_SITES; publisher discovery được lọc theo scope bên dưới
+        if u in discovered_only:
+            continue
         # báo Khmer/Trung chặn bot đọc trực tiếp -> lấy bài của báo đó qua Google News (bản tiếng Anh)
         if u.startswith("src:") and is_unhealthy(u):
             urls.append(gnews_url(f"site:{domain_of(u[4:])}", "en"))
@@ -1958,14 +1961,12 @@ def discovered_publisher_urls():
         return urls
 
 
-def topic_feeds(key, intl=True):
+def topic_feeds(key):
     """Nguồn lấy HẾT của chủ đề. Chủ đề Campuchia: trang cơ quan nhà nước + kênh Telegram chính thức đứng đầu."""
     t = TOPICS[key]
     feeds = list(t.get("feeds", []))
     if key == "campuchia":
-        feeds = official_urls() + channel_urls() + feeds
-        if intl:
-            feeds += discovered_publisher_urls()
+        feeds = official_urls() + channel_urls() + feeds + discovered_publisher_urls()
     return list(dict.fromkeys(feeds))
 
 
@@ -1978,7 +1979,11 @@ def global_discovery_urls(key):
 
 def topic_urls(key, intl=True):
     t = TOPICS[key]
-    return topic_feeds(key, intl) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
+    feeds = topic_feeds(key)
+    if not intl:
+        discovered = set(discovered_publisher_urls())
+        feeds = [url for url in feeds if url not in discovered]
+    return feeds + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
 
 
 SENTENCE_START = re.compile(r"^(tin|tin tức|thông tin|tình hình|diễn biến|liên quan|cập nhật|theo dõi|các|những|về|bài)\b")
@@ -2290,7 +2295,10 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     flt = t.get("filter")
     res = []
     has_filtered = "filtered_feeds" in t
-    for u in topic_feeds(key, intl):
+    discovered_only = set() if intl else set(discovered_publisher_urls())
+    for u in topic_feeds(key):
+        if u in discovered_only:
+            continue
         for it in fetched.get(u, []):
             if flt and not has_filtered and not any_match_ml(flt, it["title"] + " " + it["desc"]):
                 continue
