@@ -90,6 +90,7 @@ def test_tin_gnews_la_van_bi_loai(bot, domain):
 def test_cai_dat_khong_chi_bao_uy_tin_khong_doi(bot):
     assert bot.scope_ok(_gnews_item("random-blog.example"), {"vn": True, "intl": True, "trusted": False})
 
+
 @pytest.mark.parametrize(
     ("source", "domain"),
     [
