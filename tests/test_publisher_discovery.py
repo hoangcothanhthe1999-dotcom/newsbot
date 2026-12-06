@@ -108,7 +108,7 @@ def test_discovery_activates_only_after_public_site_and_source_resolution(bot, m
     assert bot.probe_discovery_publishers(fetched, now=now) == 1
     assert bot.STATE["discovery_publishers"][domain]["status"] == "active"
     assert fetched["src:" + home] == expected
-    assert "src:" + home in bot.topic_feeds("campuchia", intl=True)
+    assert "src:" + home in bot.topic_feeds("campuchia")
     assert "src:" + home not in bot.topic_feeds("campuchia", intl=False)
 
 
@@ -251,6 +251,7 @@ def test_collect_topic_does_not_leak_discovered_publisher_into_local_only_scope(
         "first_seen": now, "last_seen": now, "seen_ids": ["a", "b"],
     }
     item = _item("publisher-private-scope.example", "story")
+    item["ts"] = now - 60
     fetched = {"src:" + home: [item]}
 
     assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
