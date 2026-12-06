@@ -24,3 +24,21 @@ def test_score_recall_precision():
     res = eval_golden.score(rows, {"a", "c"})
     assert res["recall"] == 0.5 and res["precision"] == 0.5
     assert [r["id"] for r in res["missed"]] == ["b"] and [r["id"] for r in res["junk"]] == ["c"]
+
+
+
+def test_eval_golden_workflow_is_offline_by_default_and_has_no_paid_fallbacks():
+    workflow = (
+        __import__("pathlib").Path(ROOT)
+        / ".github"
+        / "workflows"
+        / "eval-golden.yml"
+    ).read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in workflow
+    assert "run_live_ai:" in workflow
+    assert "default: false" in workflow
+    assert "tests/test_golden_set.py tests/test_golden_holdout.py" in workflow
+    assert "CF_API_TOKEN" not in workflow
+    assert "OPENROUTER_API_KEY" not in workflow
+    assert "GROQ_API_KEY" not in workflow
+    assert "TELEGRAM_BOT_TOKEN" not in workflow
