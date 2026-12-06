@@ -70,5 +70,5 @@ jobs:
           for key, expected in required_types.items():
               if key not in state or not isinstance(state[key], expected):
                   raise SystemExit(f"Private state field has invalid structure: {key}")
-          print("Private state read access and structural validation: PASS.")
+          print("Private state access and structural validation: PASS.")
           PY
