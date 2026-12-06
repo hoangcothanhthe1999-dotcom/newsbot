@@ -39,7 +39,7 @@ def test_ai_desc_keeps_vn_cpc_from_foreign_sources(bot):
     assert "biên giới, an ninh, kinh tế" in d
 
 
-def test_vietnam_topics_kept_but_vietnamese_sources_blocked():
+def test_vietnam_topics_and_query_coverage_remain_configured():
     from sources import TOPICS
     d = TOPICS["doingoai_songphuong"]
     assert "Việt Nam" in d["name"] and any("Vietnam relations" in q for q in d["gnews_en"])
