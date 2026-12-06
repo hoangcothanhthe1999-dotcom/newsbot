@@ -179,3 +179,21 @@ def test_khmer_anchor_does_not_bypass_unlisted_channel_or_plain_keyword(bot):
     now = 1_000_000.0
     it = item(now, title, "t.me", "https://t.me/kiripostkhmer/6808")
     assert bot.collect_keyword(kw, {"tgch:x": [it]}, now) == []
+
+def test_khmer_anchor_requires_smart_cambodia_and_approved_source(bot):
+    title = "លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជានៅអ៊ុយក្រែន"
+    now = 1_000_000.0
+
+    # Nội dung khớp neo nhưng website không thuộc nguồn Khmer tier 2.
+    untrusted = item(now, title, "random-example.net", "https://random-example.net/story")
+    assert bot.collect_keyword(KW, {"src:random-example.net": [untrusted]}, now) == []
+
+    # Cùng tiêu đề trên kênh Telegram được duyệt vẫn qua cổng.
+    approved = item(now, title, "t.me", "https://t.me/freshnewsasia/6818")
+    assert bot.collect_keyword(KW, {"tgch:freshnewsasia": [approved]}, now) == [title]
+
+    # Smart query khác Campuchia không được kích hoạt bộ neo này.
+    other_kw = "Thái Lan: chính trị – quân sự"
+    bot.STATE["kx"][other_kw] = dict(KX)
+    assert bot.collect_keyword(other_kw, {"tgch:freshnewsasia": [approved]}, now) == []
+
