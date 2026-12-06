@@ -4530,6 +4530,103 @@ def is_night_item(it):
     return h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR
 
 
+def should_defer_to_morning(now):
+    """Giữ tin được phát hiện từ 16:00 đến trước 06:04 (giờ VN) để gửi vào phiên sáng."""
+    local = datetime.fromtimestamp(float(now), VN_TZ)
+    minute_of_day = local.hour * 60 + local.minute
+    return minute_of_day >= 16 * 60 or minute_of_day < 6 * 60 + 4
+
+
+def should_release_morning_queue(now):
+    """Cho phép xả hàng đợi từ 06:04 đến trước 16:00 (giờ VN)."""
+    local = datetime.fromtimestamp(float(now), VN_TZ)
+    minute_of_day = local.hour * 60 + local.minute
+    return 6 * 60 + 4 <= minute_of_day < 16 * 60
+
+
+def queue_deferred_entries(cs, entries, now):
+    """Lưu bền vững các tin đủ điều kiện được phát hiện ngoài khung gửi ban ngày."""
+    pending = cs.setdefault("pending", {})
+    added = 0
+    for it, tags in entries:
+        item_id = str(it.get("id") or "")
+        if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
+            continue
+        pending[item_id] = {
+            "item": dict(it),
+            "tags": sorted(set(tags or [])),
+            "queued_at": float(now),
+        }
+        added += 1
+    return added
+
+
+def pending_entries(cs):
+    """Đọc hàng đợi, bỏ bản ghi hỏng hoặc tin đã được đánh dấu gửi."""
+    pending = cs.setdefault("pending", {})
+    entries = []
+    for item_id, record in list(pending.items()):
+        if item_id in cs.get("sent", {}):
+            pending.pop(item_id, None)
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+            pending.pop(item_id, None)
+            continue
+        item = record["item"]
+        if str(item.get("id") or "") != str(item_id):
+            pending.pop(item_id, None)
+            continue
+        entries.append((item, set(record.get("tags") or [])))
+    return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
+
+
+def format_item_batch_groups(entries, limit=3600):
+    """Tạo các lô gửi theo đúng định dạng từng mục hiện hành, không thêm/bớt nội dung."""
+    groups, current_entries, current_text = [], [], ""
+    for it, tags in entries:
+        item_text = fmt_item(it, tags, False)
+        separator = "\n\n" if current_text else ""
+        if current_text and len(current_text) + len(separator) + len(item_text) > limit:
+            groups.append((current_text, current_entries))
+            current_entries, current_text, separator = [], "", ""
+        current_text += separator + item_text
+        current_entries.append((it, tags))
+    if current_text:
+        groups.append((current_text, current_entries))
+    return groups
+
+
+def deliver_deferred(cid, cs, entries, now):
+    """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
+    if not entries:
+        return
+    to = news_target(cid)
+    sendable = []
+    for it, tags in entries:
+        if claim_send(cs, it):
+            sendable.append((it, tags))
+        else:
+            cs["pending"].pop(str(it.get("id") or ""), None)
+
+    for message, group in format_item_batch_groups(sendable):
+        result = send(to, message, silent=True)
+        if result:
+            for pos, (it, tags) in enumerate(group, 1):
+                cs["pending"].pop(str(it.get("id") or ""), None)
+                store_item(it, cid, tags)
+                SESSION_STATS["sent"] += 1
+                trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
+                      tags=sorted(tags), pos=pos, of=len(group))
+        else:
+            for it, tags in group:
+                if not unclaim_send(cs, it):
+                    cs["pending"].pop(str(it.get("id") or ""), None)
+                trace("send", "error", "morning_queue_send_error", it,
+                      chat=str(cid), tags=sorted(tags))
+            log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
+    save_state()
+
+
 def news_target(cid):
     """Nơi gửi TIN của chat cid. Chỉ tin của chủ bot được chuyển vào NEWS_CHAT_ID; lệnh và cảnh báo vẫn ở chat riêng,
     sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ."""
@@ -4641,7 +4738,7 @@ def run_cycle():
                     cs["init"][key] = True
                     new_tags.add(tag)
                 for it in items:
-                    if it["id"] in cs["sent"]:
+                    if it["id"] in cs["sent"] or it["id"] in cs.get("pending", {}):
                         continue
                     cand.setdefault(it["id"], [it, set()])[1].add(tag)
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
@@ -4682,11 +4779,25 @@ def run_cycle():
         summarize(list(need.values()))
         log.info("Tóm tắt %d bài trong %.1fs", len(need), time.time() - t0)
 
+    # Chốt khung giờ tại thời điểm chuẩn bị gửi, sau khi tải nguồn và xử lý AI xong.
+    dispatch_now = time.time()
+    if should_release_morning_queue(dispatch_now):
+        for cid in active:
+            if chat_state(cid).get("pending"):
+                plan.setdefault(cid, [])
+
     for cid, lst in plan.items():
         cs = chat_state(cid)
         lst = apply_hot_filter(cs, active[cid], lst, now)
-        if lst:
-            deliver(cid, cs, active[cid], lst, now)
+        if should_defer_to_morning(dispatch_now):
+            queued = queue_deferred_entries(cs, lst, dispatch_now)
+            if queued:
+                log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
+        else:
+            if should_release_morning_queue(dispatch_now) and cs.get("pending"):
+                deliver_deferred(cid, cs, pending_entries(cs), dispatch_now)
+            if lst:
+                deliver(cid, cs, active[cid], lst, dispatch_now)
     prune_state()
     save_state()
 
