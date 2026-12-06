@@ -38,10 +38,11 @@ def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
     assert "steps.groq_route.outputs.run == 'true'" in content
 
 
-def test_newsbot_has_bounded_off_hours_coverage_without_changing_daytime_contract():
+def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
     content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
-    assert 'cron: "4 10,14,18,22 * * *"' in content
-    assert "github.event_name == 'schedule' && '15' || '55'" in content
-    assert "github.event_name == 'schedule' && '23:59' || '16:15'" in content
+    assert 'cron: "*/5 * * * *"' in content
+    assert "timeout-minutes: 360" in content
+    assert "github.event_name == 'schedule' && '350' || '55'" in content
+    assert 'CHECK_INTERVAL: "60"' in content
     assert 'MAX_AGE_HOURS: "6"' in content
-    assert 'CHECK_INTERVAL: "300"' in content
+    assert "cancel-in-progress: false" in content
