@@ -1208,6 +1208,17 @@ def channel_urls():
     # Kênh đã cấu hình luôn được kiểm kê/poll; reader lỗi phải hiện thành trạng thái, không âm thầm bỏ qua.
     return ["tgch:" + c["u"] for c in STATE.get("channels", []) if not c.get("disabled")]
 
+def cambodia_channel_urls():
+    """Kênh Telegram mặc định chuyên Campuchia; đưa vào luồng chủ đề Campuchia, không phụ thuộc từ khóa riêng."""
+    defaults = {str(channel.get("u", "")).strip().casefold() for channel in DEFAULT_CHANNELS}
+    return [
+        "tgch:" + username
+        for channel in STATE.get("channels", [])
+        if (username := str(channel.get("u", "")).strip())
+        and username.casefold() in defaults
+        and not channel.get("disabled")
+    ]
+
 
 def official_urls():
     return ["src:" + s["url"] for s in OFFICIAL_SITES]
@@ -2310,6 +2321,13 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
         for it in fetched.get(u, []):
             if any_match_ml(flt or [], it["title"] + " " + it["desc"]):
                 res.append(it)
+    # Kênh Telegram Campuchia mặc định là nguồn của chủ đề, không chỉ là nguồn tìm từ khóa.
+    # Kênh chính thức đi thẳng tới AI relevance; kênh báo chí phải khớp bộ neo đa ngôn ngữ.
+    if key == "campuchia":
+        for u in cambodia_channel_urls():
+            for it in fetched.get(u, []):
+                if it.get("official") or any_match_ml(flt or [], it["title"] + " " + it["desc"]):
+                    res.append(it)
     base = {gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)}
     for u in topic_gnews(key, intl):
         for it in fetched.get(u, []):
@@ -2406,6 +2424,8 @@ def chat_urls(c):
     for t in eff_topics(c):
         if t in TOPICS:
             urls += topic_urls(t, intl)
+    if "campuchia" in eff_topics(c):
+        urls += cambodia_channel_urls()
     for kw in c["keywords"]:
         urls += keyword_gnews_urls(kw, "1d", intl, langs)
     if c["keywords"]:
@@ -2413,7 +2433,7 @@ def chat_urls(c):
         # Chat chỉ theo dõi từ khóa vẫn poll ALL_FEEDS; phải có đường bù cho nguồn chính thức lỗi.
         urls += official_gnews_fallback_urls()
     urls += custom_source_urls(c)
-    return urls
+    return list(dict.fromkeys(urls))
 
 
 def chat_subs(c, fetched, now, max_age=None):
