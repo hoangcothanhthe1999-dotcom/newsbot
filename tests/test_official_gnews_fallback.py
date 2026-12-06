@@ -99,7 +99,7 @@ def test_cai_dat_khong_chi_bao_uy_tin_khong_doi(bot):
     ],
 )
 def test_keyword_only_chat_gets_official_site_fallback_after_two_failures(bot, source, domain):
-    bot.STATE["health"].pop(source, None)
+    bot.STATE["health"].clear()
     chat = {
         "scope": {"intl": True},
         "langs": [],
