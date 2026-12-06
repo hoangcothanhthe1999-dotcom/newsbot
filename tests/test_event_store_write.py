@@ -386,7 +386,8 @@ def test_coordinator_ledger_batch_failure_rolls_back_and_reuses_sequence(tmp_pat
                 write=fail,
             )
 
-        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 0
+        clock = store.read_one("SELECT last_ledger_seq FROM ledger_clock")
+        assert clock is not None and clock[0] == 0
         assert store.read_one("SELECT fact_id FROM sample_fact") is None
 
         result = store.run_ledger_batch(
@@ -442,5 +443,6 @@ def test_coordinator_rejects_ledger_tables_outside_owner_allowlist(tmp_path: Pat
                     ("O1", "must-not-write", seq),
                 ),
             )
-        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 0
+        clock = store.read_one("SELECT last_ledger_seq FROM ledger_clock")
+        assert clock is not None and clock[0] == 0
         assert store.read_one("SELECT fact_id FROM other_fact") is None
