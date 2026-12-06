@@ -1744,7 +1744,7 @@ def official_gnews_fallback_urls():
     domains = sorted({
         domain_of(url[4:])
         for url in official_urls()
-        if is_unhealthy(url)
+        if is_unhealthy(url) and domain_in(domain_of(url[4:]), OFFICIAL_SOURCE_DOMAINS)
     })
     return [gnews_url(f"site:{domain}", "en") for domain in domains]
 
