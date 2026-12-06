@@ -43,7 +43,6 @@ def test_official_google_news_fallback_covers_blocked_or_unavailable_thai_source
 
 
 def test_search_only_official_agencies_are_configured_without_domain_allowlist():
-    domains = {"mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "rta.mi.th", "dsi.go.th", "mowram.gov.kh", "nacd.gov.kh", "nsc.go.th", "phnompenhpost.com", "kiripo.st"}
     assert not hasattr(sources, "TRUSTED_DOMAINS")
     assert {"moi.go.th", "isoc.go.th"} <= set(sources.OFFICIAL_DOMAINS)
     direct = {row["url"] for row in sources.OFFICIAL_SITES}
