@@ -1847,9 +1847,10 @@ def _configured_publisher_domains():
     return known
 
 
-def observe_discovery_publishers(fetched, now=None):
-    """Ghi nhận publisher lạ từ các feed discovery; cần ít nhất 2 bài riêng biệt."""
+def observe_discovery_publishers(fetched, approved_ids, now=None):
+    """Chỉ ghi nhận publisher từ bài discovery đã vượt qua AI relevance và event dedupe."""
     now = float(now or time.time())
+    approved_ids = {str(item_id) for item_id in approved_ids}
     urls = global_discovery_urls("campuchia")
     known = _configured_publisher_domains()
     with state_lock:
@@ -1864,6 +1865,8 @@ def observe_discovery_publishers(fetched, now=None):
                 registry.pop(old_domain, None)
         for url in urls:
             for item in fetched.get(url, []):
+                if str(item.get("id") or "") not in approved_ids:
+                    continue
                 domain = _discovery_publisher_domain(item.get("domain") or domain_of(str(item.get("link") or "")))
                 if not domain or domain in known:
                     continue
@@ -4597,12 +4600,10 @@ def run_cycle():
         "campuchia" in c.get("topics", []) and c.get("scope", {}).get("intl", True)
         for c in active.values()
     )
-    if has_cambodia_discovery:
-        observe_discovery_publishers(fetched, now)
-        probe_discovery_publishers(fetched, now)
     log.info("Đã tải %d nguồn trong %.1fs", len(set(urls)), time.time() - t0)
 
     plan = {}  # cid -> list of (item, tags)
+    approved_ids = set()
     for cid, c in active.items():
         cs = chat_state(cid)
         cand = {}
@@ -4624,6 +4625,7 @@ def run_cycle():
                         continue
                     cand.setdefault(it["id"], [it, set()])[1].add(tag)
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
+        approved_ids.update(str(it.get("id") or "") for it, _tags in out)
         if new_tags:
             # chủ đề / từ khoá mới đăng ký: chỉ giữ INIT_COUNT tin mới nhất mỗi mục
             count, trimmed = {}, []
@@ -4639,6 +4641,16 @@ def run_cycle():
             out = sorted(trimmed, key=lambda x: x[0]["ts"] or now)
         if out:
             plan[cid] = out
+    if has_cambodia_discovery:
+        global_ids = {
+            str(item.get("id") or "")
+            for url in global_discovery_urls("campuchia")
+            for item in fetched.get(url, [])
+        }
+        observe_discovery_publishers(
+            fetched, approved_ids.intersection(global_ids), now
+        )
+        probe_discovery_publishers(fetched, now)
     save_state()
     if not plan:
         return
