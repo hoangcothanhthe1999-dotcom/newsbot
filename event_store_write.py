@@ -260,9 +260,23 @@ class SQLiteWriteCoordinator:
         connection: SQLiteConnection,
         *,
         allowed_write_tables: set[str] | frozenset[str],
+        busy_timeout_ms: int = 3000,
     ) -> Self:
+        if busy_timeout_ms < 0:
+            raise ValueError("busy_timeout_ms must be non-negative")
         if connection.in_transaction:
             raise RuntimeError("cannot transfer a connection with an active transaction")
+        # A transferred connection must satisfy the same invariants as one opened
+        # by this coordinator. Do not rely on the caller's sqlite3 defaults.
+        connection.isolation_level = None
+        connection.row_factory = SQLiteRow
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA recursive_triggers = ON")
+        connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
+        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            raise RuntimeError("coordinator requires SQLite foreign_keys=ON")
+        if connection.execute("PRAGMA recursive_triggers").fetchone()[0] != 1:
+            raise RuntimeError("coordinator requires SQLite recursive_triggers=ON")
         allowed = frozenset(allowed_write_tables)
         protected = allowed & _PROTECTED_TABLES
         if protected:

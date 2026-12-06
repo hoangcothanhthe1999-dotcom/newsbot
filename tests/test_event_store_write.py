@@ -34,6 +34,30 @@ def test_coordinator_owns_connection_and_returns_detached_rows(tmp_path: Path) -
         assert row["title"] == "Title"
 
 
+def test_from_connection_enforces_coordinator_connection_invariants(tmp_path: Path) -> None:
+    path = tmp_path / "transferred.sqlite"
+    create_database(path)
+    connection = sqlite3.connect(path)
+    assert connection.isolation_level is not None
+    assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 0
+    assert connection.execute("PRAGMA recursive_triggers").fetchone()[0] == 0
+
+    with SQLiteWriteCoordinator.from_connection(
+        connection, allowed_write_tables={"article"}, busy_timeout_ms=1234
+    ) as store:
+        assert connection.isolation_level is None
+        assert connection.row_factory is sqlite3.Row
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert connection.execute("PRAGMA recursive_triggers").fetchone()[0] == 1
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 1234
+        with store.write_batch() as writer:
+            writer.execute(
+                "INSERT INTO article(article_id,title) VALUES (?,?)", ("A1", "Transferred")
+            )
+        row = store.read_one("SELECT title FROM article WHERE article_id='A1'")
+        assert row is not None and row["title"] == "Transferred"
+
+
 def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
     path = tmp_path / "scope.sqlite"
     create_database(path)
