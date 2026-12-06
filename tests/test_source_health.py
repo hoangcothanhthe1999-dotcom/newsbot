@@ -358,3 +358,27 @@ def test_valid_empty_rss_is_not_reported_as_endpoint_failure(bot, monkeypatch):
     assert child["last_items"] == 0
     assert bot.SESSION_STATS["src"]["rss:" + endpoint]["ok"] == 1
     assert bot.SESSION_STATS["src"]["src:" + home]["ok"] == 1
+
+
+
+def test_source_health_alert_does_not_claim_unverified_google_news_fallback(bot):
+    message = bot.source_health_alert_message(["src:https://blocked.example/"])
+
+    assert "độ phủ tin có thể giảm" in message.lower()
+    assert "Google News" not in message
+    assert "vẫn lấy tin qua đó" not in message
+
+
+def test_source_health_alert_does_not_advertise_unimplemented_nguon_command(bot):
+    message = bot.source_health_alert_message(["src:https://blocked.example/"])
+
+    assert "/nguon" not in message
+    assert "Bot vẫn tiếp tục quét các nguồn khác." in message
+
+
+def test_source_health_alert_keeps_html_escaping_and_limits_displayed_sources(bot):
+    keys = [f"src:https://source-{i}.example/" for i in range(17)]
+    message = bot.source_health_alert_message(keys)
+
+    assert "… và 2 nguồn nữa" in message
+    assert message.count("• ") == 16

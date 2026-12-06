@@ -4337,6 +4337,18 @@ def feed_label(url):
 
 
 
+def source_health_alert_message(newly):
+    """Tạo cảnh báo chỉ dựa trên lỗi đã ghi nhận; không giả định fallback hoạt động."""
+    labels = [html.escape(feed_label(u)) for u in newly]
+    shown = labels[:15]
+    lst = "\n".join("• " + x for x in shown)
+    if len(labels) > len(shown):
+        lst += f"\n• … và {len(labels) - len(shown)} nguồn nữa"
+    return ("⚠️ <b>Một số nguồn đang chặn hoặc lỗi hơn 3 giờ:</b>\n" + lst +
+            "\n\nĐộ phủ tin có thể giảm nếu các nguồn này không có đường thay thế đang hoạt động. "
+            "Bot vẫn tiếp tục quét các nguồn khác.")
+
+
 def check_alerts():
     """Báo cho chủ bot khi 1 nguồn bị chặn liên tục > 3 giờ (mỗi sự cố chỉ báo 1 lần)."""
     target = STATE.get("owner") or (min(ALLOWED_USERS) if ALLOWED_USERS else None)
@@ -4356,13 +4368,7 @@ def check_alerts():
         send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
              "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey")
     if newly:
-        labels = [html.escape(feed_label(u)) for u in newly]
-        shown = labels[:15]
-        lst = "\n".join("• " + x for x in shown)
-        if len(labels) > len(shown):
-            lst += f"\n• … và {len(labels) - len(shown)} nguồn nữa"
-        send(target, "⚠️ <b>Một số nguồn đang chặn hoặc lỗi hơn 3 giờ:</b>\n" + lst +
-             "\n\nVới nguồn có truy vấn Google News dự phòng, bot vẫn lấy tin qua đó; các nguồn còn lại có thể thiếu tin. Gõ /nguon để xem chi tiết.")
+        send(target, source_health_alert_message(newly))
 
 
 # ------------------------------------------------------------ vòng quét --
