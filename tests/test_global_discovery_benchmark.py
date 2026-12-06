@@ -21,8 +21,8 @@ def test_benchmark_measures_incremental_event_recall_without_guessing_labels():
 
     report = evaluate(golden, baseline, discovery)
 
-    assert report["baseline"]["event_recall"] == pytest.approx(1 / 3)
-    assert report["combined"]["event_recall"] == pytest.approx(2 / 3)
+    assert report["baseline"]["event_recall"] == pytest.approx(0.3333)
+    assert report["combined"]["event_recall"] == pytest.approx(0.6667)
     assert report["combined"]["incremental_event_recall"] == pytest.approx(1 / 3)
     assert report["discovery"]["new_golden_events_vs_baseline"] == 1
     assert report["unmapped_candidate_articles"]["discovery"] == 1
