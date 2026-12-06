@@ -58,7 +58,7 @@ def _timestamp(value: str) -> int:
 def normalize_gdelt_articles(payload):
     """Normalize GDELT DOC JSON records to the existing Newsbot item shape."""
     if not isinstance(payload, dict) or not isinstance(payload.get("articles"), list):
-        raise ValueError("GDELT response has no articles array")
+        raise TypeError("GDELT response has no articles array")
     items, seen = [], set()
     for article in payload["articles"]:
         if not isinstance(article, dict):
@@ -82,7 +82,7 @@ def normalize_gdelt_articles(payload):
             "domain": domain,
             "ts": _timestamp(article.get("seendate")),
             "gnews": False,
-            "vn": domain.endswith(".vn") or domain.endswith(".com.vn"),
+            "vn": domain.endswith((".vn", ".com.vn")),
             "lang": _LANGUAGE_CODES.get(raw_language, "unknown"),
             "discovery": "gdelt",
         })

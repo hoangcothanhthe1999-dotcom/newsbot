@@ -26,11 +26,11 @@ from urllib.parse import parse_qsl, quote_plus, unquote, urlencode, urljoin, url
 
 import feedparser
 import requests
-from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from sources import TOPICS
 
 try:

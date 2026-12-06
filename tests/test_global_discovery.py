@@ -1,8 +1,8 @@
 import pytest
 
 from global_discovery import (
-    GOOGLE_NEWS_DISCOVERY_QUERIES,
     GDELT_QUERY,
+    GOOGLE_NEWS_DISCOVERY_QUERIES,
     normalize_gdelt_articles,
 )
 
@@ -58,5 +58,5 @@ def test_gdelt_discards_invalid_urls_and_duplicate_links():
 
 
 def test_gdelt_rejects_unexpected_payload_shape():
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         normalize_gdelt_articles({"articles": {}})
