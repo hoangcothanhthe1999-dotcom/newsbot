@@ -190,6 +190,18 @@ def test_khmer_anchor_recovers_additional_national_interest_ledger_items(bot):
     assert len(got) == 8
 
 
+def test_khmer_anchor_recovers_trade_security_and_senior_official_items(bot):
+    got = run(bot, [
+        ("សមាគមអ្នកចិញ្ចឹមសត្វកម្ពុជា គាំទ្រយ៉ាងពេញទំហឹងចំពោះវិធានការផ្អាកជាបណ្តោះអាសន្ននូវការផ្តល់គុណវុឌ្ឍិនាំចូលសាច់បង្កក",
+         "tvk.gov.kh", "https://tvk.gov.kh/2026/12/06/frozen-meat-import"),
+        ("សម្ដេចធិបតី ណែនាំឱ្យបន្តចាត់ទុកសុវត្ថិភាព និងសន្តិសុខអាកាសចរណ៍ជាអាទិភាពចម្បង",
+         "dap-news.com", "https://dap-news.com/2026/12/06/aviation-security"),
+        ("ឧបនាយករដ្ឋមន្រ្តីប្រចាំការ វង្សី វិស្សុត អញ្ជើញទៅបំពេញទស្សនកិច្ចការងារនៅសិង្ហបុរី",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/vongsy-singapore"),
+    ])
+    assert len(got) == 3
+
+
 def test_khmer_anchor_does_not_bypass_unlisted_channel_or_plain_keyword(bot):
     title = "លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជា"
     got = run(bot, [(title, "t.me", "https://t.me/unlistedchannel/1")])
