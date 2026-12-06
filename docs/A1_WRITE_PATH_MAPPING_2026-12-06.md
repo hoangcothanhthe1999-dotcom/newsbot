@@ -3,7 +3,7 @@
 Version: 0.1
 Status: DRAFT - static source mapping, not runtime coverage or A1 acceptance
 Base: PR #219 exact HEAD 2f38eaf0487e321323c00a5a8e263266b708a0ba
-Scope: INSERT/INSERT OR IGNORE call sites in EventStore, T06, TransitionRegistry and the isolated ledger kernel. No production behavior changes.
+Scope: INSERT/INSERT OR IGNORE and UPDATE mutation call sites in EventStore, T06, TransitionRegistry and the isolated ledger kernel. No production behavior changes.
 
 ## Method and limitations
 
@@ -19,8 +19,10 @@ Parsed Python AST for direct execute/executemany calls whose first argument is a
 | event_store_ledger.py:310 | initialize_ledger | ledger_schema_meta | key | LEDGER INTERNAL | not inferred from local AST |
 | event_store_ledger.py:348 | register_actor | actor | actor_id | REGISTRY / IDENTITY | not inferred from local AST |
 | event_store_ledger.py:565 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | not inferred from local AST |
+| event_store_ledger.py:569 | append_batch | ledger_clock | clock_id | LEDGER INTERNAL | kernel sequence advancement |
 | event_store_ledger.py:637 | append_batch | decision_record | decision_id | DECISION | not inferred from local AST |
 | event_store_ledger.py:749 | append_batch | ledger_entry_object | (ledger_seq, object_type, object_id, entry_role) | LEDGER INTERNAL | not inferred from local AST |
+| event_store_ledger.py:768 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | one-time payload-hash finalization |
 | event_store_t06.py:343 | record_candidate | update_evidence | (update_id, article_id) | EVIDENCE LINK (schema partial) | decorated: _coordinated_batch |
 | event_store_t06.py:419 | record_candidate | event_update | update_id | FACT / IDENTITY | decorated: _coordinated_batch |
 | event_store_t06.py:428 | record_candidate | event_update_t06_identity | update_id | FACT / IDENTITY | decorated: _coordinated_batch |
@@ -68,5 +70,5 @@ Parsed Python AST for direct execute/executemany calls whose first argument is a
 
 ## Current result
 
-- Direct insert call sites identified by this AST pass: **35** (the earlier inventory count of 37 was a broader manual/AST snapshot; differences must be reconciled before claiming inventory completeness).
+- Direct INSERT call sites identified by the AST pass: **35**. The prior inventory's **37 mutation sites** is reconciled by adding the two UPDATE operations in the ledger kernel: sequence advancement on ledger_clock and one-time payload-hash finalization on ledger_entry. Total: **37 mutation sites**. These two UPDATEs are kernel-internal and must remain coordinator-controlled.
 - No code path was changed by generating this mapping. A1 remains NOT PASSED.
