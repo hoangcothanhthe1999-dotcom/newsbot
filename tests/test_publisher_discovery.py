@@ -59,7 +59,6 @@ def test_discovery_observes_only_new_non_vietnamese_publisher_domains(bot):
 
 
 def test_discovery_requires_two_distinct_articles_and_minimum_age(bot, monkeypatch):
-    home = "https://publisher-two.example/"
     now = 1_800_000_000
     bot.STATE["discovery_publishers"]["publisher-two.example"] = {
         "status": "candidate",
