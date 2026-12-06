@@ -1739,6 +1739,16 @@ def topic_gnews(key, intl=True):
     return urls
 
 
+def official_gnews_fallback_urls():
+    """Bù Google News cho nguồn chính thức lỗi kéo dài, kể cả chat chỉ đăng ký từ khóa."""
+    domains = sorted({
+        domain_of(url[4:])
+        for url in official_urls()
+        if is_unhealthy(url)
+    })
+    return [gnews_url(f"site:{domain}", "en") for domain in domains]
+
+
 def topic_feeds(key):
     """Nguồn lấy HẾT của chủ đề. Chủ đề Campuchia: trang cơ quan nhà nước + kênh Telegram chính thức đứng đầu."""
     t = TOPICS[key]
@@ -2174,6 +2184,8 @@ def chat_urls(c):
         urls += keyword_gnews_urls(kw, "1d", intl, langs)
     if c["keywords"]:
         urls += ALL_FEEDS + lang_source_urls(langs) + channel_urls()
+        # Chat chỉ theo dõi từ khóa vẫn poll ALL_FEEDS; phải có đường bù cho nguồn chính thức lỗi.
+        urls += official_gnews_fallback_urls()
     urls += custom_source_urls(c)
     return urls
 
