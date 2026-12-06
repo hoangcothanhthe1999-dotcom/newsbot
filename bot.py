@@ -30,7 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-from sources import TOPICS
+from sources import TOPICS, TRUSTED_DOMAINS
 
 try:
     from sources import LANG_SOURCES
@@ -38,6 +38,7 @@ except ImportError:
     LANG_SOURCES = {}
 try:
     from sources import (
+        TRUSTED_DOMAINS,
         CAMBODIA_EN_CHANNELS,
         CAMBODIA_EN_OUTLETS,
         DEFAULT_CHANNELS,
@@ -53,6 +54,7 @@ try:
     )
 except ImportError:
     OFFICIAL_SITES, OFFICIAL_DOMAINS, MAINSTREAM_KH, STATEMENT_WORDS = [], [], [], []
+    TRUSTED_DOMAINS = []
     PROBATION_UNTIL, PROBATION_URLS = 0, []
     FOREIGN_OFFICIAL_DOMAINS = []
     TG_PRESET_SEARCHES, GLOSSARY = [], {}
@@ -594,6 +596,11 @@ def is_statement(it):
         return True
     text = it.get("title", "") + " " + it.get("desc", "")[:300]
     return any_match_ml(STATEMENT_WORDS, text)
+
+
+def trusted(domain):
+    """Metadata nhận diện nguồn đã biết; không được dùng để loại bài viết."""
+    return domain_in(domain, TRUSTED_DOMAINS)
 
 
 SOURCE_NAMES = {
