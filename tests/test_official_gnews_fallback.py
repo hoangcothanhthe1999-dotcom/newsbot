@@ -142,3 +142,19 @@ def test_keyword_only_chat_gets_official_site_fallback_after_two_failures(bot, s
 
     bot.mark_fail(source, "HTTP 403 (bị từ chối)")
     assert _site_queries(bot.chat_urls(chat), domain)
+
+
+
+def test_non_official_odc_aggregator_does_not_get_official_site_fallback(bot):
+    bot.STATE["health"].clear()
+    source = "src:https://opendevelopmentcambodia.net/en/public_announcement_source/government"
+    chat = {
+        "scope": {"intl": True},
+        "langs": [],
+        "topics": [],
+        "keywords": ["Cambodia border"],
+        "sources": [],
+    }
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    bot.mark_fail(source, "HTTP 403 (bị từ chối)")
+    assert not _site_queries(bot.chat_urls(chat), "opendevelopmentcambodia.net")
