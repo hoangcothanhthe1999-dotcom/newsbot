@@ -242,3 +242,17 @@ def test_active_publisher_limit_prevents_more_probes(bot, monkeypatch):
 
     assert bot.probe_discovery_publishers({}, now=now) == 0
     assert calls == []
+
+
+def test_collect_topic_does_not_leak_discovered_publisher_into_local_only_scope(bot):
+    now = bot.time.time()
+    home = "https://publisher-private-scope.example/"
+    bot.STATE["discovery_publishers"]["publisher-private-scope.example"] = {
+        "status": "active", "home_url": home, "source_name": "Publisher",
+        "first_seen": now, "last_seen": now, "seen_ids": ["a", "b"],
+    }
+    item = _item("publisher-private-scope.example", "story")
+    fetched = {"src:" + home: [item]}
+
+    assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
+    assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
