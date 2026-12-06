@@ -77,3 +77,21 @@ python scripts/benchmark_global_discovery.py --golden golden.jsonl --baseline ba
 ```
 
 So sánh phải dùng cùng khoảng thời gian, cùng phạm vi chủ đề và cùng quy tắc gán nhãn. Không so sánh số bài của hai nguồn khác cửa sổ thời gian rồi kết luận recall.
+
+
+## 8. Nguồn bổ sung từ bộ sự kiện đối chứng (06/12/2026)
+
+Đối chiếu 17 sự kiện tham chiếu cho thấy một số nguồn có giá trị chưa có endpoint trực tiếp. Đã bổ sung vào cấu hình các đầu mối sau:
+
+| Nguồn | Endpoint | Giá trị | Kiểm soát truy cập |
+|---|---|---|---|
+| GDCE – Cổng thống kê thương mại quốc tế | `https://stats.customs.gov.kh/en` | Thống kê xuất nhập khẩu, cán cân thương mại theo đối tác và mặt hàng | `.gov.kh`; fetcher vẫn kiểm tra robots trước khi đọc |
+| Phủ Tổng thống Pháp – Élysée | `https://www.elysee.fr/en` | Thăm cấp nhà nước, gặp gỡ lãnh đạo, tuyên bố và thỏa thuận Pháp–Campuchia | Đã kiểm tra robots.txt: chặn các đường dẫn tìm kiếm, không cấm trang tiếng Anh gốc |
+| Tổ chức Quốc tế Pháp ngữ (OIF) | `https://www.francophonie.org/` | Hội nghị cấp cao, tuyên bố và văn kiện đa phương liên quan Campuchia | robots.txt chưa xác minh được qua nguồn tra cứu; fetcher phải tự kiểm tra và không được vượt chặn |
+| Thủ tướng Canada | `https://pm.gc.ca/en/news.rss` | Thông cáo chính thức về quan hệ Canada–Campuchia và hoạt động cấp Thủ tướng | Website công bố RSS chính thức; fetcher vẫn kiểm tra robots trước khi đọc |
+
+Ba domain `elysee.fr`, `francophonie.org` và `pm.gc.ca` được bổ sung vào danh mục domain cơ quan/chính thức quốc tế để phân loại nguồn đúng cấp. Các truy vấn `site:` tương ứng cũng được thêm vào nhóm Google News tiếng Anh.
+
+**Chưa đưa vào polling trực tiếp:** `https://data.mef.gov.kh/`. Đây là cổng dữ liệu công khai có nhiều cơ quan khác nhau đứng tên quản lý từng bộ dữ liệu, không phải một feed tin thống nhất. Cần thiết kế bộ đọc theo dataset/API và tiêu chí chọn chủ đề trước khi tích hợp, tránh biến toàn bộ dữ liệu hành chính thành tin gửi.
+
+**Giới hạn:** việc thêm endpoint vào cấu hình không chứng minh endpoint đã hoạt động hoặc robots cho phép. Khi chạy, trạng thái phải được xác nhận qua Source Health; endpoint bị robots chặn phải giữ trạng thái bị chặn, không tìm đường vòng.
