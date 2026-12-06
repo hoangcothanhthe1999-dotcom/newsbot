@@ -1851,6 +1851,14 @@ def observe_discovery_publishers(fetched, now=None):
     known = _configured_publisher_domains()
     with state_lock:
         registry = STATE.setdefault("discovery_publishers", {})
+        for old_domain, old_record in list(registry.items()):
+            try:
+                old_last_seen = float(old_record.get("last_seen") or 0)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                registry.pop(old_domain, None)
+                continue
+            if now - old_last_seen > 30 * 86400:
+                registry.pop(old_domain, None)
         for url in urls:
             for item in fetched.get(url, []):
                 domain = _discovery_publisher_domain(item.get("domain") or domain_of(str(item.get("link") or "")))
@@ -1891,7 +1899,10 @@ def probe_discovery_publishers(fetched, now=None):
         probes = [ts for ts in STATE.setdefault("discovery_publisher_probes", [])
                   if isinstance(ts, (int, float)) and 0 <= now - ts < 3600]
         STATE["discovery_publisher_probes"] = probes
-        active_count = sum(1 for rec in registry.values() if rec.get("status") == "active")
+        active_count = sum(
+            1 for rec in registry.values()
+            if rec.get("status") == "active" and now - float(rec.get("last_seen") or 0) <= 30 * 86400
+        )
         if len(probes) >= DISCOVERY_PUBLISHER_MAX_PROBES_PER_HOUR or active_count >= DISCOVERY_PUBLISHER_MAX_ACTIVE:
             return 0
         eligible = [
@@ -1934,9 +1945,17 @@ def probe_discovery_publishers(fetched, now=None):
 
 
 def discovered_publisher_urls():
+    now = time.time()
     with state_lock:
-        return ["src:" + str(rec["home_url"]) for rec in STATE.get("discovery_publishers", {}).values()
-                if rec.get("status") == "active" and rec.get("home_url")]
+        urls = []
+        for rec in STATE.get("discovery_publishers", {}).values():
+            try:
+                current = rec.get("status") == "active" and rec.get("home_url") and now - float(rec.get("last_seen") or 0) <= 30 * 86400
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                current = False
+            if current:
+                urls.append("src:" + str(rec["home_url"]))
+        return urls
 
 
 def topic_feeds(key, intl=True):
