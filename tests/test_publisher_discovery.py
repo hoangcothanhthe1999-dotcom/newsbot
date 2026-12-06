@@ -109,7 +109,7 @@ def test_discovery_activates_only_after_public_site_and_source_resolution(bot, m
     assert bot.STATE["discovery_publishers"][domain]["status"] == "active"
     assert fetched["src:" + home] == expected
     assert "src:" + home in bot.topic_feeds("campuchia")
-    assert "src:" + home not in bot.topic_feeds("campuchia", intl=False)
+    assert "src:" + home not in bot.topic_urls("campuchia", intl=False)
 
 
 def test_discovery_rejects_non_public_dns_without_fetching(bot, monkeypatch):
@@ -266,7 +266,7 @@ def test_stale_active_publisher_is_not_polled_after_thirty_days(bot):
         "last_seen": bot.time.time() - 40 * 86400, "seen_ids": ["a", "b"],
     }
 
-    assert "src:" + home not in bot.topic_feeds("campuchia", intl=True)
+    assert "src:" + home not in bot.topic_urls("campuchia", intl=True)
 
 
 def test_load_state_sanitizes_publisher_registry_fields(bot, monkeypatch, tmp_path):
@@ -283,3 +283,16 @@ def test_load_state_sanitizes_publisher_registry_fields(bot, monkeypatch, tmp_pa
 
     assert state["discovery_publishers"]["publisher-state.example"]["seen_ids"] == ["1", "article-2"]
     assert state["discovery_publisher_probes"] == []
+
+
+def test_global_discovery_results_are_not_shared_with_local_only_scope(bot, monkeypatch):
+    now = bot.time.time()
+    item = _item("discovery-only.example", "story")
+    item["ts"] = now - 60
+    monkeypatch.setattr(bot, "topic_feeds", lambda _key: [])
+    monkeypatch.setattr(bot, "topic_gnews", lambda _key, _intl=True: [])
+    monkeypatch.setattr(bot, "global_discovery_urls", lambda _key: ["gdelt:cambodia"])
+    fetched = {"gdelt:cambodia": [item]}
+
+    assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
+    assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
