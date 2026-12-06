@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Compare source-discovery event coverage against a manually curated golden set.
 
 Input files are UTF-8 JSONL:
@@ -27,7 +26,7 @@ def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
             except json.JSONDecodeError as exc:
                 raise ValueError(f"{path}:{line_number}: invalid JSON: {exc}") from exc
             if not isinstance(row, dict):
-                raise ValueError(f"{path}:{line_number}: each JSONL row must be an object")
+                raise TypeError(f"{path}:{line_number}: each JSONL row must be an object")
             rows.append(row)
     return rows
 
