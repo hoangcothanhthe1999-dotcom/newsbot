@@ -98,6 +98,8 @@ def test_kiripost_short_domain_is_listed(bot):
 
 def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
     got = run(bot, [
+        ("សហភាពអឺរ៉ុបថាគម្រោងទឹកស្អាតបាក់ខែងតម្លៃ៦០០លានអឺរ៉ូដែលខ្លួនអភិវឌ្ឍគឺសម្រាប់បម្រើពលរដ្ឋជាង២លាននាក់នៅភ្នំពេញនិងក្រុងតាខ្មៅ",
+         "t.me", "https://t.me/kiripostkhmer/6798"),
         ("BREAKING៖ លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជាដែលត្រូវបានបង្ខំឱ្យចូលរួមក្នុងសង្គ្រាមនៅអ៊ុយក្រែន",
          "t.me", "https://t.me/kiripostkhmer/6808"),
         ("លោកនាយករដ្ឋមន្ត្រី ហ៊ុន ម៉ាណែត បានបញ្ជាឱ្យអាជ្ញាធរជួយសង្គ្រោះពលរដ្ឋខ្មែរជាបន្ទាន់ ដែលត្រូវបានបោកបញ្ឆោតដោយបណ្តាញជ្រើសរើសបុគ្គលិកក្លែងក្លាយនៅប",
@@ -108,10 +110,12 @@ def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
          "t.me", "https://t.me/kiripostkhmer/6809"),
         ("ការស្ទង់មតិ៖ តើអ្នកទុកចិត្តប្រទេសណាខ្លាំងបំផុតក្នុងនាមជាដៃគូរបស់កម្ពុជា?",
          "t.me", "https://t.me/kiripostkhmer/6813"),
+        ("នៅពេលដែលការលក់សំបុត្រចូលទស្សនារមណីយដ្ឋានអង្គរនៅតែបន្តធ្លាក់ចុះ អ្នកជំនាញម្នាក់បានព្រមានថា ស្ថានភាពនេះកំពុងបង្កផលប៉ះពាល់ផ្នែកសេដ្ឋកិច្ចកាន់តែ",
+         "t.me", "https://t.me/kiripostkhmer/6814"),
         ("រដ្ឋមន្ត្រីសាធារណការ និងអភិបាលខេត្តស្វាយរៀង ចុះពិនិត្យហេដ្ឋារចនាសម្ព័ន្ធតាមបណ្តោយព្រំដែនកម្ពុជា-វៀតណាម",
          "kampucheathmey.com", "https://www.kampucheathmey.com/local-news/1224671"),
     ])
-    assert len(got) == 6
+    assert len(got) == 8
 
 
 def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot):
@@ -128,6 +132,12 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "t.me", "https://t.me/kiripostkhmer/6802"),
         ("មានគេផ្តល់ការងារនៅក្រៅប្រទេស? ពិនិត្យជាមុនសិន មុនពេលចេញដំណើរ។",
          "t.me", "https://t.me/kiripostkhmer/6815"),
+        ("ទីភ្នាក់ងារសារព័ត៌មានរដ្ឋវៀតណាម បានរាយការណ៍ថា តុលាការមួយនៅក្នុងប្រទេសវៀតណាម បានកាត់ទោសដាក់ពន្ធនាគារលើអ្នកនិពន្ធ និងអ្នកបោះពុម្ព",
+         "t.me", "https://t.me/kiripostkhmer/6800"),
+        ("បទល្មើសពាក់ព័ន្ធនឹងវិស័យព្រៃឈើមានចំនួនច្រើនជាងគេ ក្នុងចំណោមបទល្មើសធនធានធម្មជាតិសរុប ២០៥៦ ករណី",
+         "t.me", "https://t.me/kiripostkhmer/6816"),
+        ("អង្គការសង្គមស៊ីវិលចំនួន ៧១ ស្ថាប័ន កំពុងជំរុញឱ្យអាជ្ញាធរចាប់ខ្លួនអតីតមន្ត្រីនគរបាលម្នាក់ ដែលត្រូវបានកាត់ទោសពីបទរំលោភក្មេងស្រី",
+         "t.me", "https://t.me/kiripostkhmer/6817"),
     ])
     assert got == []
 
