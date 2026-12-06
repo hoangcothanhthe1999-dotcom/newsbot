@@ -95,3 +95,17 @@ Ba domain `elysee.fr`, `francophonie.org` và `pm.gc.ca` được bổ sung vào
 **Chưa đưa vào polling trực tiếp:** `https://data.mef.gov.kh/`. Đây là cổng dữ liệu công khai có nhiều cơ quan khác nhau đứng tên quản lý từng bộ dữ liệu, không phải một feed tin thống nhất. Cần thiết kế bộ đọc theo dataset/API và tiêu chí chọn chủ đề trước khi tích hợp, tránh biến toàn bộ dữ liệu hành chính thành tin gửi.
 
 **Giới hạn:** việc thêm endpoint vào cấu hình không chứng minh endpoint đã hoạt động hoặc robots cho phép. Khi chạy, trạng thái phải được xác nhận qua Source Health; endpoint bị robots chặn phải giữ trạng thái bị chặn, không tìm đường vòng.
+
+
+## 9. Kênh Telegram trong luồng chủ đề Campuchia
+
+Các kênh Telegram mặc định đã xác minh là nguồn của chủ đề Campuchia, không còn phụ thuộc việc người dùng có đăng ký thêm từ khóa riêng hay không.
+
+- Kênh cơ quan chính thức được đưa qua AI relevance như các nguồn chính thức khác.
+- Kênh báo chí không chính thức phải khớp bộ neo đa ngôn ngữ của chủ đề trước khi chuyển cho AI.
+- Chỉ lấy các kênh thuộc `DEFAULT_CHANNELS` và chưa bị vô hiệu hóa; không tự động đưa mọi kênh tùy chỉnh vào luồng Campuchia.
+- URL polling được khử trùng lặp trước khi fetch. Nếu cùng một bài xuất hiện ở luồng chủ đề và luồng từ khóa, `cand` hợp nhất theo item ID trước khi lọc/gửi.
+
+Thay đổi này xuất phát từ kiểm tra decision artifact: một bài Kiripost Khmer về việc Hun Manet chỉ đạo can thiệp giải cứu công dân Campuchia bị ép tham gia chiến sự tại Ukraine đã bị loại ở nhánh từ khóa vì không khớp từ khóa riêng, dù đây là nội dung thuộc phạm vi Campuchia. Bài thử hồi quy dùng chính tiêu đề Khmer đó để bảo đảm kênh báo chí được xét trong chủ đề và lọc bằng neo Khmer `កម្ពុជា`.
+
+Không thay đổi định dạng Telegram, lệnh `/bat`, `/tat`, quy tắc trùng sự kiện hoặc bộ lọc AI cuối.
