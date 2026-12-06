@@ -1,4 +1,22 @@
+import importlib
+import os
+import sys
+from urllib.parse import parse_qs, urlparse
+
 import pytest
+
+
+@pytest.fixture()
+def bot_module(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_abcDEF")
+    monkeypatch.setenv("DECISIONS_FILE", str(tmp_path / "d.jsonl"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, root)
+    sys.modules.pop("bot", None)
+    module = importlib.import_module("bot")
+    yield module
+    sys.path.remove(root)
 
 from global_discovery import (
     GDELT_QUERY,
@@ -122,3 +140,50 @@ def test_gdelt_accepts_iso_timestamp_and_discards_missing_or_malformed_dates():
     items = normalize_gdelt_articles(payload)
     assert [item["title"] for item in items] == ["ISO timestamp"]
     assert items[0]["ts"] > 0
+
+
+
+def test_global_discovery_urls_are_cambodia_only_and_url_encoded(bot_module):
+    urls = bot_module.global_discovery_urls("campuchia")
+    assert "gdelt:cambodia" in urls
+    google_urls = [url for url in urls if "news.google.com" in url]
+    assert len(google_urls) == len(GOOGLE_NEWS_DISCOVERY_QUERIES)
+    decoded_queries = [parse_qs(urlparse(url).query)["q"][0] for url in google_urls]
+    assert any("កម្ពុជា" in query for query in decoded_queries)
+    assert bot_module.global_discovery_urls("quoc_te") == []
+
+
+def test_fetch_global_discovery_caches_successful_results(bot_module, monkeypatch):
+    key = "gdelt:cambodia"
+    bot_module._feed_cache.pop(key, None)
+    bot_module.health(key)["skip_until"] = 0
+    calls = []
+    expected = [{"title": "Cambodia policy update", "link": "https://example.org/a"}]
+    monkeypatch.setattr(bot_module, "fetch_gdelt_articles", lambda: calls.append(1) or expected)
+    monkeypatch.setattr(bot_module, "mark_ok", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot_module, "stat_src", lambda *_args, **_kwargs: None)
+
+    assert bot_module.fetch_global_discovery(key) == expected
+    assert bot_module.fetch_global_discovery(key) == expected
+    assert len(calls) == 1
+
+
+def test_collect_topic_includes_global_discovery_candidates(bot_module, monkeypatch):
+    now = int(bot_module.time.time())
+    item = {
+        "title": "Cambodia cabinet policy update",
+        "link": "https://new-publisher.example/news/1",
+        "desc": "",
+        "ts": now - 60,
+        "source": "new-publisher.example",
+        "domain": "new-publisher.example",
+        "gnews": False,
+        "vn": False,
+        "lang": "en",
+    }
+    monkeypatch.setattr(bot_module, "topic_feeds", lambda _key: [])
+    monkeypatch.setattr(bot_module, "topic_gnews", lambda _key, _intl=True: [])
+    monkeypatch.setattr(bot_module, "global_discovery_urls", lambda _key: ["gdelt:cambodia"])
+
+    result = bot_module.collect_topic("campuchia", {"gdelt:cambodia": [item]}, now)
+    assert result == [item]
