@@ -439,8 +439,6 @@ def prune_state():
                     continue
                 seen_ids = record.get("seen_ids")
                 record["seen_ids"] = list(dict.fromkeys(seen_ids))[-12:] if isinstance(seen_ids, list) else []
-                if status == "active" and now - last_seen > 30 * 86400:
-                    continue
                 kept_publishers[domain] = record
             if len(kept_publishers) > 150:
                 ordered = sorted(kept_publishers.items(),
