@@ -28,12 +28,9 @@ def test_score_recall_precision():
 
 
 def test_eval_golden_workflow_is_offline_by_default_and_has_no_paid_fallbacks():
-    workflow = (
-        __import__("pathlib").Path(ROOT)
-        / ".github"
-        / "workflows"
-        / "eval-golden.yml"
-    ).read_text(encoding="utf-8")
+    workflow_path = os.path.join(ROOT, ".github", "workflows", "eval-golden.yml")
+    with open(workflow_path, encoding="utf-8") as stream:
+        workflow = stream.read()
     assert "workflow_dispatch:" in workflow
     assert "run_live_ai:" in workflow
     assert "default: false" in workflow
