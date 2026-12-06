@@ -7,7 +7,7 @@ hostile code with arbitrary access to the process or database file.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from sqlite3 import (
@@ -56,7 +56,10 @@ from types import TracebackType
 from typing import Any, Self, TypeVar
 
 _PROTECTED_TABLES = frozenset(
-    {"schema_meta", "ledger_clock", "ledger_entry", "ledger_entry_object"}
+    {
+        "schema_meta", "ledger_schema_meta", "ledger_clock", "ledger_entry",
+        "ledger_entry_object", "decision_record", "decision_subject_seq",
+    }
 )
 _Result = TypeVar("_Result")
 
@@ -448,6 +451,69 @@ class SQLiteWriteCoordinator:
             raise
         else:
             self.commit_batch()
+
+    def run_ledger_batch(
+        self,
+        *,
+        batch_id: str,
+        entry_type: str,
+        recorded_at: str,
+        actor_id: str | None,
+        objects: Iterable[Any],
+        object_table_map: Mapping[str, tuple[str, str]],
+        write: Callable[[Any, int], Any],
+        decisions: Iterable[Any] = (),
+    ) -> Any:
+        """Run the ledger kernel inside this coordinator-owned connection/transaction.
+
+        The kernel receives no raw connection from the caller. It receives only
+        its restricted write facade; this coordinator starts, commits and rolls
+        back the single BEGIN IMMEDIATE transaction.
+        """
+        self.__ensure_open()
+        if self.__active or self.__connection.in_transaction:
+            raise RuntimeError("ledger batches cannot be nested or join external transactions")
+        self.__connection.execute("BEGIN IMMEDIATE")
+        token = object()
+        self.__active = True
+        self.__active_write_tables = self.__allowed_write_tables
+        self.__active_capability = token
+        try:
+            from event_store_ledger import append_batch
+
+            result = append_batch(
+                self.__connection,
+                batch_id=batch_id,
+                entry_type=entry_type,
+                recorded_at=recorded_at,
+                actor_id=actor_id,
+                objects=objects,
+                object_table_map=object_table_map,
+                decisions=decisions,
+                write=write,
+                _coordinator_managed=True,
+            )
+            if not self.__connection.in_transaction:
+                raise RuntimeError("ledger kernel ended the coordinator-owned transaction")
+            self.__connection.set_authorizer(self.__authorize_batch)
+            self.__committing = True
+            self.__connection.commit()
+            return result
+        except BaseException:
+            if self.__connection.in_transaction:
+                self.__connection.set_authorizer(self.__authorize_batch)
+                self.__rolling_back = True
+                try:
+                    self.__connection.rollback()
+                finally:
+                    self.__rolling_back = False
+            raise
+        finally:
+            self.__committing = False
+            self.__connection.set_authorizer(None)
+            self.__active = False
+            self.__active_write_tables = None
+            self.__active_capability = None
 
     def close(self) -> None:
         if self.__closed:

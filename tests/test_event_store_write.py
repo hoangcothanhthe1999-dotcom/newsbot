@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from event_store_ledger import LedgerObject, initialize_ledger, register_actor
 from event_store_write import SQLiteWriteCoordinator, WriteSession
 
 
@@ -307,3 +308,113 @@ def test_batch_authorizer_denies_virtual_table_drop(tmp_path: Path) -> None:
         ).fetchone() is not None
     finally:
         connection.close()
+
+
+
+def _create_ledger_coordinator_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    initialize_ledger(connection)
+    register_actor(
+        connection,
+        actor_id="system-1",
+        actor_type="system",
+        display_label="Synthetic system",
+        created_at="2026-12-06T00:00:00Z",
+    )
+    connection.execute(
+        "CREATE TABLE sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, "
+        "ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))"
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_coordinator_owns_ledger_batch_connection_and_commit(tmp_path: Path) -> None:
+    path = tmp_path / "coordinator-ledger.sqlite"
+    _create_ledger_coordinator_database(path)
+
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"sample_fact"}) as store:
+        def write(db, seq):
+            assert not hasattr(db, "connection")
+            db.execute(
+                "INSERT INTO sample_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                ("F1", "synthetic", seq),
+            )
+
+        result = store.run_ledger_batch(
+            batch_id="B1",
+            entry_type="test",
+            recorded_at="2026-12-06T00:01:00Z",
+            actor_id="system-1",
+            objects=[LedgerObject("sample_fact", "F1")],
+            object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+            write=write,
+        )
+        assert result.ledger_seq == 1
+        assert not store.in_transaction
+        fact = store.read_one("SELECT value,ledger_seq FROM sample_fact WHERE fact_id='F1'")
+        assert fact is not None and tuple(fact) == ("synthetic", 1)
+        entry = store.read_one("SELECT batch_id FROM ledger_entry WHERE ledger_seq=1")
+        assert entry is not None and entry["batch_id"] == "B1"
+
+
+def test_coordinator_ledger_batch_failure_rolls_back_and_reuses_sequence(tmp_path: Path) -> None:
+    path = tmp_path / "coordinator-ledger-rollback.sqlite"
+    _create_ledger_coordinator_database(path)
+
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"sample_fact"}) as store:
+        def fail(db, seq):
+            db.execute(
+                "INSERT INTO sample_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                ("F1", "partial", seq),
+            )
+            raise RuntimeError("injected ledger batch failure")
+
+        with pytest.raises(RuntimeError, match="injected ledger batch failure"):
+            store.run_ledger_batch(
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="2026-12-06T00:01:00Z",
+                actor_id="system-1",
+                objects=[LedgerObject("sample_fact", "F1")],
+                object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+                write=fail,
+            )
+
+        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 0
+        assert store.read_one("SELECT fact_id FROM sample_fact") is None
+
+        result = store.run_ledger_batch(
+            batch_id="B2",
+            entry_type="test",
+            recorded_at="2026-12-06T00:02:00Z",
+            actor_id="system-1",
+            objects=[LedgerObject("sample_fact", "F2")],
+            object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                ("F2", "committed", seq),
+            ),
+        )
+        assert result.ledger_seq == 1
+        assert not store.in_transaction
+
+
+def test_coordinator_rejects_nested_ledger_batch(tmp_path: Path) -> None:
+    path = tmp_path / "coordinator-ledger-nested.sqlite"
+    _create_ledger_coordinator_database(path)
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"sample_fact"}) as store,
+        store.write_batch(),
+        pytest.raises(RuntimeError, match="cannot be nested"),
+    ):
+        store.run_ledger_batch(
+            batch_id="B1",
+            entry_type="test",
+            recorded_at="2026-12-06T00:01:00Z",
+            actor_id="system-1",
+            objects=[LedgerObject("sample_fact", "F1")],
+            object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+            write=lambda db, seq: None,
+        )

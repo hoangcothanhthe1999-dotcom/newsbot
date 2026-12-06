@@ -483,6 +483,7 @@ def append_batch(
     object_table_map: Mapping[str, tuple[str, str]],
     decisions: Iterable[DecisionIdentity] = (),
     write: Callable[[Any, int], Any],
+    _coordinator_managed: bool = False,
 ) -> BatchResult:
     """Allocate exactly one sequence and atomically write all batch members.
 
@@ -490,7 +491,10 @@ def append_batch(
     Decision rows must be inserted by `write` into their domain table and
     registered in decision_record/decision_subject_seq in this transaction.
     """
-    if connection.in_transaction:
+    if _coordinator_managed:
+        if not connection.in_transaction:
+            raise RuntimeError("coordinator-managed append_batch requires an active owner transaction")
+    elif connection.in_transaction:
         raise RuntimeError("append_batch requires an idle connection")
     if not isinstance(batch_id, str) or not batch_id.strip() or not isinstance(entry_type, str) or not entry_type.strip():
         raise ValueError("batch_id and entry_type are required")
@@ -548,10 +552,11 @@ def append_batch(
     decision_tables = {item.decision_table for item in decision_rows}
     for table in decision_tables:
         _quote_identifier(table)
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA recursive_triggers = ON")
-    connection.execute("PRAGMA busy_timeout = 5000")
-    connection.execute("BEGIN IMMEDIATE")
+    if not _coordinator_managed:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA recursive_triggers = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("BEGIN IMMEDIATE")
     try:
         batch_actor = connection.execute(
             "SELECT actor_type,active FROM actor WHERE actor_id=?", (actor_id,)
@@ -771,10 +776,12 @@ def append_batch(
         connection.execute("UPDATE ledger_entry SET payload_hash=? WHERE ledger_seq=?", (payload_hash, seq))
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise sqlite3.IntegrityError("ledger batch foreign-key check failed")
-        connection.commit()
+        if not _coordinator_managed:
+            connection.commit()
         return BatchResult(seq, batch_id, payload_hash)
     except BaseException:
-        connection.rollback()
+        if not _coordinator_managed:
+            connection.rollback()
         raise
 
 
