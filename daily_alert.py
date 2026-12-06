@@ -44,22 +44,32 @@ def build_alert(report: str) -> str | None:
     return ("⚠️ Cuối ngày: có bất thường\n" + "\n".join(bad))[:MAX_CHARS]
 
 
+def _normalize_owner(value: object) -> str | None:
+    """Accept only a positive Telegram chat ID; reject bools and arbitrary JSON values."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    owner = str(value).strip()
+    return owner if re.fullmatch(r"[1-9][0-9]*", owner) else None
+
+
 def load_owner():
-    """Owner lấy từ TELEGRAM_OWNER_ID (workflow đọc từ kho state riêng tư newsbot-ops, giống watchdog).
-    state.json ở thư mục gốc chỉ còn là dự phòng cho chạy tay: sau migration repo mã không còn file này."""
-    owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
-    if owner:
-        return owner
+    """Owner lấy từ TELEGRAM_OWNER_ID hoặc state riêng tư; chỉ nhận ID số dương."""
+    env_owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
+    if env_owner:
+        # Biến môi trường được chỉ định nhưng sai định dạng thì fail-closed, không dùng owner cũ.
+        return _normalize_owner(env_owner)
     for path in (os.environ.get("NEWSBOT_STATE_PATH", ""), ".newsbot-state/runtime-state/state.json", "state.json"):
         if not path:
             continue
         try:
             with open(path, encoding="utf-8") as f:
-                owner = json.load(f).get("owner")
-        except (OSError, ValueError, AttributeError):
+                state = json.load(f)
+        except (OSError, ValueError):
             continue
-        if owner:
-            return owner
+        if isinstance(state, dict):
+            owner = _normalize_owner(state.get("owner"))
+            if owner is not None:
+                return owner
     return None
 
 

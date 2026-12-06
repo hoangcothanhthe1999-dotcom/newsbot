@@ -1,3 +1,5 @@
+import json
+
 import daily_alert
 
 
@@ -40,7 +42,28 @@ def test_owner_from_private_state_checkout(monkeypatch, tmp_path):
     p = tmp_path / ".newsbot-state" / "runtime-state"
     p.mkdir(parents=True)
     (p / "state.json").write_text('{"owner": 42}', encoding="utf-8")
-    assert daily_alert.load_owner() == 42
+    assert daily_alert.load_owner() == "42"
+
+
+def test_invalid_environment_owner_fails_closed_without_using_stale_state(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TELEGRAM_OWNER_ID", "not-a-number")
+    p = tmp_path / ".newsbot-state" / "runtime-state"
+    p.mkdir(parents=True)
+    (p / "state.json").write_text('{"owner": 42}', encoding="utf-8")
+    assert daily_alert.load_owner() is None
+
+
+def test_invalid_private_state_owner_values_are_rejected(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    monkeypatch.delenv("NEWSBOT_STATE_PATH", raising=False)
+    p = tmp_path / ".newsbot-state" / "runtime-state"
+    p.mkdir(parents=True)
+    state_file = p / "state.json"
+    for value in (True, 0, "0", "-42", "abc", {}, None):
+        state_file.write_text(json.dumps({"owner": value}), encoding="utf-8")
+        assert daily_alert.load_owner() is None
 
 
 def test_owner_missing_returns_none(monkeypatch, tmp_path):
