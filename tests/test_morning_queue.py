@@ -140,3 +140,30 @@ def test_failed_morning_delivery_keeps_item_queued_for_retry(bot, monkeypatch):
 
     assert item["id"] in cs["pending"]
     assert item["id"] not in cs["sent"]
+
+
+
+def test_pending_chat_is_added_for_morning_release_even_without_new_items(bot, monkeypatch):
+    cs = {"pending": {"night-1": {"item": sample_item(bot), "tags": ["campuchia"]}}}
+    monkeypatch.setattr(bot, "chat_state", lambda cid: cs)
+    plan = {}
+    active = {"123": {"summary": False, "hot_only": False}}
+
+    result = bot.include_pending_chats_for_morning_release(
+        plan, active, local_ts(bot, 6, 4)
+    )
+
+    assert result == {"123": []}
+
+
+def test_pending_chat_is_not_added_before_morning_release(bot, monkeypatch):
+    cs = {"pending": {"night-1": {"item": sample_item(bot), "tags": ["campuchia"]}}}
+    monkeypatch.setattr(bot, "chat_state", lambda cid: cs)
+    plan = {}
+    active = {"123": {"summary": False, "hot_only": False}}
+
+    result = bot.include_pending_chats_for_morning_release(
+        plan, active, local_ts(bot, 6, 3)
+    )
+
+    assert result == {}
