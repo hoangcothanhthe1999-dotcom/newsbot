@@ -32,7 +32,7 @@ def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 
 def _event_ids(rows: list[dict[str, Any]]) -> set[str]:
-    return {str(row["event_id"]).strip() for row in rows if row.get("event_id")}
+    return {\n        event_id\n        for row in rows\n        if (event_id := str(row.get("event_id") or "").strip())\n    }
 
 
 def _article_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
