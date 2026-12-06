@@ -483,5 +483,6 @@ def test_scoped_writer_runs_ledger_batch_only_within_its_tables(tmp_path: Path) 
                     ("O1", "must-not-write", seq),
                 ),
             )
-        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 1
+        clock = store.read_one("SELECT last_ledger_seq FROM ledger_clock")
+        assert clock is not None and clock[0] == 1
         assert store.read_one("SELECT fact_id FROM other_fact") is None
