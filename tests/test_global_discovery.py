@@ -187,3 +187,34 @@ def test_collect_topic_includes_global_discovery_candidates(bot_module, monkeypa
 
     result = bot_module.collect_topic("campuchia", {"gdelt:cambodia": [item]}, now)
     assert result == [item]
+
+
+def test_collect_topic_excludes_vietnamese_publishers_from_global_discovery(bot_module, monkeypatch):
+    now = int(bot_module.time.time())
+    def item(domain, path):
+        return {
+            "title": "Cambodia policy update",
+            "link": f"https://{domain}/{path}",
+            "desc": "",
+            "ts": now - 60,
+            "source": domain,
+            "domain": domain,
+            "gnews": False,
+            "vn": domain.endswith(".vn"),
+            "lang": "en",
+        }
+
+    monkeypatch.setattr(bot_module, "topic_feeds", lambda _key: [])
+    monkeypatch.setattr(bot_module, "topic_gnews", lambda _key, _intl=True: [])
+    monkeypatch.setattr(bot_module, "global_discovery_urls", lambda _key: ["gdelt:cambodia"])
+    fetched = {
+        "gdelt:cambodia": [
+            item("vnexpress.net", "world/1"),
+            item("baomoi.com", "story/2"),
+            item("publisher.com.vn", "story/3"),
+            item("independent.example", "cambodia/4"),
+        ]
+    }
+
+    result = bot_module.collect_topic("campuchia", fetched, now)
+    assert [entry["domain"] for entry in result] == ["independent.example"]
