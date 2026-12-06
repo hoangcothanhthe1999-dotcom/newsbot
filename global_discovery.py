@@ -14,12 +14,12 @@ import requests
 
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_QUERY = (
-    '"Cambodia" OR "Cambodian" OR "Phnom Penh" OR "Hun Manet" OR "Hun Sen" '
+    '("Cambodia" OR "Cambodian" OR "Phnom Penh" OR "Hun Manet" OR "Hun Sen" '
     'OR "Cambodia Thailand" OR "Cambodia border" OR "Cambodia scam" '
     'OR "កម្ពុជា" OR "កម្ពុជ" OR "ហ៊ុន ម៉ាណែត" '
     'OR "กัมพูชา" OR "ฮุน มาเนต" OR "ชายแดนไทยกัมพูชา" '
     'OR "柬埔寨" OR "洪玛奈" OR "柬泰边境" '
-    'OR "캄보디아" OR "훈 마넷" OR "カンボジア" OR "Cambodge" OR "Камбоджа"'
+    'OR "캄보디아" OR "훈 마넷" OR "カンボジア" OR "Cambodge" OR "Камбоджа")'
 )
 
 # Independent Google News editions. Khmer aliases are also included in the
