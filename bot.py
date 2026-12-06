@@ -2266,12 +2266,12 @@ def _keyword_gnews_urls(kw, when="1d", intl=True):
     return urls
 
 
-def collect_topic(key, fetched, now, max_age=None):
+def collect_topic(key, fetched, now, max_age=None, intl=True):
     t = TOPICS[key]
     flt = t.get("filter")
     res = []
     has_filtered = "filtered_feeds" in t
-    for u in topic_feeds(key):
+    for u in topic_feeds(key, intl):
         for it in fetched.get(u, []):
             if flt and not has_filtered and not any_match_ml(flt, it["title"] + " " + it["desc"]):
                 continue
@@ -2388,7 +2388,7 @@ def chat_urls(c):
 
 def chat_subs(c, fetched, now, max_age=None):
     langs = c.get("langs", []) if c["scope"].get("intl", True) else []
-    subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age))
+    subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True)))
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw, collect_keyword(kw, fetched, now, "1d", max_age, langs)) for kw in c["keywords"]]
     for src in c.get("sources", []):
