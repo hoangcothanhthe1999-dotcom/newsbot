@@ -60,3 +60,36 @@ def test_gdelt_discards_invalid_urls_and_duplicate_links():
 def test_gdelt_rejects_unexpected_payload_shape():
     with pytest.raises(TypeError):
         normalize_gdelt_articles({"articles": {}})
+
+
+def test_gdelt_fetch_uses_bounded_recent_query_without_live_network():
+    from global_discovery import fetch_gdelt_articles
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"articles": [{
+                "title": "Cambodia policy update",
+                "url": "https://example.org/policy",
+                "seendate": "20261206T101500Z",
+                "language": "English",
+            }]}
+
+    class FakeSession:
+        def __init__(self):
+            self.call = None
+
+        def get(self, url, **kwargs):
+            self.call = (url, kwargs)
+            return FakeResponse()
+
+    session = FakeSession()
+    items = fetch_gdelt_articles(session=session)
+    assert len(items) == 1
+    assert session.call[1]["params"]["mode"] == "ArtList"
+    assert session.call[1]["params"]["format"] == "json"
+    assert session.call[1]["params"]["maxrecords"] == 50
+    assert session.call[1]["params"]["timespan"] == "24h"
+    assert session.call[1]["timeout"] == (5, 18)

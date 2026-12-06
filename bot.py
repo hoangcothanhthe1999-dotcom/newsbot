@@ -1587,6 +1587,9 @@ def fetch_global_discovery(key="gdelt:cambodia"):
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < 900:
         return cache.get("items", [])
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
     try:
         items = fetch_gdelt_articles()
         _feed_cache[key] = {"items": items, "at": time.time()}
