@@ -43,6 +43,27 @@ def _row(bot, key):
     return next(row for row in bot.source_health_snapshot() if row["key"] == key)
 
 
+def test_retired_health_history_is_not_in_current_inventory(bot):
+    bot.ALL_FEEDS = ["src:https://active.example/news"]
+    bot.PX_NEED = set()
+    bot.STATE["health"].update({
+        "src:https://retired.example/news": {"last_attempt": 1},
+        "https://retired.example/feed.xml": {"last_attempt": 1},
+        "px:RETIRED": {"last_attempt": 1},
+        "tgch:retired_channel": {"last_attempt": 1},
+    })
+    bot.mark_ok("src:https://active.example/news", item_count=2)
+
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert "src:https://active.example/news" in rows
+    assert rows["src:https://active.example/news"]["status"] == "healthy"
+    assert "src:https://retired.example/news" not in rows
+    assert "rss:https://retired.example/feed.xml" not in rows
+    assert "px:RETIRED" not in rows
+    assert "tgch:retired_channel" not in rows
+
+
 def test_rss_with_new_items_is_healthy(bot):
     bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
     bot.mark_ok("https://rss.example/feed.xml", item_count=3)
