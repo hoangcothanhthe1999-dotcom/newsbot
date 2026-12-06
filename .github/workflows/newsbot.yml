@@ -6,6 +6,7 @@ on:
   # Các phiên bù ngắn giúp tin buổi tối/đêm không quá 6 giờ trước lần quét kế tiếp.
   schedule:
     - cron: "4 10,14,18,22 * * *"
+    - cron: "4 23 * * *"       # 06:04 giờ Việt Nam: kích hoạt phiên riêng để xả hàng đợi buổi sáng
 
 concurrency:
   group: newsbot              # chỉ 1 phiên chạy cùng lúc, phiên sau xếp hàng nối tiếp
