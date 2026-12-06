@@ -348,7 +348,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
     # Các đầu mối quốc tế có giá trị đã xuất hiện trong bộ sự kiện đối chứng; fetcher vẫn phải tự kiểm tra robots.
     {"name": "GDCE – Cổng thống kê thương mại quốc tế", "url": "https://stats.customs.gov.kh/en"},
-    {"name": "Tổng thống Pháp – Élysée", "url": "https://www.elysee.fr/en"},
+    {"name": "Phủ Tổng thống Pháp – Élysée", "url": "https://www.elysee.fr/en"},
     {"name": "Tổ chức Quốc tế Pháp ngữ (OIF)", "url": "https://www.francophonie.org/"},
     {"name": "Thủ tướng Canada – RSS tin tức", "url": "https://pm.gc.ca/en/news.rss"},
 ]
