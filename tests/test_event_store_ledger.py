@@ -804,3 +804,25 @@ def test_domain_writer_cannot_create_virtual_table(tmp_path):
         assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+
+def test_domain_writer_cannot_load_sqlite_extensions(tmp_path):
+    connection = _db(tmp_path / "ledger-load-extension-deny.sqlite")
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            _append(
+                connection,
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="now",
+                actor_id=None,
+                objects=[LedgerObject("sample_fact", "F1")],
+                write=lambda db, seq: db.execute("SELECT load_extension('untrusted')"),
+            )
+        assert connection.execute(
+            "SELECT last_ledger_seq FROM ledger_clock"
+        ).fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+    finally:
+        connection.close()

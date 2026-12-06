@@ -654,6 +654,8 @@ def append_batch(
         def authorize_writer(action: int, arg1: str | None, arg2: str | None, database: str | None, source: str | None) -> int:
             if action in {sqlite3.SQLITE_TRANSACTION, sqlite3.SQLITE_SAVEPOINT, sqlite3.SQLITE_PRAGMA} or action in ddl_actions:
                 return sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() == "load_extension":
+                return sqlite3.SQLITE_DENY
             if action in {sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}:
                 return sqlite3.SQLITE_DENY
             if action == sqlite3.SQLITE_INSERT and (arg1 in protected_tables or arg1 not in allowed_insert_tables):
