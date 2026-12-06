@@ -79,17 +79,19 @@ def test_gdelt_fetch_uses_bounded_recent_query_without_live_network():
 
     class FakeSession:
         def __init__(self):
-            self.call = None
+            self.params: dict[str, object] = {}
+            self.timeout: tuple[int, int] | None = None
 
         def get(self, url, **kwargs):
-            self.call = (url, kwargs)
+            self.params = kwargs["params"]
+            self.timeout = kwargs["timeout"]
             return FakeResponse()
 
     session = FakeSession()
     items = fetch_gdelt_articles(session=session)
     assert len(items) == 1
-    assert session.call[1]["params"]["mode"] == "ArtList"
-    assert session.call[1]["params"]["format"] == "json"
-    assert session.call[1]["params"]["maxrecords"] == 50
-    assert session.call[1]["params"]["timespan"] == "24h"
-    assert session.call[1]["timeout"] == (5, 18)
+    assert session.params["mode"] == "ArtList"
+    assert session.params["format"] == "json"
+    assert session.params["maxrecords"] == 50
+    assert session.params["timespan"] == "24h"
+    assert session.timeout == (5, 18)
