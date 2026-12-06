@@ -505,9 +505,29 @@ def test_event_update_golden_matrix_has_16_unique_cases_and_explicit_expectation
     cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(cases) == 16
     assert len({case["id"] for case in cases}) == 16
-    required = {"id", "scenario", "title", "facts", "expected", "must_preserve"}
+    required = {
+        "id", "scenario", "title", "facts", "expected_classification",
+        "expected_policy_action", "expected_verification_status", "must_preserve",
+    }
     assert all(required <= set(case) for case in cases)
     assert all(case["facts"] and case["must_preserve"] for case in cases)
+    classifications = {
+        "new_event", "duplicate", "substantive_update", "correction", "reaction",
+    }
+    policy_actions = {
+        "eligible_for_existing_send_gate", "record_only", "manual_review", "hold_unverified",
+    }
+    verification_statuses = {"unverified", "partially_verified", "verified", "disputed", "retracted"}
+    assert all(case["expected_classification"] in classifications for case in cases)
+    assert all(case["expected_policy_action"] in policy_actions for case in cases)
+    assert all(case["expected_verification_status"] in verification_statuses for case in cases)
+    by_id = {case["id"]: case for case in cases}
+    assert by_id["EU06"]["expected_classification"] == "duplicate"
+    assert by_id["EU06"]["expected_policy_action"] == "record_only"
+    assert by_id["EU15"]["expected_policy_action"] == "manual_review"
+    assert by_id["EU15"]["expected_verification_status"] == "disputed"
+    assert by_id["EU16"]["expected_policy_action"] == "hold_unverified"
+    assert by_id["EU16"]["expected_verification_status"] == "unverified"
 
 
 def test_append_batch_commits_all_rows_together(tmp_path):
