@@ -750,3 +750,33 @@ def test_legacy_ledger_without_schema_version_is_rejected_before_ddl(tmp_path):
     after = connection.execute("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").fetchall()
     assert after == before
     connection.close()
+
+
+def test_object_manifest_rejects_non_unique_object_key_and_rolls_back(tmp_path):
+    connection = _db(tmp_path / "non-unique-object-key.sqlite")
+    try:
+        def write(db, seq):
+            db.execute(
+                "INSERT INTO sample_fact VALUES (?,?,?)",
+                ("F1", "shared-value", seq),
+            )
+
+        with pytest.raises(sqlite3.IntegrityError, match="mapped object key is not unique"):
+            _append(
+                connection,
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="now",
+                actor_id=None,
+                objects=[LedgerObject("sample_fact", "shared-value")],
+                object_table_map={"sample_fact": ("sample_fact", "value")},
+                write=write,
+            )
+
+        assert connection.execute(
+            "SELECT last_ledger_seq FROM ledger_clock"
+        ).fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
+    finally:
+        connection.close()
