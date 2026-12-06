@@ -168,6 +168,28 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
     assert got == []
 
 
+def test_khmer_anchor_recovers_additional_national_interest_ledger_items(bot):
+    got = run(bot, [
+        ("យុវជនខ្មែរម្នាក់ទៀត ត្រូវបានសាច់ញាតិអះអាងថា កំពុងចាញ់បោកមេខ្យល់ទៅរុស្ស៊ី និងអំពាវនាវឲ្យថ្នាក់ដឹកនាំជួយអន្តរាគមន៍វិលត្រឡប់មកវិញ",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/russia-recruitment"),
+        ("ក្រសួងការបរទេស បញ្ជាក់ឡើងវិញនូវការប្តេជ្ញាចិត្តឥតងាករេរបស់កម្ពុជា ចំពោះសេចក្តីថ្លែងការណ៍រួមទីក្រុងគូឡាឡាំពួ",
+         "dap-news.com", "https://dap-news.com/2026/12/06/kuala-lumpur-joint-statement"),
+        ("កម្ពុជា ពង្រឹងវិធានការទប់ស្កាត់ ការនាំចូល ការស្តុកទុក និងកែច្នៃសំណល់បរិក្ខារអគ្គិសនី និងអេឡិចត្រូនិក",
+         "dap-news.com", "https://dap-news.com/2026/12/06/e-waste-import"),
+        ("១១ខែ ពន្ធដារប្រមូលចំណូលឱ្យជាតិ បាន ៣ ៦៧៨លានដុល្លារ ស្មើជិត៩៧ភាគរយនៃផែនការ",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/tax-revenue"),
+        ("គយ សម្រេចកែសម្រួលការបិទត្រាពន្ធគយលើមុខទំនិញមួយចំនួន",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/customs-tax-stamp"),
+        ("សម្តេចតេជោ ហ៊ុន សែន៖ កម្ពុជា ចាកចេញពីចំណាត់ក្រុមប្រទេសអភិវឌ្ឍន៍តិចតួចនៅឆ្នាំ២០២៩ គឺដើម្បីពង្រឹងភាពធន់របស់ខ្លួន",
+         "cnc.com.kh", "https://cnc.com.kh/2026/12/06/ldc-graduation"),
+        ("សម្តេចតេជោ ហ៊ុន សែន កោតសរសើរ រាជរដ្ឋាភិបាល ដែលប្រឹងប្រែងធានាស្ថិរភាព និងភាពធន់នៃសាច់ប្រាក់ ខណៈកម្ពុជាជួបសភាពការណ៍ចល័តជាច្រើន ទាំងវិបត្តិហិរញ្ញវត្ថុ",
+         "cnc.com.kh", "https://cnc.com.kh/2026/12/06/liquidity-resilience"),
+        ("សម្តេចធិបតី ហ៊ុន ម៉ាណែត ណែនាំឱ្យបន្តចាត់ទុកសុវត្ថិភាព និងសន្តិសុខអាកាសចរណ៍ជាអាទិភាពចម្បង",
+         "dap-news.com", "https://dap-news.com/2026/12/06/aviation-security"),
+    ])
+    assert len(got) == 8
+
+
 def test_khmer_anchor_does_not_bypass_unlisted_channel_or_plain_keyword(bot):
     title = "លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជា"
     got = run(bot, [(title, "t.me", "https://t.me/unlistedchannel/1")])
