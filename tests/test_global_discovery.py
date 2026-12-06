@@ -21,6 +21,7 @@ def bot_module(monkeypatch, tmp_path):
 from global_discovery import (
     GDELT_QUERY,
     GOOGLE_NEWS_DISCOVERY_QUERIES,
+    GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES,
     normalize_gdelt_articles,
 )
 
@@ -32,6 +33,15 @@ def test_discovery_queries_cover_multiple_publisher_languages():
     assert "កម្ពុជា" in GDELT_QUERY
     assert "柬埔寨" in GDELT_QUERY
     assert "กัมพูชา" in GDELT_QUERY
+
+
+def test_khmer_discovery_has_separate_queries_for_priority_topics():
+    joined = " ".join(GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES)
+    assert len(GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES) >= 5
+    assert all(any("\u1780" <= char <= "\u17ff" for char in query) for query in GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES)
+    for term in ("ក្រសួងការពារជាតិ", "ព្រំដែនកម្ពុជា", "ធនាគារជាតិនៃកម្ពុជា",
+                 "ការឆបោកតាមអនឡាញ", "ព្រះរាជក្រឹត្យ"):
+        assert term in joined
 
 
 def test_gdelt_normalizes_article_metadata_and_timestamp():
@@ -112,7 +122,7 @@ def test_gdelt_fetch_uses_bounded_recent_query_without_live_network():
     assert len(items) == 1
     assert session.params["mode"] == "ArtList"
     assert session.params["format"] == "json"
-    assert session.params["maxrecords"] == 50
+    assert session.params["maxrecords"] == 250
     assert session.params["timespan"] == "24h"
     assert session.timeout == (5, 18)
 
@@ -142,7 +152,6 @@ def test_gdelt_accepts_iso_timestamp_and_discards_missing_or_malformed_dates():
     assert items[0]["ts"] > 0
 
 
-
 def test_global_discovery_urls_are_cambodia_only_and_url_encoded(bot_module):
     urls = bot_module.global_discovery_urls("campuchia")
     assert "gdelt:cambodia" in urls
@@ -150,6 +159,11 @@ def test_global_discovery_urls_are_cambodia_only_and_url_encoded(bot_module):
     assert len(google_urls) == len(GOOGLE_NEWS_DISCOVERY_QUERIES)
     decoded_queries = [parse_qs(urlparse(url).query)["q"][0] for url in google_urls]
     assert any("កម្ពុជា" in query for query in decoded_queries)
+    khmer_urls = google_urls[-len(GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES):]
+    khmer_queries = [parse_qs(urlparse(url).query)["q"][0] for url in khmer_urls]
+    assert all(any("\u1780" <= char <= "\u17ff" for char in query) for query in khmer_queries)
+    # Khmer terms use the en-US locale transport because no Khmer edition is configured.
+    assert all(parse_qs(urlparse(url).query)["hl"] == ["en-US"] for url in khmer_urls)
     assert bot_module.global_discovery_urls("quoc_te") == []
 
 
