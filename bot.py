@@ -278,6 +278,14 @@ def load_state():
             })
         st["meta"]["seed_ministry_information_telegram"] = 1
 
+    # Migration one-time: thêm kênh AKP kể cả state cũ đã có channels nhưng thiếu seeded_ch.
+    if not st["meta"].get("seed_akp_channel_20261207"):
+        channel = {"u": "TheAKP", "title": "AKP News – Thông tấn xã Campuchia", "official": True}
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        if channel["u"].lower() not in existing_channels:
+            st["channels"].append(channel)
+        st["meta"]["seed_akp_channel_20261207"] = 1
+
     # Migration one-time: seed các kênh chính thức mới cho state cũ chưa có seeded_ch.
     if not st["meta"].get("seed_official_channels_20261201"):
         new_official_channels = [
