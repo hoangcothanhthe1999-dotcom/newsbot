@@ -350,6 +350,10 @@ def load_state():
                                   if isinstance(k, str) and isinstance(v, dict)}
     if not isinstance(st["discovery_publisher_probes"], list):
         st["discovery_publisher_probes"] = []
+    for record in st["discovery_publishers"].values():
+        if not isinstance(record.get("seen_ids"), list):
+            record["seen_ids"] = []
+        record["seen_ids"] = [str(value) for value in record["seen_ids"] if value][:12]
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
     st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
@@ -427,11 +431,14 @@ def prune_state():
             for domain, record in publishers.items():
                 if not isinstance(record, dict) or is_vn(str(domain)):
                     continue
-                last_seen = float(record.get("last_seen") or 0)
-                status = record.get("status")
-                if now - last_seen > 30 * 86400:
+                try:
+                    last_seen = float(record.get("last_seen") or 0)
+                except (TypeError, ValueError, OverflowError):
                     continue
-                record["seen_ids"] = list(dict.fromkeys(record.get("seen_ids", [])))[-12:]
+                if not 0 < last_seen <= now + 600 or now - last_seen > 30 * 86400:
+                    continue
+                seen_ids = record.get("seen_ids")
+                record["seen_ids"] = list(dict.fromkeys(seen_ids))[-12:] if isinstance(seen_ids, list) else []
                 if status == "active" and now - last_seen > 30 * 86400:
                     continue
                 kept_publishers[domain] = record
@@ -1243,6 +1250,11 @@ def source_health_inventory():
             if url:
                 add("src:" + url, source.get("name") or domain_of(url), "source",
                     disabled=source.get("disabled", False))
+
+    for domain, record in STATE.get("discovery_publishers", {}).items():
+        if isinstance(record, dict) and record.get("status") == "active" and record.get("home_url"):
+            url = str(record["home_url"])
+            add("src:" + url, record.get("source_name") or domain, "discovered_source")
 
     for resolved in STATE.get("resolved", {}).values():
         if isinstance(resolved, dict) and resolved.get("type") == "rss" and resolved.get("url"):
