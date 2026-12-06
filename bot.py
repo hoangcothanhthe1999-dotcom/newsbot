@@ -1832,8 +1832,7 @@ def _configured_publisher_domains():
     known = set()
     for raw in list(ALL_FEEDS) + ["src:" + str(site.get("url", "")) for site in OFFICIAL_SITES]:
         url = str(raw)
-        if url.startswith("src:"):
-            url = url[4:]
+        url = url.removeprefix("src:")
         domain = _discovery_publisher_domain(domain_of(url))
         if domain:
             known.add(domain)
