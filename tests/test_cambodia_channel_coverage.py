@@ -1,6 +1,7 @@
+import importlib
 import time
 
-import bot
+bot = importlib.import_module("bot")
 
 
 KHMER_KIRIPOST_HEADLINE = (
