@@ -2355,16 +2355,16 @@ CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh"
 CAMBODIA_KH_PATTERNS = [
     # Lãnh đạo cấp cao / cứu công dân khỏi mạng lưới lừa đảo, tuyển mộ chiến sự
     "ហ៊ុន ម៉ាណែត + អ៊ុយក្រែន", "ហ៊ុន ម៉ាណែត + បោកបញ្ឆោត",
-    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី", "ឯកអគ្គរដ្ឋទូត + អាម៉េរិក",
+    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី",
     # Biên giới, quốc phòng và tập trận
     "សាធារណការ + ព្រំដែន", "ព្រំដែន + កម្ពុជា",
     "ហ៊ុន សែន + អាវុធ", "សមយុទ្ធ + នាគមាស",
     "រុស្ស៊ី + អ៊ុយក្រែន + ពលរដ្ឋ",
     # Chính sách thương mại / tài chính và đầu tư công nghiệp cấp quốc gia
     "ពន្ធគយ + កម្ពុជា", "វង្សី វិស្សុត + វិនិយោគ",
-    "ធនាគារជាតិ + កិច្ចប្រជុំ",
+
     # Dự án hợp tác quốc tế quy mô lớn gắn trực tiếp với Phnom Penh
-    "សហភាពអឺរ៉ុប + ភ្នំពេញ",
+    "សហភាពអឺរ៉ុប + ទឹកស្អាត",
 
 ]
 CAMBODIA_KH_CHANNELS = {"kiripostkhmer", "freshnewsasia"}
