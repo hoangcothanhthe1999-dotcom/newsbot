@@ -91,6 +91,7 @@ def test_tin_gnews_cua_trang_chinh_thuc_campuchia_qua_scope(bot, domain):
         "adb.org.evil.example",
         "worldbank.org.evil.example",
         "asean.org.evil.example",
+        "opendevelopmentcambodia.net",
     ],
 )
 def test_tin_gnews_la_van_bi_loai(bot, domain):
