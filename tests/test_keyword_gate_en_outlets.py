@@ -94,3 +94,52 @@ def test_plain_keyword_does_not_bypass_gate_for_listed_outlets(bot):
 def test_kiripost_short_domain_is_listed(bot):
     got = run(bot, [("Funan Techo canal works advance", "kiripo.st", "https://kiripo.st/abc")])
     assert got == ["Funan Techo canal works advance"]
+
+
+def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
+    got = run(bot, [
+        ("BREAKING៖ លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជាដែលត្រូវបានបង្ខំឱ្យចូលរួមក្នុងសង្គ្រាមនៅអ៊ុយក្រែន",
+         "t.me", "https://t.me/kiripostkhmer/6808"),
+        ("លោកនាយករដ្ឋមន្ត្រី ហ៊ុន ម៉ាណែត បានបញ្ជាឱ្យអាជ្ញាធរជួយសង្គ្រោះពលរដ្ឋខ្មែរជាបន្ទាន់ ដែលត្រូវបានបោកបញ្ឆោតដោយបណ្តាញជ្រើសរើសបុគ្គលិកក្លែងក្លាយនៅប",
+         "t.me", "https://t.me/kiripostkhmer/6810"),
+        ("លោក Igor Driesmans ឯកអគ្គរដ្ឋទូតសហភាពអឺរ៉ុប បានប្រកាន់ជំហរដែលអះអាងថា រុស្ស៊ីកំពុងជ្រើសរើសពលរដ្ឋកម្ពុជាឱ្យទៅប្រយុទ្ធនៅអ៊ុយក្រែន ដោយលើកភស្តុតា",
+         "t.me", "https://t.me/kiripostkhmer/6811"),
+        ("ឯកអគ្គរដ្ឋទូតអាម៉េរិកថ្មីមើលឃើញសក្តានុពលវិស័យ AI ពាណិជ្ជកម្មអនឡាញ និងអាកាសចរណ៍នៅកម្ពុជា តែមិនបាននិយាយពីការដំឡើងពន្ធនាំចូល",
+         "t.me", "https://t.me/kiripostkhmer/6809"),
+        ("ការស្ទង់មតិ៖ តើអ្នកទុកចិត្តប្រទេសណាខ្លាំងបំផុតក្នុងនាមជាដៃគូរបស់កម្ពុជា?",
+         "t.me", "https://t.me/kiripostkhmer/6813"),
+        ("រដ្ឋមន្ត្រីសាធារណការ និងអភិបាលខេត្តស្វាយរៀង ចុះពិនិត្យហេដ្ឋារចនាសម្ព័ន្ធតាមបណ្តោយព្រំដែនកម្ពុជា-វៀតណាម",
+         "kampucheathmey.com", "https://www.kampucheathmey.com/local-news/1224671"),
+    ])
+    assert len(got) == 6
+
+
+def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot):
+    got = run(bot, [
+        ("ក្លឹបធរណីវិទ្យាកម្ពុជារៀបចំកម្មវិធីប្រកួតប្រជែងរូបវិទ្យាឆ្នាំ២០២៦លើកទី២",
+         "t.me", "https://t.me/kiripostkhmer/6799"),
+        ("កូកា-កូឡា ខ្មែរ ជួយគាំទ្រដល់គ្រួសារខ្មែរចំនួន ៣,០០០ គ្រួសារ",
+         "t.me", "https://t.me/kiripostkhmer/6801"),
+        ("ការតាំងពិព័រណ៍គ្រឿងអលង្ការដែលមានអាយុកាលជាង ២ ៣០០ ឆ្នាំ នៅសារមន្ទីរជាតិកម្ពុជា",
+         "t.me", "https://t.me/kiripostkhmer/6807"),
+        ("កោះរ៉ុងហាមឃាត់ការជក់បារីនៅតាមឆ្នេរខ្សាច់ និងទីតាំងផ្សេងទៀត",
+         "t.me", "https://t.me/kiripostkhmer/6812"),
+        ("ពលរដ្ឋ៣សហគមន៍នៅភ្នំពេញទទូចអាជ្ញាធរពន្លឿនការចេញបណ្ណកម្មសិទ្ធិដីធ្លី",
+         "t.me", "https://t.me/kiripostkhmer/6802"),
+        ("មានគេផ្តល់ការងារនៅក្រៅប្រទេស? ពិនិត្យជាមុនសិន មុនពេលចេញដំណើរ។",
+         "t.me", "https://t.me/kiripostkhmer/6815"),
+    ])
+    assert got == []
+
+
+def test_khmer_anchor_does_not_bypass_unlisted_channel_or_plain_keyword(bot):
+    title = "លោក ហ៊ុន ម៉ាណែត បញ្ជាឱ្យអន្តរាគមន៍សង្គ្រោះពលរដ្ឋកម្ពុជា"
+    got = run(bot, [(title, "t.me", "https://t.me/unlistedchannel/1")])
+    assert got == []
+
+    kw = "Bitcoin"
+    bot.STATE["kx"][kw] = {"smart": False, "title": "Bitcoin", "vi": [], "gq": [], "en": ["Bitcoin"],
+                           "desc": "Bitcoin", "lang": "en", "native": [], "v": 2}
+    now = 1_000_000.0
+    it = item(now, title, "t.me", "https://t.me/kiripostkhmer/6808")
+    assert bot.collect_keyword(kw, {"tgch:x": [it]}, now) == []
