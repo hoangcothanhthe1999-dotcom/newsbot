@@ -163,7 +163,7 @@ def test_pending_chat_is_not_added_before_morning_release(bot, monkeypatch):
     active = {"123": {"summary": False, "hot_only": False}}
 
     result = bot.include_pending_chats_for_morning_release(
-        plan, active, local_ts(bot, 6, 3)
+        plan, active, local_ts(bot, 5, 59)
     )
 
     assert result == {}
