@@ -1,0 +1,62 @@
+import pytest
+
+from global_discovery import (
+    GOOGLE_NEWS_DISCOVERY_QUERIES,
+    GDELT_QUERY,
+    normalize_gdelt_articles,
+)
+
+
+def test_discovery_queries_cover_multiple_publisher_languages():
+    langs = {lang for lang, _query in GOOGLE_NEWS_DISCOVERY_QUERIES}
+    assert {"en", "th", "zh", "ko", "ja", "fr", "ru", "id", "ms", "ar"} <= langs
+    assert all(query.strip() for _lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES)
+    assert "កម្ពុជា" in GDELT_QUERY
+    assert "柬埔寨" in GDELT_QUERY
+    assert "กัมพูชา" in GDELT_QUERY
+
+
+def test_gdelt_normalizes_article_metadata_and_timestamp():
+    payload = {"articles": [{
+        "title": "Cambodia border talks resume",
+        "url": "https://example.org/news/1",
+        "domain": "example.org",
+        "seendate": "20261206T101500Z",
+        "language": "English",
+    }]}
+    items = normalize_gdelt_articles(payload)
+    assert len(items) == 1
+    item = items[0]
+    assert item["title"] == "Cambodia border talks resume"
+    assert item["link"] == "https://example.org/news/1"
+    assert item["domain"] == "example.org"
+    assert item["ts"] > 0
+    assert item["discovery"] == "gdelt"
+    assert item["gnews"] is False
+    assert item["lang"] == "en"
+
+
+def test_gdelt_classifies_vietnamese_publishers_without_blocking_them():
+    payload = {"articles": [{
+        "title": "Cambodia trade update",
+        "url": "https://publisher.com.vn/story",
+        "seendate": "20261206T101500Z",
+        "language": "English",
+    }]}
+    assert normalize_gdelt_articles(payload)[0]["vn"] is True
+
+
+def test_gdelt_discards_invalid_urls_and_duplicate_links():
+    payload = {"articles": [
+        {"title": "Bad URL", "url": "javascript:alert(1)"},
+        {"title": "First", "url": "https://example.org/a"},
+        {"title": "Duplicate", "url": "https://example.org/a"},
+        {"title": "", "url": "https://example.org/b"},
+    ]}
+    items = normalize_gdelt_articles(payload)
+    assert [item["title"] for item in items] == ["First"]
+
+
+def test_gdelt_rejects_unexpected_payload_shape():
+    with pytest.raises(ValueError):
+        normalize_gdelt_articles({"articles": {}})
