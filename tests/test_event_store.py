@@ -527,6 +527,7 @@ def test_event_update_golden_matrix_has_16_unique_cases_and_explicit_expectation
     assert by_id["EU06"]["expected_policy_action"] == "record_only"
     assert by_id["EU15"]["expected_policy_action"] == "manual_review"
     assert by_id["EU15"]["expected_verification_status"] == "disputed"
+    assert by_id["EU16"]["expected_classification"] == "substantive_update"
     assert by_id["EU16"]["expected_policy_action"] == "hold_unverified"
     assert by_id["EU16"]["expected_verification_status"] == "unverified"
 
