@@ -4585,7 +4585,7 @@ def format_item_batch_groups(entries, limit=3600):
     groups, current_entries, current_text = [], [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
-        separator = "\\n\\n" if current_text else ""
+        separator = "\n\n" if current_text else ""
         if current_text and len(current_text) + len(separator) + len(item_text) > limit:
             groups.append((current_text, current_entries))
             current_entries, current_text, separator = [], "", ""
@@ -4738,7 +4738,7 @@ def run_cycle():
                     cs["init"][key] = True
                     new_tags.add(tag)
                 for it in items:
-                    if it["id"] in cs["sent"]:
+                    if it["id"] in cs["sent"] or it["id"] in cs.get("pending", {}):
                         continue
                     cand.setdefault(it["id"], [it, set()])[1].add(tag)
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
