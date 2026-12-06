@@ -30,6 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from sources import TOPICS
 
 try:
@@ -1581,6 +1582,26 @@ def _fetch_feed(url):
     return items
 
 
+def fetch_global_discovery(key="gdelt:cambodia"):
+    """Tầng phát hiện GDELT: nguồn mở rộng, không phụ thuộc danh mục publisher."""
+    cache = _feed_cache.get(key, {})
+    if cache and time.time() - cache.get("at", 0) < 900:
+        return cache.get("items", [])
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
+    try:
+        items = fetch_gdelt_articles()
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        mark_ok(key, item_count=len(items))
+        stat_src(key, items=items)
+        return items
+    except Exception as exc:
+        mark_fail(key, f"GDELT discovery: {type(exc).__name__}: {exc}")
+        stat_src(key, err=exc)
+        return cache.get("items", [])
+
+
 def fetch_many(urls, prefer_cache=0):
     """prefer_cache = số giây: nguồn nào vòng quét nền vừa tải trong khoảng đó thì dùng luôn (tìm kiếm nhanh)."""
     urls = list(dict.fromkeys(urls))
@@ -1590,6 +1611,8 @@ def fetch_many(urls, prefer_cache=0):
         c = _feed_cache.get(u)
         if prefer_cache and c and time.time() - c.get("at", 0) < prefer_cache:
             return c.get("items", [])
+        if u == "gdelt:cambodia":
+            return fetch_global_discovery(u)
         return fetch_feed(u)
     with ThreadPoolExecutor(max_workers=24) as ex:
         for url, items in zip(urls, ex.map(get, urls)):
@@ -1748,9 +1771,16 @@ def topic_feeds(key):
     return list(dict.fromkeys(feeds))
 
 
+def global_discovery_urls(key):
+    """Truy vấn phát hiện rộng đa ngôn ngữ; không dùng danh sách domain làm điều kiện."""
+    if key != "campuchia":
+        return []
+    return [gnews_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
+
+
 def topic_urls(key, intl=True):
     t = TOPICS[key]
-    return topic_feeds(key) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl)
+    return topic_feeds(key) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
 
 
 SENTENCE_START = re.compile(r"^(tin|tin tức|thông tin|tình hình|diễn biến|liên quan|cập nhật|theo dõi|các|những|về|bài)\b")
@@ -2075,6 +2105,15 @@ def collect_topic(key, fetched, now, max_age=None):
     for u in topic_gnews(key, True):
         for it in fetched.get(u, []):
             if flt and u not in base and not any_match_ml(flt, it["title"]):
+                continue
+            res.append(it)
+    # Lớp phát hiện toàn cầu độc lập: không yêu cầu publisher/domain có trong sources.py.
+    # Không cho báo Việt Nam lọt qua đường discovery; dùng đúng bộ nhận diện miền hiện hành.
+    # Ứng viên còn lại vẫn đi qua AI relevance, event dedupe và quy tắc tuổi tin hiện hành.
+    for u in global_discovery_urls(key):
+        for it in fetched.get(u, []):
+            domain = str(it.get("domain") or domain_of(str(it.get("link") or ""))).lower()
+            if it.get("vn") or is_vn(domain):
                 continue
             res.append(it)
     return [it for it in res if fresh(it, now, max_age)]
