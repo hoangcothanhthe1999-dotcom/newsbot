@@ -38,7 +38,6 @@ except ImportError:
     LANG_SOURCES = {}
 try:
     from sources import (
-        TRUSTED_DOMAINS,
         CAMBODIA_EN_CHANNELS,
         CAMBODIA_EN_OUTLETS,
         DEFAULT_CHANNELS,
@@ -51,6 +50,7 @@ try:
         PROBATION_URLS,
         STATEMENT_WORDS,
         TG_PRESET_SEARCHES,
+        TRUSTED_DOMAINS,
     )
 except ImportError:
     OFFICIAL_SITES, OFFICIAL_DOMAINS, MAINSTREAM_KH, STATEMENT_WORDS = [], [], [], []
