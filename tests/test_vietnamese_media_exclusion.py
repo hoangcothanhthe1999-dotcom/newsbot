@@ -60,6 +60,45 @@ def test_global_domain_denylist_is_removed_and_reputation_metadata_is_non_blocki
     item = {"domain": "unknown-publisher.example", "vn": False, "gnews": True}
     assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
 
+def test_youtube_story_passes_topic_subscription_and_event_dedupe_still_works(bot, monkeypatch):
+    now = 1_800_000_000
+    story = {
+        "id": "mbc-video-1",
+        "title": "Cambodia ambassador reports success in online scam crackdown with Korea",
+        "desc": "Cambodia and Korea cooperate to combat online scams",
+        "domain": "youtube.com",
+        "source": "MBC Gangwon Yeongdong",
+        "link": "https://www.youtube.com/watch?v=example",
+        "ts": now,
+        "vn": False,
+        "gnews": True,
+        "lang": "en",
+    }
+    monkeypatch.setattr(bot, "eff_topics", lambda _chat: ["campuchia"])
+    monkeypatch.setattr(bot, "collect_topic", lambda *_args, **_kwargs: [story])
+    chat = {
+        "scope": {"vn": True, "intl": True, "trusted": True},
+        "langs": [],
+        "keywords": [],
+        "sources": [],
+    }
+
+    subscriptions = bot.chat_subs(chat, {}, now=now)
+    assert subscriptions[0][2] == [story]
+
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries: (entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _recent: (entries, []))
+    state = {"_id": "test", "titles": [], "sent": {}}
+    first = bot.filter_new(state, {}, [(story, {"t:campuchia"})], now)
+    assert len(first) == 1
+
+    state["titles"] = [[list(bot.title_tokens(story["title"])), now, story["title"]]]
+    duplicate = {**story, "id": "mbc-video-duplicate"}
+    second = bot.filter_new(state, {}, [(duplicate, {"t:campuchia"})], now + 1)
+    assert second == []
+    assert state["sent"]["mbc-video-duplicate"] == now + 1
+
+
 def test_custom_source_receive_all_is_not_hard_blocked_by_domain(bot, monkeypatch):
     url = "https://vnexpress.net/rss"
     item = {"domain": "vnexpress.net", "vn": True, "title": "Cambodia border report"}
