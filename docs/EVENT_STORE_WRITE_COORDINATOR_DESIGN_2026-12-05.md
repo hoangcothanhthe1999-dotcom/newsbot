@@ -231,3 +231,15 @@ Validation for the current uncommitted slice:
 - A previous CI run on the intermediate virtual-table patch failed two assertions: the AST inventory had become stale after line shifts, and SQLite's virtual-table drop denial surfaced a platform-specific error message. The inventory was synchronized and the drop test now asserts SQLITE_AUTH plus table preservation. The corrected exact HEAD CI is green.
 
 **Limitations unchanged:** this is write-boundary hardening only. It does not integrate the ledger kernel with EventStore/T06, resolve ACTOR eligibility/authentication, add database-wide ledger_seq to domain rows, or implement as-of projections. A1 remains **NOT PASSED**. No Telegram, bot, workflow, secret, runtime-state or production database changes.
+
+
+## 15. Implementation slice 7 - coordinator-owned ledger batch API (2026-12-06)
+
+- Added SQLiteWriteCoordinator.run_ledger_batch(). The coordinator starts BEGIN IMMEDIATE, retains ownership of the same connection, commits on success and rolls back on any exception/commit failure.
+- The ledger kernel receives the coordinator-owned connection only through this internal call. The caller-supplied write callback receives the restricted ledger SQL facade, not sqlite3.Connection; transaction controls remain unavailable to the callback.
+- The coordinator materializes object/decision iterables and rejects mapped domain or decision tables outside its own write allowlist before starting the transaction. Ordinary scoped writers cannot be granted ledger_schema_meta, ledger_clock, ledger_entry, ledger_entry_object, decision_record or decision_subject_seq.
+- Regression tests cover a successful coordinated ledger append, rollback of domain row/ledger entry/clock with sequence reuse, nested-batch rejection and owner-allowlist rejection.
+- Focused local EventStore write/ledger tests: **78 passed**; Ruff **PASS**; git diff --check **PASS**.
+- GitHub CI run ID 47655270515 on exact HEAD 9e349bbdfd52fcd170437db528e6e701ac695b9c: **SUCCESS** for Ruff, Pyright and Pytest.
+
+**Integration boundary:** this is now a coordinator-owned ledger batch API prototype, but EventStore.append/append_batch and T06Ledger operations have not yet been routed through it. EventStore v7 domain tables still lack database-wide ledger_seq/FKs; the ledger kernel still has the ACTOR.active contract conflict; H5/H6/P1-R7 and as-of projections remain outstanding. A1 remains **NOT PASSED**. No Telegram, bot, workflow, secret, runtime-state or production database changes.
