@@ -51,7 +51,7 @@ def test_discovery_observes_only_new_non_vietnamese_publisher_domains(bot):
         _item("not-a-domain", "bad"),
     ]}
 
-    bot.observe_discovery_publishers(fetched, now=1_800_000_000)
+    bot.observe_discovery_publishers(fetched, {"a", "b"}, now=1_800_000_000)
 
     registry = bot.STATE["discovery_publishers"]
     assert set(registry) == {"publisher-one.example"}
@@ -218,7 +218,7 @@ def test_blocked_publisher_can_be_reconsidered_after_cooldown(bot):
         "seen_ids": ["a", "b"], "attempts": 1, "next_probe": now - 1,
     }
     url = bot.global_discovery_urls("campuchia")[-1]
-    bot.observe_discovery_publishers({url: [_item(domain, "c")]}, now=now)
+    bot.observe_discovery_publishers({url: [_item(domain, "c")]}, {"c"}, now=now)
 
     assert bot.STATE["discovery_publishers"][domain]["status"] == "candidate"
     assert len(bot.STATE["discovery_publishers"][domain]["seen_ids"]) == 3
@@ -334,3 +334,19 @@ def test_collect_topic_respects_international_gnews_scope(bot, monkeypatch):
 
     assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
     assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
+
+
+def test_discovery_ignores_publishers_without_ai_approved_stories(bot):
+    url = bot.global_discovery_urls("campuchia")[-1]
+    fetched = {url: [
+        _item("irrelevant-publisher.example", "irrelevant-1"),
+        _item("irrelevant-publisher.example", "irrelevant-2"),
+        _item("relevant-publisher.example", "relevant-1"),
+        _item("relevant-publisher.example", "relevant-2"),
+    ]}
+
+    bot.observe_discovery_publishers(
+        fetched, {"relevant-1", "relevant-2"}, now=1_800_000_000
+    )
+
+    assert set(bot.STATE["discovery_publishers"]) == {"relevant-publisher.example"}
