@@ -18,11 +18,11 @@ Parsed Python AST for direct execute/executemany calls whose first argument is a
 | event_store.py:786 | append | dynamic (append(table, record)) | UNRESOLVED | FACT / IDENTITY | manual batch API |
 | event_store_ledger.py:310 | initialize_ledger | ledger_schema_meta | key | LEDGER INTERNAL | not inferred from local AST |
 | event_store_ledger.py:348 | register_actor | actor | actor_id | REGISTRY / IDENTITY | not inferred from local AST |
-| event_store_ledger.py:565 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | not inferred from local AST |
-| event_store_ledger.py:569 | append_batch | ledger_clock | clock_id | LEDGER INTERNAL | kernel sequence advancement |
-| event_store_ledger.py:637 | append_batch | decision_record | decision_id | DECISION | not inferred from local AST |
-| event_store_ledger.py:752 | append_batch | ledger_entry_object | (ledger_seq, object_type, object_id, entry_role) | LEDGER INTERNAL | not inferred from local AST |
-| event_store_ledger.py:771 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | one-time payload-hash finalization |
+| event_store_ledger.py:570 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | not inferred from local AST |
+| event_store_ledger.py:574 | append_batch | ledger_clock | clock_id | LEDGER INTERNAL | kernel sequence advancement |
+| event_store_ledger.py:642 | append_batch | decision_record | decision_id | DECISION | not inferred from local AST |
+| event_store_ledger.py:757 | append_batch | ledger_entry_object | (ledger_seq, object_type, object_id, entry_role) | LEDGER INTERNAL | not inferred from local AST |
+| event_store_ledger.py:776 | append_batch | ledger_entry | ledger_seq | LEDGER INTERNAL | one-time payload-hash finalization |
 | event_store_t06.py:343 | record_candidate | update_evidence | (update_id, article_id) | EVIDENCE LINK (schema partial) | decorated: _coordinated_batch |
 | event_store_t06.py:419 | record_candidate | event_update | update_id | FACT / IDENTITY | decorated: _coordinated_batch |
 | event_store_t06.py:428 | record_candidate | event_update_t06_identity | update_id | FACT / IDENTITY | decorated: _coordinated_batch |
