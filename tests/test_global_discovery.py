@@ -36,13 +36,14 @@ def test_gdelt_normalizes_article_metadata_and_timestamp():
     assert item["lang"] == "en"
 
 
-def test_gdelt_classifies_vietnamese_publishers_without_blocking_them():
+def test_gdelt_preserves_vietnamese_publisher_country_metadata():
     payload = {"articles": [{
         "title": "Cambodia trade update",
         "url": "https://publisher.com.vn/story",
         "seendate": "20261206T101500Z",
         "language": "English",
     }]}
+    # Preserve classification only; this PR does not change publisher-policy decisions.
     assert normalize_gdelt_articles(payload)[0]["vn"] is True
 
 
