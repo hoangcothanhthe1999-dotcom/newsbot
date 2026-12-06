@@ -1278,7 +1278,9 @@ def source_health_snapshot():
     by_key = {row["key"]: row for row in rows}
     proxy_parent = by_key.get("px:docho")
     if proxy_parent:
+        configured_children = {"px:" + str(name) for name in PX_NEED}
         child_issues = [row for row in rows if row["kind"] == "proxy_child"
+                        and row["key"] in configured_children
                         and row["status"] in ("failed", "degraded", "not_reported")]
         if child_issues and proxy_parent["status"] in ("healthy", "no_new_items"):
             proxy_parent["status"] = "degraded"
@@ -1354,12 +1356,8 @@ def fetch_proxy(url):
     if not APPS_PROXY_URL:
         return []
     expected_sources = {str(source).strip() for source in PX_NEED if str(source).strip()}
-    with state_lock:
-        health_keys = tuple(STATE.get("health", {}))
-    expected_sources.update(
-        key[3:] for key in health_keys
-        if key.startswith("px:") and key != url and key[3:]
-    )
+    # Only configured proxy children are required in each payload. Historical health
+    # keys remain visible in the inventory, but must not become permanent expectations.
     source_lookup = {
         source.casefold(): source
         for source in sorted(expected_sources, key=lambda value: (value.casefold(), value))
