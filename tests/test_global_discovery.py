@@ -51,8 +51,8 @@ def test_gdelt_preserves_vietnamese_publisher_country_metadata():
 def test_gdelt_discards_invalid_urls_and_duplicate_links():
     payload = {"articles": [
         {"title": "Bad URL", "url": "javascript:alert(1)"},
-        {"title": "First", "url": "https://example.org/a"},
-        {"title": "Duplicate", "url": "https://example.org/a"},
+        {"title": "First", "url": "https://example.org/a", "seendate": "20261206T101500Z"},
+        {"title": "Duplicate", "url": "https://example.org/a", "seendate": "20261206T101500Z"},
         {"title": "", "url": "https://example.org/b"},
     ]}
     items = normalize_gdelt_articles(payload)
