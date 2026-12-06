@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 @pytest.fixture()
 def bot(monkeypatch, tmp_path):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_publisher")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
