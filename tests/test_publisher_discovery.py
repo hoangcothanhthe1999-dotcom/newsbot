@@ -296,3 +296,41 @@ def test_global_discovery_results_are_not_shared_with_local_only_scope(bot, monk
 
     assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
     assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
+
+
+def test_discovery_does_not_activate_when_robots_blocks_publisher(bot, monkeypatch):
+    now = 1_800_000_000
+    domain = "robots-blocked.example"
+    home = f"https://{domain}/"
+    bot.STATE["discovery_publishers"][domain] = {
+        "status": "candidate", "first_seen": now - 600, "last_seen": now,
+        "seen_ids": ["article-1", "article-2"], "attempts": 0, "next_probe": 0,
+    }
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: True)
+
+    def blocked_fetch(_url):
+        bot.mark_fail("src:" + home, "robots.txt không cho phép theo dõi")
+        return []
+
+    monkeypatch.setattr(bot, "fetch_source", blocked_fetch)
+
+    assert bot.probe_discovery_publishers({}, now=now) == 0
+    record = bot.STATE["discovery_publishers"][domain]
+    assert record["status"] == "blocked"
+    assert record["next_probe"] >= now + 7 * 3600
+    assert "src:" + home not in bot.discovered_publisher_urls()
+
+
+def test_collect_topic_respects_international_gnews_scope(bot, monkeypatch):
+    now = bot.time.time()
+    item = _item("international-only.example", "story")
+    item["ts"] = now - 60
+    intl_url = bot.gnews_url("Cambodia policy", "en")
+    monkeypatch.setattr(bot, "topic_feeds", lambda _key: [])
+    monkeypatch.setattr(bot, "topic_gnews", lambda _key, intl=True: [intl_url] if intl else [])
+    monkeypatch.setattr(bot, "topic_gnews_queries", lambda _topic, intl=True: [("Cambodia policy", "en")] if intl else [])
+    monkeypatch.setattr(bot, "global_discovery_urls", lambda _key: [])
+    fetched = {intl_url: [item]}
+
+    assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
+    assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
