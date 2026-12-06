@@ -2,10 +2,11 @@ name: NewsBot
 
 on:
   workflow_dispatch:          # cho phép bấm "Run workflow" để chạy tay
-  # Bù khung ngoài giờ của dispatcher hiện hữu (UTC; không trùng các lượt 23:04–08:04 UTC).
-  # Các phiên bù ngắn giúp tin buổi tối/đêm không quá 6 giờ trước lần quét kế tiếp.
+  # Các mốc cron dùng UTC; bổ sung phiên 06:04 giờ Việt Nam để giải phóng hàng đợi tin buổi sáng.
+  # Các phiên ngắn giúp quét bù ngoài giờ; concurrency giữ các phiên không chạy đồng thời.
   schedule:
     - cron: "4 10,14,18,22 * * *"
+    - cron: "55 22 * * *"     # 05:55 giờ Việt Nam: phiên 15 phút bao phủ mốc mở hàng đợi 06:04
 
 concurrency:
   group: newsbot              # chỉ 1 phiên chạy cùng lúc, phiên sau xếp hàng nối tiếp
