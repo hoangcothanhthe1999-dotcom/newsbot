@@ -30,7 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-from sources import TOPICS, TRUSTED_DOMAINS
+from sources import TOPICS
 
 try:
     from sources import LANG_SOURCES
