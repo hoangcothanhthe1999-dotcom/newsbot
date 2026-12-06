@@ -156,6 +156,8 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "dap-news.com", "https://dap-news.com/2026/12/06/5g"),
         ("ប្រមុខការទូតអ៉ីរ៉ង់-អារ៉ាប៊ីសាអូឌីត ជួបពិភាក្សាគ្នាក្នុងទីក្រុងដូហា",
          "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/iran-saudi"),
+        ("នាយក CIA អាមេរិក៖ រុស្ស៉ីទំនងជានឹងមិនពិចារណាលើការបិទបញ្ចប់សង្រ្គាមអ៊ុយក្រែនទេ រហូតដល់រដូវផ្ការីកឆ្នាំក្រោយ",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/cia-russia-ukraine"),
         ("អ្នកនេសាទខ្មែរ\u200bម្នាក់\u200bសរសេរលិខិតថ្លែងអំណរគុណដល់កងកម្លាំងសមយុទ្ធនាគមាស ដែលបានជួយសង្គ្រោះរូបលោក",
          "postkhmer.com", "https://postkhmer.com/2026/12/06/fisherman-thanks"),
         ("ការស្ទង់មតិ៖ តើអ្នកទុកចិត្តប្រទេសណាខ្លាំងបំផុតក្នុងនាមជាដៃគូរបស់កម្ពុជា?",
