@@ -63,5 +63,5 @@ def test_ukraine_recruitment_event_keeps_official_claim_and_wire_origin_distinct
     assert by_outlet["Associated Press"]["independence_group"] == by_outlet[
         "South China Morning Post republishing AP"
     ]["independence_group"]
-    assert "not independently verified" in event["summary"]
+    assert "not been independently verified" in event["summary"]
     assert "not as a substantive new development" in event["notes"]
