@@ -98,7 +98,7 @@ jobs:
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
           RUN_MINUTES: ${{ github.event_name == 'schedule' && '15' || '55' }}
           CHECK_INTERVAL: "300"
-          END_TIME_VN: ${{ github.event_name == 'schedule' && '' || '16:15' }} # phiên bù không bị chặn bởi giờ kết thúc ban ngày
+          END_TIME_VN: ${{ github.event_name == 'schedule' && '23:59' || '16:15' }} # phiên bù chạy qua đêm; 23:59 không chặn các khung cron đã chọn
           MAX_AGE_HOURS: "6"
           FETCH_FULLTEXT: "0"       # Boss chỉ cần tiêu đề + link: không mở nội dung bài báo
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}
