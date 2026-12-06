@@ -88,3 +88,24 @@ def test_chat_urls_polls_cambodia_channels_without_keyword_subscription(monkeypa
     }
 
     assert bot.chat_urls(chat) == ["tgch:kiripostkhmer"]
+
+
+def test_cambodia_channel_urls_include_only_enabled_default_channels(monkeypatch):
+    monkeypatch.setattr(
+        bot,
+        "DEFAULT_CHANNELS",
+        [{"u": "kiripostkhmer"}, {"u": "modgovkhm"}],
+    )
+    monkeypatch.setattr(
+        bot,
+        "STATE",
+        {
+            "channels": [
+                {"u": "kiripostkhmer"},
+                {"u": "modgovkhm", "disabled": True},
+                {"u": "custom_unrelated_channel"},
+            ]
+        },
+    )
+
+    assert bot.cambodia_channel_urls() == ["tgch:kiripostkhmer"]
