@@ -4578,17 +4578,17 @@ def is_night_item(it):
 
 
 def should_defer_to_morning(now):
-    """Giữ tin được phát hiện từ 16:00 đến trước 06:04 (giờ VN) để gửi vào phiên sáng."""
+    """Từ 16:00 đến trước 06:00 (giờ VN): chỉ thu thập, giữ tin trong hàng đợi."""
     local = datetime.fromtimestamp(float(now), VN_TZ)
     minute_of_day = local.hour * 60 + local.minute
-    return minute_of_day >= 16 * 60 or minute_of_day < 6 * 60 + 4
+    return minute_of_day >= 16 * 60 or minute_of_day < 6 * 60
 
 
 def should_release_morning_queue(now):
-    """Cho phép xả hàng đợi từ 06:04 đến trước 16:00 (giờ VN)."""
+    """Từ đúng 06:00 đến trước 16:00 (giờ VN): cho phép phát hàng đợi và tin mới ngay."""
     local = datetime.fromtimestamp(float(now), VN_TZ)
     minute_of_day = local.hour * 60 + local.minute
-    return 6 * 60 + 4 <= minute_of_day < 16 * 60
+    return 6 * 60 <= minute_of_day < 16 * 60
 
 
 def queue_deferred_entries(cs, entries, now):
@@ -4627,8 +4627,18 @@ def pending_entries(cs):
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
 
+def release_pending_queues(active, now):
+    """Phát hàng đợi ngay đầu vòng quét đầu tiên từ 06:00; lỗi gửi thì giữ lại để thử ở vòng sau."""
+    if not should_release_morning_queue(now):
+        return
+    for cid in active:
+        cs = chat_state(cid)
+        if cs.get("pending"):
+            deliver_deferred(cid, cs, pending_entries(cs), now)
+
+
 def include_pending_chats_for_morning_release(plan, active, now):
-    """Bảo đảm hàng đợi được xả buổi sáng ngay cả khi lượt quét không tìm thấy tin mới."""
+    """Bảo đảm hàng đợi được xả sau 06:00 kể cả khi vòng quét bắt đầu trước 06:00."""
     if should_release_morning_queue(now):
         for cid in active:
             if chat_state(cid).get("pending"):
@@ -4762,6 +4772,8 @@ def run_cycle():
               if not c["paused"] and (c["topics"] or c["keywords"]) and not STATE["chats"][cid].get("revoked")}
     if not active:
         return
+    # Xả hàng đợi trước khi tải nguồn/AI để không bị trễ bởi một vòng quét dài.
+    release_pending_queues(active, now)
     ensure_expansions({kw for c in active.values() for kw in c["keywords"]})
     for c in active.values():
         if c.get("langs") and c["scope"].get("intl", True):
