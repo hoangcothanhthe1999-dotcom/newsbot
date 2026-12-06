@@ -42,7 +42,7 @@ def test_benchmark_reports_precision_only_when_all_articles_are_labeled():
 
 def test_benchmark_rejects_empty_golden_set():
     with pytest.raises(ValueError, match="golden set"):
-        evaluate([], [], [])
+        evaluate([{"event_id": "   "}], [], [])
 
 
 def test_read_jsonl_rejects_invalid_json(tmp_path):
