@@ -2350,13 +2350,18 @@ CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh"
 
 # Neo Khmer có chọn lọc cho truy vấn smart Campuchia. Chỉ dùng với báo Khmer đã biết
 # và vẫn chuyển ứng viên qua AI relevance; không mở cổng cho mọi bài tiếng Khmer.
-CAMBODIA_KH_ANCHORS = [
-    "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "នាយករដ្ឋមន្ត្រី", "រដ្ឋមន្ត្រី", "រដ្ឋាភិបាល",
-    "ឯកអគ្គរដ្ឋទូត", "ការទូត", "សហភាពអឺរ៉ុប", "រុស្ស៊ី", "អ៊ុយក្រែន",
-    "ព្រំដែន", "យោធា", "កងទ័ព", "សន្តិសុខ",
-    "ឆបោក", "បោកបញ្ឆោត", "ជ្រើសរើសបុគ្គលិកក្លែងក្លាយ", "ជួញដូរមនុស្ស",
-    "ពាណិជ្ជកម្ម", "សេដ្ឋកិច្ច", "វិនិយោគ", "ពន្ធនាំចូល", "ជំនួយ", "ប្រាក់កម្ចី", "ធនាគារជាតិ",
-    "ដៃគូ", "ទំនាក់ទំនងអន្តរជាតិ", "ហេដ្ឋារចនាសម្ព័ន្ធ", "សាធារណការ", "ស្វាយរៀង",
+# Mỗi phần tử là một mẫu AND (+), tránh cho từ đơn như "quân đội", "kinh tế"
+# hoặc tên nước kéo tin quốc tế/đời sống không liên quan vào hàng đợi AI.
+CAMBODIA_KH_PATTERNS = [
+    "ហ៊ុន ម៉ាណែត + អ៊ុយក្រែន", "ហ៊ុន ម៉ាណែត + បោកបញ្ឆោត", "ហ៊ុន ម៉ាណែត + ពលរដ្ឋ",
+    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី", "ឯកអគ្គរដ្ឋទូត + ពាណិជ្ជកម្ម",
+    "សហភាពអឺរ៉ុប + ភ្នំពេញ", "ដៃគូ + កម្ពុជា", "អង្គរ + សេដ្ឋកិច្ច",
+    "សាធារណការ + ព្រំដែន", "ព្រំដែន + កម្ពុជា",
+    "ហ៊ុន សែន + អាវុធ", "ហ៊ុន សែន + យោធា",
+    "រុស្ស៊ី + អ៊ុយក្រែន + ពលរដ្ឋ", "ជ្រើសរើសបុគ្គលិកក្លែងក្លាយ",
+    "វិនិយោគ + កម្ពុជា", "ប្រាក់កម្ចី + កម្ពុជា",
+    "ធនាគារជាតិ + កម្ពុជា", "ធនាគារជាតិ + កិច្ចប្រជុំ",
+    "សហភាពអឺរ៉ុប + កម្ពុជា", "កងទ័ព + កម្ពុជា", "កម្ពុជា + រុស្ស៊ី",
 ]
 CAMBODIA_KH_CHANNELS = {"kiripostkhmer", "freshnewsasia"}
 
@@ -2398,7 +2403,7 @@ def cambodia_kh_anchor_match(kw, x, it, text):
         m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
         if not (m and m.group(1).lower() in CAMBODIA_KH_CHANNELS):
             return False
-    return any(keyword_match(term, text) for term in CAMBODIA_KH_ANCHORS)
+    return any(keyword_match(pattern, text) for pattern in CAMBODIA_KH_PATTERNS)
 
 
 def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
