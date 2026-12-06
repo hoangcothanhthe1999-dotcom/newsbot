@@ -2365,6 +2365,13 @@ CAMBODIA_KH_PATTERNS = [
 
     # Dự án hợp tác quốc tế quy mô lớn gắn trực tiếp với Phnom Penh
     "សហភាពអឺរ៉ុប + ទឹកស្អាត",
+    # Diễn biến đối ngoại, lừa đảo tuyển mộ công dân và chính sách kinh tế cấp quốc gia
+    "មេខ្យល់ + រុស្ស៊ី",
+    "សេចក្តីថ្លែងការណ៍រួម + គូឡាឡាំពួ",
+    "សំណល់បរិក្ខារអគ្គិសនី + នាំចូល",
+    "ពន្ធដារ + ចំណូល", "គយ + ពន្ធគយ",
+    "ហ៊ុន សែន + ប្រទេសអភិវឌ្ឍន៍តិចតួច", "ហ៊ុន សែន + សាច់ប្រាក់",
+    "ហ៊ុន ម៉ាណែត + សន្តិសុខអាកាសចរណ៍",
 
 ]
 CAMBODIA_KH_CHANNELS = {"kiripostkhmer", "freshnewsasia"}
