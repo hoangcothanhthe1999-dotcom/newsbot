@@ -32,6 +32,7 @@ def test_gdelt_normalizes_article_metadata_and_timestamp():
     assert item["domain"] == "example.org"
     assert item["ts"] > 0
     assert item["discovery"] == "gdelt"
+    assert item["timestamp_type"] == "gdelt_seen"
     assert item["gnews"] is False
     assert item["lang"] == "en"
 
