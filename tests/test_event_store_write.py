@@ -430,7 +430,7 @@ def test_coordinator_rejects_ledger_tables_outside_owner_allowlist(tmp_path: Pat
     path = tmp_path / "coordinator-ledger-allowlist.sqlite"
     _create_ledger_coordinator_database(path)
     with SQLiteWriteCoordinator(path, allowed_write_tables={"sample_fact"}) as store:
-        with pytest.raises(PermissionError, match="outside coordinator allowlist"):
+        with pytest.raises(PermissionError, match="outside coordinator capability allowlist"):
             store.run_ledger_batch(
                 batch_id="B1",
                 entry_type="test",
@@ -445,4 +445,43 @@ def test_coordinator_rejects_ledger_tables_outside_owner_allowlist(tmp_path: Pat
             )
         clock = store.read_one("SELECT last_ledger_seq FROM ledger_clock")
         assert clock is not None and clock[0] == 0
+        assert store.read_one("SELECT fact_id FROM other_fact") is None
+
+
+
+def test_scoped_writer_runs_ledger_batch_only_within_its_tables(tmp_path: Path) -> None:
+    path = tmp_path / "scoped-ledger-capability.sqlite"
+    _create_ledger_coordinator_database(path)
+    with SQLiteWriteCoordinator(
+        path, allowed_write_tables={"sample_fact", "other_fact"}
+    ) as store:
+        scoped = store.scoped_writer({"sample_fact"})
+        result = scoped.run_ledger_batch(
+            batch_id="B1",
+            entry_type="test",
+            recorded_at="2026-12-06T00:01:00Z",
+            actor_id="system-1",
+            objects=[LedgerObject("sample_fact", "F1")],
+            object_table_map={"sample_fact": ("sample_fact", "fact_id")},
+            write=lambda db, seq: db.execute(
+                "INSERT INTO sample_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                ("F1", "scoped", seq),
+            ),
+        )
+        assert result.ledger_seq == 1
+
+        with pytest.raises(PermissionError, match="capability allowlist"):
+            scoped.run_ledger_batch(
+                batch_id="B2",
+                entry_type="test",
+                recorded_at="2026-12-06T00:02:00Z",
+                actor_id="system-1",
+                objects=[LedgerObject("other_fact", "O1")],
+                object_table_map={"other_fact": ("other_fact", "fact_id")},
+                write=lambda db, seq: db.execute(
+                    "INSERT INTO other_fact(fact_id,value,ledger_seq) VALUES (?,?,?)",
+                    ("O1", "must-not-write", seq),
+                ),
+            )
+        assert store.read_one("SELECT last_ledger_seq FROM ledger_clock")[0] == 1
         assert store.read_one("SELECT fact_id FROM other_fact") is None

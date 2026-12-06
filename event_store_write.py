@@ -225,6 +225,37 @@ class ScopedWriteCapability:
         with self.write_batch() as session:
             return operation(session)
 
+    def _belongs_to(self, owner: SQLiteWriteCoordinator) -> bool:
+        return self.__owner is owner
+
+    def _allowed_tables(self) -> frozenset[str]:
+        return self.__tables
+
+    def run_ledger_batch(
+        self,
+        *,
+        batch_id: str,
+        entry_type: str,
+        recorded_at: str,
+        actor_id: str | None,
+        objects: Iterable[Any],
+        object_table_map: Mapping[str, tuple[str, str]],
+        write: Callable[[Any, int], Any],
+        decisions: Iterable[Any] = (),
+    ) -> Any:
+        """Run a ledger batch restricted to this child capability's tables."""
+        return self.__owner.run_ledger_batch(
+            batch_id=batch_id,
+            entry_type=entry_type,
+            recorded_at=recorded_at,
+            actor_id=actor_id,
+            objects=objects,
+            object_table_map=object_table_map,
+            write=write,
+            decisions=decisions,
+            _capability=self,
+        )
+
 
 class SQLiteWriteCoordinator:
     """Own one SQLite connection and expose read methods plus scoped write batches.
@@ -463,6 +494,7 @@ class SQLiteWriteCoordinator:
         object_table_map: Mapping[str, tuple[str, str]],
         write: Callable[[Any, int], Any],
         decisions: Iterable[Any] = (),
+        _capability: ScopedWriteCapability | None = None,
     ) -> Any:
         """Run one ledger batch on this coordinator-owned connection/transaction.
 
@@ -483,10 +515,16 @@ class SQLiteWriteCoordinator:
                 raise ValueError(f"missing or malformed object table mapping: {item.object_type}")
             requested_tables.add(mapping[0])
         requested_tables.update(item.decision_table for item in decision_rows)
-        if not requested_tables <= self.__allowed_write_tables:
-            denied = sorted(requested_tables - self.__allowed_write_tables)
+        if _capability is None:
+            capability_tables = self.__allowed_write_tables
+        else:
+            if not _capability._belongs_to(self):
+                raise PermissionError("ledger capability belongs to another coordinator")
+            capability_tables = _capability._allowed_tables()
+        denied = requested_tables - capability_tables
+        if denied:
             raise PermissionError(
-                f"ledger batch tables are outside coordinator allowlist: {denied}"
+                f"ledger batch tables are outside coordinator capability allowlist: {sorted(denied)}"
             )
         self.__connection.execute("BEGIN IMMEDIATE")
         token = object()
