@@ -1,0 +1,60 @@
+# Newsbot – Source Map & Coverage Gaps
+
+**Scope:** nguồn phục vụ chủ đề Campuchia và các chủ đề an ninh khu vực liên quan. Đây là bản đồ cấu hình đọc từ `sources.py`, không phải xác nhận rằng mọi endpoint đang hoạt động tại thời điểm hiện tại.
+
+## 1. Quy ước trạng thái
+
+- **Direct/configured:** có trong `feeds`, `filtered_feeds`, `LANG_SOURCES` hoặc `OFFICIAL_SITES`; bot có thể polling trực tiếp nếu endpoint hợp lệ.
+- **Search-only / fallback:** được tìm qua truy vấn Google News theo từ khóa hoặc `site:`; không đồng nghĩa website đã được polling trực tiếp.
+- **Global discovery:** bài được phát hiện từ Google News/GDELT mà không cần publisher có sẵn trong registry.
+- **Technical validation:** endpoint đã qua cơ chế resolve/fetch hiện có. Đây không phải chứng nhận độ tin cậy biên tập.
+- **Editorial confidence:** đánh giá độ tin cậy nội dung cần được quản lý riêng; không suy ra từ khả năng truy cập.
+
+## 2. Bản đồ nguồn hiện có
+
+| Nhóm | Nguồn/đầu mối được cấu hình | Vai trò và khoảng trống |
+|---|---|---|
+| Chính phủ Campuchia | Press OCM, MFAIC, Bộ Quốc phòng, MEF, NBC, GDCE, Nội vụ, Thông tin, Thương mại, CDC, Quốc hội, Thượng viện, AKP | Nhóm ưu tiên cao; endpoint từng nguồn cần theo dõi riêng |
+| Cơ quan Campuchia khác | Thuế, Hải quan, NEC, Công chính, Nông nghiệp, Lao động, Kế hoạch, Mỏ & Năng lượng, Bưu chính & Viễn thông, Đất đai, MISTI, Môi trường, Tư pháp, Kho bạc, NIS, SSCA, CMAA, CMAC, NCCT, MOWA, Thanh tra, NCDM, ACU | Tăng độ phủ chính sách, nhân sự, ngân sách, an ninh và tội phạm xuyên quốc gia; cần phân loại theo chủ đề cụ thể |
+| Cơ quan Thái Lan | MFA, MOD, Customs, BOT, AMLO, Royal Thai Police, ONCB, Văn phòng Thủ tướng, PRD, NSC, DSI, RTA và các đầu mối chính phủ | Đặc biệt quan trọng với biên giới, an ninh, thương mại, lừa đảo và phối hợp thực thi pháp luật |
+| Báo chí Khmer | Fresh News, AKP, DAP News, Kampuchea Thmey, Thmey Thmey, Koh Santepheap, Post Khmer, Sabay, CNC | Cần bổ sung truy vấn Khmer theo chủ đề và đo khả năng phát hiện bài không có trong feed |
+| Báo chí Campuchia tiếng Anh | Khmer Times, Phnom Penh Post, Cambodianess, CamboJA News, Kiripost | Bổ sung góc nhìn tiếng Anh; một số website có hạn chế truy cập nên cần kiểm tra fallback riêng |
+| Báo chí Hoa ngữ | Cambodia China Times, Jianhua Daily, Xinhua, Zaobao, People's Daily | Hỗ trợ quan sát quan hệ Campuchia–Trung Quốc và góc nhìn Hoa ngữ |
+| Báo chí Thái | Thai Rath, Matichon, Thai PBS, Khaosod, MGR Online, Naewna, Bangkok Biz News, The Standard, Bangkok Post, The Nation | Cần tiếp tục mở rộng báo địa phương khu vực biên giới nhưng phải đánh giá độ tin cậy và tính độc lập |
+| Báo chí quốc tế | Reuters, AP, BBC, VOA, RFA, Bloomberg, Financial Times, WSJ, NYT, Washington Post, Guardian, Al Jazeera, DW, France 24, Nikkei, SCMP, CNA, Straits Times, The Diplomat và các nguồn trong `TRUSTED_DOMAINS` | Nhiều tên miền hiện được dùng qua discovery hoặc truy vấn `site:`; không được hiểu là tất cả đều có feed trực tiếp |
+| Tổ chức quốc tế | ASEAN, ADB, World Bank, IMF, OHCHR, UNODC, Interpol, FATF, EU và các cơ quan liên quan | Cần tăng truy vấn theo từng loại báo cáo, thông cáo, trừng phạt, viện trợ và khoản vay |
+
+## 3. Các đường discovery đã có và vừa mở rộng
+
+1. Google News đa ngôn ngữ: Anh, Thái, Trung, Hàn, Nhật, Pháp, Nga, Indonesia, Malay và Ả Rập.
+2. GDELT DOC 2.0: truy vấn đa ngôn ngữ, giới hạn thời gian 24 giờ; timestamp `seendate` là thời điểm GDELT quan sát, không phải timestamp xuất bản do publisher xác nhận.
+3. Publisher Discovery: chỉ quan sát publisher từ bài đã vượt qua relevance/event-dedupe; kiểm tra public DNS/IP, robots và khả năng resolve/fetch; có giới hạn số lần thăm dò và số publisher hoạt động.
+4. Khmer Discovery mới: các nhóm truy vấn chữ Khmer về Chính phủ/ngoại giao, quốc phòng/biên giới, kinh tế/tài chính, lừa đảo/buôn người, văn bản pháp quy/nhân sự và hợp tác quốc tế. Do Google News không có edition Khmer trong cấu hình hiện tại, truy vấn Khmer được gửi dưới locale en-US; đây là cách vận chuyển truy vấn, không phải edition Khmer.
+
+## 4. Khoảng trống cần xử lý
+
+| Ưu tiên | Khoảng trống | Cách xử lý |
+|---|---|---|
+| P0 | Chưa có benchmark recall theo sự kiện | Tạo golden set sự kiện quan trọng, gán event_id cho bài baseline và discovery; so sánh độ phủ trước/sau |
+| P0 | Chưa biết publisher mới có đem lại sự kiện mới hay chỉ bài trùng | Đo số event mới, publisher mới, bài trùng và nguồn độc lập |
+| P1 | Nhiều cơ quan quốc tế đang được tìm bằng `site:`, chưa có endpoint trực tiếp | Lập danh sách theo từng cơ quan và chỉ thêm endpoint sau khi xác minh robots/parser |
+| P1 | Báo Khmer địa phương và nguồn tỉnh/biên giới chưa có bản đồ riêng | Tìm theo địa danh, tỉnh, cửa khẩu và chủ đề; kiểm chứng độc lập trước khi thêm |
+| P1 | Chưa có bảng theo dõi nguồn theo ngôn ngữ/chủ đề/độ tin cậy | Duy trì registry có provenance, loại nguồn, trạng thái kỹ thuật và đánh giá biên tập tách biệt |
+| P2 | Chưa đánh giá kênh video/thông cáo đa phương thức | Thí điểm riêng sau khi có tiêu chí chất lượng, quyền truy cập và chi phí |
+
+## 5. Nguyên tắc mở rộng
+
+- Không dùng báo chí tiếng Việt làm nguồn cho bot.
+- Không tự động đưa mọi domain tìm thấy vào danh sách tin cậy.
+- Không coi số lượng bài hoặc số lượng domain là thước đo duy nhất.
+- Giữ nguyên AI relevance, event dedupe và hợp đồng Telegram hiện hành.
+- Tách lỗi endpoint khỏi trạng thái "không có bài mới".
+- Mọi thay đổi production, lịch chạy, Secrets, proxy, Apps Script/Worker hoặc gửi Telegram thật vẫn nằm ngoài phạm vi PR này.
+
+## 6. Nguồn cấu hình để đối chiếu
+
+- `sources.py`: `TOPICS`, `LANG_SOURCES`, `OFFICIAL_SITES`, `OFFICIAL_DOMAINS`, `MAINSTREAM_KH`, `TRUSTED_DOMAINS`, `FOREIGN_OFFICIAL_DOMAINS`, `DEFAULT_CHANNELS`.
+- `global_discovery.py`: Google News discovery, Khmer discovery và GDELT query.
+- `bot.py`: `global_discovery_urls`, `topic_urls`, publisher registry và source-health pipeline.
+
+**Giới hạn của tài liệu:** đây là source map cấu hình ban đầu. Cần đối chiếu log/runtime Source Health để xác nhận trạng thái hiện tại của từng endpoint; tài liệu không tuyên bố tất cả nguồn đang sống hoặc đã được kiểm chứng nội dung.
