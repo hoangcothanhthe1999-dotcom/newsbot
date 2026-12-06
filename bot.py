@@ -2355,11 +2355,11 @@ CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh"
 CAMBODIA_KH_PATTERNS = [
     # Lãnh đạo cấp cao / cứu công dân khỏi mạng lưới lừa đảo, tuyển mộ chiến sự
     "ហ៊ុន ម៉ាណែត + អ៊ុយក្រែន", "ហ៊ុន ម៉ាណែត + បោកបញ្ឆោត",
-    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី",
+    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី + អ៊ុយក្រែន",
     # Biên giới, quốc phòng và tập trận
     "សាធារណការ + ព្រំដែន", "ព្រំដែន + កម្ពុជា",
     "ហ៊ុន សែន + អាវុធ", "សមយុទ្ធ + កងទ័ពជើងទឹក",
-    "រុស្ស៊ី + អ៊ុយក្រែន + ពលរដ្ឋ",
+    "រុស្ស៊ី + អ៊ុយក្រែន + ពលរដ្ឋកម្ពុជា",
     # Chính sách thương mại / tài chính và đầu tư công nghiệp cấp quốc gia
     "ពន្ធគយ + កម្ពុជា", "វង្សី វិស្សុត + វិនិយោគ",
 
