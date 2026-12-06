@@ -256,3 +256,14 @@ def test_collect_topic_does_not_leak_discovered_publisher_into_local_only_scope(
 
     assert bot.collect_topic("campuchia", fetched, now, intl=True) == [item]
     assert bot.collect_topic("campuchia", fetched, now, intl=False) == []
+
+
+def test_stale_active_publisher_is_not_polled_after_thirty_days(bot):
+    home = "https://publisher-stale.example/"
+    bot.STATE["discovery_publishers"]["publisher-stale.example"] = {
+        "status": "active", "home_url": home, "source_name": "Stale Publisher",
+        "first_seen": bot.time.time() - 40 * 86400,
+        "last_seen": bot.time.time() - 40 * 86400, "seen_ids": ["a", "b"],
+    }
+
+    assert "src:" + home not in bot.topic_feeds("campuchia", intl=True)
