@@ -2,6 +2,7 @@
 import importlib
 import os
 import sys
+from urllib.parse import urlparse
 
 import pytest
 
@@ -192,6 +193,7 @@ def test_active_publishers_are_excluded_when_international_scope_is_off(bot):
         "first_seen": bot.time.time(), "last_seen": bot.time.time(), "seen_ids": ["a", "b"],
     }
 
+    assert urlparse(home).hostname == "publisher-scope.example"
     assert "src:" + home in bot.topic_urls("campuchia", intl=True)
     assert "src:" + home not in bot.topic_urls("campuchia", intl=False)
     assert "src:" + home not in bot.topic_urls("anninh_khuvuc", intl=True)
