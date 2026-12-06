@@ -342,6 +342,8 @@ def load_state():
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
+    st.setdefault("discovery_publishers", {})  # publisher mới: candidate/active, chỉ từ discovery Campuchia
+    st.setdefault("discovery_publisher_probes", [])  # timestamp thăm dò publisher trong 1 giờ gần nhất
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
     st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
@@ -412,6 +414,31 @@ def prune_state():
                 if d:
                     kept[u] = d
             STATE["pg_sig"] = kept
+        # Registry publisher discovery có giới hạn cứng, tránh phình private state.
+        publishers = STATE.setdefault("discovery_publishers", {})
+        if isinstance(publishers, dict):
+            kept_publishers = {}
+            for domain, record in publishers.items():
+                if not isinstance(record, dict) or is_vn(str(domain)):
+                    continue
+                last_seen = float(record.get("last_seen") or 0)
+                status = record.get("status")
+                if now - last_seen > 30 * 86400:
+                    continue
+                record["seen_ids"] = list(dict.fromkeys(record.get("seen_ids", [])))[-12:]
+                if status == "active" and now - last_seen > 30 * 86400:
+                    continue
+                kept_publishers[domain] = record
+            if len(kept_publishers) > 150:
+                ordered = sorted(kept_publishers.items(),
+                                 key=lambda pair: (pair[1].get("status") == "active", pair[1].get("last_seen", 0)),
+                                 reverse=True)
+                kept_publishers = dict(ordered[:150])
+            STATE["discovery_publishers"] = kept_publishers
+        STATE["discovery_publisher_probes"] = [
+            ts for ts in STATE.get("discovery_publisher_probes", [])
+            if isinstance(ts, (int, float)) and 0 <= now - ts < 3600
+        ][-12:]
         # nguồn báo Việt Nam đã bỏ: xóa dấu vết cũ để bot không báo "nguồn lỗi" cho nguồn không còn đọc
         for k in ("resolved", "pg"):
             if isinstance(STATE.get(k), dict):
@@ -1762,12 +1789,147 @@ def official_gnews_fallback_urls():
     return [gnews_url(f"site:{domain}", "en") for domain in domains]
 
 
-def topic_feeds(key):
+DISCOVERY_PUBLISHER_MAX_ACTIVE = 25
+DISCOVERY_PUBLISHER_MAX_TRACKED = 150
+DISCOVERY_PUBLISHER_MAX_PROBES_PER_HOUR = 3
+DISCOVERY_PUBLISHER_MIN_ARTICLES = 2
+DISCOVERY_PUBLISHER_MIN_AGE = 300
+DISCOVERY_PUBLISHER_EXCLUDED_DOMAINS = (
+    "google.com", "googleusercontent.com", "news.google.com", "gdeltproject.org",
+    "facebook.com", "instagram.com", "tiktok.com", "youtube.com", "youtu.be",
+    "x.com", "twitter.com", "t.me", "telegram.me", "reddit.com", "linkedin.com",
+    "wikipedia.org", "medium.com", "substack.com", "yahoo.com", "msn.com",
+)
+
+
+def _discovery_publisher_domain(value):
+    """Chỉ nhận hostname public dạng FQDN; không nhận IP, URL tuỳ ý hoặc báo Việt Nam."""
+    domain = str(value or "").strip().lower().rstrip(".").removeprefix("www.")
+    if not domain or is_vn(domain) or domain_in(domain, DISCOVERY_PUBLISHER_EXCLUDED_DOMAINS):
+        return ""
+    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", domain):
+        return ""
+    return domain
+
+
+def _configured_publisher_domains():
+    known = set()
+    for raw in list(ALL_FEEDS) + ["src:" + str(site.get("url", "")) for site in OFFICIAL_SITES]:
+        url = str(raw)
+        if url.startswith("src:"):
+            url = url[4:]
+        domain = _discovery_publisher_domain(domain_of(url))
+        if domain:
+            known.add(domain)
+    for chat in STATE.get("chats", {}).values():
+        for source in chat.get("sources", []):
+            domain = _discovery_publisher_domain(domain_of(str(source.get("url") or "")))
+            if domain:
+                known.add(domain)
+    return known
+
+
+def observe_discovery_publishers(fetched, now=None):
+    """Ghi nhận publisher lạ từ các feed discovery; cần ít nhất 2 bài riêng biệt."""
+    now = float(now or time.time())
+    urls = global_discovery_urls("campuchia")
+    known = _configured_publisher_domains()
+    with state_lock:
+        registry = STATE.setdefault("discovery_publishers", {})
+        for url in urls:
+            for item in fetched.get(url, []):
+                domain = _discovery_publisher_domain(item.get("domain") or domain_of(str(item.get("link") or "")))
+                if not domain or domain in known:
+                    continue
+                link = str(item.get("link") or "").strip()
+                if not link.startswith(("http://", "https://")):
+                    continue
+                record = registry.setdefault(domain, {
+                    "status": "candidate", "first_seen": now, "last_seen": now,
+                    "seen_ids": [], "attempts": 0, "next_probe": 0,
+                })
+                if record.get("status") in ("rejected", "blocked") and float(record.get("next_probe") or 0) > now:
+                    record["last_seen"] = now
+                    continue
+                seen_ids = record.setdefault("seen_ids", [])
+                item_id = str(item.get("id") or hashlib.sha1(link.encode("utf-8")).hexdigest()[:16])
+                if item_id not in seen_ids:
+                    seen_ids.append(item_id)
+                    record["seen_ids"] = seen_ids[-12:]
+                record["last_seen"] = now
+                if record.get("status") not in ("active", "rejected", "blocked"):
+                    record["status"] = "candidate"
+        if len(registry) > DISCOVERY_PUBLISHER_MAX_TRACKED:
+            ordered = sorted(registry.items(),
+                             key=lambda pair: (pair[1].get("status") == "active", pair[1].get("last_seen", 0)),
+                             reverse=True)
+            STATE["discovery_publishers"] = dict(ordered[:DISCOVERY_PUBLISHER_MAX_TRACKED])
+
+
+def probe_discovery_publishers(fetched, now=None):
+    """Thăm dò tối đa 1 publisher mỗi cycle và 3/giờ; chỉ kích hoạt sau khi DNS/robots/site fetch hợp lệ."""
+    now = float(now or time.time())
+    with state_lock:
+        registry = STATE.setdefault("discovery_publishers", {})
+        probes = [ts for ts in STATE.setdefault("discovery_publisher_probes", [])
+                  if isinstance(ts, (int, float)) and 0 <= now - ts < 3600]
+        STATE["discovery_publisher_probes"] = probes
+        active_count = sum(1 for rec in registry.values() if rec.get("status") == "active")
+        if len(probes) >= DISCOVERY_PUBLISHER_MAX_PROBES_PER_HOUR or active_count >= DISCOVERY_PUBLISHER_MAX_ACTIVE:
+            return 0
+        eligible = [
+            (domain, rec) for domain, rec in registry.items()
+            if rec.get("status") == "candidate"
+            and len(rec.get("seen_ids", [])) >= DISCOVERY_PUBLISHER_MIN_ARTICLES
+            and now - float(rec.get("first_seen") or now) >= DISCOVERY_PUBLISHER_MIN_AGE
+            and float(rec.get("next_probe") or 0) <= now
+        ]
+        eligible.sort(key=lambda pair: (len(pair[1].get("seen_ids", [])), pair[1].get("last_seen", 0)), reverse=True)
+        if not eligible:
+            return 0
+        domain, record = eligible[0]
+        home = "https://" + domain + "/"
+        record["last_probe"] = now
+        record["attempts"] = int(record.get("attempts", 0)) + 1
+        STATE["discovery_publisher_probes"].append(now)
+    if not public_url_ok(home):
+        with state_lock:
+            record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
+        return 0
+    items = fetch_source(home)
+    health_record = STATE.get("health", {}).get("src:" + home, {})
+    resolved = STATE.get("resolved", {}).get(home, {})
+    if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
+        with state_lock:
+            record.update(status="active", home_url=home, source_name=resolved.get("name") or domain,
+                          resolved_type=resolved.get("type"), activated_at=now, next_probe=0, error="")
+        fetched["src:" + home] = items
+        log.info("PUBLISHER_DISCOVERY|active|%s|%s|items=%d", domain, resolved.get("type"), len(items))
+        return 1
+    error = str(health_record.get("err") or resolved.get("error") or "publisher fetch chưa xác minh được")[:120]
+    blocked = "robots.txt" in error.lower()
+    with state_lock:
+        record.update(status="blocked" if blocked else "candidate", error=error,
+                      next_probe=max(float(health_record.get("skip_until") or 0), now + (7 if blocked else 6) * 3600))
+    log.info("PUBLISHER_DISCOVERY|%s|%s|retry_after=%d", "blocked" if blocked else "deferred", domain,
+             max(0, int(record["next_probe"] - now)))
+    return 0
+
+
+def discovered_publisher_urls():
+    with state_lock:
+        return ["src:" + str(rec["home_url"]) for rec in STATE.get("discovery_publishers", {}).values()
+                if rec.get("status") == "active" and rec.get("home_url")]
+
+
+def topic_feeds(key, intl=True):
     """Nguồn lấy HẾT của chủ đề. Chủ đề Campuchia: trang cơ quan nhà nước + kênh Telegram chính thức đứng đầu."""
     t = TOPICS[key]
     feeds = list(t.get("feeds", []))
     if key == "campuchia":
         feeds = official_urls() + channel_urls() + feeds
+        if intl:
+            feeds += discovered_publisher_urls()
     return list(dict.fromkeys(feeds))
 
 
@@ -1780,7 +1942,7 @@ def global_discovery_urls(key):
 
 def topic_urls(key, intl=True):
     t = TOPICS[key]
-    return topic_feeds(key) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
+    return topic_feeds(key, intl) + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
 
 
 SENTENCE_START = re.compile(r"^(tin|tin tức|thông tin|tình hình|diễn biến|liên quan|cập nhật|theo dõi|các|những|về|bài)\b")
@@ -4387,6 +4549,13 @@ def run_cycle():
     urls = [u for c in active.values() for u in chat_urls(c)]
     t0 = time.time()
     fetched = fetch_many(urls)
+    has_cambodia_discovery = any(
+        "campuchia" in c.get("topics", []) and c.get("scope", {}).get("intl", True)
+        for c in active.values()
+    )
+    if has_cambodia_discovery:
+        observe_discovery_publishers(fetched, now)
+        probe_discovery_publishers(fetched, now)
     log.info("Đã tải %d nguồn trong %.1fs", len(set(urls)), time.time() - t0)
 
     plan = {}  # cid -> list of (item, tags)
