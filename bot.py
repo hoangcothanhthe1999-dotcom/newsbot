@@ -2108,9 +2108,14 @@ def collect_topic(key, fetched, now, max_age=None):
                 continue
             res.append(it)
     # Lớp phát hiện toàn cầu độc lập: không yêu cầu publisher/domain có trong sources.py.
-    # Mọi ứng viên vẫn đi qua AI relevance, event dedupe và quy tắc tuổi tin hiện hành.
+    # Không cho báo Việt Nam lọt qua đường discovery; dùng đúng bộ nhận diện miền hiện hành.
+    # Ứng viên còn lại vẫn đi qua AI relevance, event dedupe và quy tắc tuổi tin hiện hành.
     for u in global_discovery_urls(key):
-        res.extend(fetched.get(u, []))
+        for it in fetched.get(u, []):
+            domain = str(it.get("domain") or domain_of(str(it.get("link") or ""))).lower()
+            if it.get("vn") or is_vn(domain):
+                continue
+            res.append(it)
     return [it for it in res if fresh(it, now, max_age)]
 
 
