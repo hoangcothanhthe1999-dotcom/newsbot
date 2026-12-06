@@ -1,0 +1,22 @@
+name: Pull request target startup probe
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm pull_request_target runner startup
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+        run: |
+          test -n "$PR_NUMBER"
+          echo "pull_request_target probe started for PR #${PR_NUMBER} (${EVENT_ACTION})"
