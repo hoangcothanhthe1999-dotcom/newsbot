@@ -3,7 +3,7 @@ import importlib
 import json
 import os
 import sys
-from urllib.parse import urlparse
+from types import SimpleNamespace
 
 import pytest
 
@@ -99,7 +99,7 @@ def test_discovery_activates_only_after_public_site_and_source_resolution(bot, m
 
     def fake_fetch(url):
         assert url == home
-        bot.STATE["resolved"][home] = {"type": "rss", "url": home, "name": "Publisher Three"}
+        bot.STATE["resolved"][home] = vars(SimpleNamespace(type="rss", url=home, name="Publisher Three"))
         bot.mark_ok("src:" + home, item_count=1)
         return expected
 
@@ -194,7 +194,6 @@ def test_active_publishers_are_excluded_when_international_scope_is_off(bot):
         "first_seen": bot.time.time(), "last_seen": bot.time.time(), "seen_ids": ["a", "b"],
     }
 
-    assert urlparse(home).hostname == "publisher-scope.example"
     assert "src:" + home in bot.topic_urls("campuchia", intl=True)
     assert "src:" + home not in bot.topic_urls("campuchia", intl=False)
     assert "src:" + home not in bot.topic_urls("anninh_khuvuc", intl=True)
