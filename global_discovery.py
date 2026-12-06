@@ -45,7 +45,7 @@ _LANGUAGE_CODES = {
 }
 
 
-def _timestamp(value: str) -> int:
+def _timestamp(value: object) -> int:
     value = str(value or "").strip()
     if not value:
         return 0
