@@ -67,8 +67,8 @@ def test_nguon_chinh_thuc_loi_mot_lan_chua_them(bot):
     assert not _site_queries(bot.topic_gnews("campuchia"), "mef.gov.kh")
 
 
-# ---- đường bù phải THỰC SỰ tới người nhận: scope_ok (cài đặt "chỉ báo uy tín", mặc định trusted=True) loại mọi tin
-# Google News có tên miền ngoài TRUSTED_DOMAINS; MEF/Nội vụ/mpwt… không nằm trong danh sách đó.
+# ---- đường bù phải THỰC SỰ tới người nhận: scope_ok không được chặn bài theo tên miền.
+# Metadata uy tín chỉ phục vụ nhận diện nguồn, không phải danh sách cho phép.
 SCOPE = {"vn": True, "intl": True, "trusted": True}
 
 
@@ -94,8 +94,8 @@ def test_tin_gnews_cua_trang_chinh_thuc_campuchia_qua_scope(bot, domain):
         "opendevelopmentcambodia.net",
     ],
 )
-def test_tin_gnews_la_van_bi_loai(bot, domain):
-    assert not bot.scope_ok(_gnews_item(domain), SCOPE)
+def test_tin_gnews_nguon_chua_xac_minh_hoac_domain_gia_ma_van_duoc_thu_thap(bot, domain):
+    assert bot.scope_ok(_gnews_item(domain), SCOPE)
 
 
 @pytest.mark.parametrize(
@@ -115,8 +115,10 @@ def test_tin_gnews_tu_nguon_chinh_thuc_quoc_te_qua_scope(bot, domain):
     assert bot.scope_ok(_gnews_item(domain), SCOPE)
 
 
-def test_cai_dat_khong_chi_bao_uy_tin_khong_doi(bot):
-    assert bot.scope_ok(_gnews_item("random-blog.example"), {"vn": True, "intl": True, "trusted": False})
+def test_cai_dat_trusted_khong_anh_huong_quyen_thu_thap(bot):
+    item = _gnews_item("random-blog.example")
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": False})
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True})
 
 
 
