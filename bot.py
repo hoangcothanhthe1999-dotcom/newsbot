@@ -3113,7 +3113,10 @@ def ai_relevant(pairs):
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
                 "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
-                "kể cả khi không chắc. Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
+                "kể cả khi không chắc. Tin dịch vụ y tế tư nhân, nền tảng số y tế, quảng bá dịch vụ/bệnh viện/phòng khám cũng là tin y tế và phải loại. "
+                "Tin dự lễ ra mắt sản phẩm hoặc quảng bá thương hiệu của doanh nghiệp chỉ vì quan chức tham dự/phát biểu xã giao => KHÔNG; "
+                "chỉ giữ nếu có kết quả thực chất như thỏa thuận thương mại/xuất khẩu/đầu tư, dự án sản xuất quy mô lớn hoặc chính sách cấp quốc gia. "
+                "Chỉ trả CÓ khi bài RÕ RÀNG thuộc các mảng CẦN.\n"
                 "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng biển, logistics, hạ tầng số/hạ tầng trọng yếu), kể cả không có lễ ký cấp Chính phủ. Loại đầu tư doanh nghiệp thông thường, quy mô vừa/nhỏ, không có ý nghĩa chiến lược.\n"
                 "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
                 "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
@@ -3431,7 +3434,11 @@ def is_routine_scam_enforcement(it):
 
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
-    "healthcare institutions",
+    "healthcare institutions", "private health", "private healthcare",
+    "private health care", "private medical services",
+    "digital health platform", "healthcare platform", "health care platform",
+    "health services platform", "medical services platform",
+    "health ministry launches", "ministry of health launches",
 )
 TOURISM_PROMOTION_MARKERS = (
     "tourism potential", "tourism roadshow", "tourism promotion",
@@ -3456,6 +3463,22 @@ FOREIGN_ASSISTANCE_MARKERS = (
     "china-funded", "chinese-funded", "lancang-mekong cooperation", "lmc special fund",
     "foreign aid", "development assistance", "grant from",
     "loan from", "funded by the government of",
+)
+PRODUCT_PROMOTION_EVENT_MARKERS = (
+    "product launch", "product-launch", "launch of its product",
+    "launch of a new product", "launches its product", "launches a new product",
+    "launches new products", "new product unveiling", "product unveiling",
+    "product showcase", "product exhibition",
+)
+BUSINESS_EVENT_SUBSTANCE_MARKERS = (
+    "trade agreement", "export agreement", "export contract", "export deal",
+    "market access", "investment agreement", "investment project",
+    "foreign direct investment", "bilateral trade agreement",
+    "trade cooperation agreement", "industrial cooperation",
+    "joint venture", "production facility", "manufacturing plant",
+    "large-scale manufacturing", "commercial contract", "supply contract",
+    "military equipment", "defense system", "defence system",
+    "weapons system", "military technology",
 )
 PROVINCIAL_COURTESY_ACTOR_MARKERS = (
     "provincial administration", "provincial governor", "provincial delegation",
@@ -3517,7 +3540,14 @@ def is_out_of_scope_cambo_content(it):
     title = str(it.get("title", "")).lower()
     text = _cambo_text(it)
     foreign_assistance = has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
-    if any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
+    if any(w in title or w in text for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
+        return True
+    product_promotion = any(w in title or w in text for w in PRODUCT_PROMOTION_EVENT_MARKERS)
+    if (
+        product_promotion
+        and not has_positive_marker(text, BUSINESS_EVENT_SUBSTANCE_MARKERS)
+        and not foreign_assistance
+    ):
         return True
     if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance:
         return True
@@ -4580,6 +4610,15 @@ def pending_entries(cs):
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
 
+def include_pending_chats_for_morning_release(plan, active, now):
+    """Bảo đảm hàng đợi được xả buổi sáng ngay cả khi lượt quét không tìm thấy tin mới."""
+    if should_release_morning_queue(now):
+        for cid in active:
+            if chat_state(cid).get("pending"):
+                plan.setdefault(cid, [])
+    return plan
+
+
 def format_item_batch_groups(entries, limit=3600):
     """Tạo các lô gửi theo đúng định dạng từng mục hiện hành, không thêm/bớt nội dung."""
     groups, current_entries, current_text = [], [], ""
@@ -4769,6 +4808,7 @@ def run_cycle():
         )
         probe_discovery_publishers(fetched, now)
     save_state()
+    include_pending_chats_for_morning_release(plan, active, time.time())
     if not plan:
         return
 
@@ -4781,10 +4821,7 @@ def run_cycle():
 
     # Chốt khung giờ tại thời điểm chuẩn bị gửi, sau khi tải nguồn và xử lý AI xong.
     dispatch_now = time.time()
-    if should_release_morning_queue(dispatch_now):
-        for cid in active:
-            if chat_state(cid).get("pending"):
-                plan.setdefault(cid, [])
+    include_pending_chats_for_morning_release(plan, active, dispatch_now)
 
     for cid, lst in plan.items():
         cs = chat_state(cid)
