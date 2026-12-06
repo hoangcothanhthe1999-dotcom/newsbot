@@ -17,13 +17,17 @@ GDELT_QUERY = (
     '("Cambodia" OR "Cambodian" OR "Phnom Penh" OR "Hun Manet" OR "Hun Sen" '
     'OR "Cambodia Thailand" OR "Cambodia border" OR "Cambodia scam" '
     'OR "កម្ពុជា" OR "កម្ពុជ" OR "ហ៊ុន ម៉ាណែត" '
+    'OR "ក្រសួងការបរទេស" OR "ក្រសួងការពារជាតិ" OR "ព្រំដែនកម្ពុជា ថៃ" '
+    'OR "បទឈប់បាញ់" OR "ការឆបោកតាមអនឡាញ" '
+    'OR "គយ និងរដ្ឋាករកម្ពុជា" OR "ធនាគារជាតិនៃកម្ពុជា" '
     'OR "กัมพูชา" OR "ฮุน มาเนต" OR "ชายแดนไทยกัมพูชา" '
     'OR "柬埔寨" OR "洪玛奈" OR "柬泰边境" '
     'OR "캄보디아" OR "훈 마넷" OR "カンボジア" OR "Cambodge" OR "Камбоджа")'
 )
 
-# Independent Google News editions. Khmer aliases are also included in the
-# English query; GDELT provides a second multilingual discovery index.
+# Independent Google News editions. Khmer has no dedicated Google News
+# edition in this project's EDITIONS map; Khmer-script searches therefore use
+# the en-US edition as a query transport, not as a claim that results are English-only.
 GOOGLE_NEWS_DISCOVERY_QUERIES = [
     ("en", '"Cambodia" OR "Cambodian" OR "Hun Manet" OR "Hun Sen" OR "Cambodia Thailand border" OR "Cambodia online scam" OR "កម្ពុជា"'),
     ("th", 'กัมพูชา OR ฮุน มาเนต OR ฮุน เซน OR ชายแดนไทยกัมพูชา OR สแกมเมอร์กัมพูชา'),
@@ -36,6 +40,22 @@ GOOGLE_NEWS_DISCOVERY_QUERIES = [
     ("ms", 'Kemboja OR Hun Manet OR sempadan Kemboja Thailand OR penipuan dalam talian'),
     ("ar", 'كمبوديا OR هون مانيت OR الحدود الكمبودية التايلاندية'),
 ]
+
+# Search Khmer-language reporting as a separate query family. Google News does
+# not expose a Khmer edition in the bot's EDITIONS map; these searches use
+# en-US locale with Khmer-script terms so the query itself remains Khmer.
+GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES = [
+    '"រាជរដ្ឋាភិបាលកម្ពុជា" OR "ក្រសួងការបរទេស" OR "ក្រសួងព័ត៌មាន"',
+    '"ក្រសួងការពារជាតិ" OR "កងយោធពលខេមរភូមិន្ទ" OR "សន្តិសុខជាតិ"',
+    '"ព្រំដែនកម្ពុជា ថៃ" OR "បទឈប់បាញ់" OR "កិច្ចប្រជុំ GBC" OR "កិច្ចប្រជុំ RBC"',
+    '"ក្រសួងសេដ្ឋកិច្ច និងហិរញ្ញវត្ថុ" OR "ធនាគារជាតិនៃកម្ពុជា" OR "គយ និងរដ្ឋាករកម្ពុជា"',
+    '"ការឆបោកតាមអនឡាញ" OR "ការជួញដូរមនុស្ស" OR "ឧក្រិដ្ឋកម្មឆ្លងដែន"',
+    '"ព្រះរាជក្រឹត្យ" OR "អនុក្រឹត្យ" OR "សេចក្តីប្រកាសព័ត៌មាន" OR "តែងតាំង"',
+    '"កិច្ចសហប្រតិបត្តិការអន្តរជាតិ" OR "ទំនាក់ទំនងការទូត" OR "ជំនួយឥតសំណង" OR "ប្រាក់កម្ចី"',
+]
+GOOGLE_NEWS_DISCOVERY_QUERIES.extend(
+    ("en", query) for query in GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES
+)
 
 _LANGUAGE_CODES = {
     "english": "en", "thai": "th", "chinese": "zh", "simplified chinese": "zh",
@@ -78,8 +98,6 @@ def normalize_gdelt_articles(payload):
         if link in seen:
             continue
         seen.add(link)
-        # GDELT seendate is the index's observed timestamp; never let a missing or
-        # malformed value become epoch 0 and silently disappear in Newsbot freshness.
         timestamp = _timestamp(article.get("seendate"))
         if timestamp <= 0:
             continue
@@ -111,7 +129,8 @@ def fetch_gdelt_articles(session=None):
             "query": GDELT_QUERY,
             "mode": "ArtList",
             "format": "json",
-            "maxrecords": 50,
+            # GDELT DOC 2.0 documents a hard maximum of 250 ArtList records.
+            "maxrecords": 250,
             "sort": "DateDesc",
             "timespan": "24h",
         },
