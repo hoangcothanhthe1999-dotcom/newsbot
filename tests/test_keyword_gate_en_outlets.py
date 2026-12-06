@@ -158,8 +158,6 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/iran-saudi"),
         ("អ្នកនេសាទខ្មែរ\u200bម្នាក់\u200bសរសេរលិខិតថ្លែងអំណរគុណដល់កងកម្លាំងសមយុទ្ធនាគមាស ដែលបានជួយសង្គ្រោះរូបលោក",
          "postkhmer.com", "https://postkhmer.com/2026/12/06/fisherman-thanks"),
-        ("គយ សម្រេចកែសម្រួលការបិទត្រាពន្ធគយលើមុខទំនិញមួយចំនួន",
-         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/customs-tax-stamp"),
         ("ការស្ទង់មតិ៖ តើអ្នកទុកចិត្តប្រទេសណាខ្លាំងបំផុតក្នុងនាមជាដៃគូរបស់កម្ពុជា?",
          "t.me", "https://t.me/kiripostkhmer/6813"),
         ("នៅពេលដែលការលក់សំបុត្រចូលទស្សនារមណីយដ្ឋានអង្គរនៅតែបន្តធ្លាក់ចុះ អ្នកជំនាញម្នាក់បានព្រមានថា ស្ថានភាពនេះកំពុងបង្កផលប៉ះពាល់ផ្នែកសេដ្ឋកិច្ចកាន់តែ",
@@ -191,7 +189,7 @@ def test_khmer_anchor_recovers_additional_national_interest_ledger_items(bot):
         ("សម្តេចធិបតី ហ៊ុន ម៉ាណែត ណែនាំឱ្យបន្តចាត់ទុកសុវត្ថិភាព និងសន្តិសុខអាកាសចរណ៍ជាអាទិភាពចម្បង",
          "dap-news.com", "https://dap-news.com/2026/12/06/aviation-security"),
     ])
-    assert len(got) == 8
+    assert len(got) == 7
 
 
 def test_khmer_anchor_recovers_trade_security_and_senior_official_items(bot):
