@@ -2156,8 +2156,10 @@ def vn_press(it):
     return is_vn(it.get("domain") or "")
 
 
-KH_OFFICIAL_SITE_DOMAINS = tuple(sorted({d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
-                                         if d.endswith((".gov.kh", ".org.kh"))}))   # trang cơ quan nhà nước Campuchia bot theo dõi (MEF, Nội vụ, mpwt…)
+OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
+    d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
+    if d.endswith((".gov.kh", ".org.kh")) or domain_in(d, OFFICIAL_DOMAINS)
+}))  # miền nguồn chính thức đã cấu hình; không bao gồm nguồn tổng hợp như ODC
 
 
 def scope_ok(it, scope):
@@ -2168,9 +2170,10 @@ def scope_ok(it, scope):
         return False
     if not it["vn"] and not scope.get("intl", True):
         return False
-    # tin Google News của chính trang cơ quan nhà nước Campuchia (đường bù site: khi trang bị chặn) vẫn được nhận dù không nằm trong TRUSTED_DOMAINS
+    # Tin Google News từ mọi nguồn chính thức đã cấu hình vẫn được nhận khi bật "chỉ báo uy tín".
+    # Bao gồm cơ quan Campuchia, cơ quan Thái Lan và tổ chức quốc tế; không mở cho domain giả mạo.
     return not (scope.get("trusted", True) and (blocked(it.get("domain", "")) or (
-        it["gnews"] and not trusted(it["domain"]) and not domain_in(it["domain"], KH_OFFICIAL_SITE_DOMAINS))))
+        it["gnews"] and not trusted(it["domain"]) and not domain_in(it["domain"], OFFICIAL_SOURCE_DOMAINS))))
 
 
 def chat_urls(c):
