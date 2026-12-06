@@ -28,10 +28,13 @@ TOPICS = {
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
         # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
-                           "https://www.straitstimes.com/news/asia/rss.xml"],
+                           "https://www.straitstimes.com/news/asia/rss.xml",
+                           # MBC Gangwon Yeongdong – kênh tin chính thức, RSS YouTube theo channel ID xác minh.
+                           "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"],
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
-                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា"],
+                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",
+                   "캄보디아", "캄보디아 대사", "김창룡", "온라인 스캠", "온라인 사기"],
         "gnews": [],
         "gnews_en": ["site:mfaic.gov.kh", "site:thaigov.go.th Cambodia", "site:khmertimeskh.com", "site:kiripost.com", "site:misti.gov.kh", "site:phnompenhpost.com", "site:freshnewsasia.com", "site:freshnews.com.kh", "Cambodia site:asean.org", "Cambodia site:nationthailand.com", "Cambodia site:en.thairath.co.th", "site:en.kampucheathmey.com", "Cambodia site:thestar.com.my", "Cambodia site:scmp.com", "Cambodia site:en.yna.co.kr", "Cambodia site:adb.org", "Cambodia politics", "Cambodia military", "Cambodia royal decree", "Cambodia sub-decree", "Cambodia appoints minister", "Cambodia military appointment general", "Cambodia cabinet reshuffle", "Thailand army chief reshuffle", "Thai military reshuffle", "Cambodia Thailand border", "Hun Manet", "site:afp.com Cambodia", "Cambodia site:eng.mod.gov.cn", "Cambodia site:mea.gov.in", "Cambodia site:mid.ru", "Cambodia site:consilium.europa.eu", "Cambodia site:mofa.gov.sg",
                      "Hun Sen", "Cambodia economy", "Cambodia foreign minister", "Cambodia China", "Ream naval base",
