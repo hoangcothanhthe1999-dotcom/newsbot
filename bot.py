@@ -3432,13 +3432,23 @@ def is_routine_scam_enforcement(it):
     return has_case and has_action and not significant
 
 
+# Keep the pre-existing broad markers title-only: when they appear in body
+# text they can describe national policy rather than an out-of-scope story.
 OUT_OF_SCOPE_HEALTH_TITLE_MARKERS = (
     "public healthcare", "healthcare models", "healthcare delivery",
     "healthcare institutions", "private health", "private healthcare",
     "private health care", "private medical services",
     "digital health platform", "healthcare platform", "health care platform",
     "health services platform", "medical services platform",
-    "health ministry launches", "ministry of health launches",
+)
+# Body-level matches must be specific to private/commercial service platforms;
+# broad phrases such as "public healthcare" or "healthcare delivery" are unsafe.
+OUT_OF_SCOPE_HEALTH_BODY_MARKERS = (
+    "private health services", "private healthcare services",
+    "private health care services", "private medical services",
+    "private healthcare providers", "private health care providers",
+    "digital health platform", "healthcare platform", "health care platform",
+    "health services platform", "medical services platform",
 )
 TOURISM_PROMOTION_MARKERS = (
     "tourism potential", "tourism roadshow", "tourism promotion",
@@ -3540,7 +3550,10 @@ def is_out_of_scope_cambo_content(it):
     title = str(it.get("title", "")).lower()
     text = _cambo_text(it)
     foreign_assistance = has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
-    if any(w in title or w in text for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS) and not foreign_assistance:
+    if (
+        any(w in title for w in OUT_OF_SCOPE_HEALTH_TITLE_MARKERS)
+        or any(w in text for w in OUT_OF_SCOPE_HEALTH_BODY_MARKERS)
+    ) and not foreign_assistance:
         return True
     product_promotion = any(w in title or w in text for w in PRODUCT_PROMOTION_EVENT_MARKERS)
     if (
