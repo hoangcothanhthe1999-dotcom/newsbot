@@ -187,42 +187,6 @@ TOPICS = {
     },
 }
 
-# Các tên miền được coi là "báo chính thống" khi lấy tin qua Google News.
-# Bài từ trang KHÔNG nằm trong danh sách này sẽ bị bỏ qua (nếu TRUSTED_ONLY=1).
-TRUSTED_DOMAINS = [
-    # Quốc tế
-    "bbc.com", "bbc.co.uk", "rfi.fr", "voatiengviet.com",
-    "reuters.com", "apnews.com", "bloomberg.com", "ft.com", "wsj.com",
-    "nytimes.com", "washingtonpost.com", "theguardian.com", "economist.com",
-    "cnn.com", "aljazeera.com", "dw.com", "france24.com", "euronews.com",
-    "nikkei.com", "asia.nikkei.com", "scmp.com", "cnbc.com", "politico.com",
-    "politico.eu", "axios.com", "npr.org", "abcnews.go.com", "cbsnews.com",
-    "nbcnews.com", "foreignpolicy.com", "foreignaffairs.com", "kyivindependent.com",
-    "timesofisrael.com", "straitstimes.com", "channelnewsasia.com", "japantimes.co.jp",
-    "koreaherald.com", "yonhapnews.co.kr", "thediplomat.com", "lemonde.fr",
-    "time.com", "newsweek.com", "usnews.com", "ukrinform.net", "tass.com",
-    "globaltimes.cn", "xinhuanet.com", "news.cn",
-    # Campuchia, Thái Lan, Lào, Đông Nam Á
-    "rfa.org", "khmertimeskh.com", "phnompenhpost.com", "freshnewsasia.com", "freshnews.com.kh", "akp.gov.kh", "cambodianess.com", "ncct.gov.kh", "mowram.gov.kh", "nacd.gov.kh",
-    "kohsantepheapdaily.com.kh", "postkhmer.com", "camboja.news", "mowa.gov.kh", "inspection.gov.kh", "mosvy.gov.kh", "mcs.gov.kh", "moi.go.th", "isoc.go.th", "bangkokpost.com", "nationthailand.com",
-    "thaipbs.or.th", "thairath.co.th", "matichon.co.th", "khaosodenglish.com", "khaosod.co.th", "mfa.go.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "royalthaipolice.go.th", "oncb.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "rta.mi.th", "misti.gov.kh", "mef.gov.kh", "mpwt.gov.kh", "immigration.gov.kh", "interior.gov.kh", "police.gov.kh", "ncdm.gov.kh",
-    "laotiantimes.com", "kpl.gov.la", "vientianetimes.org.la", "irrawaddy.com", "inquirer.net", "rappler.com",
-    "kompas.com", "thejakartapost.com", "antaranews.com", "bernama.com", "thestar.com.my", "malaymail.com",
-    "cnc.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com", "voakhmer.com", "cambojanews.com",
-    "kiripost.com", "kiripo.st", "btv.com.kh", "tvk.gov.kh", "thehill.com", "foxnews.com", "usatoday.com", "peopledaily.com.cn", "ecns.cn", "caixin.com", "thethaiger.com", "thaienquirer.com", "thaipbsworld.com", "pattayamail.com", "voanews.com", "southeastasiaglobe.com", "vodhotnews.com", "rasmeinews.com", "cc-times.com", "jianhuadaily.com", "sabay.com.kh",
-    "dailynews.co.th", "bangkokbiznews.com", "posttoday.com", "prachachat.net", "thansettakij.com",
-    "tnnthailand.com", "ch3plus.com", "amarintv.com", "pptvhd36.com", "mgronline.com", "naewna.com",
-    "springnews.co.th", "workpointtoday.com", "thestandard.co", "thaipost.net", "nationtv.tv", "komchadluek.net",
-    "thepaper.cn", "ifeng.com", "sina.com.cn", "163.com", "sohu.com", "huanqiu.com", "chinanews.com.cn",
-    "cctv.com", "guancha.cn", "zaobao.com.sg", "zaobao.com", "voachinese.com", "cna.com.tw", "udn.com",
-    "ltn.com.tw", "hk01.com", "rfa.org", "cambodiadaily.com", "aseanbriefing.com",
-    # Trung, Nhật, Hàn, Nga, châu Âu
-    "people.cn", "chinadaily.com.cn", "cgtn.com", "nhk.or.jp", "asahi.com", "mainichi.jp", "yomiuri.co.jp",
-    "kyodonews.net", "yna.co.kr", "chosun.com", "joongang.co.kr", "hani.co.kr", "ria.ru", "rbc.ru", "kommersant.ru",
-    "interfax.ru", "lefigaro.fr", "liberation.fr", "spiegel.de", "faz.net", "elpais.com", "bbc.com",
-]
-
-
 # =====================================================================================
 # GÓI BÁO THEO NGÔN NGỮ – bật trong ⚙️ Cài đặt → 🗣 Ngôn ngữ báo.
 # Chỉ cần ghi TRANG CHỦ: bot tự dò RSS; báo không có RSS thì bot theo dõi trang chủ và
@@ -360,12 +324,6 @@ STATEMENT_WORDS = ["សេចក្តីថ្លែងការណ៍", "ស�
                    "សេចក្តីជូនដំណឹង", "សេចក្ដីជូនដំណឹង", "ព្រឹត្តិបត្រព័ត៌មាន", "សេចក្តីប្រកាស", "សារលិខិត",
                    "ថ្លែងការណ៍រួម", "press release", "statement", "joint statement", "communiqué", "announcement",
                    "thông cáo", "tuyên bố chung", "แถลงการณ์", "ประกาศ", "声明", "公告", "新闻公报"]
-
-# Khi bật "chỉ báo uy tín": chặn mạng xã hội & trang tổng hợp lại tin của báo khác
-BLOCK_DOMAINS = ["facebook.com", "fb.com", "fb.watch", "headtopics.com", "today.line.me", "line.me",
-                 "msn.com", "yahoo.com", "newsbreak.com", "flipboard.com", "youtube.com", "tiktok.com",
-                 "x.com", "twitter.com", "instagram.com", "pinterest.com", "scribd.com", "ground.news",
-                 "news.google.com", "inf.news", "baomoi.com", "24h.com.vn", "soha.vn", "kenh14.vn"]
 
 # Kênh Telegram: bot gợi ý tìm theo các tên này (chỉ nên thêm kênh có dấu ✔️ chính thức / đúng tên cơ quan)
 TG_PRESET_SEARCHES = ["Hun Manet", "Hun Sen", "Fresh News", "MFAIC", "Ministry of Foreign Affairs Cambodia",
