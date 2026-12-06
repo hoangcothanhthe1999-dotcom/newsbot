@@ -62,3 +62,50 @@ A registered human identity alone is not proof of current authorization.
 This proposal does not define the final table names/columns, external authentication mechanism, key management, delegated authority model, or production identity provider. Those require reconciliation with the governing schema proposal and threat model before implementation.
 
 The existing isolated ledger kernel still accepts raw SQLite connections and is not integrated into EventStore domain writes. No migration or runtime adoption is authorized by this document. A1 remains NOT PASSED until the schema contract, integrated write boundary, eligibility history, trusted identity boundary, as-of projections, adversarial tests and independent exact-SHA review all pass.
+
+
+## 6. Recommended minimal contract for A1 v0.1 (DRAFT - decision required)
+
+This section is a recommendation to make the next implementation step concrete. It is not an approved runtime policy.
+
+### 6.1 ACTOR and eligibility
+
+- Keep ACTOR immutable and identity-only; remove the active column from the canonical schema.
+- Represent eligibility as append-only decisions using the common decision record plus a typed extension (provisional name: actor_eligibility_decision). The extension records actor_id, capability, eligible, and ledger_seq.
+- Use assert for the root eligibility assertion and supersede for every later state change. For eligibility, do not use revoke: revoking a prior ineligible/eligible decision can expose an earlier state and make reinstatement semantics ambiguous. Revocation is represented by a new supersede decision with eligible=false; reinstatement is another new supersede with eligible=true.
+- Resolve the latest eligibility state for the requested capability at the same serialized ledger transaction/sequence. No pre-transaction cached eligibility decision.
+
+### 6.2 Minimal capability vocabulary
+
+Proposed initial scopes:
+- ledger.append - permission to append a logical ledger batch.
+- actor.register - permission to register a new immutable ACTOR identity.
+- decision:<decision_type> - permission to create that specific decision type.
+- transition.registry.manage - permission to register canonical transition fact paths/families/states.
+
+Human-only decision types require both actor_type='human' and current eligibility for the matching decision:<decision_type> capability. Eligibility for one scope never implies eligibility for another.
+
+### 6.3 Trusted caller and bootstrap boundary
+
+- The host must provide a TrustedActorContext created from authenticated session/service identity; do not accept an actor_id string from an untrusted request as proof of identity.
+- The context maps an authenticated subject to one immutable ACTOR row and records the authentication method/subject reference needed for audit.
+- The coordinator receives an actor-authorizer/provider dependency from the trusted host. If no provider/context is present, ledger writes fail closed.
+- Bootstrap identity is provisioned by trusted offline host configuration. Do not grant privilege merely because an actor happens to be the first row in the database.
+- For v0.1, recommend no delegated execution: the ledger batch actor and decision actor must match. A future delegation model must record initiating principal and acting principal separately.
+
+### 6.4 Required tests
+
+- Missing trusted actor context and caller-supplied actor IDs fail closed.
+- Actor identity attributes remain immutable; eligibility assertion/revocation/reinstatement append history.
+- Revoked actor cannot append or decide after the revocation sequence; historical as-of projection before revocation remains unchanged.
+- Capability A does not authorize capability B.
+- Human-only decisions reject system/model actors and human actors without the required scope.
+- A failed authorization rolls back the whole batch, including sequence allocation, object mappings and domain facts.
+- Concurrent revocation and protected action serialize deterministically under BEGIN IMMEDIATE.
+
+### 6.5 Boss decision needed before ACTOR runtime implementation
+
+1. Approve or revise the proposed capability vocabulary and no-delegation rule for v0.1.
+2. Select/define the trusted host identity source and bootstrap provisioning procedure. G will not invent an identity provider or treat a raw actor_id as authentication.
+
+Until these decisions are made, ACTOR eligibility/authentication remains a design blocker. This proposal does not authorize production identity changes.
