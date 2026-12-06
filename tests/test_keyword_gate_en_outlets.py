@@ -156,7 +156,7 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "dap-news.com", "https://dap-news.com/2026/12/06/5g"),
         ("ប្រមុខការទូតអ៉ីរ៉ង់-អារ៉ាប៊ីសាអូឌីត ជួបពិភាក្សាគ្នាក្នុងទីក្រុងដូហា",
          "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/iran-saudi"),
-        ("អ្នកនេសាទខ្មែរ​ម្នាក់​សរសេរលិខិតថ្លែងអំណរគុណដល់កងកម្លាំងសមយុទ្ធនាគមាស ដែលបានជួយសង្គ្រោះរូបលោក",
+        ("អ្នកនេសាទខ្មែរ\u200bម្នាក់\u200bសរសេរលិខិតថ្លែងអំណរគុណដល់កងកម្លាំងសមយុទ្ធនាគមាស ដែលបានជួយសង្គ្រោះរូបលោក",
          "postkhmer.com", "https://postkhmer.com/2026/12/06/fisherman-thanks"),
         ("គយ សម្រេចកែសម្រួលការបិទត្រាពន្ធគយលើមុខទំនិញមួយចំនួន",
          "thmeythmey.com", "https://thmeythmey.com/2026/12/06/customs-tax-stamp"),
