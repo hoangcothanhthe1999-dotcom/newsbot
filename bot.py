@@ -2307,8 +2307,8 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
         for it in fetched.get(u, []):
             if any_match_ml(flt or [], it["title"] + " " + it["desc"]):
                 res.append(it)
-    base = {gnews_url(q, lang) for q, lang in topic_gnews_queries(t, True)}
-    for u in topic_gnews(key, True):
+    base = {gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)}
+    for u in topic_gnews(key, intl):
         for it in fetched.get(u, []):
             if flt and u not in base and not any_match_ml(flt, it["title"]):
                 continue
@@ -2316,7 +2316,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     # Lớp phát hiện toàn cầu độc lập: không yêu cầu publisher/domain có trong sources.py.
     # Không cho báo Việt Nam lọt qua đường discovery; dùng đúng bộ nhận diện miền hiện hành.
     # Ứng viên còn lại vẫn đi qua AI relevance, event dedupe và quy tắc tuổi tin hiện hành.
-    for u in global_discovery_urls(key):
+    for u in (global_discovery_urls(key) if intl else []):
         for it in fetched.get(u, []):
             domain = str(it.get("domain") or domain_of(str(it.get("link") or ""))).lower()
             if it.get("vn") or is_vn(domain):
