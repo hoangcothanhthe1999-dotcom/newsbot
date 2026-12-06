@@ -3,11 +3,11 @@
 Version: 0.1
 Status: DRAFT - static source mapping, not runtime coverage or A1 acceptance
 Base: PR #219 exact HEAD 2f38eaf0487e321323c00a5a8e263266b708a0ba
-Scope: INSERT/INSERT OR IGNORE and UPDATE mutation call sites in EventStore, T06, TransitionRegistry and the isolated ledger kernel. No production behavior changes.
+Scope: INSERT, UPDATE, DELETE and REPLACE mutation call sites in EventStore, T06, TransitionRegistry and the isolated ledger kernel. No production behavior changes.
 
 ## Method and limitations
 
-Parsed Python AST for direct execute/executemany calls whose first argument is a literal SQL string or f-string. The enclosing function and syntactic transaction wrapper are recorded. This does not prove runtime reachability, include dynamically assembled SQL outside these patterns, or establish actual object identity. Re-check after code changes.
+Parsed Python AST for direct execute/executemany calls whose first argument is a literal SQL string or f-string; the guard also detects DELETE and REPLACE if introduced later. The enclosing function and syntactic transaction wrapper are recorded. This does not prove runtime reachability, include dynamically assembled SQL outside these patterns, or establish actual object identity. Re-check after code changes.
 
 ## Call-site mapping
 

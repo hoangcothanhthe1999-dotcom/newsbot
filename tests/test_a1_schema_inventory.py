@@ -83,7 +83,7 @@ MUTATION_SOURCE_FILES = (
 def _direct_sql_mutation_callsites(root: Path) -> set[str]:
     """Find literal INSERT/UPDATE call sites in the four inventoried modules."""
     pattern = re.compile(
-        r"^\s*(?:INSERT\s+(?:OR\s+IGNORE\s+)?INTO|UPDATE)\s+"
+        r"^\s*(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE))?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+"
         r"([A-Za-z_][A-Za-z0-9_]*|\{dynamic\})",
         re.IGNORECASE,
     )
