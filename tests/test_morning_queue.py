@@ -1,8 +1,7 @@
-from datetime import datetime
-
 import importlib
 import os
 import sys
+from datetime import datetime
 
 import pytest
 
