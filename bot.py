@@ -344,6 +344,12 @@ def load_state():
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
     st.setdefault("discovery_publishers", {})  # publisher mới: candidate/active, chỉ từ discovery Campuchia
     st.setdefault("discovery_publisher_probes", [])  # timestamp thăm dò publisher trong 1 giờ gần nhất
+    if not isinstance(st["discovery_publishers"], dict):
+        st["discovery_publishers"] = {}
+    st["discovery_publishers"] = {str(k): v for k, v in st["discovery_publishers"].items()
+                                  if isinstance(k, str) and isinstance(v, dict)}
+    if not isinstance(st["discovery_publisher_probes"], list):
+        st["discovery_publisher_probes"] = []
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
     st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
@@ -1767,7 +1773,7 @@ def topic_gnews(key, intl=True):
     t = TOPICS[key]
     urls = [gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)]
     hint = t.get("hint", "")
-    for u in topic_feeds(key):   # topic_feeds gồm cả OFFICIAL_SITES của chủ đề Campuchia (trước đây chỉ t["feeds"] ⇒ MEF/Nội vụ/mpwt lỗi 403 không có đường bù)
+    for u in topic_feeds(key, intl):   # topic_feeds gồm cả OFFICIAL_SITES; tôn trọng phạm vi intl khi thêm publisher discovery
         # báo Khmer/Trung chặn bot đọc trực tiếp -> lấy bài của báo đó qua Google News (bản tiếng Anh)
         if u.startswith("src:") and is_unhealthy(u):
             urls.append(gnews_url(f"site:{domain_of(u[4:])}", "en"))
@@ -1807,7 +1813,7 @@ def _discovery_publisher_domain(value):
     domain = str(value or "").strip().lower().rstrip(".").removeprefix("www.")
     if not domain or is_vn(domain) or domain_in(domain, DISCOVERY_PUBLISHER_EXCLUDED_DOMAINS):
         return ""
-    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", domain):
+    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
         return ""
     return domain
 
@@ -1848,9 +1854,11 @@ def observe_discovery_publishers(fetched, now=None):
                     "status": "candidate", "first_seen": now, "last_seen": now,
                     "seen_ids": [], "attempts": 0, "next_probe": 0,
                 })
-                if record.get("status") in ("rejected", "blocked") and float(record.get("next_probe") or 0) > now:
-                    record["last_seen"] = now
-                    continue
+                if record.get("status") in ("rejected", "blocked"):
+                    if float(record.get("next_probe") or 0) > now:
+                        record["last_seen"] = now
+                        continue
+                    record["status"] = "candidate"
                 seen_ids = record.setdefault("seen_ids", [])
                 item_id = str(item.get("id") or hashlib.sha1(link.encode("utf-8")).hexdigest()[:16])
                 if item_id not in seen_ids:
