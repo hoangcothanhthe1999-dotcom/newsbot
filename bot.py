@@ -1221,13 +1221,8 @@ def source_health_inventory():
     for name in PX_NEED:
         add("px:" + name, name, "proxy_child")
 
-    for key in STATE.get("health", {}):
-        if key.startswith(("src:", "px:", "tgch:")):
-            label = SRC_NAMES.get(key) or (("@" + key[5:]) if key.startswith("tgch:") else key.split(":", 1)[-1])
-            kind = "telegram" if key.startswith("tgch:") else ("proxy_child" if key.startswith("px:") and key != "px:docho" else "source")
-            add(key, label, kind)
-        elif key.startswith(("http://", "https://")):
-            add("rss:" + key, domain_of(key), "rss_endpoint", health_key=key)
+    # Không đưa health history vào inventory: nguồn đã bị gỡ khỏi cấu hình vẫn còn
+    # record trong state nhưng không còn được poll. Giữ record để audit, không coi là nguồn hoạt động.
 
     if STATE.get("channels"):
         add("tgreader:reader", "Telegram reader", "telegram_reader")

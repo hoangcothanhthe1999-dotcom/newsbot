@@ -43,6 +43,27 @@ def _row(bot, key):
     return next(row for row in bot.source_health_snapshot() if row["key"] == key)
 
 
+def test_retired_health_history_is_not_in_current_inventory(bot):
+    bot.ALL_FEEDS = ["src:https://active.example/news"]
+    bot.PX_NEED = set()
+    bot.STATE["health"].update({
+        "src:https://retired.example/news": {"last_attempt": 1},
+        "https://retired.example/feed.xml": {"last_attempt": 1},
+        "px:RETIRED": {"last_attempt": 1},
+        "tgch:retired_channel": {"last_attempt": 1},
+    })
+    bot.mark_ok("src:https://active.example/news", item_count=2)
+
+    rows = {row["key"]: row for row in bot.source_health_snapshot()}
+
+    assert "src:https://active.example/news" in rows
+    assert rows["src:https://active.example/news"]["status"] == "healthy"
+    assert "src:https://retired.example/news" not in rows
+    assert "rss:https://retired.example/feed.xml" not in rows
+    assert "px:RETIRED" not in rows
+    assert "tgch:retired_channel" not in rows
+
+
 def test_rss_with_new_items_is_healthy(bot):
     bot.ALL_FEEDS = ["https://rss.example/feed.xml"]
     bot.mark_ok("https://rss.example/feed.xml", item_count=3)
@@ -74,6 +95,7 @@ def _patch_rss_response(bot, monkeypatch, content):
 def test_rss_poll_with_new_item_updates_endpoint_health(bot, monkeypatch):
     xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description><item><title>New headline</title><link>https://rss.example/story/1</link><description>Story</description></item></channel></rss>"""
     url = _patch_rss_response(bot, monkeypatch, xml)
+    bot.ALL_FEEDS = [url]
     items = bot._fetch_feed(url)
     assert len(items) == 1
     assert bot.health(url)["last_items"] == 1
@@ -83,6 +105,7 @@ def test_rss_poll_with_new_item_updates_endpoint_health(bot, monkeypatch):
 def test_rss_poll_with_valid_empty_feed_updates_no_new_items(bot, monkeypatch):
     xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://rss.example/</link><description>Test</description></channel></rss>"""
     url = _patch_rss_response(bot, monkeypatch, xml)
+    bot.ALL_FEEDS = [url]
     assert bot._fetch_feed(url) == []
     assert bot.health(url)["fail"] == 0
     assert bot.health(url)["last_items"] == 0
@@ -854,5 +877,5 @@ def test_removed_historical_proxy_child_does_not_degrade_parent(bot, monkeypatch
     assert len(bot.fetch_proxy("px:docho")) == 1
     assert bot.health("px:REMOVED_ENDPOINT")["last_attempt"] == previous_attempt
     rows = {row["key"]: row for row in bot.source_health_snapshot()}
-    assert rows["px:REMOVED_ENDPOINT"]["status"] == "failed"
+    assert "px:REMOVED_ENDPOINT" not in rows
     assert rows["px:docho"]["status"] == "healthy"
