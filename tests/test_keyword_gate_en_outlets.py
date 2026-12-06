@@ -114,8 +114,20 @@ def test_cambodia_smart_keyword_passes_relevant_khmer_press_items(bot):
          "t.me", "https://t.me/kiripostkhmer/6814"),
         ("រដ្ឋមន្ត្រីសាធារណការ និងអភិបាលខេត្តស្វាយរៀង ចុះពិនិត្យហេដ្ឋារចនាសម្ព័ន្ធតាមបណ្តោយព្រំដែនកម្ពុជា-វៀតណាម",
          "kampucheathmey.com", "https://www.kampucheathmey.com/local-news/1224671"),
+        ("កងទ័ពជើងទឹកនិងអាកាស កម្ពុជា-ចិន បិទបញ្ចប់សមយុទ្ធនាគមាស ឆ្នាំ២០២៦ ដោយជោគជ័យ",
+         "dap-news.com", "https://dap-news.com/national/2026/12/06/142"),
+        ("លោក ដូណាល់ ត្រាំ ស្នើដំឡើងពន្ធគយថ្មីលើប្រទេសដៃគូពាណិជ្ជកម្ម ១៤ រួមទាំងកម្ពុជា ដើម្បីការពារឧស្សាហកម្មអាមេរិក",
+         "dap-news.com", "https://dap-news.com/economy/2026/12/06/751"),
+        ("សម្តេច ហ៊ុន សែន រំលឹកពីការដកថវិកាជាតិទិញអាវុធ រថក្រោះ និងដ្រូន ត្រៀមយថាហេតុ",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/78809"),
+        ("លោក វង្សី វិស្សុត៖ អ្វីដែលកម្ពុជាចង់បាន គឺគុណភាពនៃការវិនិយោគជួយធ្វើទំនើបកម្មឧស្សាហកម្ម",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/b85076c7"),
+        ("មហាសន្និបាតធុរជនចិនទៀជីវពិភពលោក លើកទី១១ នៅកម្ពុជា នឹងពង្រីកបណ្តាញវិនិយោគពីតំបន់មេគង្គទៅកាន់ពិភពលោក",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/2f186b69"),
+        ("កម្ពុជា នឹងបើកជើងហោះហើរលើកដំបូងទៅកាន់ប្រទេសរុស្ស៊ី នៅថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦ខាងមុខ",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/099e8211"),
     ])
-    assert len(got) == 8
+    assert len(got) == 14
 
 
 def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot):
@@ -138,6 +150,18 @@ def test_cambodia_smart_keyword_keeps_unrelated_khmer_items_out_of_ai_queue(bot)
          "t.me", "https://t.me/kiripostkhmer/6816"),
         ("អង្គការសង្គមស៊ីវិលចំនួន ៧១ ស្ថាប័ន កំពុងជំរុញឱ្យអាជ្ញាធរចាប់ខ្លួនអតីតមន្ត្រីនគរបាលម្នាក់ ដែលត្រូវបានកាត់ទោសពីបទរំលោភក្មេងស្រី",
          "t.me", "https://t.me/kiripostkhmer/6817"),
+        ("លោក Hegseth ជំរុញការអនុម័តផ្ដល់កញ្ចប់ថវិកាយោធា១,៥ទ្រីលានដុល្លារ ក្នុងឆ្នាំ២០២៧",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/hegseth"),
+        ("ក្រុមជួញដូរគ្រឿងញៀនប្រើយន្តហោះយោធាម៉ាឡេស៊ី ២១លើក ដើម្បីរត់ពន្ធម៉ាទឹកកក ៣ តោន",
+         "thmeythmey.com", "https://thmeythmey.com/2026/12/06/malaysia"),
+        ("សម្ដេចធិបតី ហ៊ុន ម៉ាណែត ត្រូវបន្តស្វែងរកអ្នកផ្ទុកមេរោគអេដស៍ ជាង២ពាន់នាក់ មកទទួលសេវាព្យាបាល",
+         "dap-news.com", "https://dap-news.com/2026/12/06/hiv"),
+        ("សម្តេចធិបតី ហ៊ុន ម៉ាណែត និងលោកជំទាវ អញ្ជើញចូលរួមពិធីអបអរសាទរអាពាហ៍ពិពាហ៍ខ្មែរ",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/wedding"),
+        ("មិត្តហ្វូន ដាក់ឱ្យដំណើរការសេវាអ៊ីនធឺណិត 5G FWA ថ្មី សម្រាប់គ្រួសារនៅកម្ពុជា",
+         "dap-news.com", "https://dap-news.com/2026/12/06/5g"),
+        ("ប្រមុខការទូតអ៉ីរ៉ង់-អារ៉ាប៊ីសាអូឌីត ជួបពិភាក្សាគ្នាក្នុងទីក្រុងដូហា",
+         "freshnewsasia.com", "https://freshnewsasia.com/2026/12/06/iran-saudi"),
     ])
     assert got == []
 
