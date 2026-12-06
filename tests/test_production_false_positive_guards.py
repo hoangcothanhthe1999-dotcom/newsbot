@@ -493,3 +493,70 @@ def test_negated_agreement_after_marker_does_not_rescue_courtesy_event():
         source="Preah Vihear Provincial Administration",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+
+def test_private_health_digital_platform_is_out_of_scope():
+    story = _story(
+        "Health Ministry launches digital platform for private health services",
+        "The platform connects private clinics and patients with medical services.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_private_healthcare_service_platform_is_out_of_scope():
+    story = _story(
+        "Cambodia launches a private healthcare services platform",
+        "The new digital platform promotes private healthcare providers.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_public_health_policy_is_not_caught_by_private_health_service_filter():
+    story = _story(
+        "Cambodia public health policy overhaul announced by PM Hun Manet",
+        "The Prime Minister announced a nationwide policy overhaul.",
+        domain="akp.gov.kh",
+        source="AKP",
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_official_attendance_at_corporate_product_launch_is_out_of_scope():
+    story = _story(
+        "Cambodian trade official attends BIFOCO product launch in Vietnam",
+        "The official attended the ceremony marking the launch of the company's product.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_product_launch_with_substantive_export_agreement_remains_eligible():
+    story = _story(
+        "Cambodian trade official attends BIFOCO product launch in Vietnam",
+        "The event also resulted in a signed export agreement securing market access "
+        "for Cambodian producers in Vietnam.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_product_launch_with_large_manufacturing_investment_remains_eligible():
+    story = _story(
+        "Cambodian company unveils new product",
+        "The launch accompanies a large-scale manufacturing plant investment project.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
