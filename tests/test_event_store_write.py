@@ -267,3 +267,34 @@ def test_commit_time_foreign_key_failure_rolls_back_and_reuses_coordinator(
         row = store.read_one("SELECT child_id,parent_id FROM child")
         assert row is not None
         assert tuple(row) == (2, 1)
+
+
+
+def test_batch_authorizer_denies_virtual_table_creation(tmp_path: Path) -> None:
+    path = tmp_path / "deny-vtable-create.sqlite"
+    create_database(path)
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        pytest.raises(sqlite3.DatabaseError, match="not authorized"),
+        store.write_batch() as writer,
+    ):
+        writer.execute("CREATE VIRTUAL TABLE injected USING nonexistent_module")
+
+
+def test_batch_authorizer_denies_virtual_table_drop(tmp_path: Path) -> None:
+    path = tmp_path / "deny-vtable-drop.sqlite"
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("CREATE VIRTUAL TABLE injected USING fts5(content)")
+        connection.commit()
+    except sqlite3.OperationalError:
+        connection.close()
+        pytest.skip("SQLite build does not include FTS5")
+    connection.close()
+
+    with (
+        SQLiteWriteCoordinator(path, allowed_write_tables={"article"}) as store,
+        pytest.raises(sqlite3.DatabaseError, match="not authorized"),
+        store.write_batch() as writer,
+    ):
+        writer.execute("DROP TABLE injected")

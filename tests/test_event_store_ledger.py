@@ -780,3 +780,27 @@ def test_object_manifest_rejects_non_unique_object_key_and_rolls_back(tmp_path):
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+
+def test_domain_writer_cannot_create_virtual_table(tmp_path):
+    connection = _db(tmp_path / "ledger-vtable-deny.sqlite")
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            _append(
+                connection,
+                batch_id="B1",
+                entry_type="test",
+                recorded_at="now",
+                actor_id=None,
+                objects=[LedgerObject("sample_fact", "F1")],
+                write=lambda db, seq: db.execute(
+                    "CREATE VIRTUAL TABLE injected USING nonexistent_module"
+                ),
+            )
+        assert connection.execute(
+            "SELECT last_ledger_seq FROM ledger_clock"
+        ).fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+    finally:
+        connection.close()
