@@ -209,3 +209,13 @@ Validation for the current uncommitted slice:
 **Follow-up:** TransitionRegistry now executes registration/derivation through `ScopedWriteCapability.run_batch()` and receives a SQL-only `WriteSession` callback. T06 write operations enter the same coordinator-owned batch wrapper; legacy `_begin`/`_finish` helpers cannot commit or roll back while that wrapper owns the batch. The tested path still uses table-scoped SQL capabilities rather than per-operation insert methods.
 
 **Limitations:** This does not allocate ledger sequences, validate object manifests, reconcile the ACTOR identity/eligibility contract, or provide as-of projections. The local Windows full suite remains 903 passed, 8 baseline failures, 1 warning; those eight cases were reproduced unchanged at original PR #219 HEAD. The latest code SHA must receive new exact-head CI after push. L1 and A1 remain NOT PASSED.
+
+
+## 13. Implementation slice 5 - authorizer remains active through transaction finalization (2026-12-06)
+
+- `SQLiteWriteCoordinator` now keeps the SQLite authorizer installed during `Connection.commit()` and `Connection.rollback()`. Two owner-only state flags permit only the matching SQLite transaction action (`COMMIT` or `ROLLBACK`) during the corresponding coordinator call; SQL transaction-control statements issued by a writer remain denied.
+- Added a deferred foreign-key commit-failure regression: the failed commit is rolled back, no partial row remains, the authorizer is restored, and the same coordinator can successfully commit a subsequent batch.
+- This is the latest local validation checkpoint and supersedes the earlier Windows full-suite count in section 12. Full pytest: **912 passed, 1 failed**. The sole failure is `test_collect_changed_context_rejects_symlinked_changed_file`, blocked by Windows `WinError 1314` (symlink privilege unavailable); it is not counted as PASS or waived. Ruff **PASS**; `git diff --check` **PASS**. Pyright was **NOT RUN** locally because the executable is unavailable in this Windows environment.
+- No exact-SHA GitHub CI result exists for this unpushed local commit. PR #219 remains Draft/open/unmerged.
+
+**Limitations unchanged:** this slice does not integrate the database-wide ledger into EventStore/T06 writes, add `ledger_seq` to domain facts/decisions, complete actual-row object manifests or `as_of_ledger_seq` projections, resolve the ACTOR trust boundary, or complete the A1 acceptance matrix. A1 remains **NOT PASSED**. No Telegram, bot, workflow, secret, runtime-state or production database changes.

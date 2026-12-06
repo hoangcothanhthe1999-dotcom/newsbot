@@ -252,6 +252,8 @@ class SQLiteWriteCoordinator:
         self.__active = False
         self.__active_write_tables: frozenset[str] | None = None
         self.__active_capability: object | None = None
+        self.__committing = False
+        self.__rolling_back = False
         self.__closed = False
 
     @classmethod
@@ -289,6 +291,8 @@ class SQLiteWriteCoordinator:
         owner.__active = False
         owner.__active_write_tables = None
         owner.__active_capability = None
+        owner.__committing = False
+        owner.__rolling_back = False
         owner.__closed = False
         return owner
 
@@ -358,14 +362,23 @@ class SQLiteWriteCoordinator:
             raise RuntimeError("no coordinator-owned write batch is active")
         if self.__active_capability is not token:
             raise RuntimeError("write capability cannot commit another capability's batch")
-        self.__connection.set_authorizer(None)
         try:
+            # Keep the authorizer installed. It permits the sqlite3 COMMIT API
+            # only while this owner-controlled flag is set; SQL COMMIT issued
+            # by a writer remains denied.
+            self.__committing = True
             self.__connection.commit()
         except BaseException:
             if self.__connection.in_transaction:
-                self.__connection.rollback()
+                self.__rolling_back = True
+                try:
+                    self.__connection.rollback()
+                finally:
+                    self.__rolling_back = False
             raise
         finally:
+            self.__committing = False
+            self.__connection.set_authorizer(None)
             self.__active = False
             self.__active_write_tables = None
             self.__active_capability = None
@@ -382,10 +395,12 @@ class SQLiteWriteCoordinator:
             raise RuntimeError("no coordinator-owned write batch is active")
         if self.__active_capability is not token:
             raise RuntimeError("write capability cannot roll back another capability's batch")
-        self.__connection.set_authorizer(None)
         try:
+            self.__rolling_back = True
             self.__connection.rollback()
         finally:
+            self.__rolling_back = False
+            self.__connection.set_authorizer(None)
             self.__active = False
             self.__active_write_tables = None
             self.__active_capability = None
@@ -548,6 +563,12 @@ class SQLiteWriteCoordinator:
             SQLITE_SAVEPOINT,
             SQLITE_TRANSACTION,
         }
+        if action == SQLITE_TRANSACTION:
+            if arg1 == "COMMIT" and self.__committing:
+                return SQLITE_OK
+            if arg1 == "ROLLBACK" and self.__rolling_back:
+                return SQLITE_OK
+            return SQLITE_DENY
         if action in forbidden:
             return SQLITE_DENY
         if action in {SQLITE_INSERT, SQLITE_UPDATE, SQLITE_DELETE}:

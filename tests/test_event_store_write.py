@@ -78,6 +78,7 @@ def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
         "PRAGMA foreign_keys = OFF",
         "BEGIN",
         "COMMIT",
+        "ROLLBACK",
         "SAVEPOINT nested",
         "SELECT load_extension('untrusted')",
         "INSERT OR REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
@@ -234,3 +235,35 @@ def test_scoped_run_batch_commits_or_rolls_back_without_exposing_controls(
             writer.run_batch(fail_after_insert)
         rows = store.read_all("SELECT article_id FROM article ORDER BY article_id")
         assert [row["article_id"] for row in rows] == ["A1"]
+
+
+def test_commit_time_foreign_key_failure_rolls_back_and_reuses_coordinator(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "commit-failure.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE parent (parent_id INTEGER PRIMARY KEY)")
+    connection.execute("INSERT INTO parent(parent_id) VALUES (1)")
+    connection.execute(
+        "CREATE TABLE child (child_id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL "
+        "REFERENCES parent(parent_id) DEFERRABLE INITIALLY DEFERRED)"
+    )
+    connection.commit()
+    connection.close()
+
+    with SQLiteWriteCoordinator(path, allowed_write_tables={"child"}) as store:
+        try:
+            with store.write_batch() as writer:
+                writer.execute("INSERT INTO child(child_id,parent_id) VALUES (?,?)", (1, 999))
+        except sqlite3.IntegrityError as error:
+            assert "FOREIGN KEY constraint failed" in str(error)
+        else:
+            pytest.fail("deferred foreign-key violation unexpectedly committed")
+
+        assert store.read_one("SELECT child_id FROM child") is None
+        with store.write_batch() as writer:
+            # A valid child insert proves the connection and authorizer were restored.
+            writer.execute("INSERT INTO child(child_id,parent_id) VALUES (?,?)", (2, 1))
+        row = store.read_one("SELECT child_id,parent_id FROM child")
+        assert row is not None
+        assert tuple(row) == (2, 1)
