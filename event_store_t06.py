@@ -16,7 +16,7 @@ from event_store_write import ScopedWriteCapability
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
 T06_DECISION_METHOD_VERSION = "t06-decision-v1"
 T06_WRITE_TABLES = frozenset({
-    "event_update", "event_update_t06_identity", "update_decision",
+    "event_object_assignment", "event_update", "event_update_t06_identity", "update_decision",
     "update_evidence", "event_update_review", "event_update_review_evidence",
     "event_update_review_decision", "update_relationship_decision",
     "update_record_status_decision",
@@ -213,7 +213,7 @@ class T06Ledger:
 
         self._begin()
         try:
-            if not self._exists("event","event_id",event_id):
+            if not self._exists("event_identity","event_id",event_id):
                 raise ValueError("Unknown event")
             if transition_instance_id is not None:
                 approved_instance = self.db.execute(
@@ -558,7 +558,7 @@ class T06Ledger:
         if owns_transaction:
             self._begin()
         try:
-            if not self._exists("event", "event_id", event_id):
+            if not self._exists("event_identity", "event_id", event_id):
                 raise ValueError("Unknown event")
             for article_id in evidence_article_ids:
                 if not self.db.execute(
@@ -1052,7 +1052,7 @@ class T06Ledger:
             raise ValueError("Reaction requires a non-empty unique evidence list")
         self._begin()
         try:
-            if not self._exists("event", "event_id", event_id):
+            if not self._exists("event_identity", "event_id", event_id):
                 raise ValueError("Unknown event")
             if related_update_id is not None:
                 target=self.db.execute(

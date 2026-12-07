@@ -86,7 +86,7 @@ def event_record(event_id="EVT-001", **overrides):
 def test_schema_creates_all_logical_tables_and_integrity_is_clean(tmp_path):
     with open_store(tmp_path / "events.sqlite") as store:
         expected = {
-            "article", "event", "event_article", "event_update", "claim",
+            "article", "event_identity", "event_article", "event_update", "claim",
             "entity", "entity_alias", "evidence", "assessment", "event_operation",
         }
         actual = {

@@ -14,6 +14,21 @@ from types import TracebackType
 from typing import Any, Self
 
 import event_store_ledger as ledger
+from event_store_a1_schema import (
+    A1_ASSIGNMENT_TRIGGERS,
+    A1_DECISION_SQL,
+    A1_DECISION_TABLES,
+    A1_EVENT_VIEW_SQL,
+    A1_FACT_SQL,
+    A1_FACT_TABLES,
+    A1_VIEW_SQL,
+)
+from event_store_text import (
+    ALIAS_KEY_VERSION,
+    normalize_alias_key,
+    validate_language_tag,
+    validate_script,
+)
 from event_store_write import LedgerBinding, SQLiteWriteCoordinator, TrustedActorContext
 
 SCHEMA_VERSION = 8
@@ -64,8 +79,8 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
     "entity": ("entity_id", "entity_type", "canonical_name", "created_at"),
     "entity_alias": (
-        "alias_id", "entity_id", "alias", "language", "script", "source_article_id",
-        "valid_from", "valid_to", "created_at",
+        "alias_id", "entity_id", "alias", "alias_normalized", "language", "script",
+        "source_article_id", "source_evidence_id", "valid_from", "valid_to", "recorded_at", "created_at",
     ),
     "evidence": (
         "evidence_id", "event_id", "article_id", "claim_id", "evidence_type", "source_family",
@@ -111,6 +126,10 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
         "resulting_event_ids_json", "rationale", "created_at",
     ),
 }
+
+# Logical API table -> physical table. ``event`` is the read-only projection view (spec §3.3);
+# immutable creation snapshots live in ``event_identity``.
+PHYSICAL_TABLE: dict[str, str] = {"event": "event_identity"}
 
 JSON_COLUMNS = {
     "raw_metadata_json", "primary_actor_ids_json", "location_ids_json",
@@ -158,7 +177,7 @@ CREATE TABLE IF NOT EXISTS transition_fact_path_registry (
 CREATE TABLE IF NOT EXISTS transition_family_registry (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     family_key TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES event(event_id),
+    event_id TEXT NOT NULL REFERENCES event_identity(event_id),
     path_id TEXT NOT NULL REFERENCES transition_fact_path_registry(path_id),
     subject_id TEXT NOT NULL,
     normalization_version TEXT NOT NULL,
@@ -198,7 +217,7 @@ CREATE TABLE IF NOT EXISTS article (
     raw_metadata_json TEXT
 );
 
-CREATE TABLE IF NOT EXISTS event (
+CREATE TABLE IF NOT EXISTS event_identity (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     event_id TEXT PRIMARY KEY,
     canonical_title TEXT NOT NULL,
@@ -214,7 +233,7 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE TABLE IF NOT EXISTS event_article (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     relation_id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES event(event_id),
+    event_id TEXT NOT NULL REFERENCES event_identity(event_id),
     article_id TEXT NOT NULL REFERENCES article(article_id),
     classification TEXT NOT NULL CHECK (classification IN ('new_event','duplicate','substantive_update','correction','reaction')),
     match_confidence TEXT NOT NULL CHECK (match_confidence IN ('high','medium','low','uncertain')),
@@ -227,7 +246,7 @@ CREATE TABLE IF NOT EXISTS event_article (
 CREATE TABLE IF NOT EXISTS event_update (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     update_id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES event(event_id),
+    event_id TEXT NOT NULL REFERENCES event_identity(event_id),
     update_type TEXT NOT NULL CHECK (update_type IN ('substantive_update','correction','reaction','retraction')),
     effective_time TEXT,
     reported_time TEXT NOT NULL,
@@ -250,12 +269,15 @@ CREATE TABLE IF NOT EXISTS entity_alias (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     alias_id TEXT PRIMARY KEY,
     entity_id TEXT NOT NULL REFERENCES entity(entity_id),
-    alias TEXT NOT NULL,
-    language TEXT NOT NULL,
-    script TEXT NOT NULL,
+    alias TEXT NOT NULL CHECK(length(trim(alias)) > 0),
+    alias_normalized TEXT NOT NULL CHECK(length(trim(alias_normalized)) > 0),
+    language TEXT NOT NULL CHECK(length(trim(language)) > 0),
+    script TEXT NOT NULL CHECK(length(trim(script)) > 0),
     source_article_id TEXT REFERENCES article(article_id),
+    source_evidence_id TEXT REFERENCES evidence(evidence_id),
     valid_from TEXT,
     valid_to TEXT,
+    recorded_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     UNIQUE(entity_id, alias, language, script)
 );
@@ -263,7 +285,7 @@ CREATE TABLE IF NOT EXISTS entity_alias (
 CREATE TABLE IF NOT EXISTS claim (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     claim_id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES event(event_id),
+    event_id TEXT NOT NULL REFERENCES event_identity(event_id),
     article_id TEXT NOT NULL REFERENCES article(article_id),
     subject_id TEXT NOT NULL REFERENCES entity(entity_id),
     predicate TEXT NOT NULL,
@@ -295,7 +317,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 CREATE TABLE IF NOT EXISTS assessment (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     assessment_id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL REFERENCES event(event_id),
+    event_id TEXT NOT NULL REFERENCES event_identity(event_id),
     summary_of_known_facts TEXT NOT NULL,
     uncertainties_json TEXT NOT NULL,
     conflicts_json TEXT NOT NULL,
@@ -394,7 +416,7 @@ BEGIN
 END;
 CREATE TABLE IF NOT EXISTS event_update_review (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
- review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event(event_id),
+ review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event_identity(event_id),
  proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction','retraction')),
  effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
  source_timezone TEXT, fact_delta_json TEXT NOT NULL, normalized_fact_delta_hash TEXT NOT NULL,
@@ -464,7 +486,9 @@ CREATE TABLE IF NOT EXISTS event_update_review_evidence (
 CREATE TABLE IF NOT EXISTS update_evidence (
     ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
  update_id TEXT NOT NULL REFERENCES event_update(update_id), article_id TEXT NOT NULL REFERENCES article(article_id),
- created_at TEXT NOT NULL, PRIMARY KEY(update_id, article_id)
+ created_at TEXT NOT NULL,
+ update_evidence_id TEXT GENERATED ALWAYS AS ('UEV:' || update_id || ':' || article_id) STORED UNIQUE,
+ PRIMARY KEY(update_id, article_id)
 );
 CREATE TRIGGER IF NOT EXISTS t06_review_decision_actor_guard BEFORE INSERT ON event_update_review_decision
 WHEN NOT EXISTS (SELECT 1 FROM actor WHERE actor_id=NEW.decided_by_actor_id AND actor_type='human')
@@ -533,8 +557,18 @@ SCHEMA_SQL += "".join(
     _decision_match_trigger(table, *spec) for table, spec in T06_DECISION_TABLES.items()
 )
 
-IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
+IMMUTABLE_TABLES = tuple(PHYSICAL_TABLE.get(name, name) for name in TABLE_COLUMNS)
 IMMUTABLE_TABLES += ("schema_meta", "actor", "transition_fact_path_registry", "transition_family_registry", "transition_state_registry", "event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
+IMMUTABLE_TABLES += A1_FACT_TABLES + tuple(A1_DECISION_TABLES)
+
+# The logical EVENT record is a read-only projection (spec §3.3, D8): no direct write of any kind.
+EVENT_VIEW_GUARDS = "".join(
+    f"CREATE TRIGGER IF NOT EXISTS event_no_{op.lower()} INSTEAD OF {op} ON event "
+    f"BEGIN SELECT RAISE(ABORT, 'event is a read-only projection of event_identity'); END;\n"
+    for op in ("INSERT", "UPDATE", "DELETE")
+)
+A1_SQL = A1_FACT_SQL + A1_DECISION_SQL + A1_ASSIGNMENT_TRIGGERS + A1_VIEW_SQL + A1_EVENT_VIEW_SQL + EVENT_VIEW_GUARDS
+A1_ALL_DECISION_TABLES = tuple(T06_DECISION_TABLES) + tuple(A1_DECISION_TABLES)
 
 
 class EventStore:
@@ -596,7 +630,8 @@ class EventStore:
                         f"Unsupported EventStore schema version: {found}; expected {SCHEMA_VERSION}; no migration performed"
                     )
                 required_columns = {
-                    table: set(columns) | {"ledger_seq"} for table, columns in TABLE_COLUMNS.items()
+                    PHYSICAL_TABLE.get(table, table): set(columns) | {"ledger_seq"}
+                    for table, columns in TABLE_COLUMNS.items()
                 }
                 required_columns.update({
                     "event_update_t06_identity": {"update_id","time_precision","source_timezone","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id","replaces_voided_update_id"},
@@ -605,7 +640,15 @@ class EventStore:
                     "update_decision": {"decision_id","update_id","decision_action","previous_decision_id","revokes_decision_id","publication_status"},
                     "update_record_status_decision": {"decision_id","update_id","status"},
                     "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
-                    "update_evidence": {"update_id","article_id","created_at"},
+                    "update_evidence": {"update_id","article_id","created_at","update_evidence_id"},
+                    "article_identity": {"identity_id","article_id","identity_type","identity_value","normalization_version","observed_at"},
+                    "event_candidate_decision": {"candidate_record_id","input_article_id","candidate_event_id","retrieval_method","retrieval_version","matching_dimensions_json","score","rationale","created_at"},
+                    "relation_identity": {"relation_id","relation_kind","created_at"},
+                    "event_evidence_eligibility": {"eligibility_id","relation_id","created_at"},
+                    "claim_evidence_link": {"link_id","claim_id","evidence_id","created_at","linker_version"},
+                    "assessment_input": {"input_id","assessment_id","input_type","input_ref_id"},
+                    "event_object_assignment": {"assignment_id","object_type","object_id","origin_event_id","assigned_event_id","operation_id","previous_assignment_id","assigned_at"},
+                    **{table: {"decision_id","decision_action","previous_decision_id","revokes_decision_id","decided_by_actor_id","decided_at","rationale","method_version"} for table in A1_DECISION_TABLES},
                     "event_update_review_evidence": {"review_id","article_id","created_at"},
                     "transition_fact_path_registry": {"path_id","subject_type","canonical_fact_path","normalization_version","rationale","created_by_actor_id","created_at"},
                     "transition_family_registry": {"family_key","event_id","path_id","subject_id","normalization_version","created_by_actor_id","created_at"},
@@ -615,7 +658,7 @@ class EventStore:
                     expected_columns.add("ledger_seq")
                 for table, expected_columns in required_columns.items():
                     actual_columns = {
-                        row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
+                        row["name"] for row in connection.execute(f"PRAGMA table_xinfo({table})")
                     }
                     if not expected_columns <= actual_columns:
                         raise RuntimeError(
@@ -627,7 +670,14 @@ class EventStore:
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
                 } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"} | {
-                    f"{table}_matches_record" for table in T06_DECISION_TABLES
+                    f"{table}_matches_record" for table in A1_ALL_DECISION_TABLES
+                } | {
+                    f"{table}_human_actor" for table in A1_DECISION_TABLES
+                } | {
+                    "event_no_insert", "event_no_update", "event_no_delete", "article_syndication_parent_guard",
+                    "claim_evidence_link_same_event", "assessment_input_same_batch", "assessment_input_same_event",
+                    "event_article_needs_relation_identity", "assign_event_article_relation", "assign_claim",
+                    "assign_event_update", "assign_assessment", "assign_evidence_eligibility",
                 }
                 actual_triggers = {
                     row["name"] for row in connection.execute(
@@ -643,6 +693,7 @@ class EventStore:
             connection.execute("BEGIN IMMEDIATE")
             self._execute_schema_statements(ledger.LEDGER_SCHEMA, connection)
             self._execute_schema_statements(SCHEMA_SQL, connection)
+            self._execute_schema_statements(A1_SQL, connection)
             for table in IMMUTABLE_TABLES:
                 connection.execute(
                     f"CREATE TRIGGER IF NOT EXISTS {table}_no_update "
@@ -673,7 +724,7 @@ class EventStore:
         self._writer = SQLiteWriteCoordinator.from_connection(
             connection,
             ledger_binding=binding,
-            allowed_write_tables=(set(TABLE_COLUMNS) - {"event_operation"}) | {
+            allowed_write_tables=({PHYSICAL_TABLE.get(t, t) for t in TABLE_COLUMNS} - {"event_operation"}) | set(A1_FACT_TABLES) | set(A1_DECISION_TABLES) | {
                 "actor",
                 ledger.ELIGIBILITY_TABLE,
                 "event_update",
@@ -873,9 +924,22 @@ class EventStore:
         unknown = set(record) - set(columns)
         if unknown:
             raise ValueError(f"Unknown {table} columns: {sorted(unknown)}")
+        record = dict(record)
+        if table == "entity_alias":
+            # Original text is stored untouched; the NFC lookup key is derived, never accepted blindly.
+            key = normalize_alias_key(record.get("alias"))  # type: ignore[arg-type]
+            if record.get("alias_normalized") not in (None, key):
+                raise ValueError(f"entity_alias.alias_normalized must equal the {ALIAS_KEY_VERSION} key")
+            record["alias_normalized"] = key
+            record.setdefault("recorded_at", record.get("created_at"))
+            validate_script(record.get("script"))  # type: ignore[arg-type]
+            if record.get("source_article_id") is None and record.get("source_evidence_id") is None:
+                raise ValueError("entity_alias requires source_article_id and/or source_evidence_id provenance")
         missing = [name for name in REQUIRED_FIELDS[table] if record.get(name) is None]
         if missing:
             raise ValueError(f"Missing required {table} fields: {missing}")
+        if table in {"article", "entity_alias"}:
+            validate_language_tag(record["language"], f"{table}.language")
         # Validate JSON references before inserting; JSON alone is not a relational constraint.
         if table == "event_update":
             evidence_ids = record.get("evidence_article_ids_json", [])
@@ -909,7 +973,7 @@ class EventStore:
                     raise ValueError(f"event_operation.{field} must contain unique event IDs")
                 for event_id in ids:
                     exists = self._writer.execute(
-                        "SELECT 1 FROM event WHERE event_id = ?", (event_id,)
+                        "SELECT 1 FROM event_identity WHERE event_id = ?", (event_id,)
                     ).fetchone()
                     if exists is None:
                         raise ValueError(
@@ -933,14 +997,26 @@ class EventStore:
             values.append(value)
         placeholders = ", ".join("?" for _ in (*columns, "ledger_seq"))
         names = ", ".join((*columns, "ledger_seq"))
+        physical = PHYSICAL_TABLE.get(table, table)
         owns_transaction = not self._writer.batch_active
         if owns_transaction:
             self._writer.begin(entry_type="event_store.append")
         try:
+            seq = self._writer._ledger_seq_for(None)
+            if table == "event_article":
+                self._writer.execute(
+                    "INSERT INTO relation_identity(relation_id,relation_kind,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    (record["relation_id"], "origin", record["created_at"], seq),
+                )
             self._writer.execute(
-                f"INSERT INTO {table} ({names}) VALUES ({placeholders})",
-                (*values, self._writer._ledger_seq_for(None)),
+                f"INSERT INTO {physical} ({names}) VALUES ({placeholders})", (*values, seq),
             )
+            if table == "event_article":
+                # Exactly one eligibility root per relation identity (§3.5); decisions come later.
+                self._writer.execute(
+                    "INSERT INTO event_evidence_eligibility(eligibility_id,relation_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    ("ELIG:" + record["relation_id"], record["relation_id"], record["created_at"], seq),
+                )
             if owns_transaction:
                 self._writer.commit_batch()
         except BaseException:
@@ -969,13 +1045,13 @@ class EventStore:
         """Read rows from a known domain table; no arbitrary SQL is accepted."""
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
-        result = self._writer.execute(f"SELECT * FROM {table}").fetchall()
+        result = self._writer.execute(f"SELECT * FROM {PHYSICAL_TABLE.get(table, table)}").fetchall()
         return [dict(row) for row in result]
 
     def count(self, table: str) -> int:
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported event-store table: {table}")
-        row = self._writer.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
+        row = self._writer.execute(f"SELECT COUNT(*) AS n FROM {PHYSICAL_TABLE.get(table, table)}").fetchone()
         return int(row["n"])
 
     def integrity_check(self) -> str:
