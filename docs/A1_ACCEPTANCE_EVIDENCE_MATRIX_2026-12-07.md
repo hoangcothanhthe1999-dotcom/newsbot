@@ -30,7 +30,7 @@ Legend: PASS = test exists and passes; PARTIAL = implemented, covered with state
 | 21 | Migration from schema v7 | N/A | v8 only; v7 is rejected, no migration written |
 
 ## Known deviations / gaps
-- `evidence` keeps legacy `source_family` / `independence_group` columns as a creation-time snapshot; authoritative independence = `evidence_independence_decision`.
+- `evidence` keeps legacy `source_family` / `independence_group` columns (present at base `ade9317`, required by the `EventStore` evidence API) as a creation-time snapshot. Authoritative independence = `evidence_independence_decision`; no decision = `unclear`. Pinned by `tests/test_event_store_evidence_snapshot.py`: the columns appear only in schema definitions, and decisions override the snapshot in both directions. Not removed: dropping them changes the base evidence API and every caller. Limit: a consumer outside the store that reads these columns directly would get the snapshot, not the decision.
 - `event_article` is the physical EVENT_ARTICLE_RELATION table (logical-to-physical map in the inventory test).
 - A2 tables intentionally absent.
 - All tests are synthetic; none is production or real-feed evidence.
