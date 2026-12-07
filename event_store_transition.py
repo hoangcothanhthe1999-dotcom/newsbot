@@ -1,0 +1,145 @@
+"""Human-curated, versioned transition-family and state-key registry."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+
+@dataclass(frozen=True)
+class TransitionKeys:
+    family_key: str
+    state_key: str
+    normalization_version: str
+
+class TransitionRegistry:
+    """Derive transition keys from registered fact paths; callers cannot choose keys."""
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self.db: sqlite3.Connection = store.connection
+
+    @staticmethod
+    def _timestamp(value: str) -> None:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as error:
+            raise ValueError("created_at must be timezone-aware ISO-8601") from error
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware ISO-8601")
+
+    def _require_human(self, actor_id: str) -> None:
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            raise ValueError("registered human actor_id is required")
+        row = self.db.execute("SELECT actor_type FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
+        if row is None or row["actor_type"] != "human":
+            raise PermissionError("transition registry changes require a registered human actor")
+
+    @staticmethod
+    def _normalize(value: Any) -> Any:
+        if isinstance(value, str):
+            return unicodedata.normalize("NFC", value)
+        if isinstance(value, list):
+            return [TransitionRegistry._normalize(item) for item in value]
+        if isinstance(value, dict):
+            normalized: dict[str, Any] = {}
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise TypeError("transition state object keys must be strings")
+                normalized_key = unicodedata.normalize("NFC", key)
+                if normalized_key in normalized:
+                    raise ValueError("transition state keys collide after NFC normalization")
+                normalized[normalized_key] = TransitionRegistry._normalize(item)
+            return normalized
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        raise TypeError("transition state must contain only JSON-compatible values")
+
+    @staticmethod
+    def _canonical_json(value: Any) -> str:
+        try:
+            return json.dumps(TransitionRegistry._normalize(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError("transition state must be finite canonical JSON") from error
+
+    @staticmethod
+    def _digest(prefix: str, payload: dict[str, Any]) -> str:
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return prefix + hashlib.sha256((prefix + "\n" + canonical).encode("utf-8")).hexdigest()
+
+    def register_path(self, *, path_id: str, subject_type: str, canonical_fact_path: str, normalization_version: str, rationale: str, actor_id: str, created_at: str) -> None:
+        if self.db.in_transaction:
+            raise RuntimeError("transition path registration cannot nest in an external transaction")
+        values = (path_id, subject_type, canonical_fact_path, normalization_version, rationale)
+        if not all(isinstance(value, str) and value.strip() for value in values):
+            raise ValueError("path identity, normalization version and rationale are required")
+        self._timestamp(created_at)
+        self._require_human(actor_id)
+        canonical_fact_path = unicodedata.normalize("NFC", canonical_fact_path.strip())
+        existing = self.db.execute("SELECT * FROM transition_fact_path_registry WHERE path_id=?", (path_id,)).fetchone()
+        if existing is not None:
+            expected = (subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at)
+            actual = (existing["subject_type"], existing["canonical_fact_path"], existing["normalization_version"], existing["rationale"], existing["created_by_actor_id"], existing["created_at"])
+            if actual == expected:
+                return
+            raise ValueError("path_id is already bound to different immutable path metadata")
+        self.db.execute("""INSERT INTO transition_fact_path_registry
+            (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at)
+            VALUES (?,?,?,?,?,?,?)""", (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at))
+        self.db.commit()
+
+    def derive_keys(self, *, event_id: str, path_id: str, subject_id: str, state_value: Any, actor_id: str, created_at: str) -> TransitionKeys:
+        if self.db.in_transaction:
+            raise RuntimeError("transition-key derivation cannot nest in an external transaction")
+        if not all(isinstance(value, str) and value.strip() for value in (event_id, path_id, subject_id)):
+            raise ValueError("event_id, path_id and canonical subject_id are required")
+        if subject_id != subject_id.strip():
+            raise ValueError("subject_id must not contain surrounding whitespace")
+        self._timestamp(created_at)
+        self._require_human(actor_id)
+        if self.db.execute("SELECT 1 FROM event WHERE event_id=?", (event_id,)).fetchone() is None:
+            raise ValueError("transition family requires an existing event identity")
+        path = self.db.execute("SELECT subject_type,canonical_fact_path,normalization_version FROM transition_fact_path_registry WHERE path_id=?", (path_id,)).fetchone()
+        if path is None:
+            raise ValueError("transition fact path is not registered")
+        version = str(path["normalization_version"])
+        family_payload = {"event_id": event_id, "subject_type": str(path["subject_type"]), "subject_id": unicodedata.normalize("NFC", subject_id), "canonical_fact_path": str(path["canonical_fact_path"]), "normalization_version": version}
+        family_key = self._digest("tf1:", family_payload)
+        normalized_state_json = self._canonical_json(state_value)
+        state_key = self._digest("ts1:", {"family_key": family_key, "state": json.loads(normalized_state_json), "normalization_version": version})
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            existing_family = self.db.execute("SELECT * FROM transition_family_registry WHERE family_key=?", (family_key,)).fetchone()
+            if existing_family is None:
+                self.db.execute("""INSERT INTO transition_family_registry
+                    (family_key,event_id,path_id,subject_id,normalization_version,created_by_actor_id,created_at)
+                    VALUES (?,?,?,?,?,?,?)""", (family_key,event_id,path_id,family_payload["subject_id"],version,actor_id,created_at))
+            else:
+                actual=(existing_family["event_id"],existing_family["path_id"],existing_family["subject_id"],existing_family["normalization_version"])
+                expected=(event_id,path_id,family_payload["subject_id"],version)
+                if actual != expected:
+                    raise sqlite3.IntegrityError("derived transition family key collision")
+            existing_state = self.db.execute("SELECT * FROM transition_state_registry WHERE state_key=?", (state_key,)).fetchone()
+            if existing_state is None:
+                self.db.execute("""INSERT INTO transition_state_registry
+                    (state_key,family_key,normalized_state_json,normalization_version,created_by_actor_id,created_at)
+                    VALUES (?,?,?,?,?,?)""", (state_key,family_key,normalized_state_json,version,actor_id,created_at))
+            else:
+                actual=(existing_state["family_key"],existing_state["normalized_state_json"],existing_state["normalization_version"])
+                expected=(family_key,normalized_state_json,version)
+                if actual != expected:
+                    raise sqlite3.IntegrityError("derived transition state key collision")
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        return TransitionKeys(family_key,state_key,version)
+
+    def validate_keys(self, *, event_id: str, family_key: str, state_key: str) -> bool:
+        row = self.db.execute("""SELECT 1 FROM transition_family_registry f
+            JOIN transition_state_registry s ON s.family_key=f.family_key
+            WHERE f.event_id=? AND f.family_key=? AND s.state_key=?""", (event_id,family_key,state_key)).fetchone()
+        return row is not None
