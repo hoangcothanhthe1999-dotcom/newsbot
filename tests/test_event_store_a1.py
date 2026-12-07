@@ -204,20 +204,21 @@ def alias(store, alias_id, text, *, language="km", script="Khmr", **extra):
                                   "script": script, "source_article_id": "ART-1", "created_at": T0, **extra})
 
 
-def test_alias_preserves_original_derives_nfc_key_and_never_equates_km_with_khm(tmp_path):
+def test_alias_preserves_original_derives_nfc_key_and_never_equates_tags(tmp_path):
     with open_store(tmp_path / "a.sqlite") as store:
         seed(store)
         decomposed = "Café \u200bBridge"  # combining acute + zero-width space
         alias(store, "AL-1", decomposed, language="fr", script="Latn")
         alias(store, "AL-2", "ស្ពាន", language="km", script="Khmr")
-        alias(store, "AL-3", "ស្ពាន", language="khm", script="Khmr")  # distinct tag, same text: still its own row
+        alias(store, "AL-3", "ស្ពាន", language="km-KH", script="Khmr")  # distinct valid tag, same text: its own row
         rows = {r["alias_id"]: r for r in store.rows("entity_alias")}
         assert rows["AL-1"]["alias"] == decomposed                      # original untouched
         assert rows["AL-1"]["alias_normalized"] == "Café Bridge"   # NFC, invisible char removed, whitespace collapsed
-        assert rows["AL-2"]["language"] == "km" and rows["AL-3"]["language"] == "khm"
+        assert rows["AL-2"]["language"] == "km" and rows["AL-3"]["language"] == "km-KH"  # never mapped
         with pytest.raises(ValueError, match="alias_normalized"):
             alias(store, "AL-4", "x", alias_normalized="forged", language="en", script="Latn")
-        for bad in ({"language": "not a tag"}, {"language": "k"}, {"script": "khmer"}, {"script": "KHMR"}):
+        # "khm" is ISO 639-2 for Khmer but not a registered BCP-47 subtag (BCP-47 uses "km"): refused, not mapped.
+        for bad in ({"language": "not a tag"}, {"language": "k"}, {"language": "khm"}, {"script": "khmer"}, {"script": "KHMR"}):
             with pytest.raises(ValueError):
                 alias(store, "AL-BAD", "y", **{"language": "km", "script": "Khmr", **bad})
         with pytest.raises(ValueError, match="provenance"):
