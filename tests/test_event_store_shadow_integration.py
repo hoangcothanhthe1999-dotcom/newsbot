@@ -283,17 +283,26 @@ def test_production_code_does_not_import_the_event_store_and_the_store_does_not_
     )
     done = subprocess.run([sys.executable, "-c", probe], cwd=str(ROOT), capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr
+    # The only sanctioned production touchpoint: bot.shadow_observe imports the default-OFF adapter lazily,
+    # inside a function (so the import-time probe above still proves bot does not load the store).
     importers = []
     for path in sorted(ROOT.glob("*.py")):
         if path.name.startswith("event_store"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
-                [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-            if any(n.split(".")[0].startswith("event_store") for n in names):
-                importers.append(path.name)
-    assert importers == []
+        for fn in ast.walk(tree):
+            top_level = tree.body
+            for node in ast.walk(fn):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                    [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+                if not any(n.split(".")[0].startswith("event_store") for n in names):
+                    continue
+                lazy_ok = (
+                    path.name == "bot.py" and node not in top_level and names == ["event_store_shadow_ingest"]
+                )
+                if not lazy_ok:
+                    importers.append(path.name)
+    assert sorted(set(importers)) == []
 
 
 def test_golden_16_scenarios_use_classifications_the_store_can_represent():

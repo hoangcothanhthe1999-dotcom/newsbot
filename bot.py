@@ -4495,6 +4495,18 @@ def same_event_rule(t1, t2):
     return bool(k1 and k2 and k1 == k2)
 
 
+def shadow_observe(entries):
+    """PR219: ghi quan sát vào EventStore (mặc định TẮT; chỉ bật khi đặt NEWSBOT_EVENT_STORE_SHADOW_DB).
+    Chỉ ghi, không đọc; mọi lỗi được nuốt để không ảnh hưởng luồng gửi tin."""
+    if not os.environ.get("NEWSBOT_EVENT_STORE_SHADOW_DB", "").strip():
+        return
+    try:
+        from event_store_shadow_ingest import shadow_ingest
+        shadow_ingest((it for it, _tags in entries), normalize=norm, tracking_keys=_TRACKING_QUERY_KEYS)
+    except Exception:
+        log.warning("event_store_shadow: bỏ qua do lỗi", exc_info=False)
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     with state_lock:
@@ -4809,6 +4821,7 @@ def run_cycle():
                     if it["id"] in cs["sent"] or it["id"] in cs.get("pending", {}):
                         continue
                     cand.setdefault(it["id"], [it, set()])[1].add(tag)
+        shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
         if new_tags:
