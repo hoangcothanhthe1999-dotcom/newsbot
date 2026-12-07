@@ -93,7 +93,7 @@ def test_trace_url_malformed_no_crash_no_leak(bot, url):
     out = bot._trace_url(url)
     assert isinstance(out, str)
     _assert_clean(out)
-    assert "pw" not in out.split("@")[0] or "@" not in out
+    assert "user:pw" not in out and "u:p@" not in out
 
 
 def test_trace_url_truncates_after_stripping(bot):

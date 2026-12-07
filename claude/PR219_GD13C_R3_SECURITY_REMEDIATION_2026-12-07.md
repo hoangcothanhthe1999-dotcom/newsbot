@@ -1,4 +1,4 @@
-# GD13-C – R3 SECURITY REMEDIATION (BẢN NHÁP C, CHỜ RÀ SOÁT OPUS + KIỂM ĐỊNH G)
+# GD13-C – R3 SECURITY REMEDIATION (ĐÃ RÀ SOÁT OPUS, CHỜ G KIỂM ĐỊNH ĐỘC LẬP)
 
 Người thực hiện: C (Claude Sonnet 5.5). Phạm vi: R&D, không đụng production. Không merge, không deploy, không mở PR.
 
@@ -80,7 +80,22 @@ Không ảnh hưởng, có bằng chứng:
 - Phát hiện: `event_store_shadow_ingest.build_rows` lưu `original_url = item["link"]` thô vào Event Store (shadow đang tắt) → cần xem xét trong thiết kế riêng, không sửa ở đây.
 - Phát hiện: `robots_allows` dùng `netloc` (có userinfo) để dựng URL `robots.txt`; không ghi ra file/log nhưng gửi credential tới host đó. Không sửa.
 - Chưa chạy trên runner GitHub thật; chưa xác minh Telegram không gửi link có credential cho người dùng (không phải đường ghi file).
-- Chưa rà soát bởi Opus (xem phần Bàn giao).
+
+## Rà soát diff bằng Opus (`git diff 1a1ce11..HEAD`)
+Không phát hiện lỗi chặn. Các điểm đã kiểm chứng:
+- Dedup gửi tin (`claim_send`) dựa trên `it["id"]` trong `cs["sent"]`. Id băm từ link gốc lúc tải, không đọc lại từ `state.json`, nên việc làm sạch giá trị không đổi trạng thái sent.
+- `pg_sig` lưu số (`[born, now]`), không lưu URL. `pg` giữ nguyên khoá.
+- Không nguồn cấu hình nào (`bot.py`, `sources.py`, `global_discovery.py`) có `user:pass@`, nên thay đổi `resolved[].url` sau reload không ảnh hưởng nguồn hiện có.
+- Dòng `DEC|` và `LEDGER|` in qua `log.info`, nên đã được `_ScrubFormatter` che.
+- Quét 443 URL trong toàn repo: chỉ 3 URL bị đổi, cả 3 đều thật sự có userinfo (fixture test cũ). URL thường không bị đổi.
+- Chi phí: state giả lập 4,6 MB, `json.dumps` 0,02 s, có làm sạch 0,03 s; nội dung không có userinfo giống hệt từng byte.
+- Sửa test: thay một assertion vô nghĩa trong `test_trace_url_malformed_no_crash_no_leak` bằng kiểm tra cụ thể `user:pw`, `u:p@`.
+
+Rủi ro chấp nhận thêm (fail-safe, che thừa chứ không lọt):
+- Chuỗi có URL không có path, nối liền bằng dấu phẩy với chuỗi chứa `@` (ví dụ `https://a.example,mailto:x@y.z`) sẽ bị cắt thành `https://y.z`. Chỉ ảnh hưởng nội dung hiển thị trong log/state, không ảnh hưởng định danh.
+- URL hỏng dạng `https://h:abc/x@y` bị rút thành `https://y`.
+
+Ghi chú bàn giao: push tag `gd13c-checkpoint-pre-r3` bị proxy từ chối (HTTP 403); tag chỉ có ở bản clone của C. Commit gốc `1a1ce11` vẫn là điểm rollback trên remote.
 
 ## Bảng kết luận
 | Hạng mục | Kết quả |
