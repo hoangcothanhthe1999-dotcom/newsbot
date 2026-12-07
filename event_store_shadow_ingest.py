@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunparse
 
 log = logging.getLogger("newsbot.event_store_shadow")
 
@@ -141,6 +141,22 @@ def canonical_url(link: str, tracking_keys: Iterable[str]) -> str:
     return urlunparse((scheme, host, path, "", urlencode(query), ""))
 
 
+def strip_userinfo(link: str) -> str:
+    """Return ``link`` without ``user:password@`` for storage as ``original_url``.
+
+    Only the userinfo of the authority is removed (up to the last ``@``, so a password containing ``@`` goes too).
+    A link without userinfo is returned unchanged, byte for byte; scheme, host, port, path, query and fragment
+    of a link with userinfo are kept as written. This does not touch ``canonical_url`` or ``article_id``, which
+    already ignore userinfo."""
+    netloc = urlsplit(link).netloc
+    if "@" not in netloc:
+        return link
+    bare = netloc.rsplit("@", 1)[1]
+    if "//" + netloc in link:
+        return link.replace("//" + netloc, "//" + bare, 1)
+    return urlsplit(link)._replace(netloc=bare).geturl()   # urlsplit dropped control characters: rebuild
+
+
 def build_rows(
     item: dict[str, Any], *, normalize: Callable[[str], str], tracking_keys: Iterable[str], now: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -152,7 +168,7 @@ def build_rows(
     canonical = canonical_url(link, tracking_keys)
     article_id = "ART-" + hashlib.sha1(canonical.encode()).hexdigest()[:16]
     article = {
-        "article_id": article_id, "canonical_url": canonical, "original_url": item["link"],
+        "article_id": article_id, "canonical_url": canonical, "original_url": strip_userinfo(link),
         "title_original": item["title"], "title_normalized": normalize(item["title"]),
         "source_name": item.get("source"), "language": item.get("lang") or "und", "ingested_at": now,
     }
