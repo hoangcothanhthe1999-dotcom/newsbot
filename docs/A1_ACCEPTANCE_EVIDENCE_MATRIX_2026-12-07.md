@@ -23,10 +23,10 @@ Legend: PASS = test exists and passes; PARTIAL = implemented, covered with state
 | 14 | Recovery after restart / interrupted process | PASS | `…recovery` (restart, failure injection, connection reusable) |
 | 15 | Concurrency: distinct subjects, same-subject race, 2-process serialization, busy-timeout | PASS | `…recovery` (4-thread, 2-writer race, 2-process chain length 40, blocked writer) |
 | 16 | Write-path mapping doc matches code | PASS | `test_a1_schema_inventory::test_a1_write_path_mapping_covers_all_direct_sql_mutations` (regenerated) |
-| 17 | Regression: existing suite | PASS* | 1007 passed / 6 failed. The 6 failures (`test_audit_fixes::…empty_rss_feed`, `test_reader_fallback_policy::…[401,403,429,451,503]`) fail identically at base `ade9317` (6 failed, 20 passed) → pre-existing, outside PR219 |
+| 17 | Regression: existing suite | PASS* | 1019 passed / 6 failed (1007 + 12 phase-5 tests). The 6 failures (`test_audit_fixes::…empty_rss_feed`, `test_reader_fallback_policy::…[401,403,429,451,503]`) fail identically at base `ade9317` (6 failed, 20 passed) → pre-existing, outside PR219 |
 | 18 | Ruff / Pyright | PASS | ruff: all checks passed; pyright: 0 errors |
-| 19 | Deterministic replay of Golden-16 | N/V | Golden-16 is a scenario spec with a structural test; no offline classifier exists in the repo, so replay cannot be run |
-| 20 | Integration with live pipeline / production data | N/V | No isolated copy of production data was provided; nothing was run against production |
+| 19 | Deterministic replay of Golden-16 | N/V | No offline classifier exists, so replay cannot run. Only a capability check exists (all 16 expected classifications are accepted `event_article` classes); it is NOT classifier evidence |
+| 20 | Integration with live pipeline / production data | PARTIAL | Phase 5 isolated shadow run (real `bot.pre_decide`/`norm`/`detect_lang` on 40 real golden titles with synthetic links, plus 1500 synthetic items, into temp SQLite v8): rerun idempotent, identical input gives identical state, SIGKILL mid-run then resume converges, backup→restore→resume converges, legacy DB rejected unmodified, bot/store import isolation. NOT run: live feed, production data, `bot.py` wiring. See `docs/A1_PHASE5_SHADOW_INTEGRATION_2026-12-07.md` |
 | 21 | Migration from schema v7 | N/A | v8 only; v7 is rejected, no migration written |
 
 ## Known deviations / gaps
@@ -36,4 +36,4 @@ Legend: PASS = test exists and passes; PARTIAL = implemented, covered with state
 - All tests are synthetic; none is production or real-feed evidence.
 
 ## Status ladder (not to be conflated)
-Code written: yes. Tests run & passing: yes (local, synthetic). Integrated with Newsbot pipeline: **no**. Deployed: **no**. Accepted: **no — pending G Chrome / C review and Boss.**
+Code written: yes. Tests run & passing: yes (local, synthetic). Shadow-integrated in isolation (phase 5, golden/synthetic only): yes. Wired into the Newsbot pipeline or run on production data: **no**. Deployed: **no**. Accepted: **no — pending G Chrome / C review and Boss.**
