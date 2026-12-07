@@ -103,7 +103,7 @@ def build(bot: Any, item: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str
 
 
 def orphan_articles(connection: Any) -> list[str]:
-    """Articles with no identity key: the window left by article and identity being two ledger batches."""
+    """Articles with no identity key (only possible for data written by the legacy two-batch path)."""
     return [str(r[0]) for r in connection.execute(
         "SELECT article_id FROM article a WHERE NOT EXISTS (SELECT 1 FROM article_identity i WHERE i.article_id=a.article_id)"
         " ORDER BY article_id")]
@@ -125,12 +125,13 @@ def ingest(store: Any, a1: Any, bot: Any, items: list[dict[str, Any]], *, progre
                 present = store.connection.execute(
                     "SELECT 1 FROM article WHERE article_id=?", (article["article_id"],)).fetchone()
                 if present is None:
-                    store.append("article", article)
+                    a1.ingest_article(article=article, identities=identities)  # ONE batch: no orphan window
                     stats.ingested += 1
                 else:
-                    stats.repaired += 1  # article exists but its identity batch never committed (crash window)
-                for identity in identities:
-                    a1.record_article_identity(article_id=article["article_id"], **identity)
+                    # Legacy orphan only (article written by the old two-batch path): add its identities.
+                    stats.repaired += 1
+                    for identity in identities:
+                        a1.record_article_identity(article_id=article["article_id"], **identity)
                 stats.ids.append(article["article_id"])
         if progress is not None:
             progress()

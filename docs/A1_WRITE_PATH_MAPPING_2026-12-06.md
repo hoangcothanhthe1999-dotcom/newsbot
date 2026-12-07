@@ -18,12 +18,13 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 | event_store.py:1007 | append | relation_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store.py:1011 | append | {dynamic} | FACT (generic append) | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store.py:1016 | append | event_evidence_eligibility | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:93 | record_article_identity | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:109 | record_candidate | event_candidate_decision | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:121 | link_claim_evidence | claim_evidence_link | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:138 | record_assessment | assessment | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:147 | record_assessment | assessment_input | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store_a1.py:214 | decide | {dynamic} | DECISION (typed extension, table chosen from the A1 decision registry) | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1057 | append_article_with_identities | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:94 | record_article_identity | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:137 | record_candidate | event_candidate_decision | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:149 | link_claim_evidence | claim_evidence_link | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:166 | record_assessment | assessment | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:175 | record_assessment | assessment_input | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store_a1.py:242 | decide | {dynamic} | DECISION (typed extension, table chosen from the A1 decision registry) | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_ledger.py:524 | allocate_entry | ledger_entry | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
 | event_store_ledger.py:528 | allocate_entry | ledger_clock | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
 | event_store_ledger.py:627 | insert_decision | decision_record | DECISION (canonical) | standalone harness or bootstrap primitive (own transaction) |
@@ -62,6 +63,6 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 
 ## Current result
 
-- Literal mutation call sites: **46**.
+- Literal mutation call sites: **47**.
 - UPDATE statements are limited to the ledger kernel (clock advance and one-time payload-hash finalization), both guarded by triggers.
 - A1 remains NOT PASSED; see docs/A1_ACCEPTANCE_EVIDENCE_MATRIX_2026-12-06.md.
