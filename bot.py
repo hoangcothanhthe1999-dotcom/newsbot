@@ -146,13 +146,48 @@ VN_TZ = timezone(timedelta(hours=7))
 # Tự giới thiệu minh bạch là trình đọc RSS (giống Feedly, Inoreader…)
 UA = "Mozilla/5.0 (compatible; 3XNewsBot/4.0; RSS reader for personal news alerts)"
 
+# ---- Che thông tin xác thực trong URL (user:pass@host) trước khi ghi ra state.json / decisions.jsonl / log (GD13-C R3).
+# Chỉ đổi chuỗi ĐƯỢC GHI RA; id bài, link gốc trong bộ nhớ, canonical URL và khoá dedup KHÔNG bị chạm.
+_URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#\s\"'<>]*@")
+# URL hỏng: mật khẩu chứa "/" chưa mã hoá làm urlparse cắt sai (phần "user:pa" bị coi là host:port không hợp lệ)
+_URL_USERINFO_BROKEN_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#@\s\"'<>:\[\]]+:[^\d/?#@\s\"'<>\]][^?#\s\"'<>]*@")
+
+
+def strip_userinfo_text(s):
+    """Bỏ 'user:pass@' khỏi mọi URL trong chuỗi; URL không có userinfo giữ nguyên từng ký tự."""
+    if not isinstance(s, str) or "@" not in s:
+        return s
+    s = _URL_USERINFO_RE.sub(r"\1", s)
+    return _URL_USERINFO_BROKEN_RE.sub(r"\1", s)
+
+
+def scrub_userinfo_obj(o):
+    """Bản sao của cấu trúc JSON với mọi giá trị chuỗi đã bỏ userinfo. KHÔNG đổi khoá dict (khoá là định danh/dedup)."""
+    if isinstance(o, str):
+        return strip_userinfo_text(o)
+    if isinstance(o, dict):
+        return {k: scrub_userinfo_obj(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [scrub_userinfo_obj(v) for v in o]
+    return o
+
+
+class _ScrubFormatter(logging.Formatter):
+    """Che userinfo trong toàn bộ dòng log, kể cả traceback của exception."""
+
+    def format(self, record):
+        return strip_userinfo_text(super().format(record))
+
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                     datefmt="%H:%M:%S")
+for _h in logging.getLogger().handlers:
+    _h.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
 try:  # ghi thêm nhật ký ra file newsbot.log để dễ kiểm tra lỗi về sau
     from logging.handlers import RotatingFileHandler
     _fh = RotatingFileHandler(os.path.join(BASE_DIR, "newsbot.log"), maxBytes=1_000_000, backupCount=1,
                               encoding="utf-8")
-    _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
+    _fh.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
     logging.getLogger().addHandler(_fh)
 except Exception:
     pass
@@ -368,7 +403,7 @@ def save_state():
     with state_lock:
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(STATE, f, ensure_ascii=False, indent=1)
+            json.dump(scrub_userinfo_obj(STATE), f, ensure_ascii=False, indent=1)   # bỏ user:pass@ trong giá trị URL (khoá giữ nguyên)
         os.replace(tmp, STATE_FILE)
 
 
@@ -1347,7 +1382,7 @@ def _redact(x):
             s = s.replace(secret, "***")
     s = re.sub(r"/macros/s/[\w-]+", "/macros/s/***", s)
     s = re.sub(r"(user_content_key|[?&]k)=[^&\s'\")]+", r"\1=***", s)
-    return s
+    return strip_userinfo_text(s)
 
 
 _PROXY_HOSTS = ("script.google.com", "script.googleusercontent.com")   # khớp CHÍNH XÁC tên host (không dùng "chứa chuỗi"/đuôi tên miền → chặn script.google.com.evil.com, evilgoogle.com…)
@@ -1697,7 +1732,7 @@ TRACE_COUNTS = {}   # (bước, trạng thái, lý do) -> số bài, để in 1 
 def _trace_url(u):
     """Chỉ giữ máy chủ + đường dẫn (bỏ tham số truy vấn, có thể chứa mã theo dõi)."""
     try:
-        p = urlparse(str(u or ""))
+        p = urlparse(strip_userinfo_text(str(u or "")))   # netloc có thể chứa user:pass@ → bỏ trước khi ghi
         return (p.netloc + p.path)[:160]
     except Exception:
         return ""
@@ -1734,6 +1769,7 @@ def trace(stage, status, reason, it, **extra):
                    "title": str(it.get("title", ""))[:140], "url": _trace_url(it.get("link")),
                    "stage": stage, "status": status, "reason": reason}
             rec.update(extra)
+            rec = scrub_userinfo_obj(rec)
             with open(DECISIONS_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
