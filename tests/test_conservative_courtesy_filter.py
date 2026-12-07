@@ -149,7 +149,7 @@ def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title)
 
 
 def test_golden_sets_have_stable_unique_ids_and_expected_sizes():
-    expected = {"golden_set.jsonl": 36, "golden_holdout.jsonl": 10}
+    expected = {"golden_set.jsonl": 36, "golden_holdout.jsonl": 12}
     for filename, expected_count in expected.items():
         path = os.path.join(ROOT, "golden", filename)
         with open(path, encoding="utf-8") as handle:
@@ -178,3 +178,44 @@ def test_no_keep_labeled_golden_item_is_hard_dropped_by_pre_decide(bot):
             assert bot.pre_decide(bot.CAMBO_TAG, item_data) is not False, (
                 f"hard gate dropped keep-labeled golden item {row['id']}: {row['title']}"
             )
+
+def test_senate_committee_congratulatory_letter_on_cultural_heritage_is_dropped(bot):
+    it = item(
+        "Senate Committee Chair sends congratulatory letter to Cambodian government "
+        "on Khmer Wedding heritage recognition"
+    )
+    assert bot.is_pure_courtesy_title(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    assert bot.fallback_ok(it) is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Cambodian National Police warns citizens to stay vigilant against "
+        "fraudulent recruitment for overseas jobs promising high salaries",
+        "Cambodian authorities urge the public to be vigilant about fake overseas "
+        "job offers and recruitment scams",
+        "ព្រមានប្រជាពលរដ្ឋឱ្យប្រុងប្រយ័ត្នចំពោះការជ្រើសរើសពលករទៅធ្វើការនៅក្រៅប្រទេស "
+        "ដោយសន្យាប្រាក់ខែខ្ពស់",
+    ],
+)
+def test_generic_overseas_recruitment_warning_is_dropped(bot, title):
+    it = item(title)
+    assert bot.is_generic_recruitment_warning(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    assert bot.fallback_ok(it) is False
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Cambodian police rescue 32 workers from an overseas recruitment scam",
+        "Cambodia opens an investigation into a cross-border recruitment fraud network",
+        "Cambodia adopts new licensing rules for overseas recruitment agencies",
+        "Official statistics show 240 Cambodian workers repatriated after recruitment fraud",
+    ],
+)
+def test_substantive_recruitment_developments_are_not_generic_warnings(bot, title):
+    it = item(title)
+    assert bot.is_generic_recruitment_warning(it) is False
