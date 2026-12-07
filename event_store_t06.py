@@ -8,10 +8,13 @@ from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from event_store import T06_DECISION_TABLES
+from event_store_ledger import DecisionIdentity, canonical_json
 from event_store_transition import TRANSITION_WRITE_TABLES, TransitionRegistry
 from event_store_write import ScopedWriteCapability
 
 FACT_DELTA_NORMALIZATION_VERSION = "canonical-json-v1"
+T06_DECISION_METHOD_VERSION = "t06-decision-v1"
 T06_WRITE_TABLES = frozenset({
     "event_update", "event_update_t06_identity", "update_decision",
     "update_evidence", "event_update_review", "event_update_review_evidence",
@@ -28,7 +31,9 @@ def _coordinated_batch(method: Any) -> Any:
             return method(self, *args, **kwargs)
         if self.db.in_transaction:
             raise RuntimeError("T06 operation cannot join an externally opened transaction")
-        return self.db.run_batch(lambda _session: method(self, *args, **kwargs))
+        return self.db.run_batch(
+            lambda _session: method(self, *args, **kwargs), entry_type="t06." + method.__name__
+        )
 
     return wrapped
 
@@ -36,15 +41,54 @@ def _coordinated_batch(method: Any) -> Any:
 class T06Ledger:
     """Transactional helpers for reaction relationships and publication decisions."""
 
-    def __init__(self, store: Any, *, actor_id: str, system_actor_id: str):
+    def __init__(self, store: Any, *, actor_id: str):
+        """Bind T06 writes to the store's trusted actor.
+
+        v0.1 has no delegation: ``actor_id`` must equal the host-supplied
+        TrustedActorContext of ``store``; every T06 fact and decision in a batch
+        is attributed to that one actor (including the initial withheld
+        publication decision, previously attributed to a separate system actor).
+        """
+        if store.actor_id is None or actor_id != store.actor_id:
+            raise PermissionError("T06 actor must be the store's trusted context actor (no delegation)")
         self.db: ScopedWriteCapability = store._writer.scoped_writer(T06_WRITE_TABLES)
         self.transition_registry = TransitionRegistry(
             store._writer.scoped_writer(TRANSITION_WRITE_TABLES)
         )
         self.actor_id = actor_id
-        self.system_actor_id = system_actor_id
         self._require_actor_type({"human", "system", "model"})
-        self._require_actor_type({"system"}, actor_id=system_actor_id)
+
+    def _record_decision(
+        self, *, table: str, decision_id: str, subject_id: str, action: str,
+        previous_decision_id: str | None, revokes_decision_id: str | None,
+        decided_at: str, rationale: str, payload: dict[str, Any],
+    ) -> None:
+        """Canonical §4 decision record for a typed T06 extension row (same batch)."""
+        decision_type, subject_type, _ = T06_DECISION_TABLES[table]
+        self.db.record_decision(DecisionIdentity(
+            decision_id=decision_id, decision_table=table, subject_type=subject_type,
+            subject_id=subject_id, decided_by_actor_id=self.actor_id, decided_at=decided_at,
+            rationale=rationale, method_version=T06_DECISION_METHOD_VERSION,
+            payload_json=canonical_json(payload), decision_type=decision_type,
+            decision_action=action, previous_decision_id=previous_decision_id,
+            revokes_decision_id=revokes_decision_id,
+        ))
+
+    def _initial_withheld_publication(self, update_id: str, rationale: str, decided_at: str) -> None:
+        actor_type = self._require_actor_type({"human", "system"})
+        self._record_decision(
+            table="update_decision", decision_id="PUB-" + update_id, subject_id=update_id,
+            action="assert", previous_decision_id=None, revokes_decision_id=None,
+            decided_at=decided_at, rationale=rationale,
+            payload={"publication_status": "withheld", "interpretation_status": None},
+        )
+        self.db.execute(
+            """INSERT INTO update_decision
+            (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
+             publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at,ledger_seq)
+            VALUES (?,?, 'assert',NULL,NULL,'withheld',?,?,?,?,?)""",
+            ("PUB-" + update_id, update_id, actor_type, self.actor_id, rationale, decided_at, self.db.ledger_seq),
+        )
 
     def _require_actor_type(self, allowed: set[str], *, actor_id: str | None = None) -> str:
         identity = actor_id or self.actor_id
@@ -341,8 +385,8 @@ class T06Ledger:
                     ).fetchone()
                     if exists is None:
                         self.db.execute(
-                            "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                            (exact["update_id"],article_id,created_at),
+                            "INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                            (exact["update_id"],article_id,created_at, self.db.ledger_seq),
                         )
                 self._finish()
             except BaseException as error:
@@ -419,33 +463,27 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO event_update
                 (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
-                 evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id)
-                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                 evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (update_id,event_id,update_type,effective_time,reported_time,
                  json.dumps(fact_delta,ensure_ascii=False,sort_keys=True),
-                 json.dumps(evidence_article_ids),confidence_band,"unverified",target_update_id),
+                 json.dumps(evidence_article_ids),confidence_band,"unverified",target_update_id, self.db.ledger_seq),
             )
             self.db.execute(
                 """INSERT INTO event_update_t06_identity
                 (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
                  transition_family_key,transition_state_key,transition_instance_id,
-                 transition_classification,target_update_id)
-                VALUES (?,?,?,?,?,?,?,?,?)""",
+                 transition_classification,target_update_id,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
                  transition_family_key,transition_state_key,transition_instance_id,
-                 transition_classification,target_update_id),
+                 transition_classification,target_update_id, self.db.ledger_seq),
             )
-            self.db.execute(
-                """INSERT INTO update_decision
-                (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
-                VALUES (?,?, 'assert',NULL,NULL,'withheld','system',?,'Initial publication withheld',?)""",
-                ("PUB-"+update_id,update_id,self.system_actor_id,created_at),
-            )
+            self._initial_withheld_publication(update_id, "Initial publication withheld", created_at)
             for article_id in evidence_article_ids:
                 self.db.execute(
-                    "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                    (update_id,article_id,created_at),
+                    "INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    (update_id,article_id,created_at, self.db.ledger_seq),
                 )
             self._finish()
             return {"action":"created","update_id":update_id}
@@ -554,8 +592,8 @@ class T06Ledger:
                 actual_review_id = open_reviews[0]["review_id"]
                 for article_id in evidence_article_ids:
                     self.db.execute(
-                        "INSERT OR IGNORE INTO event_update_review_evidence(review_id,article_id,created_at) VALUES (?,?,?)",
-                        (actual_review_id,article_id,created_at),
+                        "INSERT OR IGNORE INTO event_update_review_evidence(review_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                        (actual_review_id,article_id,created_at,self.db.ledger_seq),
                     )
                 if owns_transaction:
                     self._finish()
@@ -571,18 +609,18 @@ class T06Ledger:
                 (review_id,event_id,proposed_update_type,effective_time,time_precision,source_timezone,
                  fact_delta_json,normalized_fact_delta_hash,transition_family_key,transition_state_key,
                  transition_instance_id,transition_classification,review_reason,time_issue,related_update_id,
-                 replaces_voided_update_id,evidence_article_ids_json,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 replaces_voided_update_id,evidence_article_ids_json,created_at,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (review_id,event_id,proposed_update_type,effective_time,time_precision,source_timezone,
                  json.dumps(fact_delta,ensure_ascii=False,sort_keys=True),normalized_fact_delta_hash,
                  transition_family_key,transition_state_key,transition_instance_id,transition_classification,
                  review_reason,time_issue,related_update_id,replaces_voided_update_id,
-                 json.dumps(evidence_article_ids),created_at),
+                 json.dumps(evidence_article_ids),created_at, self.db.ledger_seq),
             )
             for article_id in evidence_article_ids:
                 self.db.execute(
-                    "INSERT INTO event_update_review_evidence(review_id,article_id,created_at) VALUES (?,?,?)",
-                    (review_id,article_id,created_at),
+                    "INSERT INTO event_update_review_evidence(review_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    (review_id,article_id,created_at, self.db.ledger_seq),
                 )
             if owns_transaction:
                 self._finish()
@@ -772,36 +810,43 @@ class T06Ledger:
                 self.db.execute(
                     """INSERT INTO event_update
                     (update_id,event_id,update_type,effective_time,reported_time,fact_delta_json,
-                     evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                     evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id,ledger_seq)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (update_id,review["event_id"],review["proposed_update_type"],resolved_effective_time,
                      decided_at,review["fact_delta_json"],
                      json.dumps(evidence_article_ids), "medium","unverified",
-                     review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None),
+                     review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None, self.db.ledger_seq),
                 )
                 self.db.execute(
                     """INSERT INTO event_update_t06_identity
                     (update_id,time_precision,source_timezone,normalized_fact_delta_hash,
                      transition_family_key,transition_state_key,transition_instance_id,
-                     transition_classification,target_update_id,related_update_id,replaces_voided_update_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     transition_classification,target_update_id,related_update_id,replaces_voided_update_id,ledger_seq)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (update_id,resolved_time_precision,resolved_source_timezone,
                      review["normalized_fact_delta_hash"],resolved_transition_family_key,
                      resolved_transition_state_key,transition_instance_id,
                      resolved_transition_classification,
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None,
                      review["related_update_id"] if review["proposed_update_type"]=="reaction" else None,
-                     replacement_id),
+                     replacement_id, self.db.ledger_seq),
                 )
                 if review["proposed_update_type"] == "reaction" and review["related_update_id"] is not None:
+                    self._record_decision(
+                        table="update_relationship_decision", decision_id="RELDEC-" + update_id,
+                        subject_id=update_id, action="assert", previous_decision_id=None,
+                        revokes_decision_id=None, decided_at=decided_at, rationale=rationale,
+                        payload={"action": "retain", "related_update_id": review["related_update_id"],
+                                 "evidence_article_ids": evidence_article_ids},
+                    )
                     self.db.execute(
                         """INSERT INTO update_relationship_decision
                         (decision_id,reaction_update_id,decision_action,previous_decision_id,
                          revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
-                         rationale,evidence_article_ids_json,decided_at)
-                        VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?)""",
+                         rationale,evidence_article_ids_json,decided_at,ledger_seq)
+                        VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?,?)""",
                         ("RELDEC-" + update_id, update_id, review["related_update_id"], self.actor_id,
-                         rationale, json.dumps(evidence_article_ids), decided_at),
+                         rationale, json.dumps(evidence_article_ids), decided_at, self.db.ledger_seq),
                     )
                 for article_id in evidence_article_ids:
                     if not self.db.execute(
@@ -810,8 +855,8 @@ class T06Ledger:
                     ).fetchone():
                         raise ValueError("Approved update evidence is not linked to the event")
                     self.db.execute(
-                        "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                        (update_id,article_id,decided_at),
+                        "INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                        (update_id,article_id,decided_at, self.db.ledger_seq),
                     )
                 if transition_instance_id is not None:
                     collision=self.db.execute(
@@ -826,12 +871,8 @@ class T06Ledger:
                     ).fetchone()
                     if collision:
                         raise ValueError("transition_instance_id already exists in this logical-key collision family")
-                self.db.execute(
-                    """INSERT INTO update_decision
-                    (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                     publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
-                    VALUES (?,?, 'assert',NULL,NULL,'withheld','system',?,?,?)""",
-                    ("PUB-"+update_id,update_id,self.system_actor_id,"Initial publication withheld pending policy gate",decided_at),
+                self._initial_withheld_publication(
+                    update_id, "Initial publication withheld pending policy gate", decided_at
                 )
             elif outcome == "merged_into_existing":
                 existing = self.db.execute(
@@ -905,28 +946,46 @@ class T06Ledger:
                     ).fetchone()
                     if attached is None:
                         self.db.execute(
-                            "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                            (existing_update_id,article_id,decided_at),
+                            "INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                            (existing_update_id,article_id,decided_at, self.db.ledger_seq),
                         )
             for article_id in evidence_article_ids:
                 self.db.execute(
-                    "INSERT OR IGNORE INTO event_update_review_evidence(review_id,article_id,created_at) VALUES (?,?,?)",
-                    (review_id,article_id,decided_at),
+                    "INSERT OR IGNORE INTO event_update_review_evidence(review_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    (review_id,article_id,decided_at,self.db.ledger_seq),
                 )
+            self._record_decision(
+                table="event_update_review_decision", decision_id=decision_id, subject_id=review_id,
+                action="assert" if head is None else "supersede",
+                previous_decision_id=head["decision_id"] if head else None, revokes_decision_id=None,
+                decided_at=decided_at, rationale=rationale,
+                payload={
+                    "outcome": outcome, "existing_update_id": existing_update_id,
+                    "resolved_effective_time": resolved_effective_time,
+                    "resolved_time_precision": resolved_time_precision,
+                    "resolved_source_timezone": resolved_source_timezone,
+                    "resolved_transition_classification": resolved_transition_classification,
+                    "resolved_transition_family_key": resolved_transition_family_key,
+                    "resolved_transition_state_key": resolved_transition_state_key,
+                    "transition_instance_id": transition_instance_id,
+                    "created_update_id": update_id if outcome == "approved_new" else None,
+                    "evidence_article_ids": evidence_article_ids,
+                },
+            )
             self.db.execute(
                 """INSERT INTO event_update_review_decision
                 (decision_id,review_id,decision_action,previous_decision_id,revokes_decision_id,
                  outcome,existing_update_id,resolved_effective_time,resolved_time_precision,
                  resolved_source_timezone,resolved_transition_classification,resolved_transition_family_key,
                  resolved_transition_state_key,transition_instance_id,created_update_id,decided_by_actor_type,decided_by_actor_id,rationale,
-                 evidence_article_ids_json,decided_at)
-                VALUES (?,?,?, ?,NULL,?,?,?,?,?,?,?,?,?,?,'human',?,?,?,?)""",
+                 evidence_article_ids_json,decided_at,ledger_seq)
+                VALUES (?,?,?, ?,NULL,?,?,?,?,?,?,?,?,?,?,'human',?,?,?,?,?)""",
                 (decision_id,review_id,"assert" if head is None else "supersede",
                  head["decision_id"] if head else None,outcome,existing_update_id,
                  resolved_effective_time,resolved_time_precision,resolved_source_timezone,
                  resolved_transition_classification,resolved_transition_family_key,
                  resolved_transition_state_key,transition_instance_id,update_id if outcome == "approved_new" else None,self.actor_id,rationale,
-                 json.dumps(evidence_article_ids),decided_at),
+                 json.dumps(evidence_article_ids),decided_at, self.db.ledger_seq),
             )
             self._finish()
         except BaseException as error:
@@ -1029,36 +1088,43 @@ class T06Ledger:
             self.db.execute(
                 """INSERT INTO event_update
                 (update_id,event_id,update_type,reported_time,fact_delta_json,
-                 evidence_article_ids_json,confidence_band,verification_status)
-                VALUES (?,?,?,?,?,?,?,?)""",
+                 evidence_article_ids_json,confidence_band,verification_status,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
                 (update_id,event_id,"reaction",reported_time,
                  json.dumps(fact_delta,ensure_ascii=False,sort_keys=True),
                  json.dumps(evidence_article_ids,ensure_ascii=False),
-                 confidence_band,verification_status),
+                 confidence_band,verification_status, self.db.ledger_seq),
             )
             self.db.execute(
                 """INSERT INTO event_update_t06_identity
                 (update_id,time_precision,normalized_fact_delta_hash,
-                 transition_classification,related_update_id)
-                VALUES (?,?,?,?,?)""",
+                 transition_classification,related_update_id,ledger_seq)
+                VALUES (?,?,?,?,?,?)""",
                 (update_id,"instant",self._normalized_fact_delta_hash(fact_delta),
-                 "non_transition",related_update_id),
+                 "non_transition",related_update_id, self.db.ledger_seq),
             )
             for article_id in evidence_article_ids:
                 self.db.execute(
-                    "INSERT INTO update_evidence(update_id,article_id,created_at) VALUES (?,?,?)",
-                    (update_id,article_id,decided_at),
+                    "INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES (?,?,?,?)",
+                    (update_id,article_id,decided_at, self.db.ledger_seq),
                 )
             # A NULL original parent is intentionally not a relationship assertion.
             if related_update_id is not None:
+                self._record_decision(
+                    table="update_relationship_decision", decision_id="RELDEC-" + update_id,
+                    subject_id=update_id, action="assert", previous_decision_id=None,
+                    revokes_decision_id=None, decided_at=decided_at, rationale=rationale,
+                    payload={"action": "retain", "related_update_id": related_update_id,
+                             "evidence_article_ids": evidence_article_ids},
+                )
                 self.db.execute(
                     """INSERT INTO update_relationship_decision
                     (decision_id,reaction_update_id,decision_action,previous_decision_id,
                      revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
-                     rationale,evidence_article_ids_json,decided_at)
-                    VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?)""",
+                     rationale,evidence_article_ids_json,decided_at,ledger_seq)
+                    VALUES (?,?, 'assert',NULL,NULL,'retain',?,'human',?,?,?,?,?)""",
                     ("RELDEC-"+update_id,update_id,related_update_id,self.actor_id,rationale,
-                     json.dumps(evidence_article_ids),decided_at),
+                     json.dumps(evidence_article_ids),decided_at, self.db.ledger_seq),
                 )
             self._finish()
         except BaseException as error:
@@ -1160,16 +1226,24 @@ class T06Ledger:
                     cursor=parent["related_update_id"] if parent else None
             elif action == "detach":
                 related_update_id = None
+            self._record_decision(
+                table="update_relationship_decision", decision_id=decision_id,
+                subject_id=reaction_update_id, action=decision_action, previous_decision_id=previous_id,
+                revokes_decision_id=projection["decision_id"] if decision_action == "revoke" and projection else None,
+                decided_at=decided_at, rationale=rationale,
+                payload={"action": action, "related_update_id": related_update_id,
+                         "evidence_article_ids": evidence_article_ids},
+            )
             self.db.execute(
                 """INSERT INTO update_relationship_decision
                 (decision_id,reaction_update_id,decision_action,previous_decision_id,
                  revokes_decision_id,action,related_update_id,decided_by_actor_type,decided_by_actor_id,
-                 rationale,evidence_article_ids_json,decided_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 rationale,evidence_article_ids_json,decided_at,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (decision_id,reaction_update_id,decision_action,previous_id,
                  projection["decision_id"] if decision_action=="revoke" and projection else None,
                  action,related_update_id,"human",self.actor_id,rationale,
-                 json.dumps(evidence_article_ids),decided_at),
+                 json.dumps(evidence_article_ids),decided_at, self.db.ledger_seq),
             )
             # Validate the resulting projection before commit.
             resulting = self.relationship_projection(reaction_update_id)
@@ -1268,13 +1342,19 @@ class T06Ledger:
                 fallback_id=candidate["previous_decision_id"]
             if self._exists("update_record_status_decision","update_id",update_id) and fallback is not None and fallback["publication_status"]=="published":
                 raise ValueError("Revoke would restore published status on a voided update")
+            self._record_decision(
+                table="update_decision", decision_id=decision_id, subject_id=update_id, action="revoke",
+                previous_decision_id=head["decision_id"], revokes_decision_id=effective["decision_id"],
+                decided_at=decided_at, rationale=rationale,
+                payload={"publication_status": effective["publication_status"], "interpretation_status": None},
+            )
             self.db.execute(
                 """INSERT INTO update_decision
                 (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
-                VALUES (?,?, 'revoke',?,?,?,?,?,?,?)""",
+                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at,ledger_seq)
+                VALUES (?,?, 'revoke',?,?,?,?,?,?,?,?)""",
                 (decision_id,update_id,head["decision_id"],effective["decision_id"],
-                 effective["publication_status"],actor_type,self.actor_id,rationale,decided_at),
+                 effective["publication_status"],actor_type,self.actor_id,rationale,decided_at, self.db.ledger_seq),
             )
             self._finish()
         except BaseException as error:
@@ -1300,13 +1380,20 @@ class T06Ledger:
             head=next((row for row in rows if not any(
                 child["previous_decision_id"]==row["decision_id"] for child in rows
             )),None)
+            self._record_decision(
+                table="update_decision", decision_id=decision_id, subject_id=update_id,
+                action="assert" if head is None else "supersede",
+                previous_decision_id=head["decision_id"] if head else None, revokes_decision_id=None,
+                decided_at=decided_at, rationale=rationale,
+                payload={"publication_status": publication_status, "interpretation_status": None},
+            )
             self.db.execute(
                 """INSERT INTO update_decision
                 (decision_id,update_id,decision_action,previous_decision_id,revokes_decision_id,
-                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
-                VALUES (?,?,?, ?,NULL,?,?,?,?,?)""",
+                 publication_status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at,ledger_seq)
+                VALUES (?,?,?, ?,NULL,?,?,?,?,?,?)""",
                 (decision_id,update_id,"assert" if head is None else "supersede",
-                 head["decision_id"] if head else None,publication_status,actor_type,self.actor_id,rationale,decided_at),
+                 head["decision_id"] if head else None,publication_status,actor_type,self.actor_id,rationale,decided_at, self.db.ledger_seq),
             )
             self._finish()
         except BaseException as error:
@@ -1347,11 +1434,16 @@ class T06Ledger:
                 projection=self.relationship_projection(dep["reaction_update_id"])
                 if projection and projection["related_update_id"]==update_id:
                     raise ValueError("Valid reaction dependency blocks void; detach or repoint first")
+            self._record_decision(
+                table="update_record_status_decision", decision_id=decision_id, subject_id=update_id,
+                action="assert", previous_decision_id=None, revokes_decision_id=None,
+                decided_at=decided_at, rationale=rationale, payload={"status": "voided"},
+            )
             self.db.execute(
                 """INSERT INTO update_record_status_decision
-                (decision_id,update_id,status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at)
-                VALUES (?,?,'voided','human',?,?,?)""",
-                (decision_id,update_id,self.actor_id,rationale,decided_at),
+                (decision_id,update_id,status,decided_by_actor_type,decided_by_actor_id,rationale,decided_at,ledger_seq)
+                VALUES (?,?,'voided','human',?,?,?,?)""",
+                (decision_id,update_id,self.actor_id,rationale,decided_at, self.db.ledger_seq),
             )
             self._finish()
         except BaseException as error:

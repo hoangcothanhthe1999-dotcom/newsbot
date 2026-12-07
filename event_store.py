@@ -7,14 +7,25 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-from event_store_write import SQLiteWriteCoordinator
+import event_store_ledger as ledger
+from event_store_write import LedgerBinding, SQLiteWriteCoordinator, TrustedActorContext
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+
+# Typed T06 decision extension tables -> (decision_type, subject_type, subject column).
+# Each extension row must match one canonical ledger decision_record (§4, D3).
+T06_DECISION_TABLES: dict[str, tuple[str, str, str]] = {
+    "update_decision": ("update_publication", "update_publication", "update_id"),
+    "update_record_status_decision": ("update_record_status", "update_record_status", "update_id"),
+    "update_relationship_decision": ("update_relationship", "update_relationship", "reaction_update_id"),
+    "event_update_review_decision": ("event_update_review", "event_update_review", "review_id"),
+}
 
 # These tables are governed by T06 review/decision APIs or deferred A1 operation gates.
 # Generic append APIs must never be an alternate write path around those invariants.
@@ -133,14 +144,8 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS actor (
-    actor_id TEXT PRIMARY KEY,
-    actor_type TEXT NOT NULL CHECK(actor_type IN ('human','system','model')),
-    display_label TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    created_by_actor_id TEXT REFERENCES actor(actor_id)
-);
 CREATE TABLE IF NOT EXISTS transition_fact_path_registry (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     path_id TEXT PRIMARY KEY,
     subject_type TEXT NOT NULL,
     canonical_fact_path TEXT NOT NULL,
@@ -151,6 +156,7 @@ CREATE TABLE IF NOT EXISTS transition_fact_path_registry (
     UNIQUE(subject_type,canonical_fact_path,normalization_version)
 );
 CREATE TABLE IF NOT EXISTS transition_family_registry (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     family_key TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
     path_id TEXT NOT NULL REFERENCES transition_fact_path_registry(path_id),
@@ -161,6 +167,7 @@ CREATE TABLE IF NOT EXISTS transition_family_registry (
     UNIQUE(event_id,path_id,subject_id)
 );
 CREATE TABLE IF NOT EXISTS transition_state_registry (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     state_key TEXT PRIMARY KEY,
     family_key TEXT NOT NULL REFERENCES transition_family_registry(family_key),
     normalized_state_json TEXT NOT NULL,
@@ -171,6 +178,7 @@ CREATE TABLE IF NOT EXISTS transition_state_registry (
 );
 
 CREATE TABLE IF NOT EXISTS article (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     article_id TEXT PRIMARY KEY,
     canonical_url TEXT,
     original_url TEXT NOT NULL,
@@ -191,6 +199,7 @@ CREATE TABLE IF NOT EXISTS article (
 );
 
 CREATE TABLE IF NOT EXISTS event (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     event_id TEXT PRIMARY KEY,
     canonical_title TEXT NOT NULL,
     topic TEXT NOT NULL,
@@ -203,6 +212,7 @@ CREATE TABLE IF NOT EXISTS event (
 );
 
 CREATE TABLE IF NOT EXISTS event_article (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     relation_id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
     article_id TEXT NOT NULL REFERENCES article(article_id),
@@ -215,6 +225,7 @@ CREATE TABLE IF NOT EXISTS event_article (
 );
 
 CREATE TABLE IF NOT EXISTS event_update (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     update_id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
     update_type TEXT NOT NULL CHECK (update_type IN ('substantive_update','correction','reaction','retraction')),
@@ -228,6 +239,7 @@ CREATE TABLE IF NOT EXISTS event_update (
 );
 
 CREATE TABLE IF NOT EXISTS entity (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     entity_id TEXT PRIMARY KEY,
     entity_type TEXT NOT NULL,
     canonical_name TEXT NOT NULL,
@@ -235,6 +247,7 @@ CREATE TABLE IF NOT EXISTS entity (
 );
 
 CREATE TABLE IF NOT EXISTS entity_alias (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     alias_id TEXT PRIMARY KEY,
     entity_id TEXT NOT NULL REFERENCES entity(entity_id),
     alias TEXT NOT NULL,
@@ -248,6 +261,7 @@ CREATE TABLE IF NOT EXISTS entity_alias (
 );
 
 CREATE TABLE IF NOT EXISTS claim (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     claim_id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
     article_id TEXT NOT NULL REFERENCES article(article_id),
@@ -263,6 +277,7 @@ CREATE TABLE IF NOT EXISTS claim (
 );
 
 CREATE TABLE IF NOT EXISTS evidence (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     evidence_id TEXT PRIMARY KEY,
     event_id TEXT,
     article_id TEXT NOT NULL REFERENCES article(article_id),
@@ -278,6 +293,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 );
 
 CREATE TABLE IF NOT EXISTS assessment (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     assessment_id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL REFERENCES event(event_id),
     summary_of_known_facts TEXT NOT NULL,
@@ -289,6 +305,7 @@ CREATE TABLE IF NOT EXISTS assessment (
 );
 
 CREATE TABLE IF NOT EXISTS event_operation (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
     operation_id TEXT PRIMARY KEY,
     operation_type TEXT NOT NULL CHECK (operation_type IN ('merge','split')),
     source_event_ids_json TEXT NOT NULL,
@@ -332,6 +349,7 @@ END;
 
 SCHEMA_SQL += '''
 CREATE TABLE IF NOT EXISTS event_update_t06_identity (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
  update_id TEXT PRIMARY KEY REFERENCES event_update(update_id),
  time_precision TEXT NOT NULL CHECK(time_precision IN ('instant','hour','day')),
  source_timezone TEXT, normalized_fact_delta_hash TEXT NOT NULL,
@@ -375,6 +393,7 @@ BEGIN
  );
 END;
 CREATE TABLE IF NOT EXISTS event_update_review (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
  review_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES event(event_id),
  proposed_update_type TEXT NOT NULL CHECK(proposed_update_type IN ('substantive_update','correction','reaction','retraction')),
  effective_time TEXT, time_precision TEXT CHECK(time_precision IS NULL OR time_precision IN ('instant','hour','day')),
@@ -389,7 +408,8 @@ CREATE TABLE IF NOT EXISTS event_update_review (
  OR (transition_classification IN ('non_transition','unresolved') AND transition_family_key IS NULL AND transition_state_key IS NULL))
 );
 CREATE TABLE IF NOT EXISTS event_update_review_decision (
- decision_id TEXT PRIMARY KEY, review_id TEXT NOT NULL REFERENCES event_update_review(review_id),
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
+ decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), review_id TEXT NOT NULL REFERENCES event_update_review(review_id),
  decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
  previous_decision_id TEXT REFERENCES event_update_review_decision(decision_id),
  revokes_decision_id TEXT REFERENCES event_update_review_decision(decision_id),
@@ -404,7 +424,8 @@ CREATE TABLE IF NOT EXISTS event_update_review_decision (
  evidence_article_ids_json TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
 );
 CREATE TABLE IF NOT EXISTS update_decision (
- decision_id TEXT PRIMARY KEY, update_id TEXT NOT NULL REFERENCES event_update(update_id),
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
+ decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), update_id TEXT NOT NULL REFERENCES event_update(update_id),
  decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
  previous_decision_id TEXT REFERENCES update_decision(decision_id), revokes_decision_id TEXT REFERENCES update_decision(decision_id),
  publication_status TEXT NOT NULL CHECK(publication_status IN ('published','withheld')), interpretation_status TEXT,
@@ -413,12 +434,14 @@ CREATE TABLE IF NOT EXISTS update_decision (
  rationale TEXT NOT NULL, decided_at TEXT NOT NULL, UNIQUE(previous_decision_id)
 );
 CREATE TABLE IF NOT EXISTS update_record_status_decision (
- decision_id TEXT PRIMARY KEY, update_id TEXT NOT NULL UNIQUE REFERENCES event_update(update_id),
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
+ decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), update_id TEXT NOT NULL UNIQUE REFERENCES event_update(update_id),
  status TEXT NOT NULL CHECK(status='voided'), decided_by_actor_type TEXT NOT NULL CHECK(decided_by_actor_type='human'),
  decided_by_actor_id TEXT NOT NULL REFERENCES actor(actor_id), rationale TEXT NOT NULL, decided_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS update_relationship_decision (
- decision_id TEXT PRIMARY KEY, reaction_update_id TEXT NOT NULL REFERENCES event_update(update_id),
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
+ decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), reaction_update_id TEXT NOT NULL REFERENCES event_update(update_id),
  decision_action TEXT NOT NULL CHECK(decision_action IN ('assert','supersede','revoke')),
  previous_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
  revokes_decision_id TEXT REFERENCES update_relationship_decision(decision_id),
@@ -434,10 +457,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_review_decision_root ON event_update_review
 CREATE UNIQUE INDEX IF NOT EXISTS uq_update_decision_root ON update_decision(update_id) WHERE previous_decision_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_relationship_decision_root ON update_relationship_decision(reaction_update_id) WHERE previous_decision_id IS NULL;
 CREATE TABLE IF NOT EXISTS event_update_review_evidence (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
  review_id TEXT NOT NULL REFERENCES event_update_review(review_id), article_id TEXT NOT NULL REFERENCES article(article_id),
  created_at TEXT NOT NULL, PRIMARY KEY(review_id, article_id)
 );
 CREATE TABLE IF NOT EXISTS update_evidence (
+    ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq),
  update_id TEXT NOT NULL REFERENCES event_update(update_id), article_id TEXT NOT NULL REFERENCES article(article_id),
  created_at TEXT NOT NULL, PRIMARY KEY(update_id, article_id)
 );
@@ -485,6 +510,29 @@ BEGIN SELECT RAISE(ABORT,'T06 review resolution transition keys must resolve thr
 '''
 
 
+
+def _decision_match_trigger(table: str, decision_type: str, subject_type: str, subject_column: str) -> str:
+    chain = (
+        "AND d.decision_action='assert' AND d.previous_decision_id IS NULL AND d.revokes_decision_id IS NULL"
+        if table == "update_record_status_decision" else
+        "AND d.decision_action=NEW.decision_action AND d.previous_decision_id IS NEW.previous_decision_id "
+        "AND d.revokes_decision_id IS NEW.revokes_decision_id"
+    )
+    return (
+        f"CREATE TRIGGER IF NOT EXISTS {table}_matches_record BEFORE INSERT ON {table}\n"
+        "WHEN NOT EXISTS (SELECT 1 FROM decision_record d WHERE d.decision_id=NEW.decision_id "
+        f"AND d.ledger_seq=NEW.ledger_seq AND d.decision_table='{table}' AND d.decision_type='{decision_type}' "
+        f"AND d.subject_type='{subject_type}' AND d.subject_id=NEW.{subject_column} {chain} "
+        "AND d.decided_by_actor_id=NEW.decided_by_actor_id AND d.decided_at=NEW.decided_at "
+        "AND d.rationale=NEW.rationale)\n"
+        f"BEGIN SELECT RAISE(ABORT,'{table} must match its canonical decision_record'); END;\n"
+    )
+
+
+SCHEMA_SQL += "".join(
+    _decision_match_trigger(table, *spec) for table, spec in T06_DECISION_TABLES.items()
+)
+
 IMMUTABLE_TABLES = tuple(TABLE_COLUMNS)
 IMMUTABLE_TABLES += ("schema_meta", "actor", "transition_fact_path_registry", "transition_family_registry", "transition_state_registry", "event_update_t06_identity", "event_update_review", "event_update_review_decision", "update_decision", "update_record_status_decision", "update_relationship_decision", "update_evidence", "event_update_review_evidence")
 
@@ -511,7 +559,15 @@ class EventStore:
         foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
         return integrity is not None and str(integrity[0]) == "ok" and not foreign_key_errors
 
-    def __init__(self, path: str | Path):
+    def __init__(
+        self, path: str | Path, *, actor_context: TrustedActorContext | None = None,
+        clock: Callable[[], str] | None = None,
+    ):
+        """Open or create a schema-v8 store.
+
+        Writes require ``actor_context`` from the trusted host; without it the
+        store is read-only and every write fails closed.
+        """
         self.path = str(path)
         if self.path.startswith(("http://", "https://")):
             raise ValueError("EventStore chỉ nhận đường dẫn SQLite cục bộ")
@@ -540,7 +596,7 @@ class EventStore:
                         f"Unsupported EventStore schema version: {found}; expected {SCHEMA_VERSION}; no migration performed"
                     )
                 required_columns = {
-                    table: set(columns) for table, columns in TABLE_COLUMNS.items()
+                    table: set(columns) | {"ledger_seq"} for table, columns in TABLE_COLUMNS.items()
                 }
                 required_columns.update({
                     "event_update_t06_identity": {"update_id","time_precision","source_timezone","normalized_fact_delta_hash","transition_classification","transition_family_key","transition_state_key","transition_instance_id","target_update_id","related_update_id","replaces_voided_update_id"},
@@ -551,11 +607,12 @@ class EventStore:
                     "update_relationship_decision": {"decision_id","reaction_update_id","decision_action","previous_decision_id","revokes_decision_id","action","related_update_id"},
                     "update_evidence": {"update_id","article_id","created_at"},
                     "event_update_review_evidence": {"review_id","article_id","created_at"},
-                    "actor": {"actor_id","actor_type","display_label","created_at","created_by_actor_id"},
                     "transition_fact_path_registry": {"path_id","subject_type","canonical_fact_path","normalization_version","rationale","created_by_actor_id","created_at"},
                     "transition_family_registry": {"family_key","event_id","path_id","subject_id","normalization_version","created_by_actor_id","created_at"},
                     "transition_state_registry": {"state_key","family_key","normalized_state_json","normalization_version","created_by_actor_id","created_at"},
                 })
+                for expected_columns in required_columns.values():
+                    expected_columns.add("ledger_seq")
                 for table, expected_columns in required_columns.items():
                     actual_columns = {
                         row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
@@ -564,11 +621,14 @@ class EventStore:
                         raise RuntimeError(
                             f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: {table} missing {sorted(expected_columns - actual_columns)}"
                         )
+                ledger.validate_ledger_schema(connection)
                 expected_triggers = {
                     f"{table}_{suffix}"
                     for table in IMMUTABLE_TABLES
                     for suffix in ("no_update","no_delete")
-                } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"}
+                } | {"claim_verification_fail_closed", "event_update_verification_fail_closed", "t06_replaces_guard", "t06_one_valid_identity", "t06_transition_registry_guard", "t06_review_transition_registry_guard", "t06_review_decision_transition_registry_guard", "t06_review_decision_actor_guard", "t06_update_decision_actor_guard", "t06_status_decision_actor_guard", "t06_relationship_decision_actor_guard"} | {
+                    f"{table}_matches_record" for table in T06_DECISION_TABLES
+                }
                 actual_triggers = {
                     row["name"] for row in connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='trigger'"
@@ -581,6 +641,7 @@ class EventStore:
                 if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise RuntimeError(f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: foreign-key violations")
             connection.execute("BEGIN IMMEDIATE")
+            self._execute_schema_statements(ledger.LEDGER_SCHEMA, connection)
             self._execute_schema_statements(SCHEMA_SQL, connection)
             for table in IMMUTABLE_TABLES:
                 connection.execute(
@@ -606,10 +667,15 @@ class EventStore:
                 connection.rollback()
             connection.close()
             raise
+        binding = LedgerBinding(actor_context=actor_context) if clock is None else LedgerBinding(
+            actor_context=actor_context, clock=clock
+        )
         self._writer = SQLiteWriteCoordinator.from_connection(
             connection,
+            ledger_binding=binding,
             allowed_write_tables=(set(TABLE_COLUMNS) - {"event_operation"}) | {
                 "actor",
+                ledger.ELIGIBILITY_TABLE,
                 "event_update",
                 "event_update_t06_identity",
                 "update_decision",
@@ -651,24 +717,84 @@ class EventStore:
                 self._writer.rollback_batch()
         self.close()
 
+    @property
+    def actor_id(self) -> str | None:
+        """Trusted principal for writes through this handle (None = read-only)."""
+        return self._writer.actor_id
+
+    def bootstrap(
+        self, *, actor_type: str, display_label: str, created_at: str, capabilities: Iterable[str] = (),
+    ) -> int:
+        """Provision the trusted context's identity as the first ACTOR (ledger sequence 1).
+
+        The bootstrap actor receives ledger.append, actor.register and
+        decision:actor_eligibility plus ``capabilities``. Being first grants
+        nothing by itself: this is allowed only for the host-supplied context
+        on an empty registry.
+        """
+        return self._writer.bootstrap_ledger(
+            actor_type=actor_type, display_label=display_label, created_at=created_at,
+            capabilities=capabilities,
+        )
+
+    @staticmethod
+    def _require_aware(value: str, field: str) -> None:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as error:
+            raise ValueError(f"{field} must be timezone-aware ISO-8601") from error
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError(f"{field} must be timezone-aware ISO-8601")
+
+    def _grant(self, *, actor_id: str, capabilities: Iterable[str], eligible: bool,
+               decided_at: str, rationale: str, batch_tag: str) -> None:
+        granter = self._writer.actor_id
+        assert granter is not None
+        seq = self._writer._ledger_seq_for(None)
+        for index, capability in enumerate(dict.fromkeys(capabilities)):
+            item = ledger.eligibility_decision(
+                _ReadAdapter(self._writer), decision_id=f"ELIG:{seq}:{batch_tag}:{index}", granted_by=granter,
+                actor_id=actor_id, capability=capability, eligible=eligible, decided_at=decided_at,
+                rationale=rationale,
+            )
+            self._writer._record_decision(None, item)
+            ledger.write_eligibility(self._writer, seq, item)
+
     def register_actor(
         self, *, actor_id: str, actor_type: str, display_label: str,
         created_at: str, created_by_actor_id: str | None = None,
+        capabilities: Iterable[str] = (),
     ) -> None:
-        """Register an immutable actor; the first row is the explicit bootstrap identity."""
+        """Register an immutable ACTOR identity as one ledger batch.
+
+        On an empty registry this is the bootstrap of the trusted context's own
+        identity. Afterwards the registrar is always the trusted context actor
+        (it must hold actor.register); ``capabilities`` are granted in the same
+        batch (requires decision:actor_eligibility).
+        """
         if self._writer.in_transaction:
             raise RuntimeError("actor registration cannot run inside an external transaction")
         if not all(isinstance(value, str) and value.strip() for value in (actor_id, actor_type, display_label)):
             raise ValueError("actor_id, actor_type and display_label are required")
         if actor_type not in {"human", "system", "model"}:
             raise ValueError("unsupported actor_type")
-        try:
-            parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-        except (AttributeError, TypeError, ValueError) as error:
-            raise ValueError("created_at must be timezone-aware ISO-8601") from error
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError("created_at must be timezone-aware ISO-8601")
-        self._writer.begin()
+        self._require_aware(created_at, "created_at")
+        caps = tuple(capabilities)
+        count_row = self._writer.read_one("SELECT count(*) FROM actor")
+        empty = count_row is not None and count_row[0] == 0
+        if empty:
+            if created_by_actor_id is not None:
+                raise ValueError("first actor must be the explicit bootstrap identity")
+            if actor_id != self._writer.actor_id:
+                raise PermissionError("bootstrap may only register the trusted context's own identity")
+            self.bootstrap(actor_type=actor_type, display_label=display_label, created_at=created_at, capabilities=caps)
+            return
+        registrar = self._writer.actor_id
+        if created_by_actor_id is None:
+            raise ValueError("subsequent actor registration requires created_by_actor_id")
+        if registrar is None or created_by_actor_id != registrar:
+            raise PermissionError("actor registrar must be the trusted context actor (no delegation)")
+        self._writer.begin(entry_type="actor.register")
         try:
             existing = self._writer.execute("SELECT * FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
             if existing is not None:
@@ -678,26 +804,54 @@ class EventStore:
                     raise ValueError("actor_id is already registered with different immutable attributes")
                 self._writer.commit_batch()
                 return
-            count = int(self._writer.execute("SELECT count(*) FROM actor").fetchone()[0])
-            if count == 0 and created_by_actor_id is not None:
-                raise ValueError("first actor must be the explicit bootstrap identity")
-            if count > 0:
-                if not created_by_actor_id:
-                    raise ValueError("subsequent actor registration requires created_by_actor_id")
-                creator = self._writer.execute(
-                    "SELECT actor_type FROM actor WHERE actor_id=?", (created_by_actor_id,)
-                ).fetchone()
-                if creator is None or creator["actor_type"] not in {"human", "system"}:
-                    raise ValueError("actor registrar must be a registered human or system actor")
+            creator = self._writer.execute(
+                "SELECT actor_type FROM actor WHERE actor_id=?", (created_by_actor_id,)
+            ).fetchone()
+            if creator is None or creator["actor_type"] not in {"human", "system"}:
+                raise ValueError("actor registrar must be a registered human or system actor")
             self._writer.execute(
-                "INSERT INTO actor(actor_id,actor_type,display_label,created_at,created_by_actor_id) VALUES (?,?,?,?,?)",
-                (actor_id, actor_type, display_label, created_at, created_by_actor_id),
+                "INSERT INTO actor(actor_id,actor_type,display_label,created_at,created_by_actor_id,ledger_seq) VALUES (?,?,?,?,?,?)",
+                (actor_id, actor_type, display_label, created_at, created_by_actor_id, self._writer._ledger_seq_for(None)),
             )
+            if caps:
+                self._grant(actor_id=actor_id, capabilities=caps, eligible=True, decided_at=created_at,
+                            rationale="Eligibility granted at registration", batch_tag="reg")
             self._writer.commit_batch()
         except BaseException:
             if self._writer.batch_active:
                 self._writer.rollback_batch()
             raise
+
+    def set_actor_eligibility(
+        self, *, actor_id: str, capabilities: Iterable[str], eligible: bool, decided_at: str, rationale: str,
+    ) -> None:
+        """Append eligibility decisions (grant, revoke or reinstate); never mutates ACTOR."""
+        caps = tuple(capabilities)
+        if not caps:
+            raise ValueError("at least one capability is required")
+        if not isinstance(rationale, str) or not rationale.strip():
+            raise ValueError("rationale is required")
+        self._require_aware(decided_at, "decided_at")
+        self._writer.begin(entry_type="actor.eligibility")
+        try:
+            if self._writer.execute("SELECT 1 FROM actor WHERE actor_id=?", (actor_id,)).fetchone() is None:
+                raise ValueError("unknown actor")
+            self._grant(actor_id=actor_id, capabilities=caps, eligible=eligible, decided_at=decided_at,
+                        rationale=rationale, batch_tag="set")
+            self._writer.commit_batch()
+        except BaseException:
+            if self._writer.batch_active:
+                self._writer.rollback_batch()
+            raise
+
+    def is_eligible_as_of(self, actor_id: str, capability: str, as_of_ledger_seq: int) -> bool:
+        """Eligibility as recorded at a past ledger sequence; later decisions are invisible."""
+        return ledger.is_eligible_as_of(self._writer.read_only_connection, actor_id, capability, as_of_ledger_seq)
+
+    def is_eligible(self, actor_id: str, capability: str) -> bool:
+        """Current eligibility head (read outside any write batch)."""
+        row = self._writer.read_one(f"SELECT {ledger.eligible_sql('?', '?')}", (actor_id, capability))
+        return row is not None and bool(row[0])
 
     def append(self, table: str, record: dict[str, Any]) -> None:
         """Insert one immutable row. Unknown tables/columns and invalid enums fail closed."""
@@ -777,15 +931,15 @@ class EventStore:
                 else:
                     value = json.dumps(value, ensure_ascii=False, sort_keys=True)
             values.append(value)
-        placeholders = ", ".join("?" for _ in columns)
-        names = ", ".join(columns)
+        placeholders = ", ".join("?" for _ in (*columns, "ledger_seq"))
+        names = ", ".join((*columns, "ledger_seq"))
         owns_transaction = not self._writer.batch_active
         if owns_transaction:
-            self._writer.begin()
+            self._writer.begin(entry_type="event_store.append")
         try:
             self._writer.execute(
                 f"INSERT INTO {table} ({names}) VALUES ({placeholders})",
-                values,
+                (*values, self._writer._ledger_seq_for(None)),
             )
             if owns_transaction:
                 self._writer.commit_batch()
@@ -801,7 +955,7 @@ class EventStore:
         blocked = sorted({table for table, _ in records if table in CONTROLLED_WRITE_TABLES})
         if blocked:
             raise ValueError(f"T06/A1-controlled tables cannot use generic append_batch: {blocked}")
-        self._writer.begin()
+        self._writer.begin(entry_type="event_store.append_batch")
         try:
             for table, record in records:
                 self.append(table, record)
@@ -831,3 +985,15 @@ class EventStore:
     def foreign_key_check(self) -> list[dict[str, Any]]:
         rows = self._writer.execute("PRAGMA foreign_key_check").fetchall()
         return [dict(row) for row in rows]
+
+
+class _ReadAdapter:
+    """Lets ledger helpers read through the coordinator inside its own batch."""
+
+    __slots__ = ("__writer",)
+
+    def __init__(self, writer: SQLiteWriteCoordinator) -> None:
+        self.__writer = writer
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        return self.__writer.execute(sql, parameters)

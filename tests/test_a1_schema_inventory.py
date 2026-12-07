@@ -1,15 +1,15 @@
-"""A1 schema inventory tests: explicitly record the partial schema gap."""
+"""A1 schema inventory tests: record exactly what schema v8 has and still lacks."""
 from __future__ import annotations
 
-import ast
 import re
 import sqlite3
-from pathlib import Path
 
 import pytest
+from event_store_test_support import open_store
 
 from event_store import EventStore
-from event_store_ledger import initialize_ledger
+from event_store_ledger import validate_ledger_schema
+from scripts.a1_write_path_mapping import DOC, mutation_callsites, render
 
 A1_REQUIRED_TABLES = {
     "article", "article_identity", "event_identity", "event_candidate_decision",
@@ -30,7 +30,9 @@ PARTIAL_SCHEMA_TABLES = {
     "event_update_review_decision", "update_evidence", "update_decision",
     "update_record_status_decision", "update_relationship_decision", "actor",
     "transition_fact_path_registry", "transition_family_registry", "transition_state_registry",
+    "ledger_clock", "ledger_entry", "ledger_entry_object", "decision_subject_seq",
 }
+LEDGER_INTERNAL_TABLES = {"ledger_clock", "ledger_entry", "ledger_entry_object", "decision_subject_seq"}
 
 def _objects(connection):
     rows = connection.execute("SELECT name, type FROM sqlite_master").fetchall()
@@ -46,15 +48,21 @@ def test_partial_schema_is_explicitly_not_a1_complete(tmp_path):
         assert present_required == PARTIAL_SCHEMA_TABLES & A1_REQUIRED_TABLES
         assert missing_required == A1_REQUIRED_TABLES - PARTIAL_SCHEMA_TABLES
 
-def test_partial_schema_has_no_database_wide_ledger_sequence(tmp_path):
+def test_every_present_domain_table_carries_database_wide_ledger_seq_fk(tmp_path):
     with EventStore(tmp_path / "baseline.sqlite") as store:
         tables = {row["name"] for row in store.connection.execute("SELECT name FROM sqlite_master WHERE type=?", ("table",))}
-        domain_tables = (A1_REQUIRED_TABLES & tables) | PARTIAL_SCHEMA_TABLES
+        domain_tables = ((A1_REQUIRED_TABLES & tables) | PARTIAL_SCHEMA_TABLES) - LEDGER_INTERNAL_TABLES
         for table in sorted(domain_tables):
-            columns = {row["name"] for row in store.connection.execute("PRAGMA table_info(" + table + ")")}
-            assert "ledger_seq" not in columns, table
+            columns = {row["name"]: row for row in store.connection.execute("PRAGMA table_info(" + table + ")")}
+            assert "ledger_seq" in columns, table
+            assert columns["ledger_seq"]["notnull"] == 1, table
+            foreign_keys = {
+                (row["from"], row["table"], row["to"])
+                for row in store.connection.execute("PRAGMA foreign_key_list(" + table + ")")
+            }
+            assert ("ledger_seq", "ledger_entry", "ledger_seq") in foreign_keys, table
 
-@pytest.mark.parametrize("bad_version", ["1", "2", "3", "4", "5", "6", "999", "missing"])
+@pytest.mark.parametrize("bad_version", ["1", "2", "3", "4", "5", "6", "7", "999", "missing"])
 def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, bad_version):
     path = tmp_path / ("unsupported-" + bad_version + ".sqlite")
     connection = sqlite3.connect(path)
@@ -72,89 +80,30 @@ def test_unsupported_schema_version_rejected_without_schema_mutation(tmp_path, b
     assert after == before
 
 
-MUTATION_SOURCE_FILES = (
-    "event_store.py",
-    "event_store_t06.py",
-    "event_store_transition.py",
-    "event_store_ledger.py",
-)
-
-
-def _direct_sql_mutation_callsites(root: Path) -> set[str]:
-    """Find literal INSERT/UPDATE call sites in the four inventoried modules."""
-    pattern = re.compile(
-        r"^\s*(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE))?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+"
-        r"([A-Za-z_][A-Za-z0-9_]*|\{dynamic\})",
-        re.IGNORECASE,
-    )
-    found: set[str] = set()
-    for filename in MUTATION_SOURCE_FILES:
-        source = (root / filename).read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=filename)
-        for node in ast.walk(tree):
-            if (
-                not isinstance(node, ast.Call)
-                or not isinstance(node.func, ast.Attribute)
-                or node.func.attr not in {"execute", "executemany"}
-                or not node.args
-            ):
-                continue
-            argument = node.args[0]
-            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-                sql = argument.value
-            elif isinstance(argument, ast.JoinedStr):
-                sql = "".join(
-                    value.value
-                    if isinstance(value, ast.Constant) and isinstance(value.value, str)
-                    else "{dynamic}"
-                    for value in argument.values
-                )
-            else:
-                continue
-            if pattern.match(sql):
-                found.add(f"{filename}:{node.lineno}")
-    return found
-
-
 def test_a1_write_path_mapping_covers_all_direct_sql_mutations() -> None:
-    """Keep the DRAFT inventory synchronized with direct SQL mutation sites."""
-    root = Path(__file__).resolve().parents[1]
-    mapping = root / "docs" / "A1_WRITE_PATH_MAPPING_2026-12-06.md"
+    """Keep the DRAFT mapping document synchronized with direct SQL mutation sites."""
     documented = {
         match.group(1)
-        for line in mapping.read_text(encoding="utf-8").splitlines()
+        for line in DOC.read_text(encoding="utf-8").splitlines()
         if (match := re.match(r"^\|\s*([a-z0-9_]+\.py:\d+)\s*\|", line))
     }
-    actual = _direct_sql_mutation_callsites(root)
-    assert len(actual) == 37
-    assert documented == actual
+    actual = {f"{filename}:{line}" for filename, line, _, _ in mutation_callsites()}
+    assert actual, "scanner found no mutation sites"
+    assert documented == actual, "regenerate with: python -m scripts.a1_write_path_mapping"
+    assert DOC.read_text(encoding="utf-8") == render()
 
 
-def test_isolated_ledger_rejects_eventstore_actor_schema_before_ddl(tmp_path) -> None:
-    """The kernel's ACTOR.active contract must not mutate EventStore v7."""
-    path = tmp_path / "actor-contract-conflict.sqlite"
-    with EventStore(path):
+def test_kernel_and_eventstore_share_one_immutable_actor_contract(tmp_path) -> None:
+    """The former ACTOR.active conflict is resolved: no active flag, eligibility is a decision stream."""
+    path = tmp_path / "actor-contract.sqlite"
+    with open_store(path):
         pass
-
     connection = sqlite3.connect(path)
     try:
-        connection.execute(
-            "CREATE TABLE ledger_schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-        )
-        connection.execute(
-            "INSERT INTO ledger_schema_meta(key, value) VALUES ('schema_version', '3')"
-        )
-        connection.commit()
-        before = connection.execute(
-            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
-        ).fetchall()
-
-        with pytest.raises(RuntimeError, match="actor missing.*active"):
-            initialize_ledger(connection)
-
-        after = connection.execute(
-            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
-        ).fetchall()
-        assert after == before
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(actor)")}
+        assert "active" not in columns
+        assert {"actor_id", "actor_type", "ledger_seq"} <= columns
+        validate_ledger_schema(connection)
+        assert connection.execute("SELECT COUNT(*) FROM actor_eligibility_decision").fetchone()[0] > 0
     finally:
         connection.close()

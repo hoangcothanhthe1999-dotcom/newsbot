@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from event_store_ledger import CAP_TRANSITION_REGISTRY
 from event_store_write import ScopedWriteCapability, WriteSession
 
 TRANSITION_WRITE_TABLES = frozenset({
@@ -49,6 +50,9 @@ class TransitionRegistry:
         row = session.execute("SELECT actor_type FROM actor WHERE actor_id=?", (actor_id,)).fetchone()
         if row is None or row["actor_type"] != "human":
             raise PermissionError("transition registry changes require a registered human actor")
+        if actor_id != session.actor_id:
+            raise PermissionError("transition registry actor must be the trusted batch actor (no delegation)")
+        session.require_capability(CAP_TRANSITION_REGISTRY)
 
     @staticmethod
     def _normalize(value: Any) -> Any:
@@ -110,11 +114,11 @@ class TransitionRegistry:
                 return
             session.execute(
                 """INSERT INTO transition_fact_path_registry
-                (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at)
-                VALUES (?,?,?,?,?,?,?)""",
-                (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at),
+                (path_id,subject_type,canonical_fact_path,normalization_version,rationale,created_by_actor_id,created_at,ledger_seq)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (path_id, subject_type, canonical_fact_path, normalization_version, rationale, actor_id, created_at, session.ledger_seq),
             )
-        self.db.run_batch(register)
+        self.db.run_batch(register, entry_type="transition.register_path")
 
     def derive_keys(self, *, event_id: str, path_id: str, subject_id: str, state_value: Any, actor_id: str, created_at: str) -> TransitionKeys:
         if self.db.in_transaction:
@@ -153,8 +157,8 @@ class TransitionRegistry:
             existing_family = session.execute("SELECT * FROM transition_family_registry WHERE family_key=?", (family_key,)).fetchone()
             if existing_family is None:
                 session.execute("""INSERT INTO transition_family_registry
-                    (family_key,event_id,path_id,subject_id,normalization_version,created_by_actor_id,created_at)
-                    VALUES (?,?,?,?,?,?,?)""", (family_key,event_id,path_id,family_payload["subject_id"],version,actor_id,created_at))
+                    (family_key,event_id,path_id,subject_id,normalization_version,created_by_actor_id,created_at,ledger_seq)
+                    VALUES (?,?,?,?,?,?,?,?)""", (family_key,event_id,path_id,family_payload["subject_id"],version,actor_id,created_at, session.ledger_seq))
             else:
                 actual=(existing_family["event_id"],existing_family["path_id"],existing_family["subject_id"],existing_family["normalization_version"])
                 expected=(event_id,path_id,family_payload["subject_id"],version)
@@ -163,8 +167,8 @@ class TransitionRegistry:
             existing_state = session.execute("SELECT * FROM transition_state_registry WHERE state_key=?", (state_key,)).fetchone()
             if existing_state is None:
                 session.execute("""INSERT INTO transition_state_registry
-                    (state_key,family_key,normalized_state_json,normalization_version,created_by_actor_id,created_at)
-                    VALUES (?,?,?,?,?,?)""", (state_key,family_key,normalized_state_json,version,actor_id,created_at))
+                    (state_key,family_key,normalized_state_json,normalization_version,created_by_actor_id,created_at,ledger_seq)
+                    VALUES (?,?,?,?,?,?,?)""", (state_key,family_key,normalized_state_json,version,actor_id,created_at, session.ledger_seq))
             else:
                 actual=(existing_state["family_key"],existing_state["normalized_state_json"],existing_state["normalization_version"])
                 expected=(family_key,normalized_state_json,version)
@@ -172,7 +176,7 @@ class TransitionRegistry:
                     raise sqlite3.IntegrityError("derived transition state key collision")
             return TransitionKeys(family_key,state_key,version)
 
-        return self.db.run_batch(derive)
+        return self.db.run_batch(derive, entry_type="transition.derive_keys")
 
     def validate_keys(self, *, event_id: str, family_key: str, state_key: str) -> bool:
         row = self.db.execute("""SELECT 1 FROM transition_family_registry f

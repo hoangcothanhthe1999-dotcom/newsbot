@@ -4,10 +4,17 @@ import sqlite3
 import weakref
 
 import pytest
+from event_store_test_support import context
 
+import event_store_ledger as ledger_kernel
 from event_store import EventStore
 from event_store_t06 import T06Ledger
 from event_store_transition import TransitionRegistry
+
+REVIEWER_CAPABILITIES = (
+    ledger_kernel.CAP_LEDGER_APPEND,
+    ledger_kernel.CAP_TRANSITION_REGISTRY,
+)
 
 _EXTERNAL_CONNECTIONS: dict[int, sqlite3.Connection] = {}
 
@@ -30,10 +37,18 @@ def _external_connection(store: EventStore) -> sqlite3.Connection:
     return connection
 
 
+def _open(path, actor_id: str = "human:reviewer") -> EventStore:
+    """Provision synthetic actors once, then open a store for ``actor_id``."""
+    with EventStore(path, actor_context=context("system:bootstrap")) as boot:
+        if boot.connection.execute("SELECT COUNT(*) FROM actor").fetchone()[0] == 0:
+            boot.bootstrap(actor_type="system", display_label="Synthetic bootstrap", created_at="2026-12-05T00:00:00Z")
+            boot.register_actor(actor_id="human:reviewer", actor_type="human", display_label="Synthetic reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system:bootstrap", capabilities=REVIEWER_CAPABILITIES)
+            boot.register_actor(actor_id="human:no-registry", actor_type="human", display_label="Synthetic reviewer without registry scope", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system:bootstrap", capabilities=(ledger_kernel.CAP_LEDGER_APPEND,))
+            boot.register_actor(actor_id="model:extractor", actor_type="model", display_label="Synthetic model", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system:bootstrap", capabilities=REVIEWER_CAPABILITIES)
+    return EventStore(path, actor_context=context(actor_id))
+
+
 def _seed(store: EventStore) -> None:
-    store.register_actor(actor_id="system:bootstrap", actor_type="system", display_label="Synthetic bootstrap", created_at="2026-12-05T00:00:00Z")
-    store.register_actor(actor_id="human:reviewer", actor_type="human", display_label="Synthetic reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system:bootstrap")
-    store.register_actor(actor_id="model:extractor", actor_type="model", display_label="Synthetic model", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system:bootstrap")
     store.append("event", {
         "event_id": "EVT-1", "canonical_title": "Synthetic checkpoint", "topic": "border_security",
         "event_type": "incident", "initial_status": "candidate", "created_at": "2026-12-05T00:00:00Z",
@@ -42,7 +57,7 @@ def _seed(store: EventStore) -> None:
 
 
 def test_transition_family_is_derived_from_event_subject_and_fact_path(tmp_path):
-    with EventStore(tmp_path / "transition.sqlite") as store:
+    with _open(tmp_path / "transition.sqlite") as store:
         _seed(store)
         registry = TransitionRegistry(store)
         registry.register_path(
@@ -66,7 +81,7 @@ def test_transition_family_is_derived_from_event_subject_and_fact_path(tmp_path)
 
 
 def test_transition_family_changes_with_subject_path_or_event(tmp_path):
-    with EventStore(tmp_path / "family-scope.sqlite") as store:
+    with _open(tmp_path / "family-scope.sqlite") as store:
         _seed(store)
         store.append("event", {
             "event_id": "EVT-2", "canonical_title": "Another synthetic event", "topic": "border_security",
@@ -86,7 +101,7 @@ def test_transition_family_changes_with_subject_path_or_event(tmp_path):
 
 
 def test_only_registered_human_can_register_or_derive_transition_keys(tmp_path):
-    with EventStore(tmp_path / "actor-policy.sqlite") as store:
+    with _open(tmp_path / "actor-policy.sqlite") as store:
         _seed(store)
         registry = TransitionRegistry(store)
         with pytest.raises(PermissionError, match="registered human"):
@@ -102,7 +117,7 @@ def test_only_registered_human_can_register_or_derive_transition_keys(tmp_path):
 
 
 def test_transition_registry_is_append_only_and_unregistered_paths_fail_closed(tmp_path):
-    with EventStore(tmp_path / "append-only.sqlite") as store:
+    with _open(tmp_path / "append-only.sqlite") as store:
         _seed(store)
         registry = TransitionRegistry(store)
         with pytest.raises(ValueError, match="not registered"):
@@ -121,10 +136,10 @@ def test_transition_registry_is_append_only_and_unregistered_paths_fail_closed(t
 
 
 def test_t06_and_transition_registry_receive_only_coordinator_capability(tmp_path):
-    with EventStore(tmp_path / "coordinator-handoff.sqlite") as store:
+    with _open(tmp_path / "coordinator-handoff.sqlite") as store:
         _seed(store)
         ledger = T06Ledger(
-            store, actor_id="human:reviewer", system_actor_id="system:bootstrap"
+            store, actor_id="human:reviewer"
         )
         registry = TransitionRegistry(store)
         assert ledger.db is not store._writer
@@ -134,3 +149,26 @@ def test_t06_and_transition_registry_receive_only_coordinator_capability(tmp_pat
         assert not hasattr(ledger.db, "connection")
         assert not hasattr(registry.db, "connection")
         assert ledger.db is not registry.db
+
+
+def test_transition_registry_requires_trusted_batch_actor_and_capability(tmp_path):
+    path = tmp_path / "registry-eligibility.sqlite"
+    with _open(path) as store:
+        _seed(store)
+        registry = TransitionRegistry(store)
+        with pytest.raises(PermissionError, match="no delegation"):
+            registry.register_path(path_id="access", subject_type="checkpoint", canonical_fact_path="access.status",
+                normalization_version="v1", rationale="Reviewed path", actor_id="human:no-registry",
+                created_at="2026-12-05T00:01:00Z")
+    with _open(path, "human:no-registry") as store:
+        before = store.connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0]
+        with pytest.raises(PermissionError, match="transition.registry.manage"):
+            TransitionRegistry(store).register_path(path_id="access", subject_type="checkpoint",
+                canonical_fact_path="access.status", normalization_version="v1", rationale="Reviewed path",
+                actor_id="human:no-registry", created_at="2026-12-05T00:01:00Z")
+        assert store.connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == before
+        assert store.connection.execute("SELECT COUNT(*) FROM transition_fact_path_registry").fetchone()[0] == 0
+    with _open(path, "model:extractor") as store, pytest.raises(PermissionError, match="registered human"):
+        TransitionRegistry(store).register_path(path_id="access", subject_type="checkpoint",
+            canonical_fact_path="access.status", normalization_version="v1", rationale="Model attempt",
+            actor_id="model:extractor", created_at="2026-12-05T00:01:00Z")
