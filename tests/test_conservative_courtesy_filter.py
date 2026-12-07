@@ -181,8 +181,8 @@ def test_no_keep_labeled_golden_item_is_hard_dropped_by_pre_decide(bot):
 
 def test_senate_committee_congratulatory_letter_on_cultural_heritage_is_dropped(bot):
     it = item(
-        "Senate Committee Chair sends congratulatory letter to Cambodian government "
-        "on Khmer Wedding heritage recognition"
+        "សារលិខិតអបអរសាទររបស់លោកជំទាវបណ្ឌិត ចាន់ សុទ្ធាវី ប្រធានគណៈកម្មការទី៦ព្រឹទ្ធសភា "
+        "ជូនរាជរដ្ឋាភិបាល និងប្រជាជនកម្ពុជា ដែល អាពាហ៍ពិពាហ៍ខ្មែរ ត្រូវបានទទួលស្គាល់ជាបេតិកភណ្ឌ"
     )
     assert bot.is_pure_courtesy_title(it) is True
     assert bot.pre_decide(bot.CAMBO_TAG, it) is False
