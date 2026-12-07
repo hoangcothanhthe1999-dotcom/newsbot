@@ -109,3 +109,7 @@ Human-only decision types require both actor_type='human' and current eligibilit
 2. Select/define the trusted host identity source and bootstrap provisioning procedure. G will not invent an identity provider or treat a raw actor_id as authentication.
 
 Until these decisions are made, ACTOR eligibility/authentication remains a design blocker. This proposal does not authorize production identity changes.
+
+## 7. Decision record (2026-12-07)
+
+Boss approved §6 for A1 v0.1: the four capability scopes, no delegation, and bootstrap provisioning by the trusted offline host (no secrets in the configuration). Implemented on branch `claude/pr219-a1-integration`; see docs/A1_DATABASE_WIDE_LEDGER_IMPLEMENTATION_PLAN.md §10. The trusted identity source of the eventual host remains external to this offline store.

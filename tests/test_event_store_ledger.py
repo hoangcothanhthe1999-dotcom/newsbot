@@ -7,12 +7,21 @@ from pathlib import Path
 import pytest
 
 from event_store_ledger import (
+    BOOTSTRAP_CAPABILITIES,
+    CAP_LEDGER_APPEND,
     DecisionIdentity,
     LedgerObject,
     append_batch,
+    decision_capability,
     initialize_ledger,
     register_actor,
 )
+
+TEST_CAPABILITIES = (CAP_LEDGER_APPEND, decision_capability("test-decision"), decision_capability("sample"), decision_capability("other_decision"))
+# _db() spends three bootstrap/registration batches before each test's own batches.
+BASE_SEQ = 3
+BASE_DECISIONS = len(BOOTSTRAP_CAPABILITIES) + 2 * len(TEST_CAPABILITIES)
+BASE_OBJECTS = 3
 
 
 def _decision(*args, **kwargs):
@@ -42,8 +51,8 @@ def _db(path: Path):
     connection.row_factory = sqlite3.Row
     initialize_ledger(connection)
     register_actor(connection, actor_id="system-1", actor_type="system", display_label="Synthetic system", created_at="2026-12-05T00:00:00Z")
-    register_actor(connection, actor_id="human-1", actor_type="human", display_label="Synthetic reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1")
-    register_actor(connection, actor_id="human-2", actor_type="human", display_label="Synthetic reviewer 2", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1")
+    register_actor(connection, actor_id="human-1", actor_type="human", display_label="Synthetic reviewer", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1", capabilities=TEST_CAPABILITIES)
+    register_actor(connection, actor_id="human-2", actor_type="human", display_label="Synthetic reviewer 2", created_at="2026-12-05T00:00:00Z", created_by_actor_id="system-1", capabilities=TEST_CAPABILITIES)
     connection.execute("CREATE TABLE IF NOT EXISTS sample_fact (fact_id TEXT PRIMARY KEY, value TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
     connection.execute("CREATE TABLE IF NOT EXISTS sample_decision (decision_id TEXT PRIMARY KEY REFERENCES decision_record(decision_id), subject_id TEXT NOT NULL, ledger_seq INTEGER NOT NULL REFERENCES ledger_entry(ledger_seq))")
     connection.commit()
@@ -53,9 +62,9 @@ def test_one_sequence_shared_by_multi_object_batch_and_decision_guard(tmp_path):
     connection = _db(tmp_path / "ledger.sqlite")
     try:
         result = _append(connection, batch_id="B1", entry_type="test", recorded_at="2026-12-04T10:00:00Z", actor_id="human-1", objects=[LedgerObject("sample_fact","F1"), LedgerObject("sample_fact","F2")], decisions=[_decision("D1","sample_decision","fact","F1")], write=lambda db, seq: (db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","a",seq)), db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F2","b",seq)), db.execute("INSERT INTO sample_decision VALUES (?,?,?)",("D1","F1",seq))))
-        assert result.ledger_seq == 1
-        assert {row["ledger_seq"] for row in connection.execute("SELECT ledger_seq FROM sample_fact")} == {1}
-        assert connection.execute("SELECT count(*) FROM ledger_entry_object WHERE ledger_seq=1").fetchone()[0] == 2
+        assert result.ledger_seq == BASE_SEQ + 1
+        assert {row["ledger_seq"] for row in connection.execute("SELECT ledger_seq FROM sample_fact")} == {BASE_SEQ + 1}
+        assert connection.execute("SELECT count(*) FROM ledger_entry_object WHERE ledger_seq=?", (result.ledger_seq,)).fetchone()[0] == 2
         assert connection.execute("SELECT decision_id FROM decision_subject_seq").fetchone()[0] == "D1"
     finally:
         connection.close()
@@ -68,11 +77,13 @@ def test_batch_failure_rolls_back_clock_entry_objects_facts_and_decisions(tmp_pa
             raise RuntimeError("injected failure")
         with pytest.raises(RuntimeError, match="injected failure"):
             _append(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], write=fail_after_writes)
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
-        for table in ("ledger_entry","ledger_entry_object","sample_fact","decision_record","decision_subject_seq"):
-            assert connection.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
+        baseline = {"ledger_entry": BASE_SEQ, "ledger_entry_object": BASE_OBJECTS, "sample_fact": 0,
+                    "decision_record": BASE_DECISIONS, "decision_subject_seq": BASE_DECISIONS}
+        for table, expected in baseline.items():
+            assert connection.execute("SELECT count(*) FROM " + table).fetchone()[0] == expected
         result = _append(connection, batch_id="B2", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F2")], write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F2","y",seq)))
-        assert result.ledger_seq == 1
+        assert result.ledger_seq == BASE_SEQ + 1
     finally:
         connection.close()
 
@@ -81,8 +92,8 @@ def test_second_decision_for_same_subject_in_one_batch_is_rejected_atomically(tm
     try:
         with pytest.raises(sqlite3.IntegrityError):
             _append(connection, batch_id="B1", entry_type="test", recorded_at="now", actor_id=None, objects=[LedgerObject("sample_fact","F1")], decisions=[_decision("D1","sample_decision","fact","F1"), _decision("D2","sample_decision","fact","F1")], write=lambda db, seq: (db.execute("INSERT INTO sample_fact VALUES (?,?,?)",("F1","x",seq)), db.execute("INSERT INTO sample_decision VALUES (?,?,?)",("D1","F1",seq))))
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -112,10 +123,10 @@ def test_concurrent_writers_get_unique_monotonic_sequences(tmp_path):
             db.close()
     with ThreadPoolExecutor(max_workers=4) as pool:
         seqs = list(pool.map(write_one, range(1, 9)))
-    assert sorted(seqs) == list(range(1, 9))
+    assert sorted(seqs) == list(range(BASE_SEQ + 1, BASE_SEQ + 9))
     check = sqlite3.connect(path)
     try:
-        assert check.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 8
+        assert check.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ + 8
         assert check.execute("SELECT count(DISTINCT ledger_seq) FROM sample_fact").fetchone()[0] == 8
     finally:
         check.close()
@@ -150,9 +161,9 @@ def test_domain_decision_without_common_fk_fails_closed_and_rolls_back(tmp_path)
                 decisions=[_decision("D1", "sample_decision", "fact", "F1")],
                 write=lambda db, seq: db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F1", "x", seq)),
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == BASE_DECISIONS + 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -209,8 +220,8 @@ def test_revoke_must_target_current_chain_head(tmp_path):
                     "INSERT INTO sample_decision VALUES (?,?,?)", ("D2", "F1", seq)
                 ),
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
-        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == 1
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ + 1
+        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == BASE_DECISIONS + 1
     finally:
         connection.close()
 
@@ -306,8 +317,8 @@ def test_duplicate_batch_id_rolls_back_clock_and_all_rows(tmp_path):
                     "INSERT INTO sample_fact VALUES (?,?,?)", ("F2", "y", seq)
                 ),
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 1
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ + 1
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ + 1
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 1
     finally:
         connection.close()
@@ -409,8 +420,8 @@ def test_writer_cannot_commit_before_raising(tmp_path):
             )
         assert not connection.in_transaction
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -427,7 +438,7 @@ def test_object_manifest_must_resolve_to_the_actual_written_row(tmp_path):
                 ),
             )
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -465,7 +476,7 @@ def test_placeholder_decision_metadata_is_rejected(tmp_path):
                 actor_id="system", objects=[LedgerObject("sample_fact", "F1")],
                 decisions=[decision], write=lambda db, seq: None,
             )
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -506,7 +517,7 @@ def test_append_batch_requires_timezone_aware_recorded_and_decision_times(tmp_pa
                 actor_id="human-1", objects=[LedgerObject("sample_fact", "F1")],
                 decisions=[naive_decision], write=lambda db, seq: None,
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -524,8 +535,8 @@ def test_decision_extension_rows_must_match_declared_subject_and_batch(tmp_path)
                     db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "WRONG-SUBJECT", seq)),
                 ),
             )
-        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == 0
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM decision_record").fetchone()[0] == BASE_DECISIONS + 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -579,7 +590,7 @@ def test_domain_writer_cannot_update_or_delete_existing_facts(tmp_path):
                 ),
             )
         assert connection.execute("SELECT value FROM sample_fact WHERE fact_id='F1'").fetchone()[0] == "original"
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ + 1
     finally:
         connection.close()
 
@@ -597,7 +608,7 @@ def test_domain_writer_cannot_insert_unmanifested_extra_rows(tmp_path):
                 ),
             )
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -621,10 +632,10 @@ def test_domain_writer_cannot_smuggle_unmanifested_row_with_older_ledger_seq(tmp
                     db.execute("INSERT INTO sample_fact VALUES (?,?,?)", ("F3", "unmanifested-old-seq", 1)),
                 ),
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 1
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ + 1
         assert [row[0] for row in connection.execute("SELECT fact_id FROM sample_fact ORDER BY fact_id")] == ["F1"]
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 1
-        assert connection.execute("SELECT count(*) FROM ledger_entry_object").fetchone()[0] == 1
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ + 1
+        assert connection.execute("SELECT count(*) FROM ledger_entry_object").fetchone()[0] == BASE_OBJECTS + 1
     finally:
         connection.close()
 
@@ -674,7 +685,7 @@ def test_decision_actor_must_match_batch_actor(tmp_path):
                 decisions=[_decision("D1", "sample_decision", "fact", "F1")],
                 write=lambda db, seq: None,
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -683,12 +694,12 @@ def test_actor_registry_is_append_only_and_decisions_require_registered_actors(t
     connection = _db(tmp_path / "actor-registry.sqlite")
     try:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            connection.execute("UPDATE actor SET active=0 WHERE actor_id='human-1'")
+            connection.execute("UPDATE actor SET display_label='tampered' WHERE actor_id='human-1'")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute("DELETE FROM actor WHERE actor_id='human-1'")
         connection.rollback()
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            connection.execute("UPDATE actor SET active=0 WHERE actor_id='human-1'")
+            connection.execute("UPDATE actor SET display_label='tampered' WHERE actor_id='human-1'")
         connection.rollback()
         with pytest.raises(ValueError, match="registered actor"):
             append_batch(
@@ -715,7 +726,7 @@ def test_human_only_decision_type_rejects_system_actor(tmp_path):
                     db.execute("INSERT INTO sample_decision VALUES (?,?,?)", ("D1", "F1", seq)),
                 ),
             )
-        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == 0
+        assert connection.execute("SELECT last_ledger_seq FROM ledger_clock").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -730,7 +741,7 @@ def test_previous_ledger_schema_version_is_rejected_before_ddl(tmp_path):
     before = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
     ).fetchall()
-    with pytest.raises(RuntimeError, match="expected 3; no migration performed"):
+    with pytest.raises(RuntimeError, match="expected 4; no migration performed"):
         initialize_ledger(connection)
     after = connection.execute(
         "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
@@ -775,8 +786,8 @@ def test_object_manifest_rejects_non_unique_object_key_and_rolls_back(tmp_path):
 
         assert connection.execute(
             "SELECT last_ledger_seq FROM ledger_clock"
-        ).fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        ).fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
         assert connection.execute("SELECT count(*) FROM sample_fact").fetchone()[0] == 0
     finally:
         connection.close()
@@ -800,8 +811,8 @@ def test_domain_writer_cannot_create_virtual_table(tmp_path):
             )
         assert connection.execute(
             "SELECT last_ledger_seq FROM ledger_clock"
-        ).fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        ).fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
 
@@ -822,7 +833,7 @@ def test_domain_writer_cannot_load_sqlite_extensions(tmp_path):
             )
         assert connection.execute(
             "SELECT last_ledger_seq FROM ledger_clock"
-        ).fetchone()[0] == 0
-        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == 0
+        ).fetchone()[0] == BASE_SEQ
+        assert connection.execute("SELECT count(*) FROM ledger_entry").fetchone()[0] == BASE_SEQ
     finally:
         connection.close()
