@@ -1,0 +1,22 @@
+# A1 / Event Store v8 — Backup, Rollback, Operations (2026-12-07)
+
+Scope: PR219 branch `claude/pr219-a1-integration` (draft PR #265 into `feat/offline-event-store-v0.1-20261204`). Nothing here has been executed against production.
+
+## Schema
+- Schema **v8 only**. A v7 database is rejected at open; **no migration is provided or run**. Production DB must not be opened by this code until Boss approves a migration plan.
+- New: `event_identity` (+ read-only `event` view), 9 `*_decision` tables with typed extensions, `article_identity`, `relation_identity`, `event_evidence_eligibility`, `claim_evidence_link`, `assessment_input`, `event_object_assignment`, `decision_effective` view.
+
+## Backup (before any future adoption)
+1. Stop writers. 2. `sqlite3 <db> ".backup '<db>.pre-pr219.bak'"` (online-safe) and record `sha256sum`. 3. Keep the file outside the repo; never commit it.
+
+## Rollback
+- Code: `git revert` the PR #265 merge (or do not merge). No production code path imports these modules until Boss integrates them.
+- Data: restore the `.bak` file taken in Backup step 2. v8 databases created by this code are not readable by pre-v8 code.
+
+## Health check
+`from event_store_audit import audit; audit(sqlite3.connect(path))` returns `[]` when the ledger sequence is contiguous, manifests match stamped rows, payload hashes recompute, decision/extension rows correspond 1-1, chains are intact, and `integrity_check` / `foreign_key_check` pass. Read-only.
+
+## Operating constraints
+- All domain writes must go through `EventStore` / `A1Ledger` (coordinator batches). Do not open the DB with a raw connection for writes: a connection without `PRAGMA recursive_triggers=ON` does not fire the delete trigger on `INSERT OR REPLACE`.
+- One decision per subject per batch; decisions require a registered human actor holding the `decision:<type>` capability.
+- SQLite connections are thread-bound: one store per thread/process; writers serialize via `BEGIN IMMEDIATE` and the busy timeout.

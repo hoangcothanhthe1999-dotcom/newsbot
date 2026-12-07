@@ -28,11 +28,11 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 | event_store_ledger.py:528 | allocate_entry | ledger_clock | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
 | event_store_ledger.py:627 | insert_decision | decision_record | DECISION (canonical) | standalone harness or bootstrap primitive (own transaction) |
 | event_store_ledger.py:659 | write_eligibility | actor_eligibility_decision | DECISION (typed extension) | standalone harness or bootstrap primitive (own transaction) |
-| event_store_ledger.py:792 | finalize_entry | ledger_entry_object | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
-| event_store_ledger.py:805 | finalize_entry | ledger_entry | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
-| event_store_ledger.py:866 | initialize_ledger | ledger_schema_meta | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
-| event_store_ledger.py:1073 | bootstrap_actor_batch | actor | REGISTRY / IDENTITY | standalone harness or bootstrap primitive (own transaction) |
-| event_store_ledger.py:1138 | run | actor | REGISTRY / IDENTITY | standalone harness or bootstrap primitive (own transaction) |
+| event_store_ledger.py:808 | finalize_entry | ledger_entry_object | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
+| event_store_ledger.py:816 | finalize_entry | ledger_entry | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
+| event_store_ledger.py:877 | initialize_ledger | ledger_schema_meta | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
+| event_store_ledger.py:1084 | bootstrap_actor_batch | actor | REGISTRY / IDENTITY | standalone harness or bootstrap primitive (own transaction) |
+| event_store_ledger.py:1149 | run | actor | REGISTRY / IDENTITY | standalone harness or bootstrap primitive (own transaction) |
 | event_store_t06.py:85 | _initial_withheld_publication | update_decision | DECISION (typed extension) | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_t06.py:387 | record_candidate | update_evidence | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_t06.py:463 | record_candidate | event_update | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |

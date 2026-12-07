@@ -783,6 +783,22 @@ def verify_decisions(
     return snapshots
 
 
+def compute_payload_hash(
+    connection: SQLExecutor, seq: int, *, batch_id: str, entry_type: str, recorded_at: str, actor_id: str,
+    objects: list[dict[str, Any]], decision_snapshots: list[dict[str, Any]],
+) -> str:
+    """Hash binding the batch metadata, every created row and every decision of ``seq``."""
+    cursor = connection.execute("SELECT * FROM decision_record WHERE ledger_seq=? ORDER BY decision_id", (seq,))
+    canonical = [_row_values(cursor, row) for row in cursor.fetchall()]
+    payload = {
+        "batch": {"batch_id": batch_id, "entry_type": entry_type, "recorded_at": recorded_at, "actor_id": actor_id},
+        "objects": sorted(objects, key=lambda row: (row["object_type"], row["object_id"], row["entry_role"])),
+        "decisions": canonical,
+        "decision_domain_rows": sorted(decision_snapshots, key=lambda row: row["decision_id"]),
+    }
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
 def finalize_entry(
     connection: sqlite3.Connection, seq: int, *, batch_id: str, entry_type: str, recorded_at: str,
     actor_id: str, objects: list[dict[str, Any]], decision_snapshots: list[dict[str, Any]],
@@ -793,15 +809,10 @@ def finalize_entry(
             "INSERT INTO ledger_entry_object(ledger_seq,object_type,object_id,entry_role) VALUES (?,?,?,?)",
             (seq, item["object_type"], item["object_id"], item["entry_role"]),
         )
-    cursor = connection.execute("SELECT * FROM decision_record WHERE ledger_seq=? ORDER BY decision_id", (seq,))
-    canonical = [_row_values(cursor, row) for row in cursor.fetchall()]
-    payload = {
-        "batch": {"batch_id": batch_id, "entry_type": entry_type, "recorded_at": recorded_at, "actor_id": actor_id},
-        "objects": sorted(objects, key=lambda row: (row["object_type"], row["object_id"], row["entry_role"])),
-        "decisions": canonical,
-        "decision_domain_rows": sorted(decision_snapshots, key=lambda row: row["decision_id"]),
-    }
-    payload_hash = hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+    payload_hash = compute_payload_hash(
+        connection, seq, batch_id=batch_id, entry_type=entry_type, recorded_at=recorded_at, actor_id=actor_id,
+        objects=objects, decision_snapshots=decision_snapshots,
+    )
     connection.execute("UPDATE ledger_entry SET payload_hash=? WHERE ledger_seq=?", (payload_hash, seq))
     if connection.execute("PRAGMA foreign_key_check").fetchall():
         raise sqlite3.IntegrityError("ledger batch foreign-key check failed")
