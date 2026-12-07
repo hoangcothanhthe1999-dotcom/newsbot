@@ -1041,6 +1041,31 @@ class EventStore:
                 self._writer.rollback_batch()
             raise
 
+    def append_article_with_identities(self, article: dict[str, Any], identities: list[dict[str, Any]]) -> None:
+        """Insert an article and its already-validated identity keys in ONE batch (one ``ledger_seq``).
+
+        Called by ``A1Ledger.ingest_article``; any error (including a duplicate identity key) rolls the whole
+        batch back, so an article can never exist without its identities because of a crash between two batches.
+        """
+        if self._writer.in_transaction:
+            raise RuntimeError("append_article_with_identities cannot run inside an existing transaction")
+        self._writer.begin(entry_type="a1.ingest_article")
+        try:
+            self.append("article", article)  # joins the active batch
+            seq = self._writer._ledger_seq_for(None)
+            for identity in identities:
+                self._writer.execute(
+                    "INSERT INTO article_identity(identity_id,article_id,identity_type,identity_value,normalization_version,"
+                    "observed_at,ledger_seq) VALUES (?,?,?,?,?,?,?)",
+                    (identity["identity_id"], article["article_id"], identity["identity_type"], identity["identity_value"],
+                     identity["normalization_version"], identity["observed_at"], seq),
+                )
+            self._writer.commit_batch()
+        except BaseException:
+            if self._writer.batch_active:
+                self._writer.rollback_batch()
+            raise
+
     def rows(self, table: str) -> list[dict[str, Any]]:
         """Read rows from a known domain table; no arbitrary SQL is accepted."""
         if table not in TABLE_COLUMNS:

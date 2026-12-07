@@ -113,31 +113,70 @@ def test_identical_input_order_gives_identical_state_in_two_fresh_stores(bot, tm
     assert prints[0] == prints[1]
 
 
-def test_article_without_identity_after_a_crash_between_its_two_batches_is_repaired(bot, tmp_path):  # noqa: F811
+def test_crash_inside_the_single_article_batch_leaves_no_orphan_and_resume_equals_clean_run(bot, tmp_path):  # noqa: F811
     items = synthetic_items(bot, 5)
     store, a1 = fresh(tmp_path)
-    original = a1.record_article_identity
+    writer = store._writer
+    original_execute = writer.execute
     calls = {"n": 0}
 
-    def crash_on_third_item(**kwargs):
-        calls["n"] += 1
-        if calls["n"] == 5:   # items 1-2 completed (2 identities each); the 3rd item's article is committed, identities are not
-            raise KeyboardInterrupt("simulated process death between article batch and identity batch")
-        return original(**kwargs)
+    def die_on_third_identity(sql, parameters=()):
+        if sql.startswith("INSERT INTO article_identity"):
+            calls["n"] += 1
+            if calls["n"] == 5:  # items 1-2 done (2 identities each); item 3's article row is written, its first identity is not
+                raise KeyboardInterrupt("simulated process death between article row and identity rows")
+        return original_execute(sql, parameters)
 
-    a1.record_article_identity = crash_on_third_item
+    writer.execute = die_on_third_identity
     with pytest.raises(KeyboardInterrupt):
         ingest(store, a1, bot, items)
-    assert len(orphan_articles(store.connection)) == 1       # the window is real: article batch and identity batch are separate
-    assert audit_path(tmp_path / "s.db") == []                # ledger itself stays consistent
-    a1.record_article_identity = original
+    writer.execute = original_execute
+    assert orphan_articles(store.connection) == []             # article and identities are ONE batch: nothing half-written
+    assert store.count("article") == 2 and audit_path(tmp_path / "s.db") == []
     stats = ingest(store, a1, bot, items)
-    assert stats.repaired == 1 and stats.ingested == 2 and stats.duplicate == 2
-    assert orphan_articles(store.connection) == [] and store.count("article") == 5
+    assert (stats.ingested, stats.duplicate, stats.repaired) == (3, 2, 0)
     reference, ref_a1 = fresh(tmp_path, "ref.db")
     ingest(reference, ref_a1, bot, items)
-    assert {r[0] for r in store.connection.execute("SELECT identity_value FROM article_identity")} == \
-           {r[0] for r in reference.connection.execute("SELECT identity_value FROM article_identity")}
+    store.close()
+    reference.close()
+    assert fingerprint(tmp_path / "s.db") == fingerprint(tmp_path / "ref.db")
+
+
+def test_duplicate_identity_key_rolls_back_the_article_too(bot, tmp_path):  # noqa: F811
+    items = synthetic_items(bot, 1)
+    store, a1 = fresh(tmp_path)
+    article, identities = build(bot, items[0])
+    a1.ingest_article(article=article, identities=identities)
+    seq = head(store)
+    clash = dict(article, article_id="ART-OTHER")
+    clash_ids = [dict(i, identity_id=i["identity_id"] + "-X") for i in identities]
+    with pytest.raises(sqlite3.IntegrityError):
+        a1.ingest_article(article=clash, identities=clash_ids)
+    assert store.count("article") == 1 and head(store) == seq and audit_path(tmp_path / "s.db") == []
+
+
+def test_ingest_article_rejects_bad_input_before_any_batch(bot, tmp_path):  # noqa: F811
+    store, a1 = fresh(tmp_path)
+    article, identities = build(bot, synthetic_items(bot, 1)[0])
+    seq = head(store)
+    with pytest.raises(ValueError):
+        a1.ingest_article(article=article, identities=[])
+    with pytest.raises(ValueError):
+        a1.ingest_article(article=article, identities=[dict(identities[0], observed_at="2026-12-07T00:00:01")])
+    with pytest.raises(ValueError):
+        a1.ingest_article(article=article, identities=[identities[0], dict(identities[1], identity_id=identities[0]["identity_id"])])
+    assert store.count("article") == 0 and head(store) == seq
+
+
+def test_legacy_orphan_article_from_the_old_two_batch_path_is_still_repaired(bot, tmp_path):  # noqa: F811
+    items = synthetic_items(bot, 3)
+    store, a1 = fresh(tmp_path)
+    legacy_article, _ = build(bot, items[1])
+    store.append("article", legacy_article)                    # what the old path left behind after a crash
+    assert len(orphan_articles(store.connection)) == 1
+    stats = ingest(store, a1, bot, items)
+    assert (stats.ingested, stats.repaired) == (2, 1)
+    assert orphan_articles(store.connection) == [] and store.count("article") == 3
 
 
 def test_sigkill_in_the_middle_of_a_run_then_resume_equals_an_uninterrupted_run(bot, tmp_path):  # noqa: F811

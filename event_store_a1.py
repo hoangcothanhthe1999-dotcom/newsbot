@@ -62,6 +62,7 @@ class A1Ledger:
     def __init__(self, store: Any, *, actor_id: str):
         if store.actor_id is None or actor_id != store.actor_id:
             raise PermissionError("A1 actor must be the store's trusted context actor (no delegation)")
+        self._store = store
         self.db: ScopedWriteCapability = store._writer.scoped_writer(A1_WRITE_TABLES)
         self.actor_id = actor_id
 
@@ -95,6 +96,33 @@ class A1Ledger:
             "VALUES (?,?,?,?,?,?,?)",
             (identity_id, article_id, identity_type, identity_value, normalization_version, observed_at, self.db.ledger_seq),
         )
+
+    def ingest_article(self, *, article: dict[str, Any], identities: list[dict[str, Any]]) -> None:
+        """Write an article and ALL of its identity keys in ONE coordinator batch (one ``ledger_seq``).
+
+        Closes the crash window of the two-batch pattern (``store.append("article")`` then
+        ``record_article_identity``): either the article and every identity are committed, or none is.
+        A duplicate identity key (unique semantics index) or any other error rolls the whole batch back,
+        article included. Each identity dict carries the ``record_article_identity`` fields except ``article_id``.
+        """
+        if not identities:
+            raise ValueError("an article needs at least one identity key")
+        self._text(article.get("article_id"), "article_id")
+        rows = []
+        for identity in identities:
+            unknown = set(identity) - {"identity_id", "identity_type", "identity_value", "normalization_version", "observed_at"}
+            if unknown:
+                raise ValueError(f"unknown identity fields: {sorted(unknown)}")
+            for name in ("identity_id", "identity_type", "identity_value", "normalization_version"):
+                self._text(identity.get(name), name)
+            _parse_time(identity.get("observed_at"), "observed_at")  # type: ignore[arg-type]
+            rows.append(identity)
+        if len({r["identity_id"] for r in rows}) != len(rows):
+            raise ValueError("identity_id values must be unique within one article")
+        if self.db.owns_batch:
+            raise RuntimeError("ingest_article cannot join an externally opened transaction")
+        # Transaction control stays in the store/coordinator layer; domain modules never begin/commit.
+        self._store.append_article_with_identities(article, rows)
 
     @_batch
     def record_candidate(
