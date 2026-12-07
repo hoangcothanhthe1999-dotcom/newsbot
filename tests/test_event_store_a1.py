@@ -538,4 +538,5 @@ def test_last_updated_at_is_the_latest_instant_not_the_largest_string(tmp_path):
         ):
             a1.decide("event_attribute_decision", decision_id=did, rationale="r", decided_at=when,
                       fields={"event_id": event_id, "attribute_name": name, "attribute_value_json": value})
-        assert at(store).event(event_id)["last_updated_at"] == "2026-12-07T04:00:00Z"
+        event = at(store).event(event_id)
+        assert event is not None and event["last_updated_at"] == "2026-12-07T04:00:00Z"
