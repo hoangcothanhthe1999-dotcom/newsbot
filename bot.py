@@ -3327,7 +3327,7 @@ def has_cambo_scope_override(it):
 
 COURTESY_PHRASES = (
     "letter of thanks", "thank-you letter", "thank you letter", "message of thanks",
-    "congratulatory letter", "congratulatory message", "sends greetings",
+    "congratulatory letter", "congratulatory message", "សារលិខិតអបអរសាទរ", "sends greetings",
     "sends congratulations", "send congratulations", "điện chúc mừng",
     "gửi điện mừng", "trao điện mừng", "thư cảm ơn", "thư chúc mừng",
     "លិខិតថ្លែងអំណរគុណ", "សារថ្លែងអំណរគុណ", "សារអបអរសាទរ",
