@@ -13,9 +13,11 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 
 | File:line | Enclosing API | Table | Class | Batch boundary |
 |---|---|---|---|---|
-| event_store.py:660 | __init__ | schema_meta | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
-| event_store.py:812 | register_actor | actor | REGISTRY / IDENTITY | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store.py:940 | append | {dynamic} | FACT (generic append) | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:701 | __init__ | schema_meta | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
+| event_store.py:853 | register_actor | actor | REGISTRY / IDENTITY | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:997 | append | relation_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1001 | append | {dynamic} | FACT (generic append) | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1006 | append | event_evidence_eligibility | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_ledger.py:524 | allocate_entry | ledger_entry | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
 | event_store_ledger.py:528 | allocate_entry | ledger_clock | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
 | event_store_ledger.py:627 | insert_decision | decision_record | DECISION (canonical) | standalone harness or bootstrap primitive (own transaction) |
@@ -54,6 +56,6 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 
 ## Current result
 
-- Literal mutation call sites: **38**.
+- Literal mutation call sites: **40**.
 - UPDATE statements are limited to the ledger kernel (clock advance and one-time payload-hash finalization), both guarded by triggers.
 - A1 remains NOT PASSED; see docs/A1_ACCEPTANCE_EVIDENCE_MATRIX_2026-12-06.md.

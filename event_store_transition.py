@@ -132,7 +132,7 @@ class TransitionRegistry:
 
         def derive(session: WriteSession) -> TransitionKeys:
             self._require_human(actor_id, session)
-            if session.execute("SELECT 1 FROM event WHERE event_id=?", (event_id,)).fetchone() is None:
+            if session.execute("SELECT 1 FROM event_identity WHERE event_id=?", (event_id,)).fetchone() is None:
                 raise ValueError("transition family requires an existing event identity")
             path = session.execute(
                 "SELECT subject_type,canonical_fact_path,normalization_version FROM transition_fact_path_registry WHERE path_id=?",

@@ -24,34 +24,29 @@ A1_REQUIRED_TABLES = {
     "actor", "ledger_clock", "ledger_entry", "ledger_entry_object",
     "decision_subject_seq", "event_object_assignment",
 }
-PARTIAL_SCHEMA_TABLES = {
-    "article", "event", "event_article", "event_update", "claim", "evidence",
-    "entity", "entity_alias", "assessment", "event_update_review",
-    "event_update_review_decision", "update_evidence", "update_decision",
-    "update_record_status_decision", "update_relationship_decision", "actor",
-    "transition_fact_path_registry", "transition_family_registry", "transition_state_registry",
-    "ledger_clock", "ledger_entry", "ledger_entry_object", "decision_subject_seq",
-}
+# Logical spec names whose physical table has a different name (documented deviation).
+LOGICAL_TO_PHYSICAL = {"event_article_relation": "event_article"}
 LEDGER_INTERNAL_TABLES = {"ledger_clock", "ledger_entry", "ledger_entry_object", "decision_subject_seq"}
 
 def _objects(connection):
     rows = connection.execute("SELECT name, type FROM sqlite_master").fetchall()
     return {row["name"].lower(): row["type"] for row in rows if not row["name"].startswith("sqlite_")}
 
-def test_partial_schema_is_explicitly_not_a1_complete(tmp_path):
+def test_schema_v8_contains_every_a1_minimum_table_and_event_is_a_read_only_view(tmp_path):
     with EventStore(tmp_path / "baseline.sqlite") as store:
         objects = _objects(store.connection)
-        assert objects["event"] == "table"
-        assert "schema_meta" in objects
-        present_required = A1_REQUIRED_TABLES & objects.keys()
-        missing_required = A1_REQUIRED_TABLES - objects.keys()
-        assert present_required == PARTIAL_SCHEMA_TABLES & A1_REQUIRED_TABLES
-        assert missing_required == A1_REQUIRED_TABLES - PARTIAL_SCHEMA_TABLES
+        assert objects["event"] == "view"
+        assert objects["event_identity"] == "table"
+        physical = {LOGICAL_TO_PHYSICAL.get(name, name) for name in A1_REQUIRED_TABLES}
+        missing = {name for name in physical if objects.get(name) != "table"}
+        assert not missing, sorted(missing)
+        for forbidden in ("event_operation_member", "event_operation_target", "event_alias_decision", "canonical_relation_origin"):
+            assert forbidden not in objects, forbidden + " is A2-only"
 
 def test_every_present_domain_table_carries_database_wide_ledger_seq_fk(tmp_path):
     with EventStore(tmp_path / "baseline.sqlite") as store:
         tables = {row["name"] for row in store.connection.execute("SELECT name FROM sqlite_master WHERE type=?", ("table",))}
-        domain_tables = ((A1_REQUIRED_TABLES & tables) | PARTIAL_SCHEMA_TABLES) - LEDGER_INTERNAL_TABLES
+        domain_tables = ({LOGICAL_TO_PHYSICAL.get(n, n) for n in A1_REQUIRED_TABLES} & tables) - LEDGER_INTERNAL_TABLES
         for table in sorted(domain_tables):
             columns = {row["name"]: row for row in store.connection.execute("PRAGMA table_info(" + table + ")")}
             assert "ledger_seq" in columns, table
