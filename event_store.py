@@ -705,6 +705,11 @@ class EventStore:
                     f"BEFORE DELETE ON {table} "
                     f"BEGIN SELECT RAISE(ABORT, 'append-only table: {table}'); END"
                 )
+            # Additive and idempotent: also back-fills the guard on v8 files created before it existed.
+            ledger.install_replace_guards(connection)
+            unguarded = ledger.missing_replace_guards(connection)
+            if unguarded:
+                raise RuntimeError(f"EventStore schema lacks REPLACE guards on {unguarded}")
             if not self._integrity_checks_ok(connection):
                 raise RuntimeError("New EventStore schema failed integrity checks")
             if not existing_objects:

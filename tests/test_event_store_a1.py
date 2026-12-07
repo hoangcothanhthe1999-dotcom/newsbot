@@ -162,9 +162,11 @@ def test_assessment_inputs_are_closed_in_their_own_batch_and_must_match_the_even
         assert store.count("assessment") == 0
         a1.record_assessment(assessment_id="AS-1", event_id="EVT-1", summary_of_known_facts="s", uncertainties=[],
                              conflicts=[], confidence_band="low", assessed_at=T0, method_version="m1", inputs=[("claim", "CLM-1")])
-        with pytest.raises(sqlite3.IntegrityError, match="same ledger batch"):  # a later batch cannot extend the input set
+        # A later batch cannot extend the input set, even with an otherwise valid input of the same event
+        # (EV-ART-1 is not yet an input, so no unique key is hit and only the same-batch rule can refuse it).
+        with pytest.raises(sqlite3.IntegrityError, match="same ledger batch"):
             a1.db.run_batch(lambda s: s.execute(
-                "INSERT INTO assessment_input(input_id,assessment_id,input_type,input_ref_id,ledger_seq) VALUES ('Z','AS-1','claim','CLM-1',?)",
+                "INSERT INTO assessment_input(input_id,assessment_id,input_type,input_ref_id,ledger_seq) VALUES ('Z','AS-1','evidence','EV-ART-1',?)",
                 (s.ledger_seq,)), entry_type="attack")
 
 

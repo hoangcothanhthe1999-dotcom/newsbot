@@ -90,6 +90,8 @@ def test_write_capability_is_invalid_outside_batch(tmp_path: Path) -> None:
         "INSERT OR REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
         "REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
         "INSERT /* comment */ OR /* comment */ REPLACE INTO article(article_id,title) VALUES ('A1','Title')",
+        "UPDATE OR REPLACE article SET title='Title' WHERE article_id='A1'",
+        "update /* c */ or\nreplace article SET title='Title'",
     ],
 )
 def test_batch_authorizer_denies_schema_and_transaction_control(

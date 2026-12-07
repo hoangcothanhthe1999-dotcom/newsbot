@@ -95,6 +95,9 @@ def audit(connection: sqlite3.Connection) -> list[str]:
             problems.append("SQLite integrity_check failed")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             problems.append("SQLite foreign_key_check reports violations")
+        unguarded = ledger.missing_replace_guards(connection)
+        if unguarded:
+            problems.append(f"append-only tables without REPLACE guard: {unguarded}")
     finally:
         connection.row_factory = previous_factory
     return problems

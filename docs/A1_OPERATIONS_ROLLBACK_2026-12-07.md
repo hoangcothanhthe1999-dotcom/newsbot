@@ -17,6 +17,8 @@ Scope: PR219 branch `claude/pr219-a1-integration` (draft PR #265 into `feat/offl
 `from event_store_audit import audit; audit(sqlite3.connect(path))` returns `[]` when the ledger sequence is contiguous, manifests match stamped rows, payload hashes recompute, decision/extension rows correspond 1-1, chains are intact, and `integrity_check` / `foreign_key_check` pass. Read-only.
 
 ## Operating constraints
-- All domain writes must go through `EventStore` / `A1Ledger` (coordinator batches). Do not open the DB with a raw connection for writes: a connection without `PRAGMA recursive_triggers=ON` does not fire the delete trigger on `INSERT OR REPLACE`.
+- All domain writes must go through `EventStore` / `A1Ledger` (coordinator batches). Do not open the DB with a raw connection for writes.
+- REPLACE guard: every append-only table carries a `<table>_no_replace` BEFORE INSERT trigger, so `INSERT OR REPLACE` / `REPLACE` cannot delete or rewrite a row even on a connection without `PRAGMA recursive_triggers=ON` (sqlite3 CLI, ad-hoc scripts). `ledger_clock` and `event_update_review_evidence` skip a conflicting insert instead of aborting, because their own write paths use `INSERT OR IGNORE`. Opening a v8 file created before the guard existed adds the triggers (additive DDL, no data change); `audit()` reports any table without one.
+- Limit: triggers protect against mistakes, not against someone with write access to the file, who can still drop triggers or edit the schema. File permissions and backups remain the control for that.
 - One decision per subject per batch; decisions require a registered human actor holding the `decision:<type>` capability.
 - SQLite connections are thread-bound: one store per thread/process; writers serialize via `BEGIN IMMEDIATE` and the busy timeout.

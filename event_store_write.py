@@ -7,6 +7,7 @@ hostile code with arbitrary access to the process or database file.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -151,11 +152,12 @@ def _sql_without_comments(sql: str) -> str:
 
 
 def _reject_replace(sql: str) -> None:
-    tokens = " ".join(_sql_without_comments(sql).upper().split()).split()
+    without_literals = re.sub(r"'(?:[^']|'')*'", " ", _sql_without_comments(sql))
+    tokens = re.findall(r"[A-Z_][A-Z0-9_]*", without_literals.upper())
+    # OR REPLACE covers INSERT OR REPLACE and UPDATE OR REPLACE; CONFLICT REPLACE covers an
+    # "ON CONFLICT REPLACE" clause in DDL. Fail closed: a false positive only refuses a statement.
     for index in range(len(tokens)):
-        if tokens[index:index + 3] == ["INSERT", "OR", "REPLACE"]:
-            raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
-        if tokens[index:index + 2] == ["REPLACE", "INTO"]:
+        if tokens[index:index + 2] in (["OR", "REPLACE"], ["REPLACE", "INTO"], ["CONFLICT", "REPLACE"]):
             raise DatabaseError("INSERT OR REPLACE / REPLACE is forbidden")
 
 

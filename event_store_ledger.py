@@ -404,6 +404,112 @@ def eligibility_subject_id(actor_id: str, capability: str) -> str:
     return json.dumps([actor_id, capability], ensure_ascii=False, separators=(",", ":"))
 
 
+# -- REPLACE guard --------------------------------------------------------------------------------------
+# SQLite resolves an INSERT OR REPLACE / REPLACE conflict by deleting the old row. That delete fires
+# DELETE triggers only when the connection has PRAGMA recursive_triggers=ON, a per-connection setting
+# that cannot be stored in the database file. A raw connection (sqlite3 CLI, ad-hoc script) therefore
+# bypasses every "<table>_no_delete" trigger and can rewrite or roll back append-only rows, including
+# ledger_clock. BEFORE INSERT triggers run before conflict resolution on every connection, so a
+# "<table>_no_replace" trigger that refuses a conflicting insert closes that path whatever the pragma.
+
+REPLACE_GUARD_SUFFIX = "_no_replace"
+# Tables whose own write paths rely on INSERT OR IGNORE. A conflicting insert there is skipped
+# (RAISE(IGNORE)) instead of aborted, which keeps OR IGNORE working and still never deletes a row.
+REPLACE_GUARD_IGNORE_TABLES = frozenset({"ledger_clock", "event_update_review_evidence"})
+_SQL_TOKEN = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[A-Za-z_][A-Za-z0-9_]*|\S")
+
+
+def _qualify_new(expression: str, columns: set[str]) -> str:
+    """Rewrite bare column names in a partial-index WHERE clause as NEW."col" (string literals untouched)."""
+    out: list[str] = []
+    for token in _SQL_TOKEN.findall(expression):
+        bare = token[1:-1].replace('""', '"') if token.startswith('"') else token
+        out.append(f"NEW.{quote_identifier(bare)}" if bare in columns else token)
+    return " ".join(out)
+
+
+def append_only_tables(connection: sqlite3.Connection) -> list[str]:
+    """Base tables guarded by a <table>_no_delete trigger, i.e. the append-only set."""
+    rows = connection.execute(
+        "SELECT DISTINCT t.tbl_name FROM sqlite_master AS t JOIN sqlite_master AS b "
+        "ON b.type = 'table' AND b.name = t.tbl_name "
+        "WHERE t.type = 'trigger' AND t.name LIKE '%\\_no\\_delete' ESCAPE '\\' ORDER BY 1"
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def replace_guard_sql(connection: sqlite3.Connection, table: str) -> str | None:
+    """CREATE TRIGGER statement refusing any insert that would collide with an existing row of ``table``."""
+    info = connection.execute(f"PRAGMA table_info({quote_identifier(table)})").fetchall()
+    columns = {str(row[1]) for row in info}
+    alias = quote_identifier("o")
+    keys: list[str] = []
+    has_pk_index = False
+    for row in connection.execute(f"PRAGMA index_list({quote_identifier(table)})").fetchall():
+        name, unique, origin, partial = str(row[1]), int(row[2]), str(row[3]), int(row[4])
+        if not unique:
+            continue
+        has_pk_index = has_pk_index or origin == "pk"
+        parts = []
+        for item in connection.execute(f"PRAGMA index_xinfo({quote_identifier(name)})").fetchall():
+            if not int(item[5]):  # auxiliary rowid column, not part of the key
+                continue
+            if item[2] is None:
+                raise RuntimeError(f"REPLACE guard cannot cover expression index {name} on {table}")
+            column = quote_identifier(str(item[2]))
+            collation = f" COLLATE {item[4]}" if item[4] and str(item[4]).upper() != "BINARY" else ""
+            parts.append(f"{alias}.{column}{collation} = NEW.{column}")
+        clause = " AND ".join(parts)
+        if partial:
+            index_sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)
+            ).fetchone()[0]
+            match = re.search(r"\bWHERE\b(.*)$", str(index_sql), flags=re.IGNORECASE | re.DOTALL)
+            if match is None:
+                raise RuntimeError(f"REPLACE guard cannot read partial index {name} on {table}")
+            where = match.group(1).strip()
+            clause += f" AND ({where}) AND ({_qualify_new(where, columns)})"
+        keys.append(f"({clause})")
+    if not has_pk_index:  # INTEGER PRIMARY KEY aliases rowid and has no index of its own
+        pk = [str(row[1]) for row in sorted(info, key=lambda row: int(row[5])) if int(row[5])]
+        if pk:
+            keys.append("(" + " AND ".join(f"{alias}.{quote_identifier(c)} = NEW.{quote_identifier(c)}" for c in pk) + ")")
+    if not keys:
+        return None
+    action = (
+        "RAISE(IGNORE)" if table in REPLACE_GUARD_IGNORE_TABLES
+        else f"RAISE(ABORT, 'UNIQUE constraint failed: append-only table {table} refuses a conflicting insert (REPLACE guard)')"
+    )
+    return (
+        f"CREATE TRIGGER IF NOT EXISTS {quote_identifier(table + REPLACE_GUARD_SUFFIX)} "
+        f"BEFORE INSERT ON {quote_identifier(table)} "
+        f"WHEN EXISTS (SELECT 1 FROM {quote_identifier(table)} AS {alias} WHERE {' OR '.join(keys)}) "
+        f"BEGIN SELECT {action}; END"
+    )
+
+
+def install_replace_guards(connection: sqlite3.Connection) -> list[str]:
+    """Create <table>_no_replace on every append-only table; return the guarded table names."""
+    guarded = []
+    for table in append_only_tables(connection):
+        statement = replace_guard_sql(connection, table)
+        if statement is not None:
+            connection.execute(statement)
+            guarded.append(table)
+    return guarded
+
+
+def missing_replace_guards(connection: sqlite3.Connection) -> list[str]:
+    """Append-only tables with a unique key but no <table>_no_replace trigger."""
+    triggers = {
+        str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
+    }
+    return [
+        table for table in append_only_tables(connection)
+        if table + REPLACE_GUARD_SUFFIX not in triggers and replace_guard_sql(connection, table) is not None
+    ]
+
+
 def validate_ledger_schema(connection: sqlite3.Connection, *, extra_tables: Mapping[str, set[str]] | None = None) -> None:
     """Verify ledger tables, keys, FKs, indexes and triggers before any DDL."""
     names = {

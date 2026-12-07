@@ -2547,18 +2547,8 @@ def test_t06_sql_replacement_guard_accepts_valid_voided_successor_and_rejects_mi
                  old["transition_instance_id"], old["transition_classification"],
                  target_update_id, None, replaces))
 
-        # A valid successor is accepted, and the old identity is no longer active.
-        add_update("UPD-GUARD-VALID")
-        add_identity("UPD-GUARD-VALID")
-        assert db.execute(
-            "SELECT replaces_voided_update_id FROM event_update_t06_identity WHERE update_id='UPD-GUARD-VALID'"
-        ).fetchone()[0] == "UPD-GUARD-OLD"
-
-        # A second successor is blocked by the one-successor partial unique index.
-        add_update("UPD-GUARD-SECOND")
-        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
-            add_identity("UPD-GUARD-SECOND")
-
+        # Mismatches are checked while UPD-GUARD-OLD has no successor yet, so no unique key is hit and
+        # each row is refused by the guard it targets (the valid successor follows below).
         # Event, update type, and original target must all remain identical.
         add_update("UPD-GUARD-WRONG-EVENT", event_id="EVT-OTHER")
         with pytest.raises(sqlite3.IntegrityError, match="T06 transition keys must resolve through the human-approved registry"):
@@ -2576,6 +2566,18 @@ def test_t06_sql_replacement_guard_accepts_valid_voided_successor_and_rejects_mi
         add_update("UPD-GUARD-MISSING-REPLACED")
         with pytest.raises(sqlite3.IntegrityError, match="replaced record is not voided"):
             add_identity("UPD-GUARD-MISSING-REPLACED", replaces="MISSING-VOIDED-ROW")
+
+        # A valid successor is accepted, and the old identity is no longer active.
+        add_update("UPD-GUARD-VALID")
+        add_identity("UPD-GUARD-VALID")
+        assert db.execute(
+            "SELECT replaces_voided_update_id FROM event_update_t06_identity WHERE update_id='UPD-GUARD-VALID'"
+        ).fetchone()[0] == "UPD-GUARD-OLD"
+
+        # A second successor is blocked by the one-successor partial unique index.
+        add_update("UPD-GUARD-SECOND")
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            add_identity("UPD-GUARD-SECOND")
 
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert store.integrity_check() == "ok"
