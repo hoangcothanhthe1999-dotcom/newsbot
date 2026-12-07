@@ -2857,6 +2857,7 @@ def ai_relevant(pairs):
                 "- Rửa tiền/AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nếu Campuchia được nêu là quốc gia có rủi ro/rủi ro cao về rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước. Không đòi hỏi báo cáo phải có riêng một chương hay khuyến nghị riêng về Campuchia. Chỉ loại danh sách không có nội dung đánh giá rửa tiền/AML thực chất.\n"
                 "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
                 "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
+                "- Cảnh báo chung của công an/bộ ngành kêu gọi người dân cảnh giác với tuyển dụng đi làm ở nước ngoài, việc nhẹ lương cao hoặc môi giới giả mạo, nếu chỉ nhắc nguy cơ và khuyến cáo phòng tránh mà không có vụ án, điều tra, bắt giữ, giải cứu nạn nhân, số liệu chính thức hoặc chính sách/quy định mới => KHÔNG. Không nhầm cảnh báo tuyên truyền chung với diễn biến thực chất về buôn người/lừa đảo.\\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -3417,6 +3418,47 @@ def is_routine_red_cross_activity(it):
     return any(marker in text for marker in RED_CROSS_ROUTINE_ACTIONS)
 
 
+
+GENERIC_RECRUITMENT_WARNING_MARKERS = (
+    "warns citizens", "warns the public", "urges citizens", "urges the public",
+    "calls on citizens", "calls on the public", "remain vigilant", "stay vigilant",
+    "be vigilant", "public warning", "public awareness", "awareness notice",
+    "cảnh báo người dân", "khuyến cáo người dân", "kêu gọi người dân cảnh giác",
+    "សូមប្រុងប្រយ័ត្ន", "ប្រុងប្រយ័ត្ន", "ព្រមានប្រជាពលរដ្ឋ",
+    "អំពាវនាវឱ្យប្រជាពលរដ្ឋ", "ក្រើនរំលឹកប្រជាពលរដ្ឋ",
+)
+RECRUITMENT_FRAUD_CONTEXT_MARKERS = (
+    "fraudulent recruitment", "fake recruitment", "recruitment scam",
+    "job scam", "fake overseas job", "fake jobs abroad", "overseas employment",
+    "overseas recruitment", "work abroad", "working abroad", "foreign employment",
+    "high salary", "high salaries", "lucrative salary",
+    "tuyển dụng lao động đi nước ngoài", "việc làm ở nước ngoài", "lương cao",
+    "ការជ្រើសរើសពលករ", "ទៅធ្វើការនៅក្រៅប្រទេស", "ការងារនៅក្រៅប្រទេស",
+    "ប្រាក់ខែខ្ពស់", "បោកប្រាស់", "ការបោកប្រាស់", "ឆបោក",
+)
+RECRUITMENT_SUBSTANTIVE_MARKERS = (
+    "arrest", "arrested", "detain", "detained", "raid", "raided",
+    "rescue", "rescued", "investigation", "investigates", "investigated",
+    "charged", "prosecuted", "court", "dismantled", "shut down",
+    "crackdown", "workers rescued", "victims rescued", "victims repatriated",
+    "repatriation", "new law", "new regulation", "new policy",
+    "licensing rules", "official statistics", "official data", "figures show",
+    "bilateral agreement", "bilateral cooperation", "ចាប់ខ្លួន", "ឆ្មក់",
+    "ជួយសង្គ្រោះ", "ស៊ើបអង្កេត", "ច្បាប់ថ្មី", "គោលនយោបាយថ្មី",
+    "ស្ថិតិ", "ទិន្នន័យ",
+)
+
+
+def is_generic_recruitment_warning(it):
+    """Loại cảnh báo chung về tuyển dụng đi nước ngoài; giữ vụ việc, kết quả hoặc chính sách thực chất."""
+    text = _cambo_text(it)
+    has_warning = any(marker in text for marker in GENERIC_RECRUITMENT_WARNING_MARKERS)
+    has_context = any(marker in text for marker in RECRUITMENT_FRAUD_CONTEXT_MARKERS)
+    if not (has_warning and has_context):
+        return False
+    return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
@@ -3424,7 +3466,8 @@ def pre_decide(tag, it):
         return None
     if is_out_of_scope_cambo_content(it):
         return False
-    if is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it):
+    if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
+            or is_generic_recruitment_warning(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -3495,7 +3538,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)):
+    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
+            or is_generic_recruitment_warning(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
