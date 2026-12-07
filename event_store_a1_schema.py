@@ -320,3 +320,21 @@ A1_FACT_TABLES = (
     "article_identity", "event_candidate_decision", "relation_identity", "event_evidence_eligibility",
     "claim_evidence_link", "assessment_input", "event_object_assignment",
 )
+
+# Domain (non-common) columns of every A1 decision table, in insert order.
+A1_DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
+    "event_attribute_decision": ("event_id", "attribute_name", "attribute_value_json", "source_operation_id"),
+    "event_article_decision": ("relation_id", "classification", "match_confidence", "review_status", "membership_status"),
+    "event_evidence_eligibility_decision": ("eligibility_id", "status", "exception_reason"),
+    "evidence_independence_decision": (
+        "evidence_id", "source_family_asserted", "independence_group", "lineage_parent_evidence_id", "relationship",
+    ),
+    "claim_evidence_link_decision": ("link_id", "stance", "link_status", "error_type"),
+    "claim_verification_decision": ("claim_id", "verification_scope", "status", "qualifying_evidence_ids_json"),
+    "event_update_verification_decision": ("update_id", "verification_scope", "status", "qualifying_evidence_ids_json"),
+    "update_evidence_decision": ("update_evidence_id", "stance", "link_status", "error_type"),
+    "entity_alias_decision": ("alias_id", "alias_status", "valid_from", "valid_to", "provenance"),
+}
+# Columns that identify the chain subject (the rest are the judged value).
+A1_SUBJECT_FIELDS: dict[str, tuple[str, ...]] = {spec.table: spec.subject_columns for spec in DECISION_SPECS}
+assert set(A1_DOMAIN_FIELDS) == set(A1_SUBJECT_FIELDS) == set(A1_DECISION_TABLES)

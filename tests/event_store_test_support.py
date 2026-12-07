@@ -20,6 +20,8 @@ TEST_HUMAN = "test:human"
 TEST_CREATED_AT = "2026-12-05T00:00:00Z"
 TEST_DECISION_TYPES = (
     "update_publication", "update_record_status", "update_relationship", "event_update_review",
+    "event_attribute", "event_article", "event_evidence_eligibility", "evidence_independence",
+    "claim_evidence_link", "claim_verification", "event_update_verification", "update_evidence", "entity_alias",
 )
 TEST_CAPABILITIES = (
     ledger.CAP_LEDGER_APPEND,
