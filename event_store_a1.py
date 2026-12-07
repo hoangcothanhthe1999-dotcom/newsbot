@@ -15,7 +15,11 @@ from functools import wraps
 from typing import Any
 
 from event_store_a1_schema import (
-    A1_DECISION_TABLES, A1_DOMAIN_FIELDS, A1_SUBJECT_FIELDS, ASSESSMENT_INPUT_TYPES, ATTRIBUTE_NAMES,
+    A1_DECISION_TABLES,
+    A1_DOMAIN_FIELDS,
+    A1_SUBJECT_FIELDS,
+    ASSESSMENT_INPUT_TYPES,
+    ATTRIBUTE_NAMES,
 )
 from event_store_ledger import DecisionIdentity, canonical_json
 from event_store_projection import Projector

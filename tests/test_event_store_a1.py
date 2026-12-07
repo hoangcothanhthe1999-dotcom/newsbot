@@ -26,6 +26,12 @@ def at(store: EventStore, seq: int | None = None) -> Projector:
     return Projector(store.connection, head(store) if seq is None else seq)
 
 
+def event_of(store: EventStore, seq: int | None = None, event_id: str = "EVT-1") -> dict:
+    found = at(store, seq).event(event_id)
+    assert found is not None
+    return found
+
+
 def article(store, article_id, **extra):
     record = {
         "article_id": article_id, "original_url": f"https://example.test/{article_id}", "title_original": "t " + article_id,
@@ -123,7 +129,7 @@ def test_attribute_chain_fallback_and_as_of(tmp_path):
         a1.decide("event_attribute_decision", decision_id="D4", rationale="undo", decided_at=T0, action="revoke",
                   fields={"event_id": "EVT-1", "attribute_name": "status"})
         s4 = head(store)
-        status = lambda seq: at(store, seq).event("EVT-1")["status"]  # noqa: E731
+        status = lambda seq: event_of(store, seq)["status"]
         assert (status(s0), status(s1), status(s2), status(s3), status(s4)) == (
             "candidate", "ongoing", "paused", "ongoing", "candidate")
         assert at(store, 0).event("EVT-1") is None  # identity itself is invisible before it was written
@@ -139,10 +145,10 @@ def test_current_assessment_is_ordered_by_ledger_seq_only(tmp_path):
             a1.record_assessment(assessment_id=ident, event_id="EVT-1", summary_of_known_facts="s", uncertainties=[],
                                  conflicts=[], confidence_band="medium", assessed_at=assessed, method_version="m1",
                                  inputs=[("claim", "CLM-1")])
-        assert at(store).event("EVT-1")["current_assessment_id"] == "AS-2"
+        assert event_of(store)["current_assessment_id"] == "AS-2"
         assert store.connection.execute("SELECT current_assessment_id FROM event").fetchone()[0] == "AS-2"
         first = int(store.connection.execute("SELECT ledger_seq FROM assessment WHERE assessment_id='AS-1'").fetchone()[0])
-        assert at(store, first).event("EVT-1")["current_assessment_id"] == "AS-1"
+        assert event_of(store, first)["current_assessment_id"] == "AS-1"
         assert [r["input_ref_id"] for r in at(store).assessment_inputs("AS-1")] == ["CLM-1"]
 
 
@@ -156,7 +162,7 @@ def test_assessment_inputs_are_closed_in_their_own_batch_and_must_match_the_even
         assert store.count("assessment") == 0
         a1.record_assessment(assessment_id="AS-1", event_id="EVT-1", summary_of_known_facts="s", uncertainties=[],
                              conflicts=[], confidence_band="low", assessed_at=T0, method_version="m1", inputs=[("claim", "CLM-1")])
-        with pytest.raises(Exception):  # direct late input is not even in the generic API; scoped writer is the only path
+        with pytest.raises(sqlite3.IntegrityError, match="same ledger batch"):  # a later batch cannot extend the input set
             a1.db.run_batch(lambda s: s.execute(
                 "INSERT INTO assessment_input(input_id,assessment_id,input_type,input_ref_id,ledger_seq) VALUES ('Z','AS-1','claim','CLM-1',?)",
                 (s.ledger_seq,)), entry_type="attack")
@@ -167,7 +173,7 @@ def test_assessment_inputs_are_closed_in_their_own_batch_and_must_match_the_even
 def test_article_identity_duplicates_live_blog_versions_and_syndication_cycles(tmp_path):
     with open_store(tmp_path / "a.sqlite") as store:
         a1 = seed(store, relations=("ART-1", "ART-2"))
-        ident = dict(article_id="ART-1", identity_type="canonical_url_version", normalization_version="n1", observed_at=T0)
+        ident = {"article_id": "ART-1", "identity_type": "canonical_url_version", "normalization_version": "n1", "observed_at": T0}
         a1.record_article_identity(identity_id="I1", identity_value="https://example.test/live#v1", **ident)
         a1.record_article_identity(identity_id="I2", identity_value="https://example.test/live#v2", **ident)  # changed version
         with pytest.raises(sqlite3.IntegrityError):  # same version on another article
@@ -199,7 +205,7 @@ def alias(store, alias_id, text, *, language="km", script="Khmr", **extra):
 def test_alias_preserves_original_derives_nfc_key_and_never_equates_km_with_khm(tmp_path):
     with open_store(tmp_path / "a.sqlite") as store:
         seed(store)
-        decomposed = "Café ​Bridge"  # combining acute + zero-width space
+        decomposed = "Café \u200bBridge"  # combining acute + zero-width space
         alias(store, "AL-1", decomposed, language="fr", script="Latn")
         alias(store, "AL-2", "ស្ពាន", language="km", script="Khmr")
         alias(store, "AL-3", "ស្ពាន", language="khm", script="Khmr")  # distinct tag, same text: still its own row
@@ -266,7 +272,6 @@ def verify_claim(a1, did, status, evidence, scope="attribution", action=None):
     a1.decide("claim_verification_decision", decision_id=did, rationale="verify", decided_at=T0, action=action,
               fields={"claim_id": "CLM-1", "verification_scope": scope, "status": status,
                       "qualifying_evidence_ids_json": json.dumps(evidence)})
-    return None
 
 
 def test_verification_fails_closed_without_current_eligible_supporting_evidence(tmp_path):
@@ -378,3 +383,143 @@ def test_lineage_cycles_and_contradicting_links_do_not_support(tmp_path):
         with pytest.raises(PermissionError, match="contradicts"):
             verify_claim(a1, "V1", "partially_verified", ["EV-ART-1"])
         assert at(store).independence("EV-ART-1")["relationship"] == "unclear"   # never presumed independent
+
+
+# -- updates: T05 for updates, P1-R7 last_updated_at, T06 interplay ------------------------------------
+
+def make_update(store, a1, evidence_articles=("ART-1", "ART-2")):
+    from event_store_t06 import T06Ledger
+    t06 = T06Ledger(store, actor_id=TEST_HUMAN)
+    return t06, t06.record_candidate(
+        update_id="UPD-1", review_id="REV-1", event_id="EVT-1", update_type="substantive_update",
+        effective_time="2026-12-02T10:00:00Z", time_precision="instant", source_timezone="UTC",
+        fact_delta={"bridge": "closed"}, normalized_fact_delta_hash="ignored", evidence_article_ids=list(evidence_articles),
+        reported_time="2026-12-02T10:05:00Z", created_at="2026-12-02T10:06:00Z", transition_classification="non_transition",
+    )
+
+
+def test_update_verification_uses_update_evidence_decisions_and_independent_syndication_roots(tmp_path):
+    with open_store(tmp_path / "a.sqlite") as store:
+        a1 = seed(store, relations=("ART-1", "ART-2"))
+        for rel in ("REL-ART-1", "REL-ART-2"):
+            accept_and_make_eligible(a1, rel)
+        _, result = make_update(store, a1)
+        assert result["action"] == "created"
+        ids = [r["update_evidence_id"] for r in store.connection.execute(
+            "SELECT update_evidence_id FROM update_evidence WHERE update_id='UPD-1' ORDER BY article_id")]
+        assert ids == ["UEV:UPD-1:ART-1", "UEV:UPD-1:ART-2"]
+        assignment = at(store).assignment("event_update", "UPD-1")
+        assert assignment is not None and assignment["assigned_event_id"] == "EVT-1"
+
+        def uv(did, status, qualifying, scope="existence_only"):
+            a1.decide("event_update_verification_decision", decision_id=did, rationale="verify", decided_at=T0,
+                      fields={"update_id": "UPD-1", "verification_scope": scope, "status": status,
+                              "qualifying_evidence_ids_json": json.dumps(qualifying)})
+        with pytest.raises(PermissionError, match="no current active supporting decision"):
+            uv("U0", "partially_verified", ids[:1])
+        for ue in ids:
+            a1.decide("update_evidence_decision", decision_id="UED-" + ue, rationale="supports", decided_at=T0,
+                      fields={"update_evidence_id": ue, "stance": "supports", "link_status": "active", "error_type": "none"})
+        uv("U1", "partially_verified", ids[:1])
+        uv("U2", "verified", ids, scope="existence_only")
+        assert at(store).verification("update", "UPD-1", "existence_only")["current_status"] == "verified"
+        # a copy that shares a syndication root with ART-1 is not independent corroboration of the truth
+        article(store, "ART-3", syndication_parent_id="ART-1")
+        store.append("event_article", {"relation_id": "REL-ART-3", "event_id": "EVT-1", "article_id": "ART-3",
+                                       "classification": "substantive_update", "match_confidence": "high",
+                                       "decision_rationale": "copy", "review_status": "unreviewed", "created_at": T0})
+        accept_and_make_eligible(a1, "REL-ART-3")
+        assert at(store)._syndication_root("ART-3") == "ART-1"
+        t06 = __import__("event_store_t06").T06Ledger(store, actor_id=TEST_HUMAN)
+        t06.record_candidate(
+            update_id="UPD-2", review_id="REV-2", event_id="EVT-1", update_type="substantive_update",
+            effective_time="2026-12-02T11:00:00Z", time_precision="instant", source_timezone="UTC",
+            fact_delta={"bridge": "reopened"}, normalized_fact_delta_hash="ignored", evidence_article_ids=["ART-1", "ART-3"],
+            reported_time="2026-12-02T11:05:00Z", created_at="2026-12-02T11:06:00Z", transition_classification="non_transition",
+        )
+        copies = ["UEV:UPD-2:ART-1", "UEV:UPD-2:ART-3"]
+        for ue in copies:
+            a1.decide("update_evidence_decision", decision_id="UED-" + ue, rationale="supports", decided_at=T0,
+                      fields={"update_evidence_id": ue, "stance": "supports", "link_status": "active", "error_type": "none"})
+        with pytest.raises(PermissionError, match="two independent syndication roots"):
+            a1.decide("event_update_verification_decision", decision_id="U-COPY", rationale="verify", decided_at=T0,
+                      fields={"update_id": "UPD-2", "verification_scope": "underlying_truth", "status": "verified",
+                              "qualifying_evidence_ids_json": json.dumps(copies)})
+        uv("U4", "verified", ids, scope="underlying_truth")
+        assert at(store).verification("update", "UPD-1", "underlying_truth")["current_status"] == "verified"
+        # withdrawing one supporting decision removes the support: the stale 'verified' is downgraded as-of now only
+        s_ok = head(store)
+        a1.decide("update_evidence_decision", decision_id="UED-REV", rationale="extraction error", decided_at=T0,
+                  action="revoke", fields={"update_evidence_id": ids[1]})
+        assert at(store).verification("update", "UPD-1", "underlying_truth")["current_status"] == "unverified"
+        assert at(store, s_ok).verification("update", "UPD-1", "underlying_truth")["current_status"] == "verified"
+
+
+def test_last_updated_at_uses_only_decided_at_of_accepted_attribute_and_published_update_decisions(tmp_path):
+    with open_store(tmp_path / "a.sqlite") as store:
+        a1 = seed(store, relations=("ART-1",))
+        t06, _ = make_update(store, a1, evidence_articles=("ART-1",))
+        assert event_of(store)["last_updated_at"] is None       # withheld update does not count
+        t06.publish(decision_id="PUB-OK", update_id="UPD-1", publication_status="published", rationale="ok",
+                    decided_at="2026-12-03T00:00:00Z")
+        s_pub = head(store)
+        assert event_of(store)["last_updated_at"] == "2026-12-03T00:00:00Z"
+        a1.decide("event_attribute_decision", decision_id="A1", rationale="r", decided_at="2026-12-04T00:00:00Z",
+                  fields={"event_id": "EVT-1", "attribute_name": "topic", "attribute_value_json": '"roads"'})
+        assert event_of(store)["last_updated_at"] == "2026-12-04T00:00:00Z"
+        assert event_of(store, s_pub)["last_updated_at"] == "2026-12-03T00:00:00Z"
+        view = store.connection.execute("SELECT topic, last_updated_at FROM event").fetchone()
+        assert (view["topic"], view["last_updated_at"]) == ("roads", "2026-12-04T00:00:00Z")
+        assert event_of(store)["topic"] == "roads"
+
+
+# -- A1/A2 boundary, atomicity of decisions ------------------------------------------------------------
+
+def test_a2_operations_have_no_a1_entry_point_and_are_rejected_before_a_sequence_exists(tmp_path):
+    with open_store(tmp_path / "a.sqlite") as store:
+        a1 = seed(store)
+        before = head(store)
+        for name in ("merge", "split", "undo", "redirect", "reassign", "canonical_relation"):
+            assert not hasattr(a1, name)
+            with pytest.raises(NotImplementedError, match="A2"):
+                a1.reject_a2(name)
+        with pytest.raises(ValueError):
+            store.append("event_operation", {"operation_id": "OP", "operation_type": "merge", "source_event_ids_json": ["EVT-1"],
+                                             "resulting_event_ids_json": ["EVT-1"], "rationale": "r", "created_at": T0})
+        with pytest.raises(sqlite3.IntegrityError):  # no operation can exist, so no decision may cite one
+            a1.decide("event_attribute_decision", decision_id="OPD", rationale="r", decided_at=T0,
+                      fields={"event_id": "EVT-1", "attribute_name": "topic", "attribute_value_json": '"x"',
+                              "source_operation_id": "OP-1"})
+        assert head(store) == before
+        raw = sqlite3.connect(tmp_path / "a.sqlite")
+        names = {r[0] for r in raw.execute("SELECT name FROM sqlite_master")}
+        raw.close()
+        assert not names & {"event_operation_member", "event_operation_target", "event_alias_decision", "canonical_relation_origin"}
+
+
+def test_one_decision_per_subject_per_batch_and_failed_batches_leave_no_trace(tmp_path):
+    with open_store(tmp_path / "a.sqlite") as store:
+        a1 = seed(store)
+        before_head = head(store)
+
+        def twice(_session):
+            for did in ("T1", "T2"):
+                a1.decide("event_attribute_decision", decision_id=did, rationale="r", decided_at=T0,
+                          fields={"event_id": "EVT-1", "attribute_name": "topic", "attribute_value_json": '"x"'})
+        with pytest.raises(sqlite3.IntegrityError):
+            a1.db.run_batch(twice, entry_type="a1.test_twice")
+        assert head(store) == before_head and store.connection.execute(
+            "SELECT COUNT(*) FROM decision_record WHERE decision_type='event_attribute'").fetchone()[0] == 0
+        assert store.connection.execute("SELECT COUNT(*) FROM event_attribute_decision").fetchone()[0] == 0
+        for bad in ({"attribute_name": "status", "attribute_value_json": '"gone"'},
+                    {"attribute_name": "topic", "attribute_value_json": "not json"},
+                    {"attribute_name": "primary_actor_ids_json", "attribute_value_json": '["", "x"]'},
+                    {"attribute_name": "bogus", "attribute_value_json": '"x"'}):
+            with pytest.raises((ValueError, sqlite3.IntegrityError)):
+                a1.decide("event_attribute_decision", decision_id="BAD", rationale="r", decided_at=T0,
+                          fields={"event_id": "EVT-1", **bad})
+        assert head(store) == before_head
+        raw = sqlite3.connect(tmp_path / "a.sqlite")
+        raw.execute("PRAGMA foreign_keys=ON")
+        assert raw.execute("PRAGMA foreign_key_check").fetchall() == [] and raw.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        raw.close()

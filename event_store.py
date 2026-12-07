@@ -14,10 +14,20 @@ from types import TracebackType
 from typing import Any, Self
 
 import event_store_ledger as ledger
-from event_store_text import ALIAS_KEY_VERSION, normalize_alias_key, validate_language_tag, validate_script
 from event_store_a1_schema import (
-    A1_ASSIGNMENT_TRIGGERS, A1_DECISION_SQL, A1_DECISION_TABLES, A1_EVENT_VIEW_SQL,
-    A1_FACT_SQL, A1_FACT_TABLES, A1_VIEW_SQL,
+    A1_ASSIGNMENT_TRIGGERS,
+    A1_DECISION_SQL,
+    A1_DECISION_TABLES,
+    A1_EVENT_VIEW_SQL,
+    A1_FACT_SQL,
+    A1_FACT_TABLES,
+    A1_VIEW_SQL,
+)
+from event_store_text import (
+    ALIAS_KEY_VERSION,
+    normalize_alias_key,
+    validate_language_tag,
+    validate_script,
 )
 from event_store_write import LedgerBinding, SQLiteWriteCoordinator, TrustedActorContext
 

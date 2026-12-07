@@ -14,7 +14,9 @@ ALIAS_KEY_VERSION = "alias-key-nfc-v1"
 # soft hyphen, zero-width space, word joiner, BOM/zero-width no-break space, bidi direction marks.
 # ZWJ (U+200D) and ZWNJ (U+200C) are deliberately kept: they change the written form in Khmer,
 # Persian, Indic scripts and emoji sequences.
-_INVISIBLE = dict.fromkeys(map(ord, "­​⁠﻿‎‏‪‫‬‭‮"))
+_INVISIBLE: dict[int, str | int | None] = dict.fromkeys(
+    (0x00AD, 0x200B, 0x2060, 0xFEFF, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E)
+)
 
 # Structural BCP-47 check (language[-script][-region][-variant...]); it does not consult the IANA
 # registry, and it does not map between tags: "km" and "khm" are accepted but stay different.
