@@ -172,13 +172,14 @@ def test_state_plain_content_byte_identical(bot):
         assert f.read() == plain
 
 
-def test_state_dict_keys_are_not_rewritten(bot):
-    """Đặc tả hiện trạng: khoá dict (định danh/dedup) KHÔNG bị đổi → xem báo cáo, mục rủi ro còn lại R3-K."""
+def test_state_dict_keys_are_scrubbed_gd13d(bot):
+    """GD13-D thay đặc tả GD13-C (R3-K): khoá dict cũng bị bỏ userinfo; lookup đi qua `_sk()` nên dedup không đổi."""
     key = f"https://{USER}:{PW}@news.example/page"
     bot.STATE["pg"][key] = {"https://news.example/a": 1}
     bot.save_state()
     with open(bot.STATE_FILE, encoding="utf-8") as f:
-        assert key in json.load(f)["pg"]
+        saved = json.load(f)["pg"]
+    assert key not in saved and "https://news.example/page" in saved
 
 
 # ---------- _redact / log / exception ----------

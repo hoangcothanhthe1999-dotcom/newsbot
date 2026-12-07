@@ -146,30 +146,22 @@ VN_TZ = timezone(timedelta(hours=7))
 # Tự giới thiệu minh bạch là trình đọc RSS (giống Feedly, Inoreader…)
 UA = "Mozilla/5.0 (compatible; 3XNewsBot/4.0; RSS reader for personal news alerts)"
 
-# ---- Che thông tin xác thực trong URL (user:pass@host) trước khi ghi ra state.json / decisions.jsonl / log (GD13-C R3).
-# Chỉ đổi chuỗi ĐƯỢC GHI RA; id bài, link gốc trong bộ nhớ, canonical URL và khoá dedup KHÔNG bị chạm.
-_URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#\s\"'<>]*@")
-# URL hỏng: mật khẩu chứa "/" chưa mã hoá làm urlparse cắt sai (phần "user:pa" bị coi là host:port không hợp lệ)
-_URL_USERINFO_BROKEN_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#@\s\"'<>:\[\]]+:[^\d/?#@\s\"'<>\]][^?#\s\"'<>]*@")
+# ---- Che thông tin xác thực trong URL (user:pass@host) trước khi ghi ra state.json / decisions.jsonl / log (GD13-C R3, GD13-D).
+# Logic nằm ở userinfo_scrub.py (dùng chung với script migration). Chỉ đổi chuỗi ĐƯỢC GHI RA (giá trị VÀ khoá dict);
+# id bài, link gốc trong bộ nhớ, canonical URL KHÔNG bị chạm. Khoá URL trong STATE (health/resolved/pg/pg_sig) luôn đi qua
+# `_sk()` (chuẩn hoá khoá) nên khoá cũ có userinfo vẫn khớp khoá mới đã che: dedup/health/resolved không đổi.
+from userinfo_scrub import (
+    URL_USERINFO_BROKEN_RE as _URL_USERINFO_BROKEN_RE,  # noqa: F401  (giữ tên cũ cho test GD13-C)
+)
+from userinfo_scrub import (
+    URL_USERINFO_RE as _URL_USERINFO_RE,  # noqa: F401
+)
+from userinfo_scrub import (
+    scrub_userinfo_obj,
+    strip_userinfo_text,
+)
 
-
-def strip_userinfo_text(s):
-    """Bỏ 'user:pass@' khỏi mọi URL trong chuỗi; URL không có userinfo giữ nguyên từng ký tự."""
-    if not isinstance(s, str) or "@" not in s:
-        return s
-    s = _URL_USERINFO_RE.sub(r"\1", s)
-    return _URL_USERINFO_BROKEN_RE.sub(r"\1", s)
-
-
-def scrub_userinfo_obj(o):
-    """Bản sao của cấu trúc JSON với mọi giá trị chuỗi đã bỏ userinfo. KHÔNG đổi khoá dict (khoá là định danh/dedup)."""
-    if isinstance(o, str):
-        return strip_userinfo_text(o)
-    if isinstance(o, dict):
-        return {k: scrub_userinfo_obj(v) for k, v in o.items()}
-    if isinstance(o, (list, tuple)):
-        return [scrub_userinfo_obj(v) for v in o]
-    return o
+_sk = strip_userinfo_text
 
 
 class _ScrubFormatter(logging.Formatter):
@@ -288,6 +280,8 @@ def load_state():
             st = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         st = {}
+    if isinstance(st, dict):
+        st = scrub_userinfo_obj(st)   # tệp cũ có thể còn user:pass@ ở khoá/giá trị: chuẩn hoá để khớp khoá `_sk()` (GD13-D)
     st.setdefault("offset", 0)
     st.setdefault("owner", None)
     st.setdefault("chats", {})
@@ -403,7 +397,7 @@ def save_state():
     with state_lock:
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(scrub_userinfo_obj(STATE), f, ensure_ascii=False, indent=1)   # bỏ user:pass@ trong giá trị URL (khoá giữ nguyên)
+            json.dump(scrub_userinfo_obj(STATE), f, ensure_ascii=False, indent=1)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
         os.replace(tmp, STATE_FILE)
 
 
@@ -707,7 +701,7 @@ def domain_slot(url):
 
 def health(url):
     with state_lock:
-        return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
+        return STATE["health"].setdefault(_sk(url), {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
                                                 "last_items": None, "err": "", "skip_until": 0,
                                                 "since": 0, "alerted": False, "last_status": "not_polled",
                                                 "last_note": ""})
@@ -751,7 +745,7 @@ def mark_not_reported(url, reason):
 
 
 def is_unhealthy(url):
-    h = STATE["health"].get(url)
+    h = STATE["health"].get(_sk(url))
     return bool(h and h["fail"] >= 2)
 
 
@@ -773,7 +767,7 @@ def resolve_source(url, force=False):
     """Tìm cách lấy tin của 1 trang báo: RSS trực tiếp / RSS khai báo trong trang / RSS ở đường dẫn quen thuộc
     / nếu không có thì theo dõi trang chủ. Lưu kết quả 7 ngày."""
     with state_lock:
-        r = STATE["resolved"].get(url)
+        r = STATE["resolved"].get(_sk(url))
     if r and not force and time.time() - r.get("at", 0) < 7 * 86400:
         return r
     res = {"type": "page", "url": url, "name": "", "at": time.time()}
@@ -812,7 +806,7 @@ def resolve_source(url, force=False):
         log.warning("Không dò được nguồn %s: %s", url, e)
         res["error"] = str(e)[:100]
     with state_lock:
-        STATE["resolved"][url] = res
+        STATE["resolved"][_sk(url)] = res
     log.info("Nguồn %s -> %s %s", url, res["type"], res["url"])
     return res
 
@@ -940,9 +934,9 @@ def fetch_page(url, name=""):
     now = time.time()
     born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
-        seen = STATE["pg"].setdefault(url, {})
+        seen = STATE["pg"].setdefault(_sk(url), {})
         first = not seen
-        sigs = STATE.setdefault("pg_sig", {}).setdefault(url, {})
+        sigs = STATE.setdefault("pg_sig", {}).setdefault(_sk(url), {})
         # lần đầu có khóa ổn định trên trang đã theo dõi (và trang đã có link mang mã xoay vòng): không đổ lại bài đang hiển thị
         migrate = bool(seen) and not sigs and any(page_link_signature(k) is not None for k in seen)
         for link, label in links.items():
@@ -950,20 +944,21 @@ def fetch_page(url, name=""):
             rec = sigs.get(sig) if sig is not None else None
             if rec is not None:
                 rec[1] = now
-            if link in seen:
+            lk = _sk(link)   # khoá lưu trong `seen` đã bỏ user:pass@ (link gốc vẫn dùng cho id bài và born_of)
+            if lk in seen:
                 if sig is not None and rec is None:
-                    sigs[sig] = [seen[link], now]
-                born_of[link] = seen[link]
+                    sigs[sig] = [seen[lk], now]
+                born_of[link] = seen[lk]
                 continue
             if sig is None:
-                seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+                seen[lk] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
             elif rec is not None:
-                seen[link] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
+                seen[lk] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
             else:
                 born = now - 3 * 86400 if (first or migrate) else now
                 sigs[sig] = [born, now]
-                seen[link] = born
-            born_of[link] = seen[link]
+                seen[lk] = born
+            born_of[link] = seen[lk]
         if len(seen) > 800:
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
@@ -1108,7 +1103,7 @@ def log_session_summary():
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             for k, d in S["src"].items():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
-                                    "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
+                                    "src": _sk(SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
                                     "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
                                     "not_reported": d.get("not_reported", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
@@ -1326,7 +1321,7 @@ def source_health_status(entry):
     key = entry["key"]
     if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
-    h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+    h = STATE.get("health", {}).get(_sk(entry.get("health_key") or key), {})
     try:
         last_attempt = float(h.get("last_attempt") or 0)
     except (TypeError, ValueError, OverflowError):
@@ -1351,7 +1346,7 @@ def source_health_snapshot():
     """Snapshot không làm thay đổi state; mỗi endpoint cha/con là một dòng độc lập."""
     rows = []
     for key, entry in source_health_inventory().items():
-        h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+        h = STATE.get("health", {}).get(_sk(entry.get("health_key") or key), {})
         rows.append({**entry, "status": source_health_status(entry),
                      "ok": h.get("ok", 0), "fail": h.get("fail", 0),
                      "last_attempt": h.get("last_attempt", 0), "last_ok": h.get("last_ok", 0),
@@ -1747,6 +1742,8 @@ def trace(stage, status, reason, it, **extra):
     try:
         tid = trace_id(it)
         key = (tid, stage, reason)
+        title_s = _sk(str(it.get("title", "")))   # che TRƯỚC khi cắt ngắn: cắt giữa "user:pa|ss@" sẽ làm lọt một phần
+        src_s = _sk(str(it.get("source") or it.get("domain") or "?"))
         with _trace_lock:
             if key in _trace_seen:
                 return
@@ -1755,18 +1752,18 @@ def trace(stage, status, reason, it, **extra):
             TRACE_COUNTS[ck] = TRACE_COUNTS.get(ck, 0) + 1
             is_low = reason in DEC_LOW_REASONS or stage in DEC_LOW_REASONS
             if len(DEC_BUF) < (DEC_LOW_MAX if is_low else DEC_MAX):
-                DEC_BUF.append("|".join([tid, stage, status, str(reason), str(it.get("source") or it.get("domain") or "?")[:24],
-                                         str(it.get("title", "")).replace("|", "/").replace("\n", " ")[:300], _trace_url(it.get("link")).replace("|", "/")]))
+                DEC_BUF.append("|".join([tid, stage, status, str(reason), src_s[:24],
+                                         title_s.replace("|", "/").replace("\n", " ")[:300], _trace_url(it.get("link")).replace("|", "/")]))
             else:
                 DEC_DROPPED["n"] += 1
                 if is_low:
                     DEC_DROPPED["low"] += 1
             if reason not in LEDGER_SKIP and len(LEDGER_BUF) < LEDGER_MAX:
-                LEDGER_BUF.append("|".join([tid, str(it.get("source") or it.get("domain") or "?")[:24], stage, status, str(reason),
-                                            str(it.get("title", "")).replace("|", "/").replace("\n", " ")[:60]]))
+                LEDGER_BUF.append("|".join([tid, src_s[:24], stage, status, str(reason),
+                                            title_s.replace("|", "/").replace("\n", " ")[:60]]))
             rec = {"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "run": os.environ.get("GITHUB_RUN_ID", ""),
-                   "tid": tid, "src": str(it.get("source") or it.get("domain") or "?")[:40],
-                   "title": str(it.get("title", ""))[:140], "url": _trace_url(it.get("link")),
+                   "tid": tid, "src": src_s[:40],
+                   "title": title_s[:140], "url": _trace_url(it.get("link")),
                    "stage": stage, "status": status, "reason": reason}
             rec.update(extra)
             rec = scrub_userinfo_obj(rec)
@@ -1978,8 +1975,8 @@ def probe_discovery_publishers(fetched, now=None):
             record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
         return 0
     items = fetch_source(home)
-    health_record = STATE.get("health", {}).get("src:" + home, {})
-    resolved = STATE.get("resolved", {}).get(home, {})
+    health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
+    resolved = STATE.get("resolved", {}).get(_sk(home), {})
     if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
         with state_lock:
             record.update(status="active", home_url=home, source_name=resolved.get("name") or domain,
@@ -3819,8 +3816,8 @@ def note_dropped(reason, it):
     """Lưu 60 tiêu đề bị loại gần nhất vào state.json để rà soát loại nhầm (không cần mở log Actions)."""
     try:
         lst = STATE.setdefault("dropped", [])
-        lst.append({"t": int(time.time()), "why": reason, "src": str(it.get("source", "?"))[:40],
-                    "title": str(it.get("title", ""))[:140], "link": str(it.get("link", ""))[:200]})
+        lst.append({"t": int(time.time()), "why": reason, "src": _sk(str(it.get("source", "?")))[:40],
+                    "title": _sk(str(it.get("title", "")))[:140], "link": _sk(str(it.get("link", "")))[:200]})
         del lst[:-60]
     except Exception:
         pass
@@ -4360,7 +4357,7 @@ def feed_label(url):
     if url.startswith("px:"):
         return "Đọc hộ qua Apps Script (ADB, ASEAN, Fresh News)"
     if url.startswith("src:"):
-        r = STATE["resolved"].get(url[4:], {})
+        r = STATE["resolved"].get(_sk(url[4:]), {})
         kind = "RSS" if r.get("type") == "rss" else "theo dõi trang"
         return (SRC_NAMES.get(url) or domain_of(url[4:])) + f" ({kind})"
     if "news.google.com" in url:
