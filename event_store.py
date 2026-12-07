@@ -595,9 +595,12 @@ class EventStore:
 
     def __init__(
         self, path: str | Path, *, actor_context: TrustedActorContext | None = None,
-        clock: Callable[[], str] | None = None,
+        clock: Callable[[], str] | None = None, busy_timeout_ms: int = 3000,
     ):
         """Open or create a schema-v8 store.
+
+        ``busy_timeout_ms`` bounds how long a statement waits for another connection's lock (default 3000,
+        unchanged for every existing caller); a host that must not stall, such as the shadow ingest, passes less.
 
         Writes require ``actor_context`` from the trusted host; without it the
         store is read-only and every write fails closed.
@@ -605,11 +608,13 @@ class EventStore:
         self.path = str(path)
         if self.path.startswith(("http://", "https://")):
             raise ValueError("EventStore chỉ nhận đường dẫn SQLite cục bộ")
+        if isinstance(busy_timeout_ms, bool) or not isinstance(busy_timeout_ms, int) or not 0 <= busy_timeout_ms <= 60000:
+            raise ValueError("busy_timeout_ms must be an int in 0..60000")
         connection = sqlite3.connect(self.path, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA recursive_triggers = ON")
-        connection.execute("PRAGMA busy_timeout = 3000")
+        connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         try:
             existing_objects = connection.execute(
                 "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
@@ -728,6 +733,7 @@ class EventStore:
         )
         self._writer = SQLiteWriteCoordinator.from_connection(
             connection,
+            busy_timeout_ms=busy_timeout_ms,
             ledger_binding=binding,
             allowed_write_tables=({PHYSICAL_TABLE.get(t, t) for t in TABLE_COLUMNS} - {"event_operation"}) | set(A1_FACT_TABLES) | set(A1_DECISION_TABLES) | {
                 "actor",

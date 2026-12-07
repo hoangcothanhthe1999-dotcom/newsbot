@@ -5,6 +5,11 @@ imported, opened or written. Shadow means write-only observation: the bot never 
 its decisions, dedupe state and Telegram output cannot depend on it. Every failure is contained here and
 reported to the caller as ``None``; the caller must never let it break a run.
 
+Observability (GD11): every call updates cumulative counters (``totals()``: ingested / duplicate / skipped /
+failed) and every failure is logged once per stage and error class per interval (``LOG_INTERVAL_S``), with the
+stage and the exception class only: never the message, the path or any item content. Counting and logging are
+themselves exception-safe and cannot change what the caller returns.
+
 Scope: article rows plus two identity keys (canonical URL, content hash) per item, written atomically with
 ``A1Ledger.ingest_article``. No decisions, events or assessments. The database is created and provisioned on
 first use (one system bootstrap actor, one ingest actor limited to ``CAP_LEDGER_APPEND``).
@@ -12,15 +17,21 @@ first use (one system bootstrap actor, one ingest actor limited to ``CAP_LEDGER_
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+log = logging.getLogger("newsbot.event_store_shadow")
+
 ENV_DB = "NEWSBOT_EVENT_STORE_SHADOW_DB"
+BUSY_TIMEOUT_MS = 1000     # was the EventStore default of 3000: caps the stall per locked-DB call (see GD11 report F3)
+LOG_INTERVAL_S = 300.0     # a repeating failure is logged once per (stage, error class) per interval
 BOOTSTRAP_ACTOR = "newsbot:bootstrap"
 INGEST_ACTOR = "newsbot:shadow-ingest"
 URL_NORMALIZATION = "shadow-url-v1"
@@ -28,6 +39,12 @@ CONTENT_NORMALIZATION = "shadow-content-v1"
 
 _lock = threading.Lock()
 _open: dict[str, tuple[Any, Any]] = {}
+_stats_lock = threading.Lock()
+_totals: dict[str, int] = {"ingested": 0, "duplicate": 0, "skipped": 0, "failed": 0}
+_last_failure: dict[str, Any] | None = None
+_log_seen: dict[tuple[str, str], list[float]] = {}   # (stage, error class) -> [last logged at, suppressed since]
+_recovering = False
+_clock = time.monotonic
 
 
 @dataclass
@@ -35,6 +52,68 @@ class ShadowStats:
     ingested: int = 0
     duplicate: int = 0
     skipped: int = 0
+    failed: int = 0
+
+
+def totals() -> dict[str, Any]:
+    """Cumulative counters since process start (or ``reset_totals``) plus the last failure (stage, class)."""
+    with _stats_lock:
+        return {**_totals, "last_failure": dict(_last_failure) if _last_failure else None}
+
+
+def reset_totals() -> None:
+    global _last_failure, _recovering
+    with _stats_lock:
+        for key in _totals:
+            _totals[key] = 0
+        _last_failure = None
+        _recovering = False
+        _log_seen.clear()
+
+
+def _count(key: str, n: int = 1) -> None:
+    with _stats_lock:
+        _totals[key] += n
+
+
+def _error_name(exc: BaseException) -> str:
+    name = type(exc).__name__
+    code = getattr(exc, "sqlite_errorname", None)
+    return f"{name}/{code}" if isinstance(code, str) else name
+
+
+def _note(stage: str, reason: str, *, failure: bool) -> None:
+    """Rate-limited log line. Never raises and never carries a message, path or item content."""
+    global _last_failure, _recovering
+    try:
+        now = _clock()
+        with _stats_lock:
+            if failure:
+                _last_failure = {"stage": stage, "error": reason}
+                _recovering = True
+            entry = _log_seen.get((stage, reason))
+            if entry is not None and now - entry[0] < LOG_INTERVAL_S:
+                entry[1] += 1
+                return
+            suppressed = int(entry[1]) if entry else 0
+            if len(_log_seen) >= 64:
+                _log_seen.clear()
+            _log_seen[(stage, reason)] = [now, 0]
+        log.warning("event_store_shadow: %s ở công đoạn %s (%s)%s", "lỗi" if failure else "bỏ qua", stage, reason,
+                    f"; lặp lại {suppressed} lần trong khoảng vừa qua" if suppressed else "")
+    except Exception:
+        pass
+
+
+def _note_recovered() -> None:
+    global _recovering
+    try:
+        with _stats_lock:
+            was, _recovering = _recovering, False
+        if was:
+            log.info("event_store_shadow: đã ghi lại được sau lỗi trước đó")
+    except Exception:
+        pass
 
 
 def enabled() -> str | None:
@@ -42,19 +121,35 @@ def enabled() -> str | None:
     return path or None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def canonical_url(link: str, tracking_keys: Iterable[str]) -> str:
-    """Lower-case scheme/host, drop fragment, tracking params and trailing slash; sort the remaining query."""
+    """Lower-case scheme/host, drop fragment, userinfo, tracking params and trailing slash; keep a non-default
+    port; sort the remaining query."""
     drop = {k.lower() for k in tracking_keys}
     parts = urlparse(link)
     query = sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in drop)
     path = parts.path.rstrip("/") or "/"
-    return urlunparse((parts.scheme.lower(), (parts.hostname or "").lower(), path, "", urlencode(query), ""))
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"          # IPv6 literal
+    port = parts.port               # ValueError on a malformed port: the caller skips the item
+    if port is not None and port != _DEFAULT_PORTS.get(scheme):
+        host = f"{host}:{port}"     # distinct ports are distinct resources; userinfo is still dropped
+    return urlunparse((scheme, host, path, "", urlencode(query), ""))
 
 
 def build_rows(
     item: dict[str, Any], *, normalize: Callable[[str], str], tracking_keys: Iterable[str], now: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    canonical = canonical_url(item["link"], tracking_keys)
+    link, title = item["link"], item["title"]
+    if not isinstance(link, str) or not isinstance(title, str):
+        raise TypeError("link/title must be str")
+    if not urlparse(link).hostname:
+        raise ValueError("link has no host")      # empty / relative links would all collapse into one article
+    canonical = canonical_url(link, tracking_keys)
     article_id = "ART-" + hashlib.sha1(canonical.encode()).hexdigest()[:16]
     article = {
         "article_id": article_id, "canonical_url": canonical, "original_url": item["link"],
@@ -81,7 +176,7 @@ def _provision(path: str, now: str) -> None:
     import event_store_ledger as ledger
     from event_store import EventStore
 
-    boot = EventStore(path, actor_context=_context(BOOTSTRAP_ACTOR))
+    boot = EventStore(path, actor_context=_context(BOOTSTRAP_ACTOR), busy_timeout_ms=BUSY_TIMEOUT_MS)
     try:
         if boot.connection.execute("SELECT count(*) FROM actor").fetchone()[0] == 0:
             boot.bootstrap(actor_type="system", display_label="Newsbot shadow bootstrap", created_at=now)
@@ -94,16 +189,42 @@ def _provision(path: str, now: str) -> None:
         boot.close()
 
 
+def _alive(session: tuple[Any, Any]) -> bool:
+    """A cached connection is usable only if it answers a trivial query and holds no stray transaction."""
+    try:
+        connection = session[0].connection
+        connection.execute("SELECT 1").fetchone()
+        return not connection.in_transaction
+    except Exception:
+        return False
+
+
+def _evict(path: str) -> None:
+    """Drop a cached session (caller holds ``_lock``) so the next call rebuilds it."""
+    session = _open.pop(path, None)
+    if session is not None:
+        try:
+            session[0].close()
+        except Exception:
+            pass
+
+
 def _session(path: str, now: str) -> tuple[Any, Any]:
     cached = _open.get(path)
     if cached is not None:
-        return cached
+        if _alive(cached):
+            return cached
+        _evict(path)
     from event_store import EventStore
     from event_store_a1 import A1Ledger
 
     _provision(path, now)
-    store = EventStore(path, actor_context=_context(INGEST_ACTOR))
-    session = (store, A1Ledger(store, actor_id=INGEST_ACTOR))
+    store = EventStore(path, actor_context=_context(INGEST_ACTOR), busy_timeout_ms=BUSY_TIMEOUT_MS)
+    try:
+        session = (store, A1Ledger(store, actor_id=INGEST_ACTOR))
+    except BaseException:
+        store.close()
+        raise
     _open[path] = session
     return session
 
@@ -121,31 +242,55 @@ def close_all() -> None:
 def shadow_ingest(
     items: Iterable[dict[str, Any]], *, normalize: Callable[[str], str], tracking_keys: Iterable[str],
 ) -> ShadowStats | None:
-    """Write items to the shadow store. None when disabled or on any failure; never raises."""
+    """Write items to the shadow store. None when disabled or on any failure; never raises.
+
+    A failure aborts the rest of the batch (counted once in ``failed``, logged with its stage); items already
+    committed stay, and a later retry skips them as duplicates. ``ShadowStats`` is returned only for a call that
+    ran to the end; ``totals()`` has the cumulative picture including failures.
+    """
     path = enabled()
     if path is None:
         return None
     stats = ShadowStats()
+    stage = "setup"
     try:
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         keys = tuple(tracking_keys)
         with _lock:
-            store, a1 = _session(path, now)
-            for item in items:
-                try:
-                    article, identities = build_rows(item, normalize=normalize, tracking_keys=keys, now=now)
-                except (KeyError, TypeError, ValueError):
-                    stats.skipped += 1
-                    continue
-                known = store.connection.execute(
-                    "SELECT 1 FROM article_identity WHERE identity_type='canonical_url_version' "
-                    "AND identity_value=? AND normalization_version=?", (article["canonical_url"], URL_NORMALIZATION),
-                ).fetchone()
-                if known is not None:
-                    stats.duplicate += 1
-                    continue
-                a1.ingest_article(article=article, identities=identities)
-                stats.ingested += 1
+            try:
+                stage = "open"
+                store, a1 = _session(path, now)
+                for item in items:
+                    stage = "build"
+                    try:
+                        article, identities = build_rows(item, normalize=normalize, tracking_keys=keys, now=now)
+                    except Exception as exc:
+                        stats.skipped += 1
+                        _count("skipped")
+                        _note("build", _error_name(exc), failure=False)
+                        continue
+                    stage = "lookup"
+                    known = store.connection.execute(
+                        "SELECT 1 FROM article_identity WHERE identity_type='canonical_url_version' "
+                        "AND identity_value=? AND normalization_version=?",
+                        (article["canonical_url"], URL_NORMALIZATION),
+                    ).fetchone()
+                    if known is not None:
+                        stats.duplicate += 1
+                        _count("duplicate")
+                        continue
+                    stage = "write"
+                    a1.ingest_article(article=article, identities=identities)
+                    stats.ingested += 1
+                    _count("ingested")
+            except BaseException:
+                if path in _open and not _alive(_open[path]):
+                    _evict(path)      # closed / broken / mid-transaction connection: rebuilt on the next call
+                raise
+        if stats.ingested or stats.duplicate:
+            _note_recovered()
         return stats
-    except Exception:
+    except Exception as exc:
+        _count("failed")
+        _note(stage, _error_name(exc), failure=True)
         return None

@@ -4495,16 +4495,26 @@ def same_event_rule(t1, t2):
     return bool(k1 and k2 and k1 == k2)
 
 
+_shadow_warned_at = [float("-inf")]   # lỗi nạp adapter lặp lại mỗi chat mỗi vòng: chỉ cảnh báo 1 lần / 5 phút
+
+
 def shadow_observe(entries):
     """PR219: ghi quan sát vào EventStore (mặc định TẮT; chỉ bật khi đặt NEWSBOT_EVENT_STORE_SHADOW_DB).
-    Chỉ ghi, không đọc; mọi lỗi được nuốt để không ảnh hưởng luồng gửi tin."""
+    Chỉ ghi, không đọc; mọi lỗi được nuốt để không ảnh hưởng luồng gửi tin. Lỗi bên trong adapter đã được
+    adapter tự đếm và ghi log (event_store_shadow_ingest.totals()); ở đây chỉ còn lỗi nạp/gọi adapter."""
     if not os.environ.get("NEWSBOT_EVENT_STORE_SHADOW_DB", "").strip():
         return
     try:
         from event_store_shadow_ingest import shadow_ingest
         shadow_ingest((it for it, _tags in entries), normalize=norm, tracking_keys=_TRACKING_QUERY_KEYS)
-    except Exception:
-        log.warning("event_store_shadow: bỏ qua do lỗi", exc_info=False)
+    except Exception as exc:
+        try:
+            now_m = time.monotonic()
+            if now_m - _shadow_warned_at[0] >= 300:
+                _shadow_warned_at[0] = now_m
+                log.warning("event_store_shadow: bỏ qua do lỗi (%s)", type(exc).__name__)
+        except Exception:
+            pass
 
 
 def filter_new(cs, c, entries, now):
