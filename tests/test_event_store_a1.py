@@ -526,3 +526,16 @@ def test_one_decision_per_subject_per_batch_and_failed_batches_leave_no_trace(tm
         raw.execute("PRAGMA foreign_keys=ON")
         assert raw.execute("PRAGMA foreign_key_check").fetchall() == [] and raw.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         raw.close()
+
+
+def test_last_updated_at_is_the_latest_instant_not_the_largest_string(tmp_path):
+    with open_store(tmp_path / "a.sqlite") as store:
+        a1 = seed(store)
+        event_id = store.connection.execute("SELECT event_id FROM event_identity LIMIT 1").fetchone()[0]
+        for did, name, value, when in (
+            ("TZ1", "topic", '"a"', "2026-12-07T10:00:00+07:00"),  # 03:00Z, but the larger string
+            ("TZ2", "event_type", '"b"', "2026-12-07T04:00:00Z"),   # 04:00Z, the truly later instant
+        ):
+            a1.decide("event_attribute_decision", decision_id=did, rationale="r", decided_at=when,
+                      fields={"event_id": event_id, "attribute_name": name, "attribute_value_json": value})
+        assert at(store).event(event_id)["last_updated_at"] == "2026-12-07T04:00:00Z"

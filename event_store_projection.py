@@ -13,12 +13,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from event_store_a1_schema import ATTRIBUTE_NAMES
 
 VERIFICATION_POLICY_VERSION = "a1-verification-policy-v1"
 _ASSERTING = frozenset({"assert", "supersede"})
+
+
+def _instant(value: str) -> datetime:
+    """Parse a stored decided_at (ISO-8601, timezone-aware by write-time validation) for ordering."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 class Executor(Protocol):
@@ -151,7 +157,8 @@ class Projector:
         )
         return {
             "event_id": event_id, **values, "first_seen_at": identity["first_seen_at"],
-            "last_updated_at": max(decided) if decided else None,
+            # Latest instant, not the lexicographically largest string: decided_at keeps its source offset.
+            "last_updated_at": max(decided, key=_instant) if decided else None,
             "current_assessment_id": assessment["assessment_id"] if assessment else None,
             "integrity_status": "ok" if all(v == "ok" for v in statuses.values()) else "integrity_error",
             "as_of_ledger_seq": self.as_of,
