@@ -192,12 +192,18 @@ def test_senate_committee_congratulatory_letter_on_cultural_heritage_is_dropped(
 @pytest.mark.parametrize(
     "title",
     [
-        "Cambodian National Police warns citizens to stay vigilant against "
-        "fraudulent recruitment for overseas jobs promising high salaries",
-        "Cambodian authorities urge the public to be vigilant about fake overseas "
-        "job offers and recruitment scams",
-        "ព្រមានប្រជាពលរដ្ឋឱ្យប្រុងប្រយ័ត្នចំពោះការជ្រើសរើសពលករទៅធ្វើការនៅក្រៅប្រទេស "
-        "ដោយសន្យាប្រាក់ខែខ្ពស់",
+        (
+            "Cambodian National Police warns citizens to stay vigilant against "
+            "fraudulent recruitment for overseas jobs promising high salaries"
+        ),
+        (
+            "Cambodian authorities urge the public to be vigilant about fake overseas "
+            "job offers and recruitment scams"
+        ),
+        (
+            "ព្រមានប្រជាពលរដ្ឋឱ្យប្រុងប្រយ័ត្នចំពោះការជ្រើសរើសពលករទៅធ្វើការនៅក្រៅប្រទេស "
+            "ដោយសន្យាប្រាក់ខែខ្ពស់"
+        ),
     ],
 )
 def test_generic_overseas_recruitment_warning_is_dropped(bot, title):
