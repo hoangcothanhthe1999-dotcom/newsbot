@@ -301,3 +301,13 @@ def test_second_cycle_is_idempotent_and_still_identical(tmp_path, monkeypatch):
     on.cycle()
     assert on.outcome() == off.outcome()
     assert rows(tmp_path / "s.db") == 4 and shadow().totals()["ingested"] == 4
+
+
+def test_hook_guard_logs_an_unloadable_adapter_once_not_every_chat(tmp_path, monkeypatch, caplog):
+    run = Run(tmp_path / "on", monkeypatch, db=str(tmp_path / "s.db"))
+    with monkeypatch.context() as m, caplog.at_level("WARNING", logger="newsbot"):
+        m.setitem(sys.modules, "event_store_shadow_ingest", None)               # the import now fails
+        for _ in range(5):
+            run.bot.shadow_observe([(make_item(0, run.now), set())])
+    msgs = [r.getMessage() for r in caplog.records if "event_store_shadow" in r.getMessage()]
+    assert len(msgs) == 1 and "ModuleNotFoundError" in msgs[0] and str(tmp_path) not in msgs[0]
