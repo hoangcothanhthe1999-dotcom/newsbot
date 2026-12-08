@@ -36,3 +36,13 @@ def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
     assert "id: groq_route" in content
     assert "python scripts/gemini_review_gate.py --check-openrouter" in content
     assert "steps.groq_route.outputs.run == 'true'" in content
+
+
+def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
+    content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
+    assert 'cron: "*/5 * * * *"' in content
+    assert "timeout-minutes: 360" in content
+    assert "github.event_name == 'schedule' && '350' || '55'" in content
+    assert 'CHECK_INTERVAL: "60"' in content
+    assert 'MAX_AGE_HOURS: "6"' in content
+    assert "cancel-in-progress: false" in content

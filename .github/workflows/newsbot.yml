@@ -2,6 +2,10 @@ name: NewsBot
 
 on:
   workflow_dispatch:          # cho phép bấm "Run workflow" để chạy tay
+  # GitHub-hosted runner tối đa 6 giờ: giữ bot chạy 350 phút/phiên.
+  # Cron 5 phút duy trì một phiên kế tiếp đang chờ; concurrency không cho hai bot chạy đồng thời.
+  schedule:
+    - cron: "*/5 * * * *"
 
 concurrency:
   group: newsbot              # chỉ 1 phiên chạy cùng lúc, phiên sau xếp hàng nối tiếp
@@ -13,7 +17,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,9 +95,10 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
-          RUN_MINUTES: "55"
-          CHECK_INTERVAL: "300"
-          END_TIME_VN: "16:15"      # hết 16:15 giờ VN: phiên đang chạy tự dừng, phiên xếp hàng thoát ngay
+          NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
+          RUN_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}
+          CHECK_INTERVAL: "60"
+          END_TIME_VN: ${{ github.event_name == 'workflow_dispatch' && '16:15' || '' }}
           MAX_AGE_HOURS: "6"
           FETCH_FULLTEXT: "0"       # Boss chỉ cần tiêu đề + link: không mở nội dung bài báo
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}

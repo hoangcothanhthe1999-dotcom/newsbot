@@ -47,3 +47,18 @@ def test_extract_summary_shapes():
     assert cf.extract_summary(ok) == ("abc", "stop")
     assert cf.extract_summary({"result": {}}) == ("", "missing")
     assert cf.extract_summary(None) == ("", "invalid")
+
+
+
+def test_cloudflare_error_code_detects_daily_free_quota():
+    body = b'{"success":false,"errors":[{"code":3036,"message":"daily free allocation used"}]}'
+    assert cf.cloudflare_error_code(body) == "3036"
+
+
+def test_cloudflare_error_code_detects_paid_model_requirement():
+    body = b'{"success":false,"errors":[{"code":5035,"message":"Workers Paid required"}]}'
+    assert cf.cloudflare_error_code(body) == "5035"
+
+
+def test_cloudflare_error_code_handles_invalid_body():
+    assert cf.cloudflare_error_code(b"not-json") == ""

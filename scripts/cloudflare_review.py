@@ -57,6 +57,18 @@ def fail(code: str) -> int:
     return 1
 
 
+def cloudflare_error_code(body: bytes) -> str:
+    """Read Cloudflare's internal error code without logging response details."""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+        errors = payload.get("errors", [])
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            return str(errors[0].get("code", ""))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError):
+        pass
+    return ""
+
+
 def extract_summary(result: object) -> tuple[str, str]:
     """Trả (nội dung, finish_reason) từ phản hồi kiểu OpenAI; thiếu ⇒ chuỗi rỗng."""
     if not isinstance(result, dict):
@@ -150,6 +162,18 @@ def main() -> int:
         with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        # Cloudflare documents 3036 as daily free Neurons exhausted (HTTP 429).
+        # 5035 means this model requires Workers Paid; never switch to a paid model.
+        # 3040 is temporary capacity pressure. No automatic retry is performed.
+        error_code = cloudflare_error_code(exc.read())
+        if error_code == "3036":
+            return fail("daily_free_neurons_quota_exhausted")
+        if error_code == "5035":
+            return fail("model_requires_workers_paid_plan")
+        if error_code == "3040":
+            return fail("workers_ai_capacity_unavailable")
+        if exc.code == 429:
+            return fail("workers_ai_rate_limited")
         return fail(f"http_{exc.code}")
     except (urllib.error.URLError, TimeoutError):
         return fail("network_or_timeout")

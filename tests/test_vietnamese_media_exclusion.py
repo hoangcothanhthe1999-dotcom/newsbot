@@ -1,34 +1,13 @@
-"""Guard the rule that Vietnamese news media are not ingestion sources."""
+"""Regression tests: source domains/platforms are never denied by a global blocklist."""
 import importlib
 import os
-import re
 import sys
-from urllib.parse import urlsplit
 
 import pytest
 
 import sources
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VIETNAMESE_PRESS_DOMAINS = {
-    "vnexpress.net",
-    "tuoitre.vn",
-    "thanhnien.vn",
-    "vietnamnet.vn",
-    "vietnamplus.vn",
-    "vov.vn",
-    "vna.vn",
-    "dantri.com.vn",
-    "laodong.vn",
-    "nhandan.vn",
-    "congan.com.vn",
-    "baomoi.com",
-    "soha.vn",
-    "kenh14.vn",
-    "24h.com.vn",
-    "cafef.vn",
-    "vietnamnews.vn",
-}
 
 
 @pytest.fixture()
@@ -37,6 +16,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    monkeypatch.delenv("TRUSTED_ONLY", raising=False)
     sys.path.insert(0, ROOT)
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
@@ -45,50 +25,104 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
-def test_known_vietnamese_press_domains_are_classified_as_vietnamese(bot):
-    for domain in VIETNAMESE_PRESS_DOMAINS:
-        assert bot.is_vn(domain) is True, domain
+@pytest.mark.parametrize("domain", [
+    "publisher-not-on-allowlist.example",
+    "youtube.com",
+    "facebook.com",
+    "x.com",
+    "tiktok.com",
+    "news.google.com",
+    "baomoi.com",
+    "vnexpress.net",
+    "mofa.gov.vn",
+])
+def test_scope_does_not_block_any_domain_or_platform(bot, domain):
+    item = {"domain": domain, "vn": domain.endswith(".vn"), "gnews": True}
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": False}) is True
 
 
-@pytest.mark.parametrize("domain", sorted(VIETNAMESE_PRESS_DOMAINS))
-def test_vietnamese_press_is_hard_blocked_before_scope_ai(bot, domain):
-    item = {"domain": domain, "vn": True, "gnews": True}
-    assert bot.vn_press(item) is True
-    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": False}) is False
+def test_unknown_source_is_not_required_to_be_trusted(bot):
+    item = {"domain": "new-independent-outlet.example", "vn": False, "gnews": True}
+    assert bot.scope_ok(item, {"vn": True, "intl": True}) is True
 
 
-def test_all_vn_domains_including_official_sites_are_hard_blocked(bot):
-    # Boss explicitly chose to exclude every .vn source, not only Vietnamese press.
-    for domain in ("mofa.gov.vn", "mod.gov.vn", "baochinhphu.vn"):
-        item = {"domain": domain, "vn": True, "gnews": True}
-        assert bot.is_vn(domain) is True
-        assert bot.vn_press(item) is True
-        assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": False}) is False
+def test_user_geographic_scope_toggle_remains_available(bot):
+    domestic = {"domain": "publisher.vn", "vn": True, "gnews": True}
+    international = {"domain": "publisher.example", "vn": False, "gnews": True}
+    assert bot.scope_ok(domestic, {"vn": False, "intl": True}) is False
+    assert bot.scope_ok(international, {"vn": True, "intl": False}) is False
 
 
-def test_cambodia_topic_has_no_vietnamese_press_in_direct_feeds():
-    topic = sources.TOPICS["campuchia"]
-    configured = topic.get("feeds", []) + topic.get("filtered_feeds", [])
-    for configured_url in configured:
-        url = configured_url.removeprefix("src:")
-        if not url.startswith(("http://", "https://")):
-            continue
-        domain = (urlsplit(url).hostname or "").lower()
-        assert domain not in VIETNAMESE_PRESS_DOMAINS, (configured_url, domain)
+def test_global_domain_denylist_is_removed_and_reputation_metadata_is_non_blocking(bot):
+    assert not hasattr(sources, "BLOCK_DOMAINS")
+    assert hasattr(sources, "TRUSTED_DOMAINS")
+    item = {"domain": "unknown-publisher.example", "vn": False, "gnews": True}
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
+
+def test_mbc_youtube_feed_passes_topic_filter_and_event_dedupe_still_works(bot, monkeypatch):
+    now = 1_800_000_000
+    feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"
+    assert feed in sources.TOPICS["campuchia"]["filtered_feeds"]
+    assert "캄보디아" in sources.TOPICS["campuchia"]["filter"]
+
+    story = {
+        "id": "mbc-video-1",
+        "title": "한국인 범죄 집중 단속… 캄보디아 김창룡 대사, 온라인 스캠 성과 보고",
+        "desc": "캄보디아 주재 김창룡 대사가 온라인 스캠 대응 성과를 보고했다.",
+        "domain": "youtube.com",
+        "source": "MBC Gangwon Yeongdong",
+        "link": "https://www.youtube.com/watch?v=example",
+        "ts": now,
+        "vn": False,
+        "gnews": False,
+        "lang": "ko",
+    }
+    monkeypatch.setattr(bot, "eff_topics", lambda _chat: ["campuchia"])
+    chat = {
+        "scope": {"vn": True, "intl": True, "trusted": True},
+        "langs": [],
+        "keywords": [],
+        "sources": [],
+    }
+
+    subscriptions = bot.chat_subs(chat, {feed: [story]}, now=now)
+    assert subscriptions[0][2] == [story]
+
+    unrelated = {
+        **story,
+        "id": "mbc-local-news",
+        "title": "강릉시 도로 보수 공사와 지역 행사 안내",
+        "desc": "지역 생활 뉴스",
+    }
+    assert bot.collect_topic("campuchia", {feed: [unrelated]}, now) == []
+
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries: (entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _recent: (entries, []))
+    state = {"_id": "test", "titles": [], "sent": {}}
+    first = bot.filter_new(state, {}, [(story, {"t:campuchia"})], now)
+    assert len(first) == 1
+
+    state["titles"] = [[list(bot.title_tokens(story["title"])), now, story["title"]]]
+    duplicate = {**story, "id": "mbc-video-duplicate"}
+    second = bot.filter_new(state, {}, [(duplicate, {"t:campuchia"})], now + 1)
+    assert second == []
+    assert state["sent"]["mbc-video-duplicate"] == now + 1
 
 
-def test_cambodia_google_news_queries_do_not_target_vietnamese_press():
-    topic = sources.TOPICS["campuchia"]
-    queries = []
-    for key in ("gnews", "gnews_en", "gnews_th"):
-        queries.extend(topic.get(key, []))
-    for query in queries:
-        for domain in re.findall(r"site:([a-z0-9.-]+)", query.lower()):
-            assert domain not in VIETNAMESE_PRESS_DOMAINS, (query, domain)
+def test_custom_source_receive_all_is_not_hard_blocked_by_domain(bot, monkeypatch):
+    url = "https://vnexpress.net/rss"
+    item = {"domain": "vnexpress.net", "vn": True, "title": "Cambodia border report"}
+    monkeypatch.setattr(bot, "eff_topics", lambda _c: [])
+    monkeypatch.setattr(bot, "fresh", lambda _item, _now, _max_age=None: True)
+    chat = {
+        "langs": [],
+        "scope": {"vn": False, "intl": False, "trusted": True},
+        "keywords": [],
+        "sources": [{"url": url, "name": "Custom source", "all": True}],
+    }
 
+    subs = bot.chat_subs(chat, {"src:" + url: [item]}, now=1_800_000_000)
 
-def test_non_vn_aggregators_remain_explicitly_blocked():
-    blocked = {domain.lower() for domain in sources.BLOCK_DOMAINS}
-    assert {"baomoi.com", "soha.vn", "kenh14.vn", "24h.com.vn"} <= blocked
-
-
+    assert len(subs) == 1
+    assert subs[0][2] == [item]

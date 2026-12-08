@@ -20,7 +20,7 @@ TOPICS = {
         "name": "🇰🇭 Campuchia: chính trị – quân sự – ngoại giao – kinh tế",
         # Nguồn chuyên về Campuchia: lấy HẾT, để AI lọc đúng 4 mảng (không lọc bằng chữ -> không sót)
         "feeds": ["px:docho", "src:https://www.freshnewsasia.com/", "src:https://freshnews.com.kh/", "src:https://www.akp.gov.kh/rss.xml",
-                  "src:https://www.dap-news.com/", "src:https://www.kampucheathmey.com/",
+                  "src:https://www.dap-news.com/", "src:https://www.kampucheathmey.com/", "src:https://en.kampucheathmey.com/",
                   "src:https://thmeythmey.com/", "src:https://kohsantepheapdaily.com.kh/",
                   "src:https://www.postkhmer.com/", "src:https://www.cnc.com.kh/",
                   "src:https://www.khmertimeskh.com/",
@@ -28,16 +28,22 @@ TOPICS = {
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
         # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
-                           "https://www.straitstimes.com/news/asia/rss.xml"],
+                           "https://www.straitstimes.com/news/asia/rss.xml",
+                           # MBC Gangwon Yeongdong – kênh tin chính thức, RSS YouTube theo channel ID xác minh.
+                           "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"],
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
-                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា"],
+                   "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",
+                   "캄보디아", "캄보디아 대사", "김창룡", "온라인 스캠", "온라인 사기",
+                   # Bổ sung 08/12/2026: tên lãnh đạo/dự án bằng Khmer, Thái, Trung để cổng từ khóa không loại nhầm tin không ghi chữ "Campuchia"
+                   "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្តេចតេជោ", "សម្ដេចតេជោ", "ហ្វូណនតេជោ", "ហ្វូណន តេជោ", "ព្រះវិហារ",
+                   "ฟูนัน เตโช", "泰柬", "柬泰", "扶南"],
         "gnews": [],
         "gnews_en": ["site:mfaic.gov.kh", "site:thaigov.go.th Cambodia", "site:khmertimeskh.com", "site:kiripost.com", "site:misti.gov.kh", "site:phnompenhpost.com", "site:freshnewsasia.com", "site:freshnews.com.kh", "Cambodia site:asean.org", "Cambodia site:nationthailand.com", "Cambodia site:en.thairath.co.th", "site:en.kampucheathmey.com", "Cambodia site:thestar.com.my", "Cambodia site:scmp.com", "Cambodia site:en.yna.co.kr", "Cambodia site:english.news.cn", "Cambodia site:adb.org", "Cambodia politics", "Cambodia military", "Cambodia royal decree", "Cambodia sub-decree", "Cambodia appoints minister", "Cambodia military appointment general", "Cambodia cabinet reshuffle", "Thailand army chief reshuffle", "Thai military reshuffle", "Cambodia Thailand border", "Hun Manet", "site:afp.com Cambodia", "Cambodia site:eng.mod.gov.cn", "Cambodia site:mea.gov.in", "Cambodia site:mid.ru", "Cambodia site:consilium.europa.eu", "Cambodia site:mofa.gov.sg",
                      "Hun Sen", "Cambodia economy", "Cambodia foreign minister", "Cambodia China", "Ream naval base",
                      "Thailand Cambodia ceasefire", "ASEAN observers Cambodia Thailand", "Thai army Cambodia",
                      "Cambodia Thailand mediation Malaysia", "ADB Cambodia loan", "World Bank Cambodia financing",
-                     "Cambodia trade customs", "Cambodia scam centers", "Cambodia human trafficking report", "Cambodia Tier 3 trafficking", "Cambodia sanctions Treasury", "US State Department Cambodia", "Cambodia cyber scam crackdown", "Cambodia European Union", "Cambodia UN human rights", "Cambodia FATF", "ADB approves Cambodia", "ADB Cambodia grant", "Cambodia development assistance aid", "Cambodia (site:state.gov OR site:treasury.gov OR site:justice.gov OR site:fincen.gov OR site:usembassy.gov OR site:whitehouse.gov OR site:congress.gov)", "Cambodia (site:un.org OR site:ohchr.org OR site:unodc.org OR site:icj-cij.org OR site:interpol.int OR site:fatf-gafi.org)", "Cambodia (site:adb.org OR site:imf.org OR site:worldbank.org OR site:aiib.org)", "Cambodia (site:eeas.europa.eu OR site:europa.eu OR site:europarl.europa.eu OR site:gov.uk OR site:diplomatie.gouv.fr OR site:auswaertiges-amt.de)", "Cambodia (site:bangkokpost.com OR site:khaosodenglish.com OR site:thaipbsworld.com OR site:thethaiger.com OR site:thaienquirer.com OR site:pattayamail.com)", "Cambodia (site:asia.nikkei.com OR site:thediplomat.com OR site:scmp.com OR site:channelnewsasia.com OR site:straitstimes.com OR site:aljazeera.com)", "Cambodia (site:reuters.com OR site:apnews.com OR site:bbc.com OR site:voanews.com OR site:rfa.org OR site:southeastasiaglobe.com)", "Cambodia (site:nytimes.com OR site:washingtonpost.com OR site:wsj.com OR site:cnn.com OR site:npr.org OR site:bloomberg.com)", "Cambodia (site:politico.com OR site:axios.com OR site:thehill.com OR site:cbsnews.com OR site:nbcnews.com OR site:foxnews.com OR site:usatoday.com)", "Cambodia (site:chinadaily.com.cn OR site:globaltimes.cn OR site:cgtn.com OR site:xinhuanet.com OR site:news.cn OR site:ecns.cn OR site:peopledaily.com.cn)", "Cambodia (site:cambodianess.com OR site:cambojanews.com OR site:kiripost.com OR site:cambodiadaily.com OR site:vodhotnews.com OR site:voakhmer.com)", "Cambodia (site:fmprc.gov.cn OR site:gov.cn OR site:mofa.go.jp OR site:go.jp OR site:mofa.go.kr OR site:dfat.gov.au OR site:mea.gov.in OR site:kln.gov.my OR site:mfa.gov.sg OR site:mfa.go.th OR site:thaigov.go.th OR site:mofa.gov.vn)", "Thailand Cambodia security (site:rta.mi.th OR site:dsi.go.th)", "Thailand Cambodia trade (site:moc.go.th OR site:mof.go.th)", "Cambodia (site:mosvy.gov.kh OR site:mowa.gov.kh OR site:inspection.gov.kh OR site:ncdm.gov.kh OR site:mcs.gov.kh)", "Cambodia human trafficking victims rehabilitation (site:mosvy.gov.kh OR site:ncct.gov.kh)", "Cambodia displaced people border (site:ncdm.gov.kh OR site:interior.gov.kh OR site:pressocm.gov.kh)", "Thailand Cambodia border security (site:moi.go.th OR site:isoc.go.th OR site:rta.mi.th OR site:dsi.go.th)", "Cambodia water resources Mekong (site:mowram.gov.kh)", "Cambodia anti-drug trafficking (site:nacd.gov.kh)", "Thailand Cambodia border national security (site:nsc.go.th)", "Thailand Cambodia money laundering scam centers (site:amlo.go.th)", "Cambodia (site:phnompenhpost.com)"],
+                     "Cambodia trade customs", "Cambodia scam centers", "Cambodia human trafficking report", "Cambodia Tier 3 trafficking", "Cambodia sanctions Treasury", "US State Department Cambodia", "Cambodia cyber scam crackdown", "Cambodia European Union", "Cambodia UN human rights", "Cambodia FATF", "ADB approves Cambodia", "ADB Cambodia grant", "Cambodia development assistance aid", "Cambodia (site:state.gov OR site:treasury.gov OR site:justice.gov OR site:fincen.gov OR site:usembassy.gov OR site:whitehouse.gov OR site:congress.gov)", "Cambodia (site:un.org OR site:ohchr.org OR site:unodc.org OR site:icj-cij.org OR site:interpol.int OR site:fatf-gafi.org)", "Cambodia (site:adb.org OR site:imf.org OR site:worldbank.org OR site:aiib.org)", "Cambodia (site:eeas.europa.eu OR site:europa.eu OR site:europarl.europa.eu OR site:gov.uk OR site:diplomatie.gouv.fr OR site:auswaertiges-amt.de)", "Cambodia (site:bangkokpost.com OR site:khaosodenglish.com OR site:thaipbsworld.com OR site:thethaiger.com OR site:thaienquirer.com OR site:pattayamail.com)", "Cambodia (site:asia.nikkei.com OR site:thediplomat.com OR site:scmp.com OR site:channelnewsasia.com OR site:straitstimes.com OR site:aljazeera.com)", "Cambodia (site:reuters.com OR site:apnews.com OR site:bbc.com OR site:voanews.com OR site:rfa.org OR site:southeastasiaglobe.com)", "Cambodia (site:nytimes.com OR site:washingtonpost.com OR site:wsj.com OR site:cnn.com OR site:npr.org OR site:bloomberg.com)", "Cambodia (site:politico.com OR site:axios.com OR site:thehill.com OR site:cbsnews.com OR site:nbcnews.com OR site:foxnews.com OR site:usatoday.com)", "Cambodia (site:chinadaily.com.cn OR site:globaltimes.cn OR site:cgtn.com OR site:xinhuanet.com OR site:news.cn OR site:ecns.cn OR site:peopledaily.com.cn)", "Cambodia (site:cambodianess.com OR site:cambojanews.com OR site:kiripost.com OR site:cambodiadaily.com OR site:vodhotnews.com OR site:voakhmer.com)", "Cambodia (site:fmprc.gov.cn OR site:gov.cn OR site:mofa.go.jp OR site:go.jp OR site:mofa.go.kr OR site:dfat.gov.au OR site:mea.gov.in OR site:kln.gov.my OR site:mfa.gov.sg OR site:mfa.go.th OR site:thaigov.go.th OR site:mofa.gov.vn)", "Thailand Cambodia security (site:rta.mi.th OR site:dsi.go.th)", "Thailand Cambodia trade (site:moc.go.th OR site:mof.go.th)", "Cambodia (site:mosvy.gov.kh OR site:mowa.gov.kh OR site:inspection.gov.kh OR site:ncdm.gov.kh OR site:mcs.gov.kh)", "Cambodia human trafficking victims rehabilitation (site:mosvy.gov.kh OR site:ncct.gov.kh)", "Cambodia displaced people border (site:ncdm.gov.kh OR site:interior.gov.kh OR site:pressocm.gov.kh)", "Thailand Cambodia border security (site:moi.go.th OR site:isoc.go.th OR site:rta.mi.th OR site:dsi.go.th)", "Cambodia water resources Mekong (site:mowram.gov.kh)", "Cambodia anti-drug trafficking (site:nacd.gov.kh)", "Thailand Cambodia border national security (site:nsc.go.th)", "Thailand Cambodia money laundering scam centers (site:amlo.go.th)", "Cambodia (site:phnompenhpost.com)", "Cambodia site:pm.gc.ca", "Cambodia site:elysee.fr", "Cambodia site:francophonie.org"],
         "gnews_th": ["กัมพูชา", "ชายแดนไทยกัมพูชา", "ฮุน มาเนต", "ฮุน เซน", "ทหารกัมพูชา", "หยุดยิง กัมพูชา",
                      "GBC RBC JBC กัมพูชา", "กองทัพภาคที่ 2 กัมพูชา", "ช่องบก ด่านชายแดน", "ทุ่นระเบิด ชายแดน", "โผทหาร", "แต่งตั้ง ผบ.ทบ.", "โยกย้ายนายพล",
                      "กัมพูชา (site:thairath.co.th OR site:matichon.co.th OR site:khaosod.co.th OR site:thaipbs.or.th OR site:dailynews.co.th OR site:bangkokbiznews.com)",
@@ -187,8 +193,8 @@ TOPICS = {
     },
 }
 
-# Các tên miền được coi là "báo chính thống" khi lấy tin qua Google News.
-# Bài từ trang KHÔNG nằm trong danh sách này sẽ bị bỏ qua (nếu TRUSTED_ONLY=1).
+# Metadata nhận diện các nhà xuất bản đã được xác minh/uy tín để phục vụ phân tích nguồn.
+# Danh sách này TUYỆT ĐỐI KHÔNG được dùng để chặn hoặc loại bài viết.
 TRUSTED_DOMAINS = [
     # Quốc tế
     "bbc.com", "bbc.co.uk", "rfi.fr", "voatiengviet.com",
@@ -221,6 +227,7 @@ TRUSTED_DOMAINS = [
     "kyodonews.net", "yna.co.kr", "chosun.com", "joongang.co.kr", "hani.co.kr", "ria.ru", "rbc.ru", "kommersant.ru",
     "interfax.ru", "lefigaro.fr", "liberation.fr", "spiegel.de", "faz.net", "elpais.com", "bbc.com",
 ]
+
 
 
 # =====================================================================================
@@ -301,7 +308,11 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Quốc phòng Thái Lan", "url": "https://www.mod.go.th/"},
 
     {"name": "Cục Hải quan Thái Lan", "url": "https://www.customs.go.th/"},
+    # Danh mục tin trực tiếp; trang chủ có thể trả 403 từ runner.
+    {"name": "Cục Hải quan Thái Lan – tin mới (TH)", "url": "https://www.customs.go.th/th/what-s-new"},
     {"name": "Ngân hàng Trung ương Thái Lan (BOT)", "url": "https://www.bot.or.th/"},
+    # Danh mục tin và thông cáo của BOT, thay vì chỉ poll trang chủ JS.
+    {"name": "Ngân hàng Trung ương Thái Lan – tin tức", "url": "https://www.bot.or.th/th/news-and-media/news.html"},
     # Direct polling đã kiểm tra robots + HTML parser ngày 29/11/2026.
     {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/en/"},
     {"name": "Cảnh sát Hoàng gia Thái Lan", "url": "https://royalthaipolice.go.th/th/main"},
@@ -342,8 +353,13 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "ASEAN – News (RSS)", "url": "https://asean.org/category/news/feed/"},
     {"name": "ADB – tin Campuchia", "url": "https://www.adb.org/where-we-work/cambodia"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
+    # Các đầu mối quốc tế có giá trị đã xuất hiện trong bộ sự kiện đối chứng; fetcher vẫn phải tự kiểm tra robots.
+    {"name": "GDCE – Cổng thống kê thương mại quốc tế", "url": "https://stats.customs.gov.kh/en"},
+    {"name": "Phủ Tổng thống Pháp – Élysée", "url": "https://www.elysee.fr/en"},
+    {"name": "Tổ chức Quốc tế Pháp ngữ (OIF)", "url": "https://www.francophonie.org/"},
+    {"name": "Thủ tướng Canada – RSS tin tức", "url": "https://pm.gc.ca/en/news.rss"},
 ]
-OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
+OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org", "elysee.fr", "francophonie.org", "pm.gc.ca"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
 MAINSTREAM_KH = ["freshnewsasia.com", "freshnews.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com",
                  "kohsantepheapdaily.com.kh", "postkhmer.com", "cnc.com.kh", "khmertimeskh.com",
                  "phnompenhpost.com", "cambodianess.com", "cambojanews.com", "kiripost.com", "tvk.gov.kh",
@@ -360,12 +376,6 @@ STATEMENT_WORDS = ["សេចក្តីថ្លែងការណ៍", "ស�
                    "សេចក្តីជូនដំណឹង", "សេចក្ដីជូនដំណឹង", "ព្រឹត្តិបត្រព័ត៌មាន", "សេចក្តីប្រកាស", "សារលិខិត",
                    "ថ្លែងការណ៍រួម", "press release", "statement", "joint statement", "communiqué", "announcement",
                    "thông cáo", "tuyên bố chung", "แถลงการณ์", "ประกาศ", "声明", "公告", "新闻公报"]
-
-# Khi bật "chỉ báo uy tín": chặn mạng xã hội & trang tổng hợp lại tin của báo khác
-BLOCK_DOMAINS = ["facebook.com", "fb.com", "fb.watch", "headtopics.com", "today.line.me", "line.me",
-                 "msn.com", "yahoo.com", "newsbreak.com", "flipboard.com", "youtube.com", "tiktok.com",
-                 "x.com", "twitter.com", "instagram.com", "pinterest.com", "scribd.com", "ground.news",
-                 "news.google.com", "inf.news", "baomoi.com", "24h.com.vn", "soha.vn", "kenh14.vn"]
 
 # Kênh Telegram: bot gợi ý tìm theo các tên này (chỉ nên thêm kênh có dấu ✔️ chính thức / đúng tên cơ quan)
 TG_PRESET_SEARCHES = ["Hun Manet", "Hun Sen", "Fresh News", "MFAIC", "Ministry of Foreign Affairs Cambodia",
@@ -396,12 +406,14 @@ PROBATION_URLS = ['https://freshnews.com.kh/', 'https://kh.usembassy.gov/', 'htt
 
 
 # Cơ quan / tổ chức NƯỚC NGOÀI: nguồn được tin cậy về xuất xứ; nội dung vẫn phải qua bộ lọc liên quan để loại tin nội địa không thuộc phạm vi.
-FOREIGN_OFFICIAL_DOMAINS = ['state.gov', 'treasury.gov', 'justice.gov', 'fincen.gov', 'usembassy.gov', 'whitehouse.gov', 'congress.gov', 'un.org', 'ohchr.org', 'unodc.org', 'icj-cij.org', 'interpol.int', 'fatf-gafi.org', 'adb.org', 'imf.org', 'worldbank.org', 'aiib.org', 'eeas.europa.eu', 'europa.eu', 'europarl.europa.eu', 'gov.uk', 'diplomatie.gouv.fr', 'auswaertiges-amt.de', 'fmprc.gov.cn', 'gov.cn', 'mofa.go.jp', 'go.jp', 'mofa.go.kr', 'dfat.gov.au', 'mea.gov.in', 'kln.gov.my', 'mfa.gov.sg', 'mfa.go.th', 'thaigov.go.th', 'moi.go.th', 'isoc.go.th', 'nsc.go.th', 'dsi.go.th', 'amlo.go.th', 'royalthaipolice.go.th', 'oncb.go.th', 'customs.go.th', 'bot.or.th', 'moc.go.th', 'mof.go.th', 'rta.mi.th']
+FOREIGN_OFFICIAL_DOMAINS = ['state.gov', 'treasury.gov', 'justice.gov', 'fincen.gov', 'usembassy.gov', 'whitehouse.gov', 'congress.gov', 'un.org', 'ohchr.org', 'unodc.org', 'icj-cij.org', 'interpol.int', 'fatf-gafi.org', 'adb.org', 'imf.org', 'worldbank.org', 'aiib.org', 'eeas.europa.eu', 'europa.eu', 'europarl.europa.eu', 'gov.uk', 'diplomatie.gouv.fr', 'auswaertiges-amt.de', 'fmprc.gov.cn', 'gov.cn', 'mofa.go.jp', 'go.jp', 'mofa.go.kr', 'dfat.gov.au', 'mea.gov.in', 'kln.gov.my', 'mfa.gov.sg', 'mfa.go.th', 'thaigov.go.th', 'moi.go.th', 'isoc.go.th', 'nsc.go.th', 'dsi.go.th', 'amlo.go.th', 'royalthaipolice.go.th', 'oncb.go.th', 'customs.go.th', 'bot.or.th', 'moc.go.th', 'mof.go.th', 'rta.mi.th', 'elysee.fr', 'francophonie.org', 'pm.gc.ca']
 
 
 # Kênh Telegram CÔNG KHAI đọc qua t.me/s/<tên> (web_reader.py) – đã kiểm chứng 21/11/2026, không cần tài khoản phụ.
 # official=True: nguồn chính thức; False: báo chí. Chỉ nạp 1 lần vào state["channels"] khi bot chưa có kênh nào.
 DEFAULT_CHANNELS = [
+    # AKP News – kênh công khai đã xác minh liên kết ngược về akp.gov.kh.
+    {"u": "TheAKP", "title": "AKP News – Thông tấn xã Campuchia", "official": True},
     {"u": "modgovkhm", "title": "Bộ Quốc phòng Campuchia", "official": True},
     {"u": "moi_news", "title": "Bộ Nội vụ Campuchia", "official": True},
     {"u": "MFAICNEWS", "title": "Bộ Ngoại giao Campuchia (MFAIC)", "official": True},
@@ -427,4 +439,7 @@ DEFAULT_CHANNELS = [
     {"u": "freshnewsasia", "title": "Fresh News (Khmer)", "official": False},
     {"u": "freshnewsinternational", "title": "Fresh News English", "official": False},
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},
+    # RFI Khmer: kênh công khai có dấu xác minh, nguồn báo chí quốc tế độc lập.
+    {"u": "RFI_Km", "title": "RFI Khmer", "official": False},
+    {"u": "kohsantepheapdaily", "title": "Koh Santepheap Daily", "official": False},
 ]

@@ -158,3 +158,26 @@ def test_legacy_state_migration_adds_verified_media_channels(bot, monkeypatch, t
     usernames_again = [c["u"].lower() for c in st_again["channels"]]
     assert expected <= set(usernames_again)
     assert len(usernames_again) == len(set(usernames_again))
+
+
+def test_legacy_state_migration_adds_rfi_khmer_channel_once(bot, monkeypatch, tmp_path):
+    import json
+
+    state_path = tmp_path / "legacy-rfi-state.json"
+    state_path.write_text(
+        json.dumps({"channels": [{"u": "moi_news", "title": "MOI"}], "meta": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_path))
+
+    st = bot.load_state()
+    usernames = [c["u"].lower() for c in st["channels"]]
+    expected = {"rfi_km", "kohsantepheapdaily", "mefcambodia", "modgovkhm"}
+    assert expected <= set(usernames)
+    assert len(usernames) == len(set(usernames))
+    assert st["meta"]["seed_khmer_media_channels_20261208"] == 1
+    assert st["meta"]["seed_mef_mod_channels_20261208"] == 1
+
+    st_again = bot.load_state()
+    usernames_again = [c["u"].lower() for c in st_again["channels"]]
+    assert all(usernames_again.count(username) == 1 for username in expected)
