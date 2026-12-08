@@ -68,3 +68,14 @@ def test_large_counts_are_not_routine_cases(bot):
                                    "Thai commander says no escalation planned after meeting"])
 def test_more_protected_signals_go_to_review(bot, title):
     assert bot.fallback_decision(item(title)) in ("KEEP", "REVIEW")
+
+
+def test_strong_signal_not_blocked_by_routine_word(bot):
+    assert bot.fallback_decision(item("Prisoners of war list exchanged, Red Cross says")) == "REVIEW"
+    assert bot.fallback_decision(item("Garden festival opens near the Thai border")) == "DROP"
+    assert bot.fallback_decision(item("Army band performs at tourism festival in Battambang")) == "DROP"
+
+
+def test_large_rescue_goes_to_review(bot):
+    assert bot.fallback_decision(item("Police free 80 migrant workers held in trafficking ring")) == "REVIEW"
+    assert bot.fallback_decision(item("Woman rescued from trafficking in Kandal")) == "DROP"

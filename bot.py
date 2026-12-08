@@ -3642,6 +3642,15 @@ PROTECTED_SIGNAL_RE = re.compile(
 )
 
 
+STRONG_SIGNAL_RE = re.compile(
+    r"\b(?:ceasefire|cease-fire|pows?|prisoners? of war|missing soldiers?|detained soldiers?|troops?|tanks?|artillery)\b"
+    r"|បទឈប់បាញ់|หยุดยิง|เชลยศึก|停火|战俘"
+)
+LARGE_RESCUE_RE = re.compile(
+    r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b"
+)
+
+
 def fallback_decision(it):
     """Quyết định dự phòng 3 trạng thái khi AI không khả dụng: 'KEEP' | 'REVIEW' | 'DROP'.
     fallback_ok (bool) giữ nguyên để không phá lời gọi và test hiện có. Tín hiệu biên giới/quân sự/ngừng bắn
@@ -3652,7 +3661,11 @@ def fallback_decision(it):
             or is_routine_scam_enforcement(it) or is_greeting_only(it)):
         return "DROP"
     text = _cambo_text(it)
-    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS):
+    # Quy mô lớn (từ 20 người) trong vụ buôn người/giải cứu: có tín hiệu hệ thống, không phải vụ lẻ.
+    if LARGE_RESCUE_RE.search(text) and re.search(r"traffick|scam|fraud|buôn người|lừa đảo", text):
+        return "REVIEW"
+    # Từ thường kỳ (festival, tourism, red cross...) chặn tín hiệu yếu, nhưng không chặn tín hiệu mạnh (POW, ngừng bắn, quân áp sát).
+    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS) and not STRONG_SIGNAL_RE.search(text):
         return "DROP"
     return "REVIEW" if PROTECTED_SIGNAL_RE.search(text) else "DROP"
 
