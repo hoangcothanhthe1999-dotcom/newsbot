@@ -10,7 +10,7 @@ import json
 import re
 import unicodedata
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 WEEKDAYS_VI = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật"]
 MAX_PAST_DAYS = 90        # sự kiện cách ngày đăng quá 90 ngày về trước: coi là AI nhầm
@@ -69,7 +69,7 @@ def build_prompt(entries):
 def _parse_day(s):
     s = str(s or "").strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-        return datetime.strptime(s, "%Y-%m-%d").date(), "day"
+        return date.fromisoformat(s), "day"
     if re.fullmatch(r"\d{4}-\d{2}", s):
         y, m = int(s[:4]), int(s[5:7])
         if not 1 <= m <= 12:
