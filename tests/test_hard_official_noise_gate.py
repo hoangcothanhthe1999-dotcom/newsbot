@@ -50,3 +50,21 @@ def test_border_story_remains_automatic_keep():
         "Cambodia-Thailand border talks focus on ceasefire implementation",
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is True
+
+def test_country_or_source_context_alone_does_not_hard_bypass():
+    thai_official = _official("Thailand announces a routine government meeting")
+    thai_official["domain"] = "thaigov.go.th"
+    assert bot.hard_official(thai_official) is False
+
+    cambodian_official = _official("ថៃរៀបចំកិច្ចប្រជុំរដ្ឋាភិបាលជាប្រចាំ")
+    assert bot.hard_official(cambodian_official) is False
+
+    non_official_border_mention = _official("Cambodia border mentioned in a general opinion column")
+    non_official_border_mention["domain"] = "freshnews.com.kh"
+    assert bot.hard_official(non_official_border_mention) is False
+
+
+def test_leader_and_ceremony_title_never_auto_kept_without_core_signal():
+    story = _official("Hun Manet attends a festival in Cambodia")
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
