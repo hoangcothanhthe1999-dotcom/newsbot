@@ -424,7 +424,8 @@ def _summary(text):
 
 
 def _cli(*args):
-    return subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", SCRIPT, *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False)
 
 
 def test_e3_dry_run_changes_nothing_and_reports_full_sha256(tmp_path):

@@ -226,8 +226,9 @@ def test_real_process_log_and_exception_output_has_no_credentials(tmp_path):
     env = dict(os.environ, TELEGRAM_BOT_TOKEN="123456:FAKE-TOKEN_abcDEF", PYTHONPATH=ROOT,
                STATE_FILE=str(tmp_path / "s.json"), DECISIONS_FILE=str(tmp_path / "d.jsonl"))
     env.pop("GITHUB_ACTIONS", None)
-    r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r})\n{code}"],
-                       capture_output=True, text=True, env=env, cwd=str(tmp_path), timeout=120, check=False)
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", f"import sys; sys.path.insert(0, {ROOT!r})\n{code}"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=env, cwd=str(tmp_path), timeout=120, check=False)
     out = r.stdout + r.stderr
     assert "DONE" in out, out[-500:]
     assert "Lỗi tải" in out and "boom" in out

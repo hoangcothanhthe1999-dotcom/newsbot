@@ -138,6 +138,10 @@ def _credential_end(text, user_start, colon, *, schemeless=False):
     user = text[user_start:colon]
     if not user:
         return None
+    # Windows path ("C:\\users\\a@b.com", "D:/x@y"): drive letter, not credentials.
+    if schemeless and len(user) == 1 and user.isascii() and user.isalpha() \
+            and text[colon + 1:colon + 2] in ("\\", "/"):
+        return None
     for cursor in range(colon + 1, len(text)):
         char = text[cursor]
         if char.isspace() or char in "\"'<>":
@@ -175,7 +179,21 @@ def _scheme_credential_end(text, start):
             if valid_user and separator and cursor + 1 == len(text):
                 malformed_end = cursor + 1
         cursor += 1
-    return malformed_end
+    if malformed_end is not None:
+        return malformed_end
+    return _rfc_authority_userinfo_end(text, start)
+
+
+def _rfc_authority_userinfo_end(text, start):
+    """Fail-closed fallback (GD13-F audit): RFC 3986 authority = up to the first /?# or
+    whitespace; userinfo = everything up to the LAST '@' inside it. Applied regardless of
+    whether the host validates, so an unusual host (bad port, '_', over-long label,
+    malformed IPv4, empty user) never lets 'user:pass@' through to disk or logs."""
+    end = start
+    while end < len(text) and not (text[end].isspace() or text[end] in "/?#\"'<>"):
+        end += 1
+    at = text.rfind("@", start, end)
+    return at + 1 if at >= 0 else None
 
 
 def _url_end(text, start):

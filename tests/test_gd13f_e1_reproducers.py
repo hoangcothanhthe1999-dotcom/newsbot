@@ -163,9 +163,9 @@ _HOST_254 = ".".join(("a" * 63, "b" * 63, "c" * 63, "d" * 62))
         ),
         pytest.param(
             f"https://u:p@{'a' * 64}.example/path",
-            f"https://u:p@{'a' * 64}.example/path",
-            False,
-            id="label-64-octets-rejected",
+            f"https://{'a' * 64}.example/path",
+            True,
+            id="label-64-octets-still-redacted",
         ),
         pytest.param(
             f"https://u:p@{_HOST_253}/path",
@@ -175,9 +175,9 @@ _HOST_254 = ".".join(("a" * 63, "b" * 63, "c" * 63, "d" * 62))
         ),
         pytest.param(
             f"https://u:p@{_HOST_254}/path",
-            f"https://u:p@{_HOST_254}/path",
-            False,
-            id="hostname-254-octets-rejected",
+            f"https://{_HOST_254}/path",
+            True,
+            id="hostname-254-octets-still-redacted",
         ),
         pytest.param(
             f"https://u:p@{_HOST_253}./path",
@@ -189,14 +189,14 @@ _HOST_254 = ".".join(("a" * 63, "b" * 63, "c" * 63, "d" * 62))
         pytest.param("https://u:p@example.test:1/p", "https://example.test:1/p", True, id="port-1"),
         pytest.param("https://u:p@example.test:443/p", "https://example.test:443/p", True, id="port-443"),
         pytest.param("https://u:p@example.test:65535/p", "https://example.test:65535/p", True, id="port-65535"),
-        pytest.param("https://u:p@example.test:65536/p", "https://u:p@example.test:65536/p", False, id="port-65536-rejected"),
-        pytest.param("https://u:p@example.test:/p", "https://u:p@example.test:/p", False, id="empty-port-rejected"),
-        pytest.param("https://u:p@example.test:123456/p", "https://u:p@example.test:123456/p", False, id="long-port-rejected"),
-        pytest.param("https://u:p@example.test:44x/p", "https://u:p@example.test:44x/p", False, id="nonnumeric-port-rejected"),
+        pytest.param("https://u:p@example.test:65536/p", "https://example.test:65536/p", True, id="port-65536-still-redacted"),
+        pytest.param("https://u:p@example.test:/p", "https://example.test:/p", True, id="empty-port-still-redacted"),
+        pytest.param("https://u:p@example.test:123456/p", "https://example.test:123456/p", True, id="long-port-still-redacted"),
+        pytest.param("https://u:p@example.test:44x/p", "https://example.test:44x/p", True, id="nonnumeric-port-still-redacted"),
         pytest.param("https://u:p@192.0.2.10:443/p", "https://192.0.2.10:443/p", True, id="ipv4-port"),
         pytest.param("https://u:p@[2001:db8::1]:443/p", "https://[2001:db8::1]:443/p", True, id="ipv6-port"),
         pytest.param("https://u:p@[2001:db8::1]/p", "https://[2001:db8::1]/p", True, id="ipv6-without-port"),
-        pytest.param("https://u:p@999.1.1.1/p", "https://u:p@999.1.1.1/p", False, id="invalid-ipv4-rejected"),
+        pytest.param("https://u:p@999.1.1.1/p", "https://999.1.1.1/p", True, id="invalid-ipv4-still-redacted"),
         pytest.param(
             "contact:john@example.com; https://u:p@例え.テスト/a?x=1#f, https://v:w@news.example/b.",
             "contact:john@example.com; https://例え.テスト/a?x=1#f, https://news.example/b.",
@@ -241,3 +241,30 @@ def test_gd13f_e1_userinfo_detection_reproducer(value, expected, should_detect):
 
     assert actual == expected
     assert userinfo_scrub.has_userinfo(value) is should_detect
+
+
+# Audit note: the '*-still-redacted' cases above were '*-rejected' (credentials kept) in Step 3G;
+# changed because redaction of a scheme URL must fail closed.
+# ---- GD13-F E1 independent audit (C, 2026-12-08): fail-closed regressions found in Step 3G ----
+# Step 3G validated the host before stripping; an unusual host made scheme URLs keep
+# their credentials. Redaction must fail closed: the RFC 3986 userinfo is removed
+# whether or not the host validates.
+@pytest.mark.parametrize("raw", [
+    "https://:FakePass1@example.com/a",
+    "https://fakeuser:FakePass1@example.com:99999/x",
+    "https://fakeuser:FakePass1@exa_mple.com/x",
+    "https://fakeuser:FakePass1@-bad.example/x",
+    "https://fakeuser:FakePass1@" + "a" * 64 + ".com/x",
+    "https://fakeuser:FakePass1@1.2.3.999/x",
+    "https://fakeuser:FakePass1@\u0661\u0662\u0663.example/x",
+    "https://fakeuser:FakePass1@" + "\u00e9" * 70 + ".com",
+])
+def test_audit_scheme_url_with_invalid_host_still_redacted(raw):
+    out = userinfo_scrub.strip_userinfo_text(raw)
+    assert "FakePass1" not in out
+    assert userinfo_scrub.has_userinfo(raw)
+
+
+@pytest.mark.parametrize("text", ["C:\\users\\a@b.com", "D:/data/x@y.com"])
+def test_audit_windows_drive_path_not_treated_as_credentials(text):
+    assert userinfo_scrub.strip_userinfo_text(text) == text

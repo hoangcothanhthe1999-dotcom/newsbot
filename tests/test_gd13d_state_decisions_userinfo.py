@@ -182,7 +182,8 @@ def _old_file(path):
 
 
 def _run(*args):
-    return subprocess.run([sys.executable, "-I", SCRIPT, *args], capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", SCRIPT, *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False)
 
 
 def test_09_migration_preserves_data(tmp_path):
