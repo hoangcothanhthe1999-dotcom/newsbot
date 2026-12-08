@@ -3712,6 +3712,10 @@ def drop_irrelevant(entries):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
+            # Ứng viên REVIEW (tín hiệu biên giới/quân sự bị loại khi AI hỏng): giữ nguyên hành vi (vẫn loại),
+            # chỉ ghi lý do riêng vào nhật ký quyết định để đo trước khi quyết định giữ lại.
+            if not sk and t == CAMBO_TAG and fallback_decision(it) == "REVIEW":
+                return False, "ai_unavailable_review_candidate"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
         base = "ai_relevant" if sk else "ai_irrelevant"
