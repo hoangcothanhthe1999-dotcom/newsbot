@@ -730,7 +730,8 @@ def health(url):
         return STATE["health"].setdefault(_sk(url), {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
                                                 "last_items": None, "err": "", "skip_until": 0,
                                                 "since": 0, "alerted": False, "last_status": "not_polled",
-                                                "last_note": ""})
+                                                "last_note": "", "first_err": "", "first_err_at": 0,
+                                                "alerted_at": 0})
 
 
 def mark_ok(url, item_count=None):
@@ -738,10 +739,24 @@ def mark_ok(url, item_count=None):
         h = health(url)
         now = time.time()
         h.update(fail=0, last_ok=now, last_attempt=now, err="", skip_until=0, since=0, alerted=False,
-                 last_status="ok", last_note="")
+                 last_status="ok", last_note="", first_err="", first_err_at=0, alerted_at=0)
         if item_count is not None:
             h["last_items"] = max(0, int(item_count))
         h["ok"] = h.get("ok", 0) + 1
+
+
+def _is_deliberate_block(err):
+    """Lỗi do nguồn cố ý chặn (403/401/429, robots, chặn bot): giữ cooldown dài 6 giờ."""
+    e = str(err).lower()
+    return any(k in e for k in ("403", "401", "429", "robots", "bị từ chối", "chặn"))
+
+
+def _is_critical_source(url):
+    """Nguồn chính thức (OFFICIAL_SOURCE_DOMAINS, định nghĩa phía dưới – chỉ dùng lúc chạy)."""
+    raw = _sk(url)
+    m = re.search(r"https?://", raw)
+    dom = domain_of(raw[m.start():]) if m else ""
+    return bool(dom) and domain_in(dom, OFFICIAL_SOURCE_DOMAINS)
 
 
 def mark_fail(url, err, retry_after=None):
@@ -754,8 +769,13 @@ def mark_fail(url, err, retry_after=None):
         h["err"] = _sk(str(err))[:120]   # che TRƯỚC khi cắt: cắt giữa "user:pa|ss@" làm lọt một phần (GD13-E1)
         if not h["since"]:
             h["since"] = time.time()
+            h["first_err"] = h["err"]          # lỗi ĐẦU TIÊN của sự cố, để cảnh báo nhắc lại còn thấy gốc
+            h["first_err_at"] = h["since"]
         # lùi dần: 5, 10, 20, 40 phút … tối đa 6 giờ – không gõ cửa liên tục khi bị từ chối
-        wait = min(6 * 3600, 300 * 2 ** (h["fail"] - 1))
+        cap = 6 * 3600
+        if _is_critical_source(url) and not _is_deliberate_block(h["err"]):
+            cap = 3600   # nguồn chính thức lỗi tạm (timeout/5xx): thử lại ít nhất mỗi giờ
+        wait = min(cap, 300 * 2 ** (h["fail"] - 1))
         if retry_after:
             wait = max(wait, retry_after)
         h["skip_until"] = time.time() + wait
@@ -799,7 +819,7 @@ def resolve_source(url, force=False):
     res = {"type": "page", "url": url, "name": "", "at": time.time()}
     try:
         if not robots_allows(url):
-            raise PermissionError("robots.txt không cho phép theo dõi")
+            raise PermissionError(robots_block_message(url))
         with domain_slot(url):
             resp = robots_get(url, timeout=20, headers={"Accept": "text/html,application/rss+xml,*/*;q=0.8"})
         body = resp.content
@@ -936,7 +956,7 @@ def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
     if not robots_allows(url):
         # Báo lỗi cho fetch_source(); không trả [] vì caller sẽ hiểu nhầm là feed rỗng hợp lệ.
-        raise PermissionError("robots.txt không cho phép theo dõi")
+        raise PermissionError(robots_block_message(url))
     links, text, dom, err = None, "", domain_of(url), None
     try:
         with domain_slot(url):
@@ -1154,7 +1174,7 @@ def fetch_source(home, name=""):
     try:
         if res["type"] == "rss":
             if not robots_allows(res["url"]):
-                error = "robots.txt không cho phép theo dõi RSS endpoint"
+                error = robots_block_message(res["url"], " RSS endpoint")
                 mark_fail(res["url"], error)
                 stat_src("rss:" + res["url"], err=error)
                 raise PermissionError(error)
@@ -2566,6 +2586,15 @@ ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồ
 ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
 _robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
 _article_block = {}           # domain -> thời điểm được thử lại
+_robots_reason = {}           # domain -> "" (cho phép) | "disallow" | "unverifiable:HTTP 403" ...
+
+
+def robots_block_message(url, tail=""):
+    """Nhãn lỗi đúng nguyên nhân: robots.txt CẤM khác với robots.txt KHÔNG TẢI ĐƯỢC (vd Cloudflare 403)."""
+    reason = _robots_reason.get((urlparse(url).netloc or "").lower(), "")
+    if reason.startswith("unverifiable:"):
+        return "robots.txt không xác minh được (" + reason.split(":", 1)[1] + ")" + tail
+    return "robots.txt không cho phép theo dõi" + tail
 
 
 def robots_allows(url):
@@ -2590,13 +2619,17 @@ def robots_allows(url):
                 rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
                 ttl = ROBOTS_CACHE_TTL
+                _robots_reason[dom] = ""
             elif r.status_code in (404, 410):
                 rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
                 ttl = ROBOTS_CACHE_TTL
+                _robots_reason[dom] = ""
             else:
+                _robots_reason[dom] = f"unverifiable:HTTP {r.status_code}"
                 log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
                          dom, r.status_code)
         except Exception as e:
+            _robots_reason[dom] = f"unverifiable:{type(e).__name__}"
             log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
                      dom, type(e).__name__)
         _robots[dom] = (rp, now + ttl)
@@ -2606,7 +2639,9 @@ def robots_allows(url):
     if rp is False:
         return False
     try:
-        return rp.can_fetch(UA, url)
+        allowed = rp.can_fetch(UA, url)
+        _robots_reason[dom] = "" if allowed else "disallow"
+        return allowed
     except Exception as e:
         log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
                  dom, type(e).__name__)
@@ -4403,7 +4438,10 @@ def feed_label(url):
 
 def source_health_alert_message(newly):
     """Tạo cảnh báo chỉ dựa trên lỗi đã ghi nhận; không giả định fallback hoạt động."""
-    labels = [html.escape(feed_label(u)) for u in newly]
+    labels = []
+    for u in newly:
+        first = (STATE["health"].get(u) or {}).get("first_err", "")
+        labels.append(html.escape(feed_label(u)) + (f" — lỗi đầu tiên: {html.escape(first[:60])}" if first else ""))
     shown = labels[:15]
     lst = "\n".join("• " + x for x in shown)
     if len(labels) > len(shown):
@@ -4414,7 +4452,7 @@ def source_health_alert_message(newly):
 
 
 def check_alerts():
-    """Báo cho chủ bot khi 1 nguồn bị chặn liên tục > 3 giờ (mỗi sự cố chỉ báo 1 lần)."""
+    """Báo cho chủ bot khi 1 nguồn bị chặn liên tục > 3 giờ (nguồn thường: 1 lần/sự cố; nguồn chính thức: nhắc lại mỗi 24h)."""
     target = STATE.get("owner") or (min(ALLOWED_USERS) if ALLOWED_USERS else None)
     if not target:
         return
@@ -4424,8 +4462,13 @@ def check_alerts():
         for u, h in STATE["health"].items():
             if now < PROBATION_UNTIL and u[4:] in PROBATION_URLS:
                 continue   # nguồn mới thêm: chưa báo lỗi, đợi bot tự thử
-            if h["fail"] and h["since"] and now - h["since"] > 3 * 3600 and not h.get("alerted"):
+            if not (h["fail"] and h["since"] and now - h["since"] > 3 * 3600):
+                continue
+            repeat = (h.get("alerted") and _is_critical_source(u)
+                      and now - h.get("alerted_at", 0) >= 24 * 3600)   # nguồn chính thức còn lỗi: nhắc lại mỗi 24h
+            if not h.get("alerted") or repeat:
                 h["alerted"] = True
+                h["alerted_at"] = now
                 newly.append(u)
     if AI["ok"] is False and "API key" in AI["status"] and not AI["notified"]:
         AI["notified"] = True
