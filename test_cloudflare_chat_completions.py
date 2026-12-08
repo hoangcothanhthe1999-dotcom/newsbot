@@ -33,12 +33,12 @@ def test_cloudflare_uses_openai_compatible_chat_completions(monkeypatch):
         captured["url"] = url
         captured["kwargs"] = kwargs
         return FakeResponse(
-            {"choices": [{"message": {"content": "{\\"ok\\": true}"}}]}
+            {"choices": [{"message": {"content": "valid output"}}]}
         )
 
     monkeypatch.setattr(bot.requests, "post", fake_post)
 
-    assert bot._cf_call("test prompt") == '{"ok": true}'
+    assert bot._cf_call("test prompt") == "valid output"
     assert captured["url"].endswith("/ai/v1/chat/completions")
     assert captured["kwargs"]["json"]["model"] == bot.CF_MODEL
     assert captured["kwargs"]["json"]["max_tokens"] == 2048
