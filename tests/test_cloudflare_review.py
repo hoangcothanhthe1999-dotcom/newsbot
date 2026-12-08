@@ -62,3 +62,8 @@ def test_cloudflare_error_code_detects_paid_model_requirement():
 
 def test_cloudflare_error_code_handles_invalid_body():
     assert cf.cloudflare_error_code(b"not-json") == ""
+
+
+def test_extract_summary_null_content_reports_finish_reason():
+    null_content = {"choices": [{"message": {"content": None, "reasoning_content": "..."}, "finish_reason": "length"}]}
+    assert cf.extract_summary(null_content) == ("", "null_content_length")

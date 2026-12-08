@@ -335,6 +335,13 @@ def main() -> None:
         if routing_valid
         else "fallback_routing_mismatch"
     )
+    if validation_error == "empty_summary":
+        # Không tầng nào trả được bản soát: nói rõ để không nhầm với "AI trả về rỗng".
+        validation_error = (
+            "all_review_providers_unavailable_or_empty "
+            f"(gemini1={first_outcome}, gemini2={second_outcome}, groq={third_outcome}, "
+            f"openrouter={fourth_outcome}, cloudflare={fifth_outcome})"
+        )
     verdict = (
         parse_verdict(summary)
         if validation_error is None
