@@ -17,7 +17,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
-    mod._test_save_state = mod.save_state
+    setattr(mod, "_test_save_state", mod.save_state)
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(mod, "GEMINI_KEY", "")
@@ -213,7 +213,7 @@ def test_ai_review_queue_survives_state_save_and_reload(bot):
     chat = bot.chat_state("chat-persist")
     chat["ai_review"]["story-persist-1"] = item
 
-    bot._test_save_state()
+    getattr(bot, "_test_save_state")()
     bot.STATE = bot.load_state()
 
     restored = bot.chat_state("chat-persist")
