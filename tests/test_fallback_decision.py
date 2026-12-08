@@ -79,3 +79,14 @@ def test_strong_signal_not_blocked_by_routine_word(bot):
 def test_large_rescue_goes_to_review(bot):
     assert bot.fallback_decision(item("Police free 80 migrant workers held in trafficking ring")) == "REVIEW"
     assert bot.fallback_decision(item("Woman rescued from trafficking in Kandal")) == "DROP"
+
+
+def test_ceremonial_leader_goes_to_ai_not_hard_keep(bot):
+    for t in ("Prime Minister Hun Manet receives Japanese ambassador on courtesy call",
+              "Hun Sen recounts struggle for peace and national unity"):
+        assert bot.pre_decide(bot.CAMBO_TAG, {"title": t, "desc": "", "domain": "", "official": False}) is None
+
+
+def test_leader_with_strong_signal_still_kept(bot):
+    it = {"title": "Hun Manet signs border ceasefire deal in Cambodia", "desc": "", "domain": "", "official": False}
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is True

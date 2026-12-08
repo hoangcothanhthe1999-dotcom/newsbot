@@ -3488,8 +3488,25 @@ def pre_decide(tag, it):
         # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
         if not any(w in text for w in STRONG_CORE_WORDS) and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
             return None
+        if is_ceremonial_leader_item(it) and not any(w in text for w in STRONG_CORE_WORDS):
+            return None
         return True
     return None
+
+
+CEREMONIAL_LEADER_RE = re.compile(
+    r"\b(?:courtesy (?:call|meeting|visit)|receives? (?:the )?(?:\w+\s+){0,2}ambassador|"
+    r"recounts?|reminisces?|commemorat\w*|anniversary of)\b"
+)
+
+
+def is_ceremonial_leader_item(it):
+    """Lãnh đạo + nghi lễ/ngoại giao xã giao không có dấu hiệu nội dung: để AI quyết thay vì giữ thẳng."""
+    title = str(it.get("title", "")).casefold()
+    if not CEREMONIAL_LEADER_RE.search(title):
+        return False
+    evidence = title + " " + str(it.get("desc", ""))[:300].casefold()
+    return not any(m in evidence for m in COURTESY_SUBSTANTIVE_MARKERS)
 
 
 FALLBACK_CAMBODIA_MARKERS = (
@@ -3728,10 +3745,9 @@ def drop_irrelevant(entries):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
-            # Ứng viên REVIEW (tín hiệu biên giới/quân sự bị loại khi AI hỏng): giữ nguyên hành vi (vẫn loại),
-            # chỉ ghi lý do riêng vào nhật ký quyết định để đo trước khi quyết định giữ lại.
+            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): được gửi, ghi lý do riêng để đo.
             if not sk and t == CAMBO_TAG and fallback_decision(it) == "REVIEW":
-                return False, "ai_unavailable_review_candidate"
+                return True, "ai_unavailable_review_keep"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
         base = "ai_relevant" if sk else "ai_irrelevant"
