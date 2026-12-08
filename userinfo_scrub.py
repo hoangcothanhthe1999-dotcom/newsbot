@@ -7,6 +7,7 @@ Khoá dict: GD13-D che cả khoá. Hai khoá khác nhau chỉ vì userinfo (cùn
 và được gộp xác định (xem `_merge`); số khoá trùng ở `SCRUB_STATS["key_collisions"]`, số trường xung đột ở
 `SCRUB_STATS["conflict_fields"]`, giá trị bị thay thế nằm trong `SCRUB_CONFLICTS` (không bị mất).
 """
+import bisect
 import ipaddress
 import math
 import re
@@ -23,6 +24,11 @@ _SCHEMELESS_START = re.compile(
     r"(?<![^\s\"'(\[<,;=])(?P<pre>(?:src|px):)?"
     r"(?P<user>[^\s/?#@=:\"'<>()\[\],;]+):")
 _HOST_TAIL = frozenset("/?# \t\r\n\"'<>),;]}")
+_AT = re.compile("@")
+_COLON = re.compile(":")
+_TOKEN_END = re.compile(r"[\s\"'<>]")         # str.isspace() or a quote/angle bracket
+_USER_BAD = re.compile(r"[\s/?#@\"'<>]")
+_SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.\-]")
 # Kept for bot.py's legacy compatibility imports; stripping is handled by the parser below.
 URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#\s\"'<>]*@")
 URL_USERINFO_BROKEN_RE = re.compile(
@@ -134,54 +140,97 @@ def _bare_label_email(user, host_end, text):
     return normalize(user) in {normalize(label) for label in _BARE_LABELS}
 
 
-def _credential_end(text, user_start, colon, *, schemeless=False):
-    """Find an '@' followed by a plausible host; allow /?# and extra @ in password."""
+class _Scan:
+    """Per-call cache (GD17). Every '@' is host-validated at most once per mode and "first '@' with a valid host
+    at or after i" is answered by bisect, so a hostile string (many schemes and '@' in one token) costs
+    O(n log n) instead of O(n^2). Results are identical to the original character-by-character scan."""
+
+    def __init__(self, text):
+        self.text, self.n = text, len(text)
+        self.ats = [m.start() for m in _AT.finditer(text)]
+        self.colons = [m.start() for m in _COLON.finditer(text)]
+        self.stops = [m.start() for m in _TOKEN_END.finditer(text)]
+        self._next = {}
+
+    @staticmethod
+    def _first(index, lo, hi):
+        k = bisect.bisect_left(index, lo)
+        return index[k] if k < len(index) and index[k] < hi else -1
+
+    def token_end(self, i):
+        """First whitespace or quote/angle bracket at or after ``i`` (where every original scan stopped)."""
+        k = bisect.bisect_left(self.stops, i)
+        return self.stops[k] if k < len(self.stops) else self.n
+
+    def find_at(self, lo, hi):
+        return self._first(self.ats, lo, hi)
+
+    def find_colon(self, lo, hi):
+        return self._first(self.colons, lo, hi)
+
+    def _table(self, bare):
+        table = self._next.get(bare)
+        if table is None:
+            ends = [_host_at(self.text, q + 1, allow_bare_unicode=bare) for q in self.ats]
+            nxt: list[int | None] = [None] * (len(self.ats) + 1)
+            for k in range(len(self.ats) - 1, -1, -1):
+                nxt[k] = k if ends[k] is not None else nxt[k + 1]
+            table = self._next[bare] = (nxt, ends)
+        return table
+
+    def first_valid_at(self, lo, hi, bare):
+        """(position, host_end) of the first '@' in [lo, hi) followed by a valid host, else None."""
+        k = bisect.bisect_left(self.ats, lo)
+        if k >= len(self.ats) or self.ats[k] >= hi:
+            return None
+        nxt, ends = self._table(bare)
+        j = nxt[k]
+        if j is None or self.ats[j] >= hi:
+            return None
+        return self.ats[j], ends[j]
+
+
+def _credential_end(scan, user_start, colon):
+    """Schemeless 'user:pass@host': the first '@' after the colon with a plausible host (the password may hold
+    /?# and extra '@'); None for a drive letter, a contact label before a bare email, or no such '@'."""
+    text = scan.text
     user = text[user_start:colon]
     if not user:
         return None
     # Windows path ("C:\\users\\a@b.com", "D:/x@y"): drive letter, not credentials.
-    if schemeless and len(user) == 1 and user.isascii() and user.isalpha() \
-            and text[colon + 1:colon + 2] in ("\\", "/"):
+    if len(user) == 1 and user.isascii() and user.isalpha() and text[colon + 1:colon + 2] in ("\\", "/"):
         return None
-    for cursor in range(colon + 1, len(text)):
-        char = text[cursor]
-        if char.isspace() or char in "\"'<>":
-            return None
-        if char == "@":
-            host_end = _host_at(text, cursor + 1)
-            if host_end is not None:
-                if schemeless and _bare_label_email(user, host_end, text):
-                    return None
-                return cursor + 1
-    return None
+    hit = scan.first_valid_at(colon + 1, scan.token_end(colon + 1), bare=False)
+    if hit is None or _bare_label_email(user, hit[1], text):
+        return None
+    return hit[0] + 1
 
 
-def _scheme_credential_end(text, start):
-    """Find scheme URL userinfo, including the valid `user@host` form."""
+def _scheme_credential_end(scan, start):
+    """Scheme URL userinfo, including the valid `user@host` form (same result as the GD13-F scan, see _Scan)."""
+    text = scan.text
     authority_host_end = _host_at(text, start, allow_bare_unicode=True)
     if authority_host_end is not None and (
         authority_host_end == len(text) or text[authority_host_end] in "/?#"
     ):
         return None
-    cursor = start
-    malformed_end = None
-    while cursor < len(text):
-        char = text[cursor]
-        if char.isspace() or char in "\"'<>":
-            break
-        if char == "@":
-            credential = text[start:cursor]
-            user, separator, _password = credential.partition(":")
-            valid_user = bool(user) and not any(c.isspace() or c in "/?#@\"'<>" for c in user)
-            host_end = _host_at(text, cursor + 1, allow_bare_unicode=True)
-            if valid_user and host_end is not None:
-                return cursor + 1
+    end = scan.token_end(start)
+    first_at = scan.find_at(start, end)
+    if first_at >= 0:
+        colon = scan.find_colon(start, end)
+        if colon < 0 or first_at < colon:
+            # No ':' before the first '@': only that '@' can have a valid user (any later one has '@' in its user).
+            if first_at > start and not _USER_BAD.search(text, start, first_at):
+                hit = scan.first_valid_at(first_at, first_at + 1, bare=True)
+                if hit is not None:
+                    return hit[0] + 1
+        elif colon > start and not _USER_BAD.search(text, start, colon):
+            hit = scan.first_valid_at(first_at, end, bare=True)
+            if hit is not None:
+                return hit[0] + 1
             # Retain the old redaction guarantee for malformed scheme URLs ending at '@'.
-            if valid_user and separator and cursor + 1 == len(text):
-                malformed_end = cursor + 1
-        cursor += 1
-    if malformed_end is not None:
-        return malformed_end
+            if end == len(text) and text.endswith("@"):
+                return end
     return _rfc_authority_userinfo_end(text, start)
 
 
@@ -197,31 +246,60 @@ def _rfc_authority_userinfo_end(text, start):
     return at + 1 if at >= 0 else None
 
 
-def _url_end(text, start):
-    for end in range(start, len(text)):
-        if text[end].isspace() or text[end] in "\"'<>":
-            return end
-    return len(text)
+def _scheme_matches(text):
+    """Same matches as ``_SCHEME.finditer(text)`` without its O(n^2) retries on long [a-z0-9+.-] runs: find each
+    '://' and try the regex only at start positions inside the scheme-character run that ends there."""
+    out, floor, pos = [], 0, 0
+    while True:
+        sep = text.find("://", pos)
+        if sep < 0:
+            return out
+        run = sep
+        while run > floor and _SCHEME_CHAR.match(text, run - 1):
+            run -= 1
+        for j in range(run, sep):
+            m = _SCHEME.match(text, j)
+            if m is not None:
+                out.append(m)
+                floor = m.end()
+                break
+        pos = sep + 1
 
 
 def _strip_userinfo(text):
-    spans, url_ranges = [], []
-    for scheme in _SCHEME.finditer(text):
+    scan = _Scan(text)
+    spans, ranges = [], []
+    for scheme in _scheme_matches(text):
         start = scheme.end()
-        url_ranges.append((scheme.start(), _url_end(text, start)))
-        end = _scheme_credential_end(text, start)
+        url_end = scan.token_end(start)
+        if ranges and scheme.start() <= ranges[-1][1]:
+            ranges[-1][1] = max(ranges[-1][1], url_end)
+        else:
+            ranges.append([scheme.start(), url_end])
+        end = _scheme_credential_end(scan, start)
         if end is not None:
             spans.append((start, end))
+    range_starts = [r[0] for r in ranges]
     for candidate in _SCHEMELESS_START.finditer(text):
-        if any(start <= candidate.start() < end for start, end in url_ranges):
+        k = bisect.bisect_right(range_starts, candidate.start()) - 1
+        if k >= 0 and candidate.start() < ranges[k][1]:
             continue
         if candidate.group("pre") and text[candidate.end():candidate.end() + 2] == "//":
             continue
         start, colon = candidate.start("user"), candidate.end() - 1
-        end = _credential_end(text, start, colon, schemeless=True)
+        end = _credential_end(scan, start, colon)
         if end is not None:
             spans.append((start, end))
-    for start, end in reversed(spans):
+    # GD17: remove right to left in POSITION order, overlapping spans merged. The old code removed scheme spans and
+    # schemeless spans as two separately ordered groups, so a schemeless credential before a scheme URL shifted
+    # the indices: the second password stayed in the output and unrelated text was cut.
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    for start, end in reversed(merged):
         text = text[:start] + text[end:]
     return text
 
