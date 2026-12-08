@@ -7,29 +7,25 @@ Khoá dict: GD13-D che cả khoá. Hai khoá khác nhau chỉ vì userinfo (cùn
 và được gộp xác định (xem `_merge`); số khoá trùng ở `SCRUB_STATS["key_collisions"]`, số trường xung đột ở
 `SCRUB_STATS["conflict_fields"]`, giá trị bị thay thế nằm trong `SCRUB_CONFLICTS` (không bị mất).
 """
+import ipaddress
 import re
+import unicodedata
 from typing import Any, cast
 
+import idna
+
 # Chỉ đổi chuỗi ĐƯỢC GHI RA; URL không có userinfo giữ nguyên từng ký tự.
+# Parse candidate URL authorities around '@' instead of treating /?# as unconditional
+# delimiters: these characters may occur in unescaped userinfo.
+_SCHEME = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://")
+_SCHEMELESS_START = re.compile(
+    r"(?<![^\s\"'(\[<,;=])(?P<pre>(?:src|px):)?"
+    r"(?P<user>[^\s/?#@=:\"'<>()\[\],;]+):")
+_HOST_TAIL = frozenset("/?# \t\r\n\"'<>),;]}")
+# Kept for bot.py's legacy compatibility imports; stripping is handled by the parser below.
 URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#\s\"'<>]*@")
-# URL hỏng: mật khẩu chứa "/" chưa mã hoá làm urlparse cắt sai (phần "user:pa" bị coi là host:port không hợp lệ)
 URL_USERINFO_BROKEN_RE = re.compile(
     r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#@\s\"'<>:\[\]]+:[^\d/?#@\s\"'<>\]][^?#\s\"'<>]*@")
-
-# URL KHÔNG scheme (GD13-E1): "user:pass@host/path", "user:pass@host:8443", "src:user:pass@host/x".
-# Chỉ nhận khi MỌI điều kiện sau đúng (để không đụng văn bản thường, email, "medium.com/@abc", "mailto:a@b.c"):
-#  - bắt đầu ở đầu chuỗi hoặc sau khoảng trắng / dấu nháy / "(" "[" "<" "," ";" (KHÔNG sau "=", nên tham số query không bị chạm);
-#  - có dạng "user:pass@" (BẮT BUỘC có ":"; "user", "pass" không chứa khoảng trắng và "/" "?" "#"; "pass" được chứa nhiều "@");
-#  - sau "@" cuối cùng là một HOST hợp lệ (tên miền có dấu chấm, localhost, IPv4, [IPv6], hoặc "tên:cổng"), rồi ranh giới từ.
-# Tiền tố khoá nội bộ "src:" / "px:" được giữ nguyên.
-_HOST = (r"(?:\[[0-9A-Fa-f:.]+\](?::\d{1,5})?"
-         r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?::\d{1,5})?"
-         r"|localhost(?::\d{1,5})?"
-         r"|[A-Za-z][A-Za-z0-9-]*:\d{1,5})")
-URL_USERINFO_SCHEMELESS_RE = re.compile(
-    r"(?<![^\s\"'(\[<,;])(?P<pre>(?:src|px):)?"
-    r"(?P<user>[^\s/?#@:\"'<>()\[\],;]+):(?P<pw>[^\s/?#\"'<>]*)@"
-    r"(?=(?P<host>" + _HOST + r")(?![\w@-]))")
 # Nhãn thường đứng trước email ("Email:a@b.com"): chỉ bỏ qua ở dạng TRẦN (không có /path, ?query, #frag, :cổng sau host).
 _BARE_LABELS = frozenset({"mailto", "mail", "email", "e-mail", "to", "from", "cc", "bcc", "reply-to", "sender", "contact",
                           "tel", "sip", "sips", "xmpp", "sms", "skype", "lienhe"})
@@ -42,23 +38,180 @@ def has_userinfo(text) -> bool:
     return isinstance(text, str) and "@" in text and strip_userinfo_text(text) != text
 
 
-def _schemeless_sub(m):
-    text = m.string
-    has_tail = (m.end() < len(text) and text[m.end()] in "/?#") or ":" in m.group("host").rpartition("]")[2]
-    if not has_tail:
-        user = m.group("user").lower()
-        if user in _BARE_LABELS or (len(user) == 1 and user.isalpha() and m.group("pw").startswith("\\")):
-            return m.group(0)          # "Email:a@b.com", "C:\\x@host" -> không phải userinfo
-    return m.group("pre") or ""
+def _host_at(text, start, *, allow_bare_unicode=False):
+    """Return the end of a validated DNS/IP authority without rewriting it."""
+    cursor = start
+    host = ascii_host = ""  # chỉ dùng cho host DNS; IPv6 trong ngoặc vuông giữ rỗng
+    if cursor < len(text) and text[cursor] == "[":
+        close = text.find("]", cursor + 1)
+        if close < 0:
+            return None
+        try:
+            ipaddress.IPv6Address(text[cursor + 1:close])
+        except ipaddress.AddressValueError:
+            return None
+        cursor = close + 1
+    else:
+        host_start = cursor
+        # Scan ASCII and Unicode label characters in one pass so an ASCII
+        # prefix cannot be accepted before the IDNA validator sees the suffix.
+        while cursor < len(text):
+            char = text[cursor]
+            category = unicodedata.category(char)
+            if category[0] in "LN" or category[0] == "M" or char == "-":
+                cursor += 1
+                continue
+            if char in ".\u3002\uff0e\uff61":
+                cursor += 1
+                continue
+            break
+        host = text[host_start:cursor]
+        if not host:
+            return None
+        # IDNA UTS #46 nontransitional maps composed/decomposed forms for
+        # validation. Strip one root dot for the DNS presentation length cap.
+        validation_host = host[:-1] if host.endswith((".", "\u3002", "\uff0e", "\uff61")) else host
+        if not validation_host:
+            return None
+        try:
+            ascii_host = idna.encode(
+                validation_host, uts46=True, transitional=False, std3_rules=True
+            ).decode("ascii")
+        except (idna.IDNAError, UnicodeError):
+            return None
+        labels = ascii_host.split(".")
+        if any(not label or len(label.encode("ascii")) > 63 for label in labels):
+            return None
+        if len(ascii_host.encode("ascii")) > 253:
+            return None
+        # Numeric dotted hosts must be valid IPv4, not malformed IPv4-looking DNS.
+        if all(part.isascii() and part.isdigit() for part in labels):
+            try:
+                ipaddress.IPv4Address(ascii_host)
+            except ipaddress.AddressValueError:
+                return None
+
+    has_port = False
+    if cursor < len(text) and text[cursor] == ":":
+        port_start = cursor + 1
+        port_end = port_start
+        while port_end < len(text) and "0" <= text[port_end] <= "9":
+            port_end += 1
+        port = text[port_start:port_end]
+        if not port or len(port) > 5 or int(port) > 65535:
+            return None
+        cursor = port_end
+        has_port = True
+    if cursor < len(text) and text[cursor] not in _HOST_TAIL:
+        return None
+    # A bare single Unicode word followed only by prose whitespace is not
+    # enough evidence of a schemeless URL authority (for example, "12:30@hội").
+    # Keep single-label hosts when the syntax supplies a path/query/fragment,
+    # port, or the conventional localhost name.
+    if (
+        not (start < len(text) and text[start] == "[")
+        and "." not in ascii_host
+        and not host.endswith((".", "\u3002", "\uff0e", "\uff61"))
+        and ascii_host.lower() != "localhost"
+        and not allow_bare_unicode
+        and not has_port
+        and (cursor == len(text) or text[cursor] not in "/?#")
+    ):
+        return None
+    return cursor
+
+
+def _bare_label_email(user, host_end, text):
+    """Do not treat a contact label followed by a bare email as credentials."""
+    if host_end < len(text) and text[host_end] in "/?#":
+        return False
+    def normalize(value):
+        return "".join(
+            c for c in unicodedata.normalize("NFKD", value).casefold()
+            if not unicodedata.combining(c) and c.isalnum()
+        )
+    return normalize(user) in {normalize(label) for label in _BARE_LABELS}
+
+
+def _credential_end(text, user_start, colon, *, schemeless=False):
+    """Find an '@' followed by a plausible host; allow /?# and extra @ in password."""
+    user = text[user_start:colon]
+    if not user:
+        return None
+    for cursor in range(colon + 1, len(text)):
+        char = text[cursor]
+        if char.isspace() or char in "\"'<>":
+            return None
+        if char == "@":
+            host_end = _host_at(text, cursor + 1)
+            if host_end is not None:
+                if schemeless and _bare_label_email(user, host_end, text):
+                    return None
+                return cursor + 1
+    return None
+
+
+def _scheme_credential_end(text, start):
+    """Find scheme URL userinfo, including the valid `user@host` form."""
+    authority_host_end = _host_at(text, start, allow_bare_unicode=True)
+    if authority_host_end is not None and (
+        authority_host_end == len(text) or text[authority_host_end] in "/?#"
+    ):
+        return None
+    cursor = start
+    malformed_end = None
+    while cursor < len(text):
+        char = text[cursor]
+        if char.isspace() or char in "\"'<>":
+            break
+        if char == "@":
+            credential = text[start:cursor]
+            user, separator, _password = credential.partition(":")
+            valid_user = bool(user) and not any(c.isspace() or c in "/?#@\"'<>" for c in user)
+            host_end = _host_at(text, cursor + 1, allow_bare_unicode=True)
+            if valid_user and host_end is not None:
+                return cursor + 1
+            # Retain the old redaction guarantee for malformed scheme URLs ending at '@'.
+            if valid_user and separator and cursor + 1 == len(text):
+                malformed_end = cursor + 1
+        cursor += 1
+    return malformed_end
+
+
+def _url_end(text, start):
+    for end in range(start, len(text)):
+        if text[end].isspace() or text[end] in "\"'<>":
+            return end
+    return len(text)
+
+
+def _strip_userinfo(text):
+    spans, url_ranges = [], []
+    for scheme in _SCHEME.finditer(text):
+        start = scheme.end()
+        url_ranges.append((scheme.start(), _url_end(text, start)))
+        end = _scheme_credential_end(text, start)
+        if end is not None:
+            spans.append((start, end))
+    for candidate in _SCHEMELESS_START.finditer(text):
+        if any(start <= candidate.start() < end for start, end in url_ranges):
+            continue
+        if candidate.group("pre") and text[candidate.end():candidate.end() + 2] == "//":
+            continue
+        start, colon = candidate.start("user"), candidate.end() - 1
+        end = _credential_end(text, start, colon, schemeless=True)
+        if end is not None:
+            spans.append((start, end))
+    for start, end in reversed(spans):
+        text = text[:start] + text[end:]
+    return text
 
 
 def strip_userinfo_text(s):
     """Bỏ 'user:pass@' khỏi mọi URL trong chuỗi (có hoặc KHÔNG có scheme); văn bản/URL không có userinfo giữ nguyên từng ký tự."""
     if not isinstance(s, str) or "@" not in s:
         return s
-    s = URL_USERINFO_RE.sub(r"\1", s)
-    s = URL_USERINFO_BROKEN_RE.sub(r"\1", s)
-    return URL_USERINFO_SCHEMELESS_RE.sub(_schemeless_sub, s)
+    return _strip_userinfo(s)
 
 
 # ---- Gộp khoá trùng sau khi che (GD13-E2) -----------------------------------------------------------------------
