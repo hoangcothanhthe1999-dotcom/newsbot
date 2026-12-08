@@ -2942,10 +2942,28 @@ def _cf_call(prompt):
         return None
     if r.status_code == 200:
         try:
-            out = r.json()["result"]["response"]
-        except Exception:
+            payload = r.json()
+        except (ValueError, requests.exceptions.JSONDecodeError):
+            log.warning("Workers AI trả HTTP 200 nhưng nội dung không phải JSON (Content-Type=%s, bytes=%d)",
+                        r.headers.get("Content-Type", "?"), len(r.content or b""))
             return None
+        if not isinstance(payload, dict):
+            log.warning("Workers AI trả HTTP 200 nhưng JSON cấp cao nhất không phải object")
+            return None
+        if payload.get("success") is False:
+            errors = payload.get("errors") or []
+            codes = [str(error.get("code", "?"))[:24] for error in errors[:5] if isinstance(error, dict)]
+            log.warning("Workers AI trả HTTP 200 nhưng success=false (error_codes=%s)", codes)
+            return None
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            log.warning("Workers AI HTTP 200 thiếu result object (top_level_keys=%s)",
+                        sorted(str(key)[:40] for key in payload)[:12])
+            return None
+        out = result.get("response")
         if not isinstance(out, str) or not out.strip():
+            log.warning("Workers AI HTTP 200 có response rỗng/không đúng kiểu (result_keys=%s, response_type=%s)",
+                        sorted(str(key)[:40] for key in result)[:12], type(out).__name__)
             return None
         ai_set(True, f"hoạt động tốt (Cloudflare Workers AI dự phòng, {CF_MODEL})")
         return out
