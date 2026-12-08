@@ -386,6 +386,14 @@ def load_state():
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_media_channels_20261201"] = 1
 
+    # Migration one-time: bổ sung RFI Khmer, kênh báo chí Khmer công khai đã xác minh.
+    if not st["meta"].get("seed_rfi_khmer_channel_20261208"):
+        channel = {"u": "RFI_Km", "title": "RFI Khmer", "official": False}
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        if channel["u"].lower() not in existing_channels:
+            st["channels"].append(channel)
+        st["meta"]["seed_rfi_khmer_channel_20261208"] = 1
+
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
