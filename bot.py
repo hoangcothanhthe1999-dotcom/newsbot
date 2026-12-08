@@ -3003,7 +3003,7 @@ def _groq_call(prompt):
 
 def gemini(prompt):
     """Gọi AI: Gemini trước, hết lượt thì chuyển sang Groq (nếu có khóa). Tên hàm giữ nguyên cho các chỗ gọi cũ."""
-    if not GEMINI_KEY and not GROQ_KEY and not OPENROUTER_KEY and not CF_KEY:
+    if not ai_available():
         return None
     if not getattr(_tls, "urgent", False):
         t0 = time.time()
@@ -3249,7 +3249,7 @@ def _untrusted(x, n=250):
 def ai_relevant(pairs):
     """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
-    if GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY:
+    if ai_available():
         for i in range(0, len(todo), 20):
             chunk = todo[i:i + 20]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(it['title'], 300)} | Mô tả: {_untrusted(it['desc'])}"
@@ -4325,7 +4325,7 @@ def drop_irrelevant(entries):
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
-    if not (GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY) or len(entries) + len(sent_titles) < 2 or not entries:
+    if not ai_available() or len(entries) + len(sent_titles) < 2 or not entries:
         return entries, []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
@@ -4481,7 +4481,7 @@ def annotate_events(items):
     """Hỏi AI thời điểm diễn ra sự kiện của các tin SẮP GỬI (theo lô 6 bài). Chỉ giữ kết quả qua được kiểm tra
     chặt (event_time.parse_entry); bài không nói rõ thì _event_cache[id] = None và tin gửi như cũ, không thêm chữ.
     Mọi lỗi (AI hết lượt, mạng…) đều im lặng bỏ qua: không bao giờ làm mất hoặc chậm tin."""
-    if not EVENT_TIME or not (GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY):
+    if not EVENT_TIME or not ai_available():
         return
     todo, seen = [], set()
     for it in items:
