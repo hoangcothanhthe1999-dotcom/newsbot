@@ -199,6 +199,7 @@ def test_only_bat_and_tat_change_pause_state(bot, monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "allowed", lambda _uid: True)
     monkeypatch.setattr(bot, "chat_state", lambda _cid: chat_state)
+    monkeypatch.setattr(bot, "ensure_cambodia_preset", lambda *_a, **_kw: None)
     monkeypatch.setattr(bot, "send", lambda _cid, text, *_a, **_kw: sent.append(text))
 
     def message(command):
