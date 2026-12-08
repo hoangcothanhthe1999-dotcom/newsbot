@@ -19,9 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      # PR219: shadow Event Store (chỉ ghi quan sát, bot không đọc). "0" = TẮT, "1" = BẬT (bước 4).
+      # PR219: shadow Event Store (chỉ ghi quan sát, bot không đọc). "0" = TẮT, "1" = BẬT (bước 4, Boss duyệt 08/12).
       # Rollback: đặt lại "0". Snapshot giữ ở nhánh shadow-state của newsbot-ops, không đụng main.
-      NEWSBOT_SHADOW_ENABLED: "0"
+      NEWSBOT_SHADOW_ENABLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:

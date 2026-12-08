@@ -228,11 +228,11 @@ def _step(name: str) -> tuple[int, str]:
     return matches[0]
 
 
-def test_workflow_wiring_is_off_by_default_fail_open_and_ordered():
+def test_workflow_wiring_is_enabled_fail_open_and_ordered():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert '\n    env:\n' in text[:text.index("    steps:")]
-    assert text.count('NEWSBOT_SHADOW_ENABLED: "0"') == 1                  # step 4 flips this; rollback flips it back
-    assert 'NEWSBOT_SHADOW_ENABLED: "1"' not in text
+    assert text.count('NEWSBOT_SHADOW_ENABLED: "1"') == 1                  # step 4: ON; rollback sets "0"
+    assert 'NEWSBOT_SHADOW_ENABLED: "0"' not in text
     r_i, restore_step = _step("Khôi phục shadow DB (PR219, không chặn bot)")
     b_i, bot = _step("Chạy bot")
     s_i, state_save = _step("Lưu trạng thái vào kho riêng tư")
