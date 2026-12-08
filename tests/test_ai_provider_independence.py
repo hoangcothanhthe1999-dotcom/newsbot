@@ -17,6 +17,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    mod._test_save_state = mod.save_state
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(mod, "GEMINI_KEY", "")
@@ -195,6 +196,28 @@ def test_ai_unavailable_relevance_is_persistently_queued_and_retried(bot, monkey
     assert [entry[0]["id"] for entry in retried] == ["story-review-1"]
     assert "story-review-1" not in cs["ai_review"]
     assert "story-review-1" not in cs["sent"]
+
+
+def test_ai_review_queue_survives_state_save_and_reload(bot):
+    item = {
+        "item": {
+            "id": "story-persist-1",
+            "title": "Persisted review story",
+            "link": "https://example.com/story",
+        },
+        "tags": ["campuchia"],
+        "queued_at": time.time(),
+        "last_attempt": time.time(),
+        "attempts": 1,
+    }
+    chat = bot.chat_state("chat-persist")
+    chat["ai_review"]["story-persist-1"] = item
+
+    bot._test_save_state()
+    bot.STATE = bot.load_state()
+
+    restored = bot.chat_state("chat-persist")
+    assert restored["ai_review"]["story-persist-1"] == item
 
 
 def test_drop_irrelevant_exposes_only_ai_unavailable_strict_drops_for_review(bot, monkeypatch):
