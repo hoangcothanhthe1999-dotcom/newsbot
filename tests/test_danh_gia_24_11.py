@@ -35,6 +35,7 @@ def quiet(monkeypatch):
 
 def _deliver_env(monkeypatch, send):
     monkeypatch.setattr(bot, "send", send)
+    monkeypatch.setattr(bot, "translate_titles", lambda items: {it["id"] for it in items})
     monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: "ITEM " + it["id"])
     monkeypatch.setattr(bot, "item_kb", lambda it: None)
     monkeypatch.setattr(bot, "queue_summary", lambda *a, **k: None)

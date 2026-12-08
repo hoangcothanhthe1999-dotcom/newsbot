@@ -1,0 +1,32 @@
+name: NewsBot code tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "bot.py"
+      - "tests/**"
+      - ".github/workflows/tests.yml"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile Python files
+        run: python -m compileall -q bot.py tests
+      - name: Run output-contract tests
+        run: python -m unittest discover -s tests -p 'test_telegram_title_contract.py' -v

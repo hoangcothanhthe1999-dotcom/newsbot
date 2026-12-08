@@ -18,6 +18,11 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Campuchia ra mắt nền tảng y tế số"
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     yield mod
     sys.path.remove(ROOT)
 
@@ -84,7 +89,7 @@ def test_queue_is_persistent_and_pending_items_are_not_queued_twice(bot):
 
 
 def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     entries = [
@@ -94,14 +99,15 @@ def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
 
     grouped = bot.format_item_batch_groups(entries)
 
-    assert [message for message, _items in grouped] == bot.format_item_batch(entries)
+    assert [message for message, _items in grouped] == bot.format_item_batch(entries, night=True)
+    assert grouped[0][0].count("🌙") == len(entries)
     assert len(grouped) == 1
     assert "[Biên giới]" in grouped[0][0]
     assert "https://example.com/story" in grouped[0][0]
 
 
 def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     sent_messages = []
@@ -116,7 +122,7 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     item = sample_item(bot)
     bot.queue_deferred_entries(cs, [(item, {"campuchia"})], local_ts(bot, 18, 0))
-    expected_message = bot.format_item_batch([(item, {"campuchia"})])[0]
+    expected_message = bot.format_item_batch([(item, {"campuchia"})], night=True)[0]
     old_sent_count = bot.SESSION_STATS["sent"]
     try:
         bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 4))
@@ -127,6 +133,54 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
         assert bot.SESSION_STATS["sent"] == old_sent_count + 1
     finally:
         bot.SESSION_STATS["sent"] = old_sent_count
+
+
+def test_daytime_translation_failure_is_persisted_for_retry(bot, monkeypatch):
+    monkeypatch.setattr(bot, "translate_titles", lambda _items: set())
+    cs = {"_id": "123", "sent": {}, "titles": [], "translation_pending": {}}
+    item = sample_item(bot, "day-untranslated")
+
+    bot.deliver("123", cs, {"summary": False, "topics": []}, [(item, {"campuchia"})], local_ts(bot, 10, 0))
+
+    assert cs["translation_pending"]["day-untranslated"]["item"]["id"] == "day-untranslated"
+    assert cs["sent"] == {}
+
+
+def test_translation_pending_is_restored_even_if_source_no_longer_returns_item(bot, monkeypatch):
+    item = sample_item(bot, "retry-after-feed-expiry")
+    cs = {
+        "sent": {},
+        "pending": {},
+        "translation_pending": {
+            "retry-after-feed-expiry": {
+                "item": item,
+                "tags": ["campuchia"],
+                "queued_at": local_ts(bot, 10, 0),
+            }
+        },
+    }
+    monkeypatch.setattr(bot, "chat_state", lambda _cid: cs)
+
+    plan = bot.restore_translation_pending_entries({}, {"123": {"summary": False}})
+
+    assert plan["123"][0][0]["id"] == "retry-after-feed-expiry"
+    assert plan["123"][0][1] == {"campuchia"}
+
+
+def test_morning_batch_waits_until_all_titles_are_translated(bot, monkeypatch):
+    sent = []
+    monkeypatch.setattr(bot, "translate_titles", lambda items: {items[0]["id"]})
+    monkeypatch.setattr(bot, "send", lambda *_args, **_kwargs: sent.append(True) or {"message_id": 1})
+    cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
+    first = sample_item(bot, "night-ready")
+    second = sample_item(bot, "night-untranslated")
+    bot.queue_deferred_entries(cs, [(first, {"campuchia"}), (second, {"campuchia"})], local_ts(bot, 18, 0))
+
+    bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 4))
+
+    assert sent == []
+    assert set(cs["pending"]) == {"night-ready", "night-untranslated"}
+    assert cs["sent"] == {}
 
 
 def test_failed_morning_delivery_keeps_item_queued_for_retry(bot, monkeypatch):
