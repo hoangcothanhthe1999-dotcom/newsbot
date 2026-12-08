@@ -141,13 +141,13 @@ def test_china_funded_lmc_temple_restoration_remains_eligible_as_aid():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
-def test_senior_leader_meditation_event_remains_eligible_under_existing_scope():
+def test_senior_leader_meditation_event_is_reviewed_not_hard_bypassed():
     story = _story(
         "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
         domain="akp.gov.kh",
         source="AKP",
     )
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
