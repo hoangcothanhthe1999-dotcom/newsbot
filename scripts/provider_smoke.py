@@ -31,6 +31,13 @@ def main() -> int:
         print("BLOCKED: unknown provider selection.")
         return 2
 
+    # Fail closed if a dotenv file is present: bot.py loads BASE_DIR/.env
+    # during import, and it must never reintroduce Production credentials.
+    dotenv_file = Path(__file__).resolve().parent.parent / ".env"
+    if dotenv_file.exists():
+        print("BLOCKED: .env exists in the checkout; refusing to import bot.py.")
+        return 2
+
     # Never inherit Telegram or production state credentials into this process.
     for name in ("TELEGRAM_BOT_TOKEN", "NEWS_CHAT_ID", "ALLOWED_USERS",
                  "NEWSBOT_STATE_TOKEN", "APPS_PROXY_KEY", "APPS_PROXY_URL"):
