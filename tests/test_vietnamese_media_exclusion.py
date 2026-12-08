@@ -97,7 +97,7 @@ def test_mbc_youtube_feed_passes_topic_filter_and_event_dedupe_still_works(bot, 
     }
     assert bot.collect_topic("campuchia", {feed: [unrelated]}, now) == []
 
-    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries: (entries, []))
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, _review=None: (entries, []))
     monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _recent: (entries, []))
     state = {"_id": "test", "titles": [], "sent": {}}
     first = bot.filter_new(state, {}, [(story, {"t:campuchia"})], now)
