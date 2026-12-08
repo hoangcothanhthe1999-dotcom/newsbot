@@ -3122,6 +3122,9 @@ def is_routine_trafficking_rescue(it):
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
     has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
+    # Từ 20 người trở lên là quy mô, không còn là vụ giải cứu đơn lẻ.
+    systemic = systemic or bool(re.search(
+        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b", text))
     return has_case and has_rescue and not systemic
 
 
@@ -3160,10 +3163,13 @@ def is_routine_scam_enforcement(it):
     )
     if thai_official_network:
         return False
+    # Phối hợp với cơ quan thực thi pháp luật nước ngoài (FBI, Interpol...) là tín hiệu quy mô, không phải vụ lẻ.
+    if re.search(r"\b(?:fbi|interpol|europol|homeland security|national crime agency)\b", text):
+        return False
     significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
     # Nhận diện số lượng cụ thể gắn với người bị bắt/giải cứu, tránh coi ngày tháng là quy mô.
     significant = significant or bool(re.search(
-        r"\\b(?:[2-9]\\d|[1-9]\\d{2,})\\s+(?:suspects|people|workers|victims|persons)\\b",
+        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:suspects|people|workers|victims|persons)\b",
         text,
     ))
     return has_case and has_action and not significant
@@ -3341,7 +3347,7 @@ COURTESY_CEREMONY_MARKERS = (
 )
 COURTESY_SUBSTANTIVE_MARKERS = (
     "border", "demarcation", "boundary", "sovereignty", "ceasefire", "military",
-    "army", "troops", "prisoner of war", "prisoners of war", "pow", "tariff",
+    "army", "troops", "prisoner of war", "prisoners of war", "tariff",
     "tax", "trade", "loan", "funding", "investment", "agreement", "treaty",
     "sanction", "fatf", "scam", "fraud", "trafficking", "security", "defense",
     "defence", "policy", "law", "legislation", "hydropower", "project",
@@ -3387,7 +3393,7 @@ RED_CROSS_ROUTINE_ACTIONS = (
     "បរិច្ចាគឈាម", "បរិច្ចាគ", "កម្មវិធីសប្បុរសធម៌",
 )
 RED_CROSS_PROTECTED_CONTEXT = (
-    "border", "prisoner of war", "prisoners of war", "pow", "soldier", "soldiers",
+    "border", "prisoner of war", "prisoners of war", "soldier", "soldiers",
     "detained", "held in thailand", "military", "army", "troops", "security", "ceasefire", "conflict", "thailand", "cambodia-thailand",
     "displaced", "evacuation", "human trafficking", "transnational", "scam",
     "sovereignty", "national emergency", "កងទ័ព", "ព្រំដែន", "ថៃ", "ชายแดน",
@@ -3482,8 +3488,25 @@ def pre_decide(tag, it):
         # Tin nghi lễ/xã hội có lãnh đạo (vd lễ chùa, từ thiện): không giữ thẳng, để AI quyết theo luật lãnh đạo.
         if not any(w in text for w in STRONG_CORE_WORDS) and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS):
             return None
+        if is_ceremonial_leader_item(it) and not any(w in text for w in STRONG_CORE_WORDS):
+            return None
         return True
     return None
+
+
+CEREMONIAL_LEADER_RE = re.compile(
+    r"\b(?:courtesy (?:call|meeting|visit)|receives? (?:the )?(?:\w+\s+){0,2}ambassador|"
+    r"recounts?|reminisces?|commemorat\w*|anniversary of)\b"
+)
+
+
+def is_ceremonial_leader_item(it):
+    """Lãnh đạo + nghi lễ/ngoại giao xã giao không có dấu hiệu nội dung: để AI quyết thay vì giữ thẳng."""
+    title = str(it.get("title", "")).casefold()
+    if not CEREMONIAL_LEADER_RE.search(title):
+        return False
+    evidence = title + " " + str(it.get("desc", ""))[:300].casefold()
+    return not any(m in evidence for m in COURTESY_SUBSTANTIVE_MARKERS)
 
 
 FALLBACK_CAMBODIA_MARKERS = (
@@ -3498,7 +3521,7 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "export", "exports", "import", "imports", "trade balance", "reserve requirement",
     "canal", "hydropower", "waterway", "strategic infrastructure",
     "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
-    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
@@ -3517,7 +3540,7 @@ FALLBACK_PRIORITY_WORDS = (
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
     "tourist arrivals", "fuel price", "prisoner of war", "prisoners of war",
-    "pow", "soldier", "soldiers", "detained by thailand", "held in thailand",
+    "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
     "procurement", "diplomacy", "foreign affairs", "foreign minister", "ambassador",
@@ -3556,8 +3579,10 @@ def fallback_ok(it):
         text,
     )
     has_cambodia = any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
-    has_topic = any(w in text for w in FALLBACK_TOPIC_WORDS)
-    has_priority = any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
+    has_pow = bool(re.search(r"\bpows?\b", text))
+    has_topic = has_pow or any(w in text for w in FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
@@ -3627,6 +3652,41 @@ def fallback_ok(it):
     return has_cambodia and has_topic
 
 
+PROTECTED_SIGNAL_RE = re.compile(
+    r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
+    r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
+    r"|ព្រំដែន|កងទ័ព|ទាហាន|បទឈប់បាញ់|ชายแดน|หยุดยิง|ทหาร|เชลยศึก|边境|停火|战俘"
+)
+
+
+STRONG_SIGNAL_RE = re.compile(
+    r"\b(?:ceasefire|cease-fire|pows?|prisoners? of war|missing soldiers?|detained soldiers?|troops?|tanks?|artillery)\b"
+    r"|បទឈប់បាញ់|หยุดยิง|เชลยศึก|停火|战俘"
+)
+LARGE_RESCUE_RE = re.compile(
+    r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b"
+)
+
+
+def fallback_decision(it):
+    """Quyết định dự phòng 3 trạng thái khi AI không khả dụng: 'KEEP' | 'REVIEW' | 'DROP'.
+    fallback_ok (bool) giữ nguyên để không phá lời gọi và test hiện có. Tín hiệu biên giới/quân sự/ngừng bắn
+    bị fallback_ok loại chỉ vì thiếu tên Campuchia hoặc thiếu mô tả thì chuyển REVIEW, không DROP (P0/P1)."""
+    if fallback_ok(it):
+        return "KEEP"
+    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it) or is_greeting_only(it)):
+        return "DROP"
+    text = _cambo_text(it)
+    # Quy mô lớn (từ 20 người) trong vụ buôn người/giải cứu: có tín hiệu hệ thống, không phải vụ lẻ.
+    if LARGE_RESCUE_RE.search(text) and re.search(r"traffick|scam|fraud|buôn người|lừa đảo", text):
+        return "REVIEW"
+    # Từ thường kỳ (festival, tourism, red cross...) chặn tín hiệu yếu, nhưng không chặn tín hiệu mạnh (POW, ngừng bắn, quân áp sát).
+    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS) and not STRONG_SIGNAL_RE.search(text):
+        return "DROP"
+    return "REVIEW" if PROTECTED_SIGNAL_RE.search(text) else "DROP"
+
+
 def note_dropped(reason, it):
     """Lưu 60 tiêu đề bị loại gần nhất vào state.json để rà soát loại nhầm (không cần mở log Actions)."""
     try:
@@ -3685,6 +3745,9 @@ def drop_irrelevant(entries):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
+            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): được gửi, ghi lý do riêng để đo.
+            if not sk and t == CAMBO_TAG and fallback_decision(it) == "REVIEW":
+                return True, "ai_unavailable_review_keep"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
         base = "ai_relevant" if sk else "ai_irrelevant"
