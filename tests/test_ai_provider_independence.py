@@ -227,8 +227,10 @@ def test_drop_irrelevant_exposes_only_ai_unavailable_strict_drops_for_review(bot
 def test_cloudflare_http_200_invalid_json_is_diagnosed_without_logging_body(bot, monkeypatch, caplog):
     class FakeResponse:
         status_code = 200
-        headers = {"Content-Type": "text/html"}
-        content = b"SECRET-RESPONSE-BODY"
+
+        def __init__(self):
+            self.headers = {"Content-Type": "text/html"}
+            self.content = b"SECRET-RESPONSE-BODY"
 
         def json(self):
             raise ValueError("not JSON")
@@ -248,8 +250,10 @@ def test_cloudflare_http_200_invalid_json_is_diagnosed_without_logging_body(bot,
 def test_cloudflare_http_200_missing_result_is_diagnosed(bot, monkeypatch, caplog):
     class FakeResponse:
         status_code = 200
-        headers = {"Content-Type": "application/json"}
-        content = b'{"success":true}'
+
+        def __init__(self):
+            self.headers = {"Content-Type": "application/json"}
+            self.content = b'{"success":true}'
 
         def json(self):
             return {"success": True}
