@@ -2977,7 +2977,15 @@ def _groq_call(prompt):
         log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _groq["off_until"] = time.time() + 3600
-        log.warning("Khóa Groq bị từ chối (HTTP %s)", r.status_code)
+        if r.status_code == 401:
+            log.warning("Groq xác thực thất bại (HTTP 401); kiểm tra GROQ_API_KEY và trạng thái khóa.")
+        else:
+            # HTTP 403 is an authorization/access denial, not proof that the API key is malformed.
+            log.warning(
+                "Groq từ chối quyền truy cập (HTTP 403); chưa thể kết luận API key sai. "
+                "Kiểm tra quyền API của project/tổ chức, trạng thái tài khoản và quyền dùng model %s.",
+                GROQ_MODEL,
+            )
     elif r.status_code == 413 or r.status_code >= 500:
         _groq["off_until"] = time.time() + (600 if r.status_code == 413 else 120)   # không gọi lại mỗi lô khi chắc chắn lỗi tiếp
         log.warning("Groq trả lỗi %s, tạm ngừng: %s", r.status_code, r.text[:150])
