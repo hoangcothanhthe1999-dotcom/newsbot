@@ -2,8 +2,8 @@
 
 Hợp đồng: "[Biên giới] "? + "H" + "h" + "MM (Xp trước) <nguồn> đăng tin: <tiêu đề>" + "\n" + link gốc.
 Nguồn báo thường có tiền tố "Báo "; nguồn tier 1 (cơ quan chính thức) giữ tên gốc.
-Tin đêm (16:00–06:00) có thêm "🌙 " đầu dòng. KHÔNG được gỡ giờ/nguồn nếu chưa có
-quyết định của Boss ghi trong mô tả PR (PR #200 từng gỡ nhầm, khôi phục lại ở PR này).
+Các tin thuộc lô hàng đợi ban đêm được xả buổi sáng có thêm "🌙 " ở đầu TỪNG tin.
+Mọi tiêu đề gửi đi phải là tiếng Việt; nếu chưa dịch được thì không gửi tiêu đề gốc.
 """
 import importlib
 import os
