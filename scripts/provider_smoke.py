@@ -6,7 +6,6 @@ Credentials are supplied by the dedicated GitHub Actions environment
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 from pathlib import Path
 
@@ -60,8 +59,8 @@ def main() -> int:
         os.environ["RUN_MINUTES"] = "0"
 
         try:
-            import bot  # noqa: PLC0415
-        except Exception as exc:  # noqa: BLE001
+            import bot
+        except Exception as exc:
             print(f"FAIL: bot module could not be imported ({type(exc).__name__}).")
             return 1
 
