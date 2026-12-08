@@ -3217,6 +3217,7 @@ def ai_relevant(pairs):
                 "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
                 "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
                 "(Boss 24/11). Tin có nhắc Campuchia hoặc quân sự / biên giới Thái–Campuchia vẫn theo các quy tắc trên.\n"
+                "- NGOẠI LỆ: số liệu thống kê TOÀN QUỐC đã công bố của Campuchia về lượng khách quốc tế cả nước theo kỳ (vd tháng/quý/10 tháng, tăng/giảm %) => CÓ (Boss 01/12). Lượt khách một địa điểm hoặc một mùa (vd Angkor Wat), quảng bá điểm đến, lễ hội, roadshow du lịch vẫn KHÔNG.\n"
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
                 "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
