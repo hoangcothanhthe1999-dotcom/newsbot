@@ -14,10 +14,10 @@ Branch `rnd/pr219-integration-20261208` (draft CI-only PR #273, do not merge). S
 | F5 (GD11) filesystem hang blocks bot | Med | Hook runs inline in bot thread | Needs dedicated ingest thread (touches bot.py) | - | OPEN, precondition before enabling shadow in production |
 | F6 (GD11) stale docs | Low | Docs predate hook | 4 docs corrected | `git diff` | CLOSED |
 | F7 | - | - | - | - | RESOLVED earlier |
-| R1/R2 shadow-url-v2, fragment stripping from original_url | Med | Identity/provenance design choice | - | - | OPEN-DECISION (Boss) |
+| R1/R2 shadow-url-v2, fragment stripping from original_url | Med | Identity/provenance design choice | - | - | DECIDED by C under Boss's delegation (2026-12-08): keep `shadow-url-v1`, keep `original_url` as observed (userinfo already scrubbed). Reason: shadow is OFF and holds no data, v2 can be introduced later with a new `normalization_version` without migrating v1 rows; stripping fragments loses provenance for no proven gain. Revisit if Golden Event evaluation shows fragment-driven duplicates |
 | R3 no durable shadow DB across Actions runs | Med | Runner is ephemeral | Phase 4 | - | OPEN |
 | X1 GD13-A missing from #269 and GD13-F | High | Branch split | Merged in integration branch | integration test | CLOSED on integration branch; decide merge order |
 
-Test status at 8881fb8 (sandbox): 1586 passed, 6 failed. The 6 failures (`test_audit_fixes::empty_rss_feed`, `test_reader_fallback_policy[401,403,429,451,503]`) fail only because the sandbox has no DNS; they pass on CI and on Boss's Windows laptop. ruff and pyright clean. Real CI on #273 pending.
+Test status at 8881fb8 (sandbox): 1586 passed, 6 failed. The 6 failures (`test_audit_fixes::empty_rss_feed`, `test_reader_fallback_policy[401,403,429,451,503]`) fail only because the sandbox has no DNS; they pass on CI and on Boss's Windows laptop. ruff and pyright clean. Real CI on #273 at `ed1fa61`: CI success (ruff, pyright, pytest on Python 3.12).
 
 Safety: no production file, workflow, Telegram config or data touched; shadow hook stays OFF by default.
