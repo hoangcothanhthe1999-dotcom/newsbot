@@ -79,7 +79,7 @@ def main() -> int:
             result = calls[provider](
                 'Return exactly this token and nothing else: NEWSBOT_PROVIDER_SMOKE_OK'
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"FAIL: {provider} request raised {type(exc).__name__}.")
             return 1
 
