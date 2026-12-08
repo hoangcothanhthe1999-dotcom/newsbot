@@ -39,7 +39,6 @@ def test_prompt_distinguishes_senior_leader_from_minister_attendance(bot, monkey
     assert "Chỉ dự/chủ trì nghi lễ" in p
     assert "giữ cả phát biểu/chúc mừng tại sự kiện nghi lễ" not in p
     assert "chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất" in p
-    assert "chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất" in p
 
 
 def test_prompt_keeps_strategic_private_investment_and_aml_risk_reports(bot, monkeypatch):
