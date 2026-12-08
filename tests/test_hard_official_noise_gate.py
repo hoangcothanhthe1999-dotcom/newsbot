@@ -28,12 +28,52 @@ def test_leader_country_or_institution_names_do_not_hard_bypass_ai(title):
 
 
 @pytest.mark.parametrize("title", [
-    "Cambodia-Thailand border situation remains tense",
+    "Cambodia-Thailand border tension escalates",
     "Cambodia announces ceasefire violation at border",
     "កងទ័ពបញ្ជូនកម្លាំងទៅព្រំដែន",
     "柬泰边境局势出现新变化",
 ])
 def test_concrete_border_or_ceasefire_signals_still_hard_bypass_ai(title):
+    assert bot.hard_official(_official(title)) is True
+
+
+def test_generic_border_location_mention_routes_to_ai_and_can_be_rejected(monkeypatch, tmp_path):
+    story = _official(
+        "Hun Manet visits border province",
+        "The Prime Minister met local residents and attended a community event.",
+    )
+    assert bot.hard_official(story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+    key = (story["id"], bot.CAMBO_TAG)
+    bot._relevance_cache.pop(key, None)
+    bot._relevance_audit.pop(key, None)
+    bot._trace_seen.clear()
+    monkeypatch.setattr(bot, "DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-key")
+    monkeypatch.setattr(bot, "GROQ_KEY", "")
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(bot, "CF_KEY", "")
+    called = {}
+
+    def fake_gemini(prompt):
+        called["prompt"] = prompt
+        return '[{"i": 1, "ok": false, "c": "hi", "s": 1, "r": "Chỉ là chuyến thăm địa phương."}]'
+
+    monkeypatch.setattr(bot, "gemini", fake_gemini)
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+
+    assert "prompt" in called
+    assert not kept
+    assert dropped == [story]
+
+
+@pytest.mark.parametrize("title", [
+    "Cambodia-Thailand border clash reported near checkpoint",
+    "Cambodia-Thailand border dispute escalates",
+    "Cambodia announces ceasefire violation at border",
+])
+def test_concrete_border_events_still_qualify_for_official_bypass(title):
     assert bot.hard_official(_official(title)) is True
 
 
