@@ -386,6 +386,8 @@ def chat_state(cid):
         c.setdefault("titles", [])
         if not isinstance(c.get("pending"), dict):
             c["pending"] = {}
+        if not isinstance(c.get("translation_pending"), dict):
+            c["translation_pending"] = {}
         c.setdefault("scope", {"vn": True, "intl": True})
         c.setdefault("hot_only", False)
         c.setdefault("notify", "all")      # all | hot | off
@@ -4754,6 +4756,30 @@ def pending_entries(cs):
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
 
+def restore_translation_pending_entries(plan, active):
+    """Khôi phục tin chưa gửi do thiếu bản dịch ở vòng quét trước; tránh mất tin khi nguồn ngừng trả lại."""
+    for cid in active:
+        cs = chat_state(cid)
+        pending = cs.setdefault("pending", {})
+        translation_pending = cs.setdefault("translation_pending", {})
+        planned_ids = {str(it.get("id") or "") for it, _tags in plan.get(cid, [])}
+        for item_id, record in list(translation_pending.items()):
+            if item_id in cs.get("sent", {}) or item_id in pending:
+                translation_pending.pop(item_id, None)
+                continue
+            if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+                translation_pending.pop(item_id, None)
+                continue
+            item = record["item"]
+            if str(item.get("id") or "") != str(item_id):
+                translation_pending.pop(item_id, None)
+                continue
+            if item_id not in planned_ids:
+                plan.setdefault(cid, []).append((item, set(record.get("tags") or [])))
+                planned_ids.add(item_id)
+    return plan
+
+
 def release_pending_queues(active, now):
     """Phát hàng đợi ngay đầu vòng quét đầu tiên từ 06:00; lỗi gửi thì giữ lại để thử ở vòng sau."""
     if not should_release_morning_queue(now):
@@ -4814,6 +4840,7 @@ def deliver_deferred(cid, cs, entries, now):
         if result:
             for pos, (it, tags) in enumerate(group, 1):
                 cs["pending"].pop(str(it.get("id") or ""), None)
+                cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                 store_item(it, cid, tags)
                 SESSION_STATS["sent"] += 1
                 trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
@@ -4840,10 +4867,25 @@ def deliver(cid, cs, c, entries, now):
     to = news_target(cid)
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
+    translation_pending = cs.setdefault("translation_pending", {})
+    for it, tags in entries:
+        item_id = str(it.get("id") or "")
+        if item_id and item_id not in cs.get("sent", {}):
+            old = translation_pending.get(item_id, {})
+            translation_pending[item_id] = {
+                "item": dict(it),
+                "tags": sorted(set(tags or [])),
+                "queued_at": old.get("queued_at", time.time()) if isinstance(old, dict) else time.time(),
+            }
     translated_ids = translate_titles([it for it, _tags in entries])
+    for it, _tags in entries:
+        item_id = str(it.get("id") or "")
+        if item_id in translation_pending:
+            translation_pending[item_id]["item"] = dict(it)
     entries = [(it, tags) for it, tags in entries if str(it.get("id") or "") in translated_ids]
     if not entries:
-        log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin lại, không gửi nguyên văn.", cid)
+        log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
+        save_state()
         return
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
@@ -4866,6 +4908,7 @@ def deliver(cid, cs, c, entries, now):
             SESSION_STATS["sent"] += 1
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
+            translation_pending.pop(str(it.get("id") or ""), None)
     if overflow:
         over_ok = True
         for part in format_item_batch(overflow):
@@ -4878,10 +4921,12 @@ def deliver(cid, cs, c, entries, now):
             SESSION_STATS["sent"] += 1
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
+            translation_pending.pop(str(it.get("id") or ""), None)
     for n, (it, tags) in enumerate(lst):
         if STOP.is_set() and RUN_MINUTES:
             break
         if not claim_send(cs, it):
+            translation_pending.pop(str(it.get("id") or ""), None)
             continue
         r = send(to, fmt_item(it, tags, c["summary"]), item_kb(it), silent=not should_ring(cs, it))
         trace("send", "sent" if r else "error", "sent" if r else "send_error", it, chat=str(cid), tags=sorted(tags),
@@ -4893,6 +4938,7 @@ def deliver(cid, cs, c, entries, now):
             continue
         SESSION_STATS["sent"] += 1
         store_item(it, cid, tags)
+        translation_pending.pop(str(it.get("id") or ""), None)
         if r and c["summary"] and not _summary_cache.get(it["id"], {}).get("summary"):
             queue_summary(cid, r.get("message_id"), it, tags)
         if n % 10 == 9:
@@ -4979,6 +5025,7 @@ def run_cycle():
         probe_discovery_publishers(fetched, now)
     save_state()
     include_pending_chats_for_morning_release(plan, active, time.time())
+    restore_translation_pending_entries(plan, active)
     if not plan:
         return
 
@@ -5004,6 +5051,9 @@ def run_cycle():
         lst = apply_hot_filter(cs, active[cid], lst, now)
         if should_defer_to_morning(dispatch_now):
             queued = queue_deferred_entries(cs, lst, dispatch_now)
+            for item_id in list(cs.get("translation_pending", {})):
+                if item_id in cs.get("pending", {}):
+                    cs["translation_pending"].pop(item_id, None)
             if queued:
                 log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
         else:
