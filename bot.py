@@ -5360,6 +5360,11 @@ def pending_entries(cs, now=None):
             pending.pop(item_id, None)
             continue
         queued_at = record.get("queued_at")
+        if now is not None and (isinstance(queued_at, bool) or not isinstance(queued_at, (int, float))):
+            # thiếu/sai queued_at (dữ liệu cũ hoặc hỏng): bắt đầu đếm hạn từ giờ đăng của tin, không có thì từ bây giờ
+            ts = item.get("ts")
+            queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
+            record["queued_at"] = queued_at
         if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
             pending.pop(item_id, None)
             cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
