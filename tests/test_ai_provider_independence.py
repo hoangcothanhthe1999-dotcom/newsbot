@@ -195,3 +195,30 @@ def test_ai_unavailable_relevance_is_persistently_queued_and_retried(bot, monkey
     assert [entry[0]["id"] for entry in retried] == ["story-review-1"]
     assert "story-review-1" not in cs["ai_review"]
     assert "story-review-1" not in cs["sent"]
+
+
+def test_drop_irrelevant_exposes_only_ai_unavailable_strict_drops_for_review(bot, monkeypatch):
+    item = {
+        "id": "story-review-2",
+        "title": "Unclassified policy story",
+        "desc": "Test description",
+        "source": "Test source",
+    }
+    monkeypatch.setattr(bot, "tag_criterion", lambda _tag: "campuchia")
+    monkeypatch.setattr(bot, "is_calendar_only_title", lambda _item: False)
+    monkeypatch.setattr(bot, "strong_match", lambda _tag, _item: False)
+    monkeypatch.setattr(bot, "hard_official", lambda _item: False)
+    monkeypatch.setattr(bot, "pre_decide", lambda _tag, _item: None)
+    monkeypatch.setattr(
+        bot, "ai_relevant",
+        lambda pairs: (set(), {(candidate["id"], criterion) for candidate, criterion in pairs}),
+    )
+    monkeypatch.setattr(bot, "strict_ok", lambda _tag, _item: False)
+    monkeypatch.setattr(bot, "fallback_decision", lambda _item: "DROP")
+
+    review = []
+    kept, dropped = bot.drop_irrelevant([(item, {bot.CAMBO_TAG})], review)
+
+    assert kept == []
+    assert dropped == [item]
+    assert review == [(item, {bot.CAMBO_TAG})]
