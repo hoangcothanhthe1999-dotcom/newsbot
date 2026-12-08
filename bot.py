@@ -3022,7 +3022,7 @@ def _groq_call(prompt):
 
 
 def gemini(prompt):
-    """Gọi AI: Gemini trước, hết lượt thì chuyển sang Groq (nếu có khóa). Tên hàm giữ nguyên cho các chỗ gọi cũ."""
+    """Điều phối AI theo thứ tự Gemini → Groq → OpenRouter → Cloudflare; giữ tên cũ để tương thích."""
     if not ai_available():
         return None
     if not getattr(_tls, "urgent", False):
