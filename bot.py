@@ -2947,8 +2947,14 @@ def _cf_call(prompt):
         return None
     if r.status_code == 200:
         try:
-            out = r.json()["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError, ValueError):
+            payload = r.json()
+        except ValueError:
+            _cf["off_until"] = time.time() + 300
+            log.warning("Cloudflare Workers AI trả HTTP 200 nhưng nội dung không phải JSON.")
+            return None
+        try:
+            out = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
             _cf["off_until"] = time.time() + 300
             log.warning("Cloudflare Workers AI trả HTTP 200 nhưng phản hồi không đúng cấu trúc chat-completions.")
             return None
