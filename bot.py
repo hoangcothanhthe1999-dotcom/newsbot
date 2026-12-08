@@ -4797,11 +4797,13 @@ def deliver_deferred(cid, cs, entries, now):
         return
     to = news_target(cid)
     translated_ids = translate_titles([it for it, _tags in entries])
+    expected_ids = {str(it.get("id") or "") for it, _tags in entries}
+    if not expected_ids.issubset(translated_ids):
+        # Giữ nguyên TOÀN BỘ lô để lần sau gửi đồng loạt; không chia lô vì một tiêu đề dịch lỗi.
+        log.warning("Hàng đợi sáng chat %s: còn tiêu đề chưa dịch; giữ toàn bộ %d tin để thử lại.", cid, len(entries))
+        return
     sendable = []
     for it, tags in entries:
-        if str(it.get("id") or "") not in translated_ids:
-            # Giữ nguyên trong hàng đợi để thử dịch lại ở vòng sau; tuyệt đối không gửi tiêu đề gốc.
-            continue
         if claim_send(cs, it):
             sendable.append((it, tags))
         else:
