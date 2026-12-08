@@ -478,6 +478,8 @@ def chat_state(cid):
         c.setdefault("titles", [])
         if not isinstance(c.get("pending"), dict):
             c["pending"] = {}
+        if not isinstance(c.get("ai_review"), dict):
+            c["ai_review"] = {}
         c.setdefault("scope", {"vn": True, "intl": True})
         c.setdefault("hot_only", False)
         c.setdefault("notify", "all")      # all | hot | off
@@ -2257,8 +2259,23 @@ def kw_english(kw):
 _kx_tried = {}
 
 
+def configured_ai_providers():
+    """Danh sách provider đã cấu hình; không đồng nghĩa provider đang khỏe."""
+    return tuple(name for name, key in (
+        ("gemini", GEMINI_KEY),
+        ("groq", GROQ_KEY),
+        ("openrouter", OPENROUTER_KEY),
+        ("cloudflare", CF_KEY),
+    ) if key)
+
+
+def ai_available():
+    """Có ít nhất một provider được cấu hình để bộ điều phối thử gọi."""
+    return bool(configured_ai_providers())
+
+
 def ensure_expansions(kws):
-    if not GEMINI_KEY:
+    if not ai_available():
         return
     todo = [k for k in kws if (k not in STATE["kx"] or STATE["kx"][k].get("fallback")
                                 or (STATE["kx"][k].get("smart") and STATE["kx"][k].get("v", 1) < 2))
@@ -2342,7 +2359,7 @@ def ensure_lang_translations(kws, langs):
     """AI dịch từ khoá sang các ngôn ngữ báo đã bật (vd Hun Manet -> ហ៊ុន ម៉ាណែត, 洪玛奈).
     Gộp nhiều từ khoá vào 1 lần gọi AI cho nhanh."""
     langs = [l for l in langs if l in LANG_NAMES and l not in ("vi", "en")]
-    if not GEMINI_KEY or not langs:
+    if not ai_available() or not langs:
         return
     jobs = []
     for kw in list(dict.fromkeys(kws)):
@@ -2830,6 +2847,11 @@ def _is_daily_quota_error(body):
 
 def _rate_limit_cooldown(headers, default=60.0, body=None):
     """Compute cooldown from provider reset headers; fail closed for daily quotas."""
+    # Daily quota wins over any short Retry-After / reset header: the provider is
+    # unusable until the daily window rolls over, so retrying sooner only wastes
+    # requests and invites more 429s.
+    if _is_daily_quota_error(body):
+        return 86400.0
     candidates = []
     headers = headers or {}
     retry_after = headers.get("Retry-After") or headers.get("retry-after")
@@ -2855,8 +2877,6 @@ def _rate_limit_cooldown(headers, default=60.0, body=None):
     valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
     if valid:
         return max(valid)
-    if _is_daily_quota_error(body):
-        return 86400.0
     return float(default)
 
 
@@ -2930,8 +2950,14 @@ def _cf_call(prompt):
         return None
     if r.status_code == 200:
         try:
-            out = r.json()["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError, ValueError):
+            payload = r.json()
+        except ValueError:
+            _cf["off_until"] = time.time() + 300
+            log.warning("Cloudflare Workers AI trả HTTP 200 nhưng nội dung không phải JSON.")
+            return None
+        try:
+            out = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
             _cf["off_until"] = time.time() + 300
             log.warning("Cloudflare Workers AI trả HTTP 200 nhưng phản hồi không đúng cấu trúc chat-completions.")
             return None
@@ -3200,7 +3226,7 @@ def summarize(items):
     todo = [it for it in items if it["id"] not in _summary_cache]
     if not todo:
         return
-    if not GEMINI_KEY:
+    if not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
         texts = list(ex.map(fetch_text, todo))
@@ -3257,7 +3283,7 @@ def _untrusted(x, n=250):
 def ai_relevant(pairs):
     """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
-    if GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY:
+    if ai_available():
         for i in range(0, len(todo), 20):
             chunk = todo[i:i + 20]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(it['title'], 300)} | Mô tả: {_untrusted(it['desc'])}"
@@ -4250,8 +4276,9 @@ def is_calendar_only_title(it):
     return re.fullmatch(pattern, title) is not None
 
 
-def drop_irrelevant(entries):
-    """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
+def drop_irrelevant(entries, review_candidates=None):
+    """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
+    review_candidates nhận các bài bị loại chỉ vì AI không chấm được để xếp hàng đánh giá lại bền vững."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it) and not hard_official(it)
@@ -4318,6 +4345,9 @@ def drop_irrelevant(entries):
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
+            if review_candidates is not None and any(
+                    reason == "ai_unavailable_strict_drop" for _, reason in res.values()):
+                review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
         log.info("AI loại %d bài lạc đề", len(dropped))
@@ -4333,7 +4363,7 @@ def drop_irrelevant(entries):
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
-    if not (GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY) or len(entries) + len(sent_titles) < 2 or not entries:
+    if not ai_available() or len(entries) + len(sent_titles) < 2 or not entries:
         return entries, []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
@@ -4489,7 +4519,7 @@ def annotate_events(items):
     """Hỏi AI thời điểm diễn ra sự kiện của các tin SẮP GỬI (theo lô 6 bài). Chỉ giữ kết quả qua được kiểm tra
     chặt (event_time.parse_entry); bài không nói rõ thì _event_cache[id] = None và tin gửi như cũ, không thêm chữ.
     Mọi lỗi (AI hết lượt, mạng…) đều im lặng bỏ qua: không bao giờ làm mất hoặc chậm tin."""
-    if not EVENT_TIME or not (GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY):
+    if not EVENT_TIME or not ai_available():
         return
     todo, seen = [], set()
     for it in items:
@@ -5008,7 +5038,7 @@ def queue_summary(cid, mid, it, tags):
 
 def process_pending_summaries():
     """Mỗi vòng quét: tóm tắt bù các tin còn thiếu (do AI bận lúc gửi) rồi sửa lại tin nhắn đã gửi."""
-    if not _pending_sum or not GEMINI_KEY:
+    if not _pending_sum or not ai_available():
         return
     batch = [p for p in _pending_sum[:16] if time.time() - p["at"] < 6 * 3600]
     summarize([p["it"] for p in batch])
@@ -5098,6 +5128,7 @@ def shadow_shutdown(timeout=10.0):
 
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
+    input_ids = {str(it.get("id") or "") for it, _tags in entries}
     with state_lock:
         recent = [set(t[0]) for t in cs["titles"]]
     out, same = [], []
@@ -5123,7 +5154,44 @@ def filter_new(cs, c, entries, now):
         event_titles.append(it["title"])
         out.append((it, tags))
     n_in = len(entries)
-    out, dropped = drop_irrelevant(out)
+    review_candidates = []
+    out, dropped = drop_irrelevant(out, review_candidates)
+    # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
+    review_queue = cs.setdefault("ai_review", {})
+    review_ids = set()
+    for it, tags in review_candidates:
+        item_id = str(it.get("id") or "")
+        if not item_id:
+            continue
+        review_ids.add(item_id)
+        if item_id not in review_queue and len(review_queue) >= 200:
+            oldest = min(
+                review_queue,
+                key=lambda key: (
+                    review_queue[key].get("queued_at", 0)
+                    if isinstance(review_queue[key], dict)
+                    and isinstance(review_queue[key].get("queued_at"), (int, float))
+                    else 0
+                ),
+            )
+            review_queue.pop(oldest, None)
+        old_record = review_queue.get(item_id, {})
+        old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
+        old_attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+        if not isinstance(old_queued_at, (int, float)):
+            old_queued_at = now
+        if not isinstance(old_attempts, int) or old_attempts < 0:
+            old_attempts = 0
+        review_queue[item_id] = {
+            "item": dict(it),
+            "tags": sorted(set(tags)),
+            "queued_at": float(old_queued_at),
+            "last_attempt": float(now),
+            "attempts": old_attempts + 1,
+        }
+    for item_id in input_ids - review_ids:
+        if item_id:
+            review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     out, dups = ai_dedupe(out, recent_titles(cs))
     with state_lock:
@@ -5151,7 +5219,7 @@ def log_dropped(cs, items, reason):
 
 
 def apply_hot_filter(cs, c, entries, now):
-    if not c.get("hot_only") or not GEMINI_KEY or AI["ok"] is False:
+    if not c.get("hot_only") or not ai_available() or AI["ok"] is False:
         return entries
     kept = []
     for it, tags in entries:
@@ -5396,8 +5464,33 @@ def run_cycle():
         cs = chat_state(cid)
         cand = {}
         new_tags = set()
+        subs = list(chat_subs(c, fetched, now))
+        active_tags = {tag for _key, tag, _items in subs}
         with state_lock:
-            for key, tag, items in chat_subs(c, fetched, now):
+            # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
+            # Chỉ đánh giá lại theo các chủ đề/từ khóa người dùng vẫn đang theo dõi.
+            review_queue = cs.setdefault("ai_review", {})
+            for item_id, record in list(review_queue.items()):
+                queued_at = record.get("queued_at") if isinstance(record, dict) else None
+                if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
+                        or not isinstance(queued_at, (int, float))
+                        or now - queued_at >= 24 * 3600):
+                    review_queue.pop(item_id, None)
+                    continue
+                item = record["item"]
+                if str(item.get("id") or "") != str(item_id):
+                    review_queue.pop(item_id, None)
+                    continue
+                tags = set(record.get("tags") or []) & active_tags
+                if not tags:
+                    review_queue.pop(item_id, None)
+                    continue
+                last_attempt = record.get("last_attempt", queued_at)
+                if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
+                    continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
+                cs["sent"].pop(item_id, None)
+                cand[item_id] = [item, tags]
+            for key, tag, items in subs:
                 if not cs["init"].get(key):
                     # Lần đầu: chỉ gửi vài tin mới nhất (lấy dư x3 để còn đủ sau khi AI lọc),
                     # phần còn lại coi như đã xem
@@ -5409,9 +5502,15 @@ def run_cycle():
                     cs["init"][key] = True
                     new_tags.add(tag)
                 for it in items:
-                    if it["id"] in cs["sent"] or it["id"] in cs.get("pending", {}):
+                    item_id = str(it.get("id") or "")
+                    if not item_id or item_id in cs.get("pending", {}):
                         continue
-                    cand.setdefault(it["id"], [it, set()])[1].add(tag)
+                    if item_id in cand:
+                        cand[item_id][1].add(tag)
+                        continue
+                    if item_id in cs["sent"]:
+                        continue
+                    cand[item_id] = [it, {tag}]
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
@@ -5731,7 +5830,8 @@ def main():
     if not me:
         print("❌ Token Telegram không hợp lệ hoặc máy chưa có mạng. Kiểm tra lại file .env / Internet.")
         sys.exit(1)
-    log.info("Bot @%s đã chạy. Gemini: %s", me.get("username"), "BẬT" if GEMINI_KEY else "TẮT")
+    providers = ", ".join(configured_ai_providers()) or "không có"
+    log.info("Bot @%s đã chạy. AI providers đã cấu hình: %s", me.get("username"), providers)
     try:
         note_session_start()
     except Exception as e:
