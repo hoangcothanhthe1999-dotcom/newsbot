@@ -50,7 +50,7 @@ def test_cf_sends_max_tokens(bot, monkeypatch):
 
     def fake_post(url, headers=None, json=None, timeout=None):
         sent["body"] = json
-        return FakeResp(200, {"result": {"response": '{"ok": 1}'}})
+        return FakeResp(200, {"choices": [{"message": {"content": '{"ok": 1}'}}]})
     monkeypatch.setattr(bot.requests, "post", fake_post)
     assert bot._cf_call("p") == '{"ok": 1}'
     assert sent["body"]["max_tokens"] >= 1024
