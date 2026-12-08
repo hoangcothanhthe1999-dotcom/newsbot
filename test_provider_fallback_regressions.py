@@ -17,9 +17,11 @@ def test_groq_auth_errors_are_diagnosed_without_claiming_key_is_invalid(
     monkeypatch, caplog, status_code, expected_log
 ):
     class FakeResponse:
-        status_code = status_code
         headers = {}
         text = ""
+
+        def __init__(self):
+            self.status_code = status_code
 
     def fake_post(*args, **kwargs):
         return FakeResponse()
