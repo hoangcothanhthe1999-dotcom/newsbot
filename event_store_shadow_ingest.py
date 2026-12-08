@@ -105,6 +105,16 @@ def _note(stage: str, reason: str, *, failure: bool) -> None:
         pass
 
 
+def _summarize(stats: ShadowStats) -> None:
+    """One INFO line per completed call (counts only: no path, URL or item content). Never raises."""
+    try:
+        if stats.ingested or stats.duplicate or stats.skipped:
+            log.info("event_store_shadow: phiên xong ingested=%d duplicate=%d skipped=%d",
+                     stats.ingested, stats.duplicate, stats.skipped)
+    except Exception:
+        pass
+
+
 def _note_recovered() -> None:
     global _recovering
     try:
@@ -216,7 +226,11 @@ def _alive(session: tuple[Any, Any]) -> bool:
 
 
 def _evict(path: str) -> None:
-    """Drop a cached session (caller holds ``_lock``) so the next call rebuilds it."""
+    """Drop a cached session (caller holds ``_lock``) so the next call rebuilds it.
+
+    Closing releases the SQLite file descriptor even if the connection is mid-transaction (the open transaction
+    is rolled back), so a repeated failure does not leak descriptors (GD11 finding F2).
+    """
     session = _open.pop(path, None)
     if session is not None:
         try:
@@ -305,6 +319,7 @@ def shadow_ingest(
                 raise
         if stats.ingested or stats.duplicate:
             _note_recovered()
+        _summarize(stats)
         return stats
     except Exception as exc:
         _count("failed")

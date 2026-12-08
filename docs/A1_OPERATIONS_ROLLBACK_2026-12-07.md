@@ -10,7 +10,7 @@ Scope: PR219 branch `claude/pr219-a1-integration` (draft PR #265 into `feat/offl
 1. Stop writers. 2. `sqlite3 <db> ".backup '<db>.pre-pr219.bak'"` (online-safe) and record `sha256sum`. 3. Keep the file outside the repo; never commit it.
 
 ## Rollback
-- Code: `git revert` the PR #265 merge (or do not merge). No production code path imports these modules until Boss integrates them.
+- Code: `git revert` the PR #265 merge (or do not merge). The only production touch point is the shadow hook in `bot.py` (GD11), which is inert unless `NEWSBOT_EVENT_STORE_SHADOW_DB` is set; unsetting it is the instant off-switch.
 - Data: restore the `.bak` file taken in Backup step 2. v8 databases created by this code are not readable by pre-v8 code.
 
 ## Health check

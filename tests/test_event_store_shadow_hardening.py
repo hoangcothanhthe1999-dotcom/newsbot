@@ -288,3 +288,42 @@ def test_f5_different_articles_never_merge_by_title(db):
     b = {"title": "Border update", "link": "https://b.example/2", "desc": "second"}
     stats = ingest([a, b])
     assert stats is not None and stats.ingested == 2 and articles(db) == 2
+
+
+# ------------------------------------------------------------------------------ GD13-H: F3 summary, F2 fd release
+def test_completed_call_logs_one_info_summary_with_counts_only(db, caplog):
+    with caplog.at_level(logging.INFO, logger="newsbot.event_store_shadow"):
+        ingest(ITEMS)
+        ingest(ITEMS)
+    lines = [r.getMessage() for r in caplog.records if "phiên xong" in r.getMessage()]
+    assert lines == ["event_store_shadow: phiên xong ingested=3 duplicate=0 skipped=0",
+                     "event_store_shadow: phiên xong ingested=0 duplicate=3 skipped=0"]
+    assert all(str(db) not in r.getMessage() and "example.com" not in r.getMessage() for r in caplog.records)
+
+
+def test_empty_call_and_failed_call_log_no_summary(db, caplog, monkeypatch):
+    with caplog.at_level(logging.INFO, logger="newsbot.event_store_shadow"):
+        ingest([])
+        monkeypatch.setattr(shadow, "_session", lambda *_a: (_ for _ in ()).throw(sqlite3.OperationalError("x")))
+        assert ingest(ITEMS) is None
+    assert not [r for r in caplog.records if "phiên xong" in r.getMessage()]
+
+
+def test_summary_failure_cannot_change_the_result(db, monkeypatch):
+    class Boom(logging.Logger):
+        def info(self, *a, **k):
+            raise RuntimeError("log down")
+
+    monkeypatch.setattr(shadow, "log", Boom("x"))
+    stats = ingest(ITEMS)
+    assert stats is not None and stats.ingested == 3
+
+
+def test_evict_closes_the_connection_so_the_fd_is_released(db):
+    assert ingest(ITEMS[:1]) is not None
+    store, _a1 = shadow._open[str(db)]
+    with shadow._lock:
+        shadow._evict(str(db))
+    with pytest.raises((sqlite3.ProgrammingError, RuntimeError)):   # closed store / closed coordinator
+        store.connection.execute("SELECT 1")
+    assert str(db) not in shadow._open
