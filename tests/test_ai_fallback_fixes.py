@@ -254,6 +254,51 @@ def test_daily_quota_error_variants_are_recognized(bot):
     assert bot._is_daily_quota_error('{"message": "Daily quota exceeded"}')
 
 
+def test_daily_quota_beats_short_retry_after(bot):
+    assert bot._rate_limit_cooldown(
+        {"Retry-After": "60"}, default=60.0, body="Daily quota exceeded") == 86400.0
+
+
+@pytest.mark.parametrize("headers", [
+    {"x-ratelimit-reset-requests": "12h"},
+    {"x-ratelimit-reset-tokens": "7m"},
+    {"retry-after": "30", "x-ratelimit-reset-requests": "1h2m3.5s",
+     "x-ratelimit-reset-tokens": "5s", "x-ratelimit-remaining-requests": "0"},
+])
+def test_daily_quota_beats_provider_reset_headers(bot, headers):
+    assert bot._rate_limit_cooldown(
+        headers, default=60.0, body='{"error": {"message": "Daily quota exceeded"}}') == 86400.0
+
+
+def test_daily_quota_beats_http_date_retry_after(bot):
+    retry_at = datetime.now(UTC) + timedelta(seconds=45)
+    http_date = email.utils.format_datetime(retry_at, usegmt=True)
+    assert bot._rate_limit_cooldown(
+        {"Retry-After": http_date}, body="Daily limit reached") == 86400.0
+
+
+def test_ordinary_429_still_uses_header_cooldown(bot):
+    body = "Rate limit exceeded, please slow down"
+    assert not bot._is_daily_quota_error(body)
+    assert bot._rate_limit_cooldown({"Retry-After": "60"}, default=300.0, body=body) == 60.0
+    assert bot._rate_limit_cooldown(
+        {"retry-after": "30", "x-ratelimit-reset-tokens": "1h"}, body=body) == 3600.0
+    assert bot._rate_limit_cooldown({"Retry-After": "172800"}, body=body) == 86400.0
+    assert bot._rate_limit_cooldown({}, default=300.0, body=body) == 300.0
+
+
+def test_gemini_429_daily_quota_with_short_retry_after_cools_down_full_day(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(
+        429, text="Daily quota exceeded", headers={"Retry-After": "60"}))
+    bot._gem_cool[0] = 0.0
+    now = bot.time.time()
+    assert bot._gemini_call("p") is None
+    assert bot._gem_cool[0] >= now + 86400 - 5
+
+
 def test_retry_after_is_clamped_and_http_date_is_supported(bot):
     assert bot._rate_limit_cooldown({"Retry-After": "172800"}) == 86400.0
     retry_at = datetime.now(UTC) + timedelta(hours=2)

@@ -2847,6 +2847,11 @@ def _is_daily_quota_error(body):
 
 def _rate_limit_cooldown(headers, default=60.0, body=None):
     """Compute cooldown from provider reset headers; fail closed for daily quotas."""
+    # Daily quota wins over any short Retry-After / reset header: the provider is
+    # unusable until the daily window rolls over, so retrying sooner only wastes
+    # requests and invites more 429s.
+    if _is_daily_quota_error(body):
+        return 86400.0
     candidates = []
     headers = headers or {}
     retry_after = headers.get("Retry-After") or headers.get("retry-after")
@@ -2872,8 +2877,6 @@ def _rate_limit_cooldown(headers, default=60.0, body=None):
     valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
     if valid:
         return max(valid)
-    if _is_daily_quota_error(body):
-        return 86400.0
     return float(default)
 
 
