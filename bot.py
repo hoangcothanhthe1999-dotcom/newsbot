@@ -5425,8 +5425,11 @@ def run_cycle():
         cs = chat_state(cid)
         cand = {}
         new_tags = set()
+        subs = list(chat_subs(c, fetched, now))
+        active_tags = {tag for _key, tag, _items in subs}
         with state_lock:
             # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
+            # Chỉ đánh giá lại theo các chủ đề/từ khóa người dùng vẫn đang theo dõi.
             review_queue = cs.setdefault("ai_review", {})
             for item_id, record in list(review_queue.items()):
                 queued_at = record.get("queued_at") if isinstance(record, dict) else None
@@ -5439,9 +5442,13 @@ def run_cycle():
                 if str(item.get("id") or "") != str(item_id):
                     review_queue.pop(item_id, None)
                     continue
+                tags = set(record.get("tags") or []) & active_tags
+                if not tags:
+                    review_queue.pop(item_id, None)
+                    continue
                 cs["sent"].pop(item_id, None)
-                cand[item_id] = [item, set(record.get("tags") or [])]
-            for key, tag, items in chat_subs(c, fetched, now):
+                cand[item_id] = [item, tags]
+            for key, tag, items in subs:
                 if not cs["init"].get(key):
                     # Lần đầu: chỉ gửi vài tin mới nhất (lấy dư x3 để còn đủ sau khi AI lọc),
                     # phần còn lại coi như đã xem
