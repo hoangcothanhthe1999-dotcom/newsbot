@@ -135,6 +135,22 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
         bot.SESSION_STATS["sent"] = old_sent_count
 
 
+def test_morning_batch_waits_until_all_titles_are_translated(bot, monkeypatch):
+    sent = []
+    monkeypatch.setattr(bot, "translate_titles", lambda items: {items[0]["id"]})
+    monkeypatch.setattr(bot, "send", lambda *_args, **_kwargs: sent.append(True) or {"message_id": 1})
+    cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
+    first = sample_item(bot, "night-ready")
+    second = sample_item(bot, "night-untranslated")
+    bot.queue_deferred_entries(cs, [(first, {"campuchia"}), (second, {"campuchia"})], local_ts(bot, 18, 0))
+
+    bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 4))
+
+    assert sent == []
+    assert set(cs["pending"]) == {"night-ready", "night-untranslated"}
+    assert cs["sent"] == {}
+
+
 def test_failed_morning_delivery_keeps_item_queued_for_retry(bot, monkeypatch):
     monkeypatch.setattr(bot, "send", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(bot, "trace", lambda *_args, **_kwargs: None)
