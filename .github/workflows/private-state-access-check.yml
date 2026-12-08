@@ -1,23 +1,29 @@
 name: Private state access check
 
+# This workflow must only run from the trusted default branch.
+# Never expose NEWSBOT_STATE_TOKEN to pull_request code or PR-controlled workflow edits.
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/newsbot.yml"
-      - ".github/workflows/private-state-access-check.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: private-state-access-check
+  cancel-in-progress: false
+
 jobs:
   verify-private-state-access:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
-      - name: Checkout public bot source
+      - name: Checkout trusted public bot source
         uses: actions/checkout@v7
         with:
+          ref: main
           persist-credentials: false
 
       - name: Check private-state credential is configured
@@ -26,11 +32,11 @@ jobs:
         shell: bash
         run: |
           if [ -z "$NEWSBOT_STATE_TOKEN" ]; then
-            echo "::error::Configure Actions secret NEWSBOT_STATE_TOKEN with access to newsbot-ops."
+            echo "::error::Configure Actions secret NEWSBOT_STATE_TOKEN with read-only access to newsbot-ops."
             exit 1
           fi
 
-      - name: Checkout private runtime state (read-only test)
+      - name: Checkout private runtime state (read-only)
         uses: actions/checkout@v7
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
@@ -66,41 +72,3 @@ jobs:
                   raise SystemExit(f"Private state field has invalid structure: {key}")
           print("Private state access and structural validation: PASS.")
           PY
-
-      - name: Checkout private repository for write-access test
-        uses: actions/checkout@v7
-        with:
-          repository: hoangcothanhthe1999-dotcom/newsbot-ops
-          ref: main
-          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
-          path: .newsbot-state-write-check
-          persist-credentials: true
-
-      - name: Test private-state write access on a disposable branch
-        id: private-write-check
-        shell: bash
-        run: |
-          set -euo pipefail
-          branch="newsbot-write-check-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          git -C .newsbot-state-write-check config user.name "Newsbot State Access Check"
-          git -C .newsbot-state-write-check config user.email "newsbot-state-check@users.noreply.github.com"
-          git -C .newsbot-state-write-check checkout -b "$branch"
-          printf 'Temporary write-access check for run %s.\n' "$GITHUB_RUN_ID" > .newsbot-state-write-check/newsbot-write-check.txt
-          git -C .newsbot-state-write-check add newsbot-write-check.txt
-          git -C .newsbot-state-write-check commit -m "test: verify private state write access"
-          git -C .newsbot-state-write-check push origin "$branch"
-          echo "Private repository write permission: PASS."
-
-      - name: Delete disposable write-check branch
-        if: always()
-        env:
-          BRANCH: ${{ steps.private-write-check.outputs.branch }}
-        shell: bash
-        run: |
-          if [ -n "$BRANCH" ] && [ -d .newsbot-state-write-check/.git ]; then
-            git -C .newsbot-state-write-check push origin --delete "$BRANCH" || {
-              echo "::warning::Temporary write-check branch could not be deleted: $BRANCH"
-              exit 1
-            }
-          fi

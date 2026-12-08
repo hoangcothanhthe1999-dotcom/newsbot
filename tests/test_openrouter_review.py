@@ -17,7 +17,7 @@ from scripts.openrouter_review import (
 
 
 def test_reviewer_context_limits_cover_pr125_review_payload():
-    assert MAX_CONTEXT_BYTES >= 24_000
+    assert MAX_CONTEXT_BYTES >= 48_000
     assert MAX_TOTAL_BYTES >= 90_000
 
 
@@ -53,6 +53,32 @@ def test_review_summary_error_accepts_complete_exact_template():
         )
     )
     assert review_summary_error(summary, "b" * 40) is None
+
+
+def test_review_summary_rejects_out_of_order_and_accepts_wrapped_section_bodies():
+    sha = "c" * 40
+    summary = "\n".join(
+        (
+            f"SHA đã soát: {sha}",
+            "Kiểm tra logic: Đã kiểm tra.",
+            "Lỗi nghiêm trọng: 0",
+            "Lỗi thông thường: 0",
+            "Test đối kháng đề xuất: Không có.",
+            "Test hồi quy đủ sức: Đã xem xét.",
+            "Phạm vi thay đổi: Đúng.",
+            "KET_LUAN: PASS",
+        )
+    )
+    lines = summary.splitlines()
+    out_of_order = "\n".join((lines[0], *reversed(lines[1:-1]), lines[-1]))
+    assert review_summary_error(out_of_order, sha) == "required_sections_out_of_order"
+    wrapped = summary.replace(
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Kiểm tra logic:\nĐã kiểm tra toàn bộ nhánh xử lý và dữ liệu đầu vào.",
+    )
+    assert review_summary_error(wrapped, sha) is None
+    assert review_summary_error("Extra preamble\n" + summary, sha) == "missing_or_mismatched_sha"
+    assert review_summary_error(summary + "\nExtra trailing line", sha) == "missing_exact_final_verdict"
 
 
 def test_reviewer_model_is_explicitly_free():
@@ -121,39 +147,37 @@ def test_truncation_marker_is_only_recognized_at_end_of_diff():
 
 
 def test_review_workflow_rejects_oversized_diff_instead_of_reviewing_partial_content():
-    workflow = (
-        Path(__file__).resolve().parents[1]
-        / ".github"
-        / "workflows"
-        / "gemini-review.yml"
-    ).read_text(encoding="utf-8")
-    assert "python .review-tools/scripts/build_review_diff.py" in workflow
-    assert "Diff vượt giới hạn review; từ chối review một phần." in workflow
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "gemini-review.yml").read_text(encoding="utf-8")
+    helper = (root / "scripts" / "build_review_diff.py").read_text(encoding="utf-8")
+    assert "python scripts/build_review_diff.py" in workflow
+    assert "MAX_DIFF_BYTES = 400_000" in helper
+    assert "refusing partial review" in helper
     assert "head -c 400000 .gemini-review/full.diff" not in workflow
 
 
-def test_review_workflow_uses_trusted_base_script_and_free_openrouter_secret():
+def test_review_workflow_uses_trusted_base_scripts_and_target_event():
     workflow = (
         Path(__file__).resolve().parents[1]
         / ".github"
         / "workflows"
         / "gemini-review.yml"
     ).read_text(encoding="utf-8")
-    assert "ref: ${{ steps.base.outputs.sha }}" in workflow
+    assert "pull_request_target:" in workflow
+    assert not any(line == "  pull_request:" for line in workflow.splitlines())
     assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in workflow
-    assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in workflow
-    assert 'elif [ "${PR_NUMBER:-}" = "125" ]' in workflow
-    assert 'elif [ "$PR" = "125" ]' not in workflow
-    assert ".review-tools/scripts/openrouter_review.py" in workflow
-    assert "github.event.pull_request.number == 125" in workflow
-    assert "6390cdadc48599b7e4c026ff246ba3be4b9daf5b" in workflow
-    assert "cmp -s scripts/openrouter_review.py .reviewer-bootstrap/scripts/openrouter_review.py" in workflow
-    assert "python scripts/openrouter_review.py" not in workflow
-    assert "GROQ_API_KEY" not in workflow
-    assert (
-        "steps.gemini.outcome == 'failure' && (steps.gemini2.outcome == 'failure' "
-        "|| steps.gemini_quota.outputs.exhausted == 'true')"
-    ) in workflow
+    assert "GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}" in workflow
+    assert "PR_HEAD_ROOT: .pr-head" in workflow
+    assert "python scripts/openrouter_review.py" in workflow
+    assert "python scripts/groq_review.py" in workflow
+    assert "python .review-tools/scripts/openrouter_review.py" not in workflow
+    assert "python .review-tools/scripts/groq_review.py" not in workflow
+    assert "path: .pr-head" in workflow
+    assert "persist-credentials: false" in workflow
+    assert "id: groq_route" in workflow
+    assert "steps.groq_route.outputs.run == 'true'" in workflow
+    assert "id: gemini_route" in workflow
+    assert "steps.gemini_route.outputs.run == 'true'" in workflow
 
 
 def test_openrouter_review_requires_sha_sections_and_final_verdict():
@@ -179,8 +203,7 @@ def _prepare_openrouter_context(tmp_path, monkeypatch):
     import json
 
     sha = "a" * 40
-    (tmp_path / ".review-tools").mkdir()
-    (tmp_path / ".review-tools" / "GEMINI.md").write_text("Review policy", encoding="utf-8")
+    (tmp_path / "GEMINI.md").write_text("Review policy", encoding="utf-8")
     review_dir = tmp_path / ".gemini-review"
     review_dir.mkdir()
     (review_dir / "pr_info.txt").write_text(f"PR: #1\nSHA: {sha}\n", encoding="utf-8")
@@ -189,10 +212,13 @@ def _prepare_openrouter_context(tmp_path, monkeypatch):
         "@@ -1 +1 @@\n-print('old')\n+print('safe')\n",
         encoding="utf-8",
     )
-    (tmp_path / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
+    pr_head = tmp_path / ".pr-head"
+    pr_head.mkdir()
+    (pr_head / "reviewed.py").write_text("print('safe')\n", encoding="utf-8")
     output_path = tmp_path / "github-output.txt"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    monkeypatch.setenv("PR_HEAD_ROOT", str(pr_head))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
     return sha, output_path, json
 
@@ -246,8 +272,8 @@ def test_openrouter_main_sends_free_model_and_writes_valid_summary(tmp_path, mon
     assert "dummy" not in output
     assert captured["url"] == API_URL
     assert captured["payload"]["model"] == DEFAULT_MODEL
-    assert "reasoning" not in captured["payload"]
-    assert captured["payload"]["max_completion_tokens"] == 8192
+    assert captured["payload"]["reasoning"] == {"effort": "none"}
+    assert captured["payload"]["max_tokens"] == 2048
     assert "nvidia/nemotron-3-ultra-550b-a55b:free" in output
     assert captured["payload"]["messages"][0]["role"] == "system"
     assert captured["authorization"] == "Bearer dummy"
@@ -361,7 +387,7 @@ def test_collect_changed_context_detects_binary_patch_line_not_source_literal(tm
 def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     from scripts.openrouter_review import MAX_CONTEXT_BYTES, collect_changed_context
 
-    long_line = "x" * 9_000
+    long_line = "x" * 42_000
     (tmp_path / "reviewed.py").write_text(long_line + "\n", encoding="utf-8")
     diff = "\n".join((
         "diff --git a/reviewed.py b/reviewed.py",
@@ -373,9 +399,9 @@ def test_collect_changed_context_accepts_context_under_expanded_limit(tmp_path):
     ))
 
     context = collect_changed_context(tmp_path, diff)
-    assert MAX_CONTEXT_BYTES == 32_000
+    assert MAX_CONTEXT_BYTES == 48_000
     assert context is not None
-    assert len(context.encode("utf-8")) > 8_000
+    assert 32_000 < len(context.encode("utf-8")) <= MAX_CONTEXT_BYTES
 
 
 def test_openrouter_main_reports_empty_content_metadata_without_reasoning_text(
@@ -599,3 +625,54 @@ def test_openrouter_main_fails_closed_when_model_identity_is_missing(
     )
     assert openrouter_review.main() == 1
     assert "UNAPPROVED_MODEL" in output_path.read_text(encoding="utf-8")
+
+
+def test_openrouter_retries_once_when_summary_has_duplicate_or_missing_sections(tmp_path, monkeypatch):
+    import json
+
+    from scripts import openrouter_review
+
+    sha, output_path, _ = _prepare_openrouter_context(tmp_path, monkeypatch)
+    valid = "\n".join((
+        f"SHA đã soát: {sha}",
+        "Kiểm tra logic: Đã kiểm tra.",
+        "Lỗi nghiêm trọng: Không phát hiện.",
+        "Lỗi thông thường: Không phát hiện.",
+        "Test đối kháng đề xuất: Kiểm tra đầu vào.",
+        "Test hồi quy đủ sức: Đã xác định.",
+        "Phạm vi thay đổi: Đúng phạm vi.",
+        "KET_LUAN: PASS",
+    ))
+    malformed = valid.replace("Lỗi nghiêm trọng:", "Lỗi thông thường:")
+    responses = [malformed, valid]
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, summary):
+            self.summary = summary
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "model": DEFAULT_MODEL,
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": self.summary},
+                }],
+            }).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data.decode()))
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(openrouter_review.urllib.request, "urlopen", fake_urlopen)
+    assert openrouter_review.main() == 0
+    assert len(requests) == 2
+    assert "FORMAT REPAIR" in requests[1]["messages"][0]["content"]
+    output = output_path.read_text(encoding="utf-8")
+    assert "KET_LUAN: PASS" in output

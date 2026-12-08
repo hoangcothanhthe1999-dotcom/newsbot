@@ -1,4 +1,4 @@
-"""Test offline: câu lệnh lọc lạc đề phải coi tin quân sự Thái Lan là liên quan."""
+"""Offline regression: Thai military exercises must be retained under the approved rule."""
 import importlib
 import os
 import sys
@@ -21,18 +21,19 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
-def test_prompt_has_thai_military_rule(bot, monkeypatch):
+def test_prompt_keeps_real_thai_military_exercises_even_far_from_cambodia(bot, monkeypatch):
     seen = []
     monkeypatch.setattr(bot, "GEMINI_KEY", "x")
     monkeypatch.setattr(bot, "gemini", lambda p, *a, **k: seen.append(p) or "[]")
     monkeypatch.setattr(bot, "ai_json", lambda raw: [])
     bot._relevance_cache.clear()
-    it = {"id": "t1", "title": "Thailand plans to buy US made rocket", "desc": ""}
+    it = {"id": "t1", "title": "Thailand conducts routine military exercise with US forces far from Cambodia border", "desc": ""}
     bot.ai_relevant([(it, "chủ đề quân sự Campuchia")])
     assert seen, "ai_relevant không gọi AI"
     p = seen[0]
-    assert "quân đội Thái Lan mua sắm vũ khí" in p and "kể cả khi tiêu đề không nhắc tên Campuchia" in p
-    # phải có giới hạn (tin Thái không dính an ninh khu vực => KHÔNG) và nêu rõ thứ tự ưu tiên
-    assert "hoàn toàn không dính an ninh khu vực" in p and "ƯU TIÊN hơn danh mục LOẠI" in p
-    # quy tắc mới phải đứng TRƯỚC quy tắc LOẠI để AI đọc đúng thứ tự
-    assert p.index("quân đội Thái Lan mua sắm vũ khí") < p.index("RIÊNG với dòng có «chủ đề»")
+    assert "quân đội Thái Lan mua sắm vũ khí" in p
+    assert "GIỮ tập trận quân sự thực chất của quân đội Thái Lan" in p
+    assert "kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia" in p
+    assert "không loại chỉ vì khoảng cách" in p
+    assert "hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính" in p
+    assert p.index("GIỮ tập trận quân sự thực chất") < p.index("RIÊNG với dòng có «chủ đề»")
