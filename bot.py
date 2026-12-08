@@ -4242,8 +4242,9 @@ def is_calendar_only_title(it):
     return re.fullmatch(pattern, title) is not None
 
 
-def drop_irrelevant(entries):
-    """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
+def drop_irrelevant(entries, review_candidates=None):
+    """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
+    review_candidates nhận các bài bị loại chỉ vì AI không chấm được để xếp hàng đánh giá lại bền vững."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it) and not hard_official(it)
@@ -4310,6 +4311,9 @@ def drop_irrelevant(entries):
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
+            if review_candidates is not None and any(
+                    reason == "ai_unavailable_strict_drop" for _, reason in res.values()):
+                review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
         log.info("AI loại %d bài lạc đề", len(dropped))
@@ -5115,7 +5119,31 @@ def filter_new(cs, c, entries, now):
         event_titles.append(it["title"])
         out.append((it, tags))
     n_in = len(entries)
-    out, dropped = drop_irrelevant(out)
+    review_candidates = []
+    processed_ids = {str(it.get("id") or "") for it, _tags in out}
+    out, dropped = drop_irrelevant(out, review_candidates)
+    # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
+    review_queue = cs.setdefault("ai_review", {})
+    review_ids = set()
+    for it, tags in review_candidates:
+        item_id = str(it.get("id") or "")
+        if not item_id:
+            continue
+        review_ids.add(item_id)
+        if item_id not in review_queue and len(review_queue) >= 200:
+            oldest = min(review_queue, key=lambda key: review_queue[key].get("queued_at", 0)
+                         if isinstance(review_queue[key], dict) else 0)
+            review_queue.pop(oldest, None)
+        old_record = review_queue.get(item_id, {})
+        review_queue[item_id] = {
+            "item": dict(it),
+            "tags": sorted(set(tags)),
+            "queued_at": float(old_record.get("queued_at") or now),
+            "last_attempt": float(now),
+            "attempts": int(old_record.get("attempts", 0)) + 1,
+        }
+    for item_id in processed_ids - review_ids:
+        review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     out, dups = ai_dedupe(out, recent_titles(cs))
     with state_lock:
@@ -5389,6 +5417,19 @@ def run_cycle():
         cand = {}
         new_tags = set()
         with state_lock:
+            # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
+            review_queue = cs.setdefault("ai_review", {})
+            for item_id, record in list(review_queue.items()):
+                if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
+                        or now - float(record.get("queued_at") or 0) >= 24 * 3600):
+                    review_queue.pop(item_id, None)
+                    continue
+                item = record["item"]
+                if str(item.get("id") or "") != str(item_id):
+                    review_queue.pop(item_id, None)
+                    continue
+                cs["sent"].pop(item_id, None)
+                cand[item_id] = [item, set(record.get("tags") or [])]
             for key, tag, items in chat_subs(c, fetched, now):
                 if not cs["init"].get(key):
                     # Lần đầu: chỉ gửi vài tin mới nhất (lấy dư x3 để còn đủ sau khi AI lọc),
@@ -5401,9 +5442,15 @@ def run_cycle():
                     cs["init"][key] = True
                     new_tags.add(tag)
                 for it in items:
-                    if it["id"] in cs["sent"] or it["id"] in cs.get("pending", {}):
+                    item_id = str(it.get("id") or "")
+                    if not item_id or item_id in cs.get("pending", {}):
                         continue
-                    cand.setdefault(it["id"], [it, set()])[1].add(tag)
+                    if item_id in cand:
+                        cand[item_id][1].add(tag)
+                        continue
+                    if item_id in cs["sent"]:
+                        continue
+                    cand[item_id] = [it, {tag}]
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
