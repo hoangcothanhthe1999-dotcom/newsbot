@@ -1,7 +1,7 @@
 """Canh gác: báo Telegram cho chủ bot khi bot im quá 4 giờ trong giờ chạy (06:00-16:15 VN).
 
 Chạy bởi .github/workflows/watchdog.yml (mỗi giờ). Không chạm vào bot.py, không đọc/ghi state.
-Chỉ báo MỘT lần cho mỗi đợt im (cửa sổ 4h-5h30 so với lần chạy gần nhất), tránh báo lặp.
+Chỉ báo MỘT lần cho mỗi đợt im (cửa sổ 4h-5h05 so với lần chạy gần nhất), tránh báo lặp.
 Token/ID không bao giờ in ra log.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 VN = timezone(timedelta(hours=7))
 START_H, END_MIN = 6, 16 * 60 + 15  # 06:00 - 16:15
 SILENT_AFTER = timedelta(hours=4)
-ALERT_UNTIL = timedelta(hours=5, minutes=30)
+ALERT_UNTIL = SILENT_AFTER + timedelta(minutes=65)   # cron mỗi giờ: cửa sổ ~1 giờ để chỉ báo một lần mỗi đợt im
 FAIL_WINDOW = timedelta(minutes=65)  # watchdog chạy mỗi giờ: chỉ báo run lỗi vừa kết thúc trong ~1 giờ qua (không báo lặp)
 
 

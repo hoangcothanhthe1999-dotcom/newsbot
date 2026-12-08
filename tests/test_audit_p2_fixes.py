@@ -42,3 +42,22 @@ def test_validator_rejects_bad_inner_structure(tmp_path, over):
 
 def test_validator_accepts_good_state(tmp_path):
     validate_state(_write(tmp_path, offset=5.0, chats={"1": {"sent": {}, "titles": [], "topics": []}}, items={"a": {}}))
+
+
+def test_gdelt_seen_items_use_tight_age_limit():
+    now = 2_000_000.0
+    base = {"id": "g", "title": "t", "timestamp_type": "gdelt_seen", "link": "http://x/g"}
+    assert bot.fresh({**base, "ts": now - 3 * 3600}, now)
+    assert not bot.fresh({**base, "ts": now - 8 * 3600}, now)
+
+
+def test_watchdog_alert_window_is_about_one_hour():
+    import watchdog
+    assert watchdog.ALERT_UNTIL - watchdog.SILENT_AFTER <= watchdog.timedelta(hours=1, minutes=10)
+
+
+def test_ai_topic_prompt_does_not_force_keep_ceremonial_leaders():
+    import sources
+    text = " ".join(str(v.get("ai_desc", "")) for v in sources.TOPICS.values())
+    assert "hoặc được nhắc tới" not in text
+    assert "KHÔNG giữ chỉ vì lãnh đạo được nhắc tên hoặc dự lễ" in text
