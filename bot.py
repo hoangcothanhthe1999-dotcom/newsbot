@@ -4476,6 +4476,7 @@ def split_message(text, limit=3800):
 def send(cid, text, markup=None, silent=False, reply_to=None):
     parts = split_message(text)
     res = None
+    all_ok = True
     for i, part in enumerate(parts):
         params = {"chat_id": cid, "text": part, "parse_mode": "HTML",
                   "link_preview_options": {"is_disabled": not LINK_PREVIEW}}
@@ -4490,7 +4491,9 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
             params.pop("parse_mode")
             params["text"] = html.unescape(strip_html(part))[:4096]   # gửi lại dạng chữ thường
             res = tg("sendMessage", **params)
-    return res
+        if not res:
+            all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
+    return res if all_ok else None
 
 
 def edit(cid, mid, text, markup=None):
@@ -4622,9 +4625,9 @@ def fmt_item(it, tags, want_summary):
             + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
 
 
-def format_item_batch(entries, limit=3600, night=False):
-    """Batch items in the common format; prepend a moon to each night item."""
-    chunks, current = [], ""
+def format_item_batch_groups_marked(entries, limit=3600, night=False):
+    """Như format_item_batch nhưng trả [(văn bản lô, [(it, tags)...])] để xác nhận gửi TỪNG lô."""
+    groups, current_entries, current = [], [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
@@ -4632,13 +4635,37 @@ def format_item_batch(entries, limit=3600, night=False):
             item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
-            chunks.append(current)
-            current = ""
+            groups.append((current, current_entries))
+            current_entries, current = [], ""
             separator = ""
         current += separator + item_text
+        current_entries.append((it, tags))
     if current:
-        chunks.append(current)
-    return chunks
+        groups.append((current, current_entries))
+    return groups
+
+
+def format_item_batch(entries, limit=3600, night=False):
+    """Batch items in the common format; prepend a moon to each night item."""
+    return [text for text, _group in format_item_batch_groups_marked(entries, limit, night)]
+
+
+def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason):
+    """Gửi danh sách theo từng lô; chỉ đánh dấu đã gửi các tin của lô Telegram xác nhận. Lô lỗi để phiên sau thử lại
+    (không gửi trùng các lô đã thành công)."""
+    pos = 0
+    for text, group in format_item_batch_groups_marked(entries, night=night):
+        ok = bool(send(to, text, silent=True))
+        for it, tags in group:
+            pos += 1
+            trace("send", "sent" if ok else "error", ok_reason if ok else err_reason, it,
+                  chat=str(cid), tags=sorted(tags), pos=pos, of=len(entries),
+                  pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if it.get("ts") else "")
+            if not ok:
+                continue
+            SESSION_STATS["sent"] += 1
+            store_item(it, cid, tags)
+            remember_sent(cs, it, now)
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -5133,29 +5160,57 @@ def filter_new(cs, c, entries, now):
         recent = [set(t[0]) for t in cs["titles"]]
     out, same = [], []
     event_titles = recent_titles(cs)
+    n_hist_tk, n_hist_ev = len(recent), len(event_titles)
+    owner_tk, owner_ev = {}, {}    # chỉ số trong recent/event_titles -> id tin được giữ TRONG lượt này
+    pending_same = []              # (tin trùng, id bản được giữ); ghi "đã xử lý" SAU khi AI chấm bản giữ
     for it, tags in sorted(entries, key=lambda x: x[0]["ts"] or now):
         tk = title_tokens(it["title"])
         dk = desc_tokens(it)     # tin kênh Telegram tiêu đề Khmer nhưng mô tả = tiêu đề tiếng Anh của bản web
-        if any(similar(tk, o) for o in recent) or (dk and any(similar(dk, o) for o in recent)):
+        hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
+        if hit is not None:
             same.append(it)
             trace("title_dedupe", "dropped", "duplicate_title", it, chat=str(cs.get("_id", "")))
-            with state_lock:
-                cs["sent"][it["id"]] = now
+            if hit >= n_hist_tk:
+                pending_same.append((it, owner_tk[hit]))
+            else:
+                with state_lock:
+                    cs["sent"][it["id"]] = now
             continue
-        if any(same_event_rule(it["title"], t) for t in event_titles):
+        hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
+        if hit is not None:
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
-            with state_lock:
-                cs["sent"][it["id"]] = now
+            if hit >= n_hist_ev:
+                pending_same.append((it, owner_ev[hit]))
+            else:
+                with state_lock:
+                    cs["sent"][it["id"]] = now
             continue
+        owner_tk[len(recent)] = it["id"]
         recent.append(tk)
         if dk:
+            owner_tk[len(recent)] = it["id"]
             recent.append(dk)
+        owner_ev[len(event_titles)] = it["id"]
         event_titles.append(it["title"])
         out.append((it, tags))
     n_in = len(entries)
     review_candidates = []
     out, dropped = drop_irrelevant(out, review_candidates)
+    # Bản trùng chỉ được ghi "đã xử lý" nếu bản được giữ KHÔNG bị loại ở bước lọc liên quan; nếu bản giữ bị loại
+    # (lạc đề) thì bản trùng (vd. cơ quan chính thức đăng sau) để lại, được xét lại ở lượt sau, không mất tin.
+    dropped_ids = {it["id"] for it in dropped}
+    restored = 0
+    for it, keeper_id in pending_same:
+        if keeper_id in dropped_ids:
+            restored += 1
+            same.remove(it)
+            trace("title_dedupe", "restored", "keeper_dropped_irrelevant", it, chat=str(cs.get("_id", "")))
+        else:
+            with state_lock:
+                cs["sent"][it["id"]] = now
+    if restored:
+        log.info("Chat %s: khôi phục %d tin trùng vì bản được giữ bị loại lạc đề.", cs.get("_id", "?"), restored)
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
     review_ids = set()
@@ -5385,30 +5440,9 @@ def deliver(cid, cs, c, entries, now):
     annotate_events([e[0] for e in lst + night + overflow])
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
-        night_ok = True
-        for part in format_item_batch(night, night=True):
-            night_ok = bool(send(to, part, silent=True)) and night_ok
-        for pos, (it, tags) in enumerate(night, 1):
-            trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
-                  chat=str(cid), tags=sorted(tags), pos=pos, of=len(night),
-                  pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M"))
-            if not night_ok:
-                continue      # gửi lỗi: không đánh dấu đã gửi, phiên sau thử lại
-            SESSION_STATS["sent"] += 1
-            store_item(it, cid, tags)
-            remember_sent(cs, it, now)
+        send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error")
     if overflow:
-        over_ok = True
-        for part in format_item_batch(overflow):
-            over_ok = bool(send(to, part, silent=True)) and over_ok
-        for it, tags in overflow:
-            trace("send", "sent" if over_ok else "error", "sent_overflow_list" if over_ok else "send_error", it,
-                  chat=str(cid), tags=sorted(tags))
-            if not over_ok:
-                continue      # gửi lỗi: không đánh dấu đã gửi, phiên sau thử lại (như danh sách 🌙)
-            SESSION_STATS["sent"] += 1
-            store_item(it, cid, tags)
-            remember_sent(cs, it, now)
+        send_batch_groups(to, cid, cs, overflow, now, False, "sent_overflow_list", "send_error")
     for n, (it, tags) in enumerate(lst):
         if STOP.is_set() and RUN_MINUTES:
             break
