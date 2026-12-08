@@ -3329,36 +3329,34 @@ def strong_match(tag, it):
     return any(keyword_match(t, text) for t in terms if t)
 
 
-HARD_WORDS = ["biên giới", "bien gioi", "cột mốc", "cửa khẩu", "thái lan", "thailand", "thai-cambodia",
-              "border", "trừng phạt", "sanction", "hun manet", "hun sen", "samdech", "cpp", "quốc hội", "senate",
-              "national assembly", "ព្រំដែន", "ថៃ", "ទណ្ឌកម្ម",
-              # Khmer / Thái / Hoa (Boss duyệt 23/11): biên giới, ngừng bắn, quân đội, lãnh đạo, trừng phạt
-              "ព្រំប្រទល់", "បទឈប់បាញ់", "កងទ័ព", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន",
-              "ชายแดน", "กัมพูชา", "หยุดยิง", "ทุ่นระเบิด", "ปราสาทพระวิหาร", "คว่ำบาตร", "ฮุน มาเนต", "ฮุน เซน",
-              "边境", "柬泰", "制裁", "停火"]
+# Chỉ dùng tín hiệu có nội dung an ninh/biên giới cụ thể để bỏ qua AI.
+# Tên lãnh đạo, chức danh, tên nước, CPP, Quốc hội/Thượng viện hoặc từ "quân đội"
+# đứng riêng không chứng minh bài viết thuộc phạm vi cần theo dõi.
+HARD_WORDS = [
+    "biên giới", "bien gioi", "cột mốc", "cửa khẩu", "thai-cambodia",
+    "border", "trừng phạt", "sanction", "ceasefire", "cease-fire",
+    "ព្រំដែន", "ព្រំប្រទល់", "បទឈប់បាញ់", "ទណ្ឌកម្ម",
+    "ชายแดน", "หยุดยิง", "ทุ่นระเบิด", "ปราสาทพระវិหาร", "คว่ำบาตร",
+    "边境", "柬泰", "制裁", "停火",
+]
 
 
 THAI_GOV_SELF_DOMAINS = ["thailand.go.th", "thaigov.go.th", "prd.go.th"]
 
 
-def hard_official(it):
-    """Tin của trang cơ quan chính thức có chứa từ khóa cốt lõi (biên giới, Thái, trừng phạt…): chắc chắn
-    liên quan, khỏi hỏi AI (tiết kiệm lượt AI). Tin chính thức không có từ cốt lõi vẫn qua AI như cũ."""
+def hard_official(it, tag=None):
+    """Chỉ bỏ qua AI cho chủ đề Campuchia khi nguồn chính thức có tín hiệu biên giới/an ninh cụ thể."""
+    if tag != CAMBO_TAG:
+        return False
     d = it.get("domain", "")
     if not (domain_in(d, OFFICIAL_DOMAINS) and not domain_in(d, ["tvk.gov.kh"])):
         return False
-    # Nguồn chính thức nước ngoài phải qua AI; "border/sanction/senate" đơn lẻ
-    # không đủ chứng minh bài nói về Campuchia hoặc an ninh khu vực liên quan.
+    # Nguồn chính thức nước ngoài/Thái phải qua AI; không suy ra liên quan chỉ từ tên nước.
     if (domain_in(d, FOREIGN_OFFICIAL_DOMAINS) or domain_in(d, THAI_GOV_SELF_DOMAINS)
             or domain_in(d, ["mod.go.th", "rta.mi.th"])):
         return False
-    text = (it["title"] + " " + it.get("desc", "")).lower()
-    words = HARD_WORDS
-    if domain_in(d, THAI_GOV_SELF_DOMAINS):
-        # trang chính phủ Thái luôn nhắc "Thailand" trong tiêu đề: không phải bằng chứng liên quan Campuchia
-        # (Boss 24/11: OECD, DEFA = BỎ). Tin Thái thật sự về biên giới/quân sự vẫn khớp từ khóa khác.
-        words = [w for w in HARD_WORDS if w not in ("thái lan", "thailand", "ថៃ", "thai-cambodia")]
-    return any(w in text for w in words)
+    text = (str(it.get("title", "")) + " " + str(it.get("desc", ""))).casefold()
+    return any(w in text for w in HARD_WORDS)
 
 
 CAMBO_TAG = TOPICS["campuchia"]["name"]
@@ -4157,7 +4155,7 @@ def drop_irrelevant(entries):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
-             and not strong_match(t, it) and not hard_official(it)
+             and not strong_match(t, it) and not hard_official(it, t)
              and pre_decide(t, it) is None]
     if pairs:
         ok, unknown = ai_relevant(pairs)
@@ -4178,7 +4176,7 @@ def drop_irrelevant(entries):
             return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
-        if hard_official(it):
+        if hard_official(it, t):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
