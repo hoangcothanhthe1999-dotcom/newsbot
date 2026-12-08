@@ -141,13 +141,13 @@ def test_china_funded_lmc_temple_restoration_remains_eligible_as_aid():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
-def test_senior_leader_meditation_event_remains_eligible_under_existing_scope():
+def test_senior_leader_meditation_event_is_reviewed_not_hard_bypassed():
     story = _story(
         "Samdech Hun Many Presides Over a Meditation Event at National Olympic Stadium",
         domain="akp.gov.kh",
         source="AKP",
     )
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
@@ -268,7 +268,7 @@ def test_provincial_festival_with_trade_agreement_remains_eligible():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
-def test_routine_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+def test_routine_drug_bust_is_dropped_without_official_bypass(monkeypatch):
     story = _story(
         "Cambodian border police seize 874kg of ketamine in local operation",
         domain="pressocm.gov.kh",
@@ -325,9 +325,9 @@ def test_out_of_scope_guards_do_not_change_other_topics():
 
 
 
-def test_thailand_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+def test_thailand_drug_bust_is_dropped_without_official_bypass(monkeypatch):
     story = _story("Thailand police seize 874kg of ketamine in Bangkok")
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
     monkeypatch.setattr(
         bot, "ai_relevant",
