@@ -41,7 +41,7 @@ def test_single_item_includes_time_source_title_and_original_link(bot, monkeypat
     rendered = bot.fmt_item(item, {"campuchia"}, True)
 
     assert rendered == (
-        "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Tiêu đề tiếng Việt"
+        "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
         "Ti\u00eau \u0111\u1ec1 ti\u1ebfng Vi\u1ec7t\n"
         "https://example.com/story?a=1&amp;b=2"
     )
