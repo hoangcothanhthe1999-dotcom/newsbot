@@ -135,6 +135,38 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
         bot.SESSION_STATS["sent"] = old_sent_count
 
 
+def test_daytime_translation_failure_is_persisted_for_retry(bot, monkeypatch):
+    monkeypatch.setattr(bot, "translate_titles", lambda _items: set())
+    cs = {"_id": "123", "sent": {}, "titles": [], "translation_pending": {}}
+    item = sample_item(bot, "day-untranslated")
+
+    bot.deliver("123", cs, {"summary": False, "topics": []}, [(item, {"campuchia"})], local_ts(bot, 10, 0))
+
+    assert cs["translation_pending"]["day-untranslated"]["item"]["id"] == "day-untranslated"
+    assert cs["sent"] == {}
+
+
+def test_translation_pending_is_restored_even_if_source_no_longer_returns_item(bot, monkeypatch):
+    item = sample_item(bot, "retry-after-feed-expiry")
+    cs = {
+        "sent": {},
+        "pending": {},
+        "translation_pending": {
+            "retry-after-feed-expiry": {
+                "item": item,
+                "tags": ["campuchia"],
+                "queued_at": local_ts(bot, 10, 0),
+            }
+        },
+    }
+    monkeypatch.setattr(bot, "chat_state", lambda _cid: cs)
+
+    plan = bot.restore_translation_pending_entries({}, {"123": {"summary": False}})
+
+    assert plan["123"][0][0]["id"] == "retry-after-feed-expiry"
+    assert plan["123"][0][1] == {"campuchia"}
+
+
 def test_morning_batch_waits_until_all_titles_are_translated(bot, monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "translate_titles", lambda items: {items[0]["id"]})
