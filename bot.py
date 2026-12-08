@@ -1801,7 +1801,8 @@ def fetch_many(urls, prefer_cache=0):
 STALE_DROPPED = {"n": 0}
 
 # ---- Sổ quyết định (JSON Lines): mỗi quyết định về 1 bài ghi 1 dòng, để điều tra "vì sao bài X không được gửi".
-# Chỉ ghi sự kiện kỹ thuật: không khóa, không nội dung bài, không prompt/phản hồi AI. Tệp là artifact của run (không commit).
+# Riêng audit liên quan lưu tiêu đề/mô tả RSS đã làm sạch và giới hạn, điểm/tin cậy/lý do ngắn, provider/model;
+# không lưu khóa, toàn văn bài, prompt hoặc phản hồi AI thô. Tệp chỉ là artifact của run, không commit vào repo.
 DECISIONS_FILE = os.environ.get("DECISIONS_FILE", "decisions.jsonl")
 _trace_seen = set()
 _trace_lock = threading.Lock()
@@ -3313,8 +3314,6 @@ def ai_relevant(pairs):
                                  "ok": bool(call.get("ok"))}
                                 for call in ai_calls
                             ],
-                            "input_title": _untrusted(it.get("title", ""), 300),
-                            "input_description": _untrusted(it.get("desc", ""), 500),
                         }
                         if confidence == "lo":
                             _relevance_lowconf.add((it["id"], kw))
