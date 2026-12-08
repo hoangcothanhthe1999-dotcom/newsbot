@@ -157,10 +157,10 @@ from userinfo_scrub import (
     URL_USERINFO_RE as _URL_USERINFO_RE,  # noqa: F401
 )
 from userinfo_scrub import (
-    reset_scrub_report,
+    accumulate_conflicts,
+    new_scrub_report,
     scrub_userinfo_obj,
     strip_userinfo_text,
-    take_scrub_report,
 )
 
 _sk = strip_userinfo_text
@@ -276,6 +276,16 @@ def merge_default_channels(st):
     return added
 
 
+def _accumulate_scrub_conflicts(st, rep):
+    """Lưu xung đột vào state với giới hạn TÍCH LŨY (GD13-F E2); không bao giờ làm hỏng nạp/lưu state."""
+    if not (rep["conflicts"] or rep["stats"]["conflicts_overflow"]
+            or "scrub_conflicts" in st or "scrub_conflicts_overflow" in st):
+        return
+    res = accumulate_conflicts(st, rep)
+    if res["dropped"]:
+        log.warning("state: %d xung đột userinfo vượt giới hạn lưu, chỉ đếm vào scrub_conflicts_overflow", res["dropped"])
+
+
 def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
@@ -283,17 +293,13 @@ def load_state():
     except (FileNotFoundError, json.JSONDecodeError):
         st = {}
     if isinstance(st, dict):
-        reset_scrub_report()
-        st = scrub_userinfo_obj(st)   # tệp cũ có thể còn user:pass@ ở khoá/giá trị: chuẩn hoá để khớp khoá `_sk()` (GD13-D)
-        rep = take_scrub_report()
+        rep = new_scrub_report()      # báo cáo riêng cho lần nạp này (không dùng biến toàn cục: GD13-F E2)
+        st = scrub_userinfo_obj(st, report=rep)   # tệp cũ có thể còn user:pass@ ở khoá/giá trị: chuẩn hoá để khớp khoá `_sk()` (GD13-D)
         if rep["stats"]["key_collisions"]:   # GD13-E2: khoá trùng sau khi che được gộp xác định; chỉ ghi SỐ LƯỢNG, không ghi giá trị
             log.warning("state: %d khoá trùng sau khi che userinfo, %d trường xung đột (giá trị bị thay thế giữ trong state['scrub_conflicts']%s)",
                         rep["stats"]["key_collisions"], rep["stats"]["conflict_fields"],
                         f", {rep['stats']['conflicts_overflow']} vượt giới hạn lưu" if rep["stats"]["conflicts_overflow"] else "")
-        if rep["conflicts"] or rep["stats"]["conflicts_overflow"]:
-            st["scrub_conflicts"] = list(st.get("scrub_conflicts") or []) + rep["conflicts"]
-            if rep["stats"]["conflicts_overflow"]:
-                st["scrub_conflicts_overflow"] = int(st.get("scrub_conflicts_overflow") or 0) + rep["stats"]["conflicts_overflow"]
+        _accumulate_scrub_conflicts(st, rep)
     st.setdefault("offset", 0)
     st.setdefault("owner", None)
     st.setdefault("chats", {})
@@ -408,8 +414,16 @@ STATE = load_state()
 def save_state():
     with state_lock:
         tmp = STATE_FILE + ".tmp"
+        rep = new_scrub_report()
+        clean = scrub_userinfo_obj(STATE, report=rep)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
+        if rep["conflicts"] or rep["stats"]["conflicts_overflow"]:
+            # GD13-F E2: khoá trùng phát sinh lúc chạy (ví dụ khoá bẩn ghi ngoài `_sk`) không được mất im lặng khi lưu
+            _accumulate_scrub_conflicts(STATE, rep)
+            for k in ("scrub_conflicts", "scrub_conflicts_overflow"):
+                if k in STATE:
+                    clean[k] = STATE[k]
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(scrub_userinfo_obj(STATE), f, ensure_ascii=False, indent=1)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
+            json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, STATE_FILE)
 
 
@@ -1783,7 +1797,7 @@ def trace(stage, status, reason, it, **extra):
                    "title": title_s[:140], "url": _trace_url(it.get("link")),
                    "stage": stage, "status": status, "reason": reason}
             rec.update(extra)
-            rec = scrub_userinfo_obj(rec)
+            rec = scrub_userinfo_obj(rec, report=new_scrub_report())   # báo cáo riêng: luồng worker không đụng báo cáo của state
             with open(DECISIONS_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:

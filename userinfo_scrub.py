@@ -8,6 +8,7 @@ và được gộp xác định (xem `_merge`); số khoá trùng ở `SCRUB_STA
 `SCRUB_STATS["conflict_fields"]`, giá trị bị thay thế nằm trong `SCRUB_CONFLICTS` (không bị mất).
 """
 import ipaddress
+import math
 import re
 import unicodedata
 from typing import Any, cast
@@ -246,10 +247,17 @@ def strip_userinfo_text(s):
 # `SCRUB_STATS["conflict_fields"]`; người gọi (load_state) lưu lại để không mất dữ liệu. Đường dẫn gồm khoá ĐÃ che.
 _RECORD_RECENCY = {"health": "last_attempt", "resolved": "at"}
 _MIN_FIELDS = frozenset({"since"})
-MAX_CONFLICTS = 1000
+MAX_CONFLICTS = 1000   # GD13-F E2: giới hạn TÍCH LŨY của state["scrub_conflicts"] (không chỉ một lần scrub)
 SCRUB_CONFLICTS: list = []
 SCRUB_STATS["conflict_fields"] = 0
 SCRUB_STATS["conflicts_overflow"] = 0
+# Báo cáo mặc định (tương thích ngược). Đường state của bot.py truyền `report=` riêng cho từng lần gọi để
+# luồng ghi decisions (ThreadPoolExecutor) không trộn hoặc xoá báo cáo của load_state/save_state (GD13-F E2).
+_GLOBAL_REPORT = {"stats": SCRUB_STATS, "conflicts": SCRUB_CONFLICTS}
+
+
+def new_scrub_report() -> dict:
+    return {"stats": {"key_collisions": 0, "conflict_fields": 0, "conflicts_overflow": 0}, "conflicts": []}
 
 
 def reset_scrub_report() -> None:
@@ -264,40 +272,57 @@ def take_scrub_report() -> dict:
     return rep
 
 
-def _note(path: tuple, other: Any) -> None:
-    SCRUB_STATS["conflict_fields"] += 1
-    if len(SCRUB_CONFLICTS) < MAX_CONFLICTS:
-        SCRUB_CONFLICTS.append({"path": list(path), "other": other})
+def _note(path: tuple, other: Any, report: dict) -> None:
+    report["stats"]["conflict_fields"] += 1
+    if len(report["conflicts"]) < MAX_CONFLICTS:
+        report["conflicts"].append({"path": list(path), "other": other})
     else:
-        SCRUB_STATS["conflicts_overflow"] += 1
+        report["stats"]["conflicts_overflow"] += 1
 
 
 def _num(x: Any) -> float | None:
     return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
-def _merge(a: Any, b: Any, path: tuple) -> Any:
+def _recency(x: Any) -> float | None:
+    """Thời điểm dùng để so bản ghi: số hữu hạn, hoặc chuỗi số (runtime dùng float(...) nên cũng chấp nhận).
+    Thiếu, sai định dạng, NaN/±inf, bool -> None (không bao giờ thắng một thời điểm hợp lệ)."""
+    if isinstance(x, bool) or x is None:
+        return None
+    if isinstance(x, str):
+        try:
+            x = float(x.strip())
+        except ValueError:
+            return None
+    if isinstance(x, (int, float)) and math.isfinite(x):
+        return float(x)
+    return None
+
+
+def _merge(a: Any, b: Any, path: tuple, report: dict | None = None) -> Any:
     """Gộp hai giá trị của hai khoá trùng (a đứng trước b). Không sửa a, b; xem quy tắc ở đầu mục."""
+    rep = _GLOBAL_REPORT if report is None else report
     if type(a) is type(b) and a == b:
         return a
     group = path[0] if path else None
     if len(path) == 2 and group in _RECORD_RECENCY and isinstance(a, dict) and isinstance(b, dict):
         field = _RECORD_RECENCY[group]
-        ta, tb = _num(a.get(field)), _num(b.get(field))
+        ta, tb = _recency(a.get(field)), _recency(b.get(field))
+        # Bằng nhau hoặc cả hai thiếu/sai -> a (khoá đứng trước theo thứ tự cố định) thắng.
         newer_b = tb is not None and (ta is None or tb > ta)
         win, lose = (b, a) if newer_b else (a, b)
-        _note(path, lose)
+        _note(path, lose, rep)
         return win
     if isinstance(a, dict) and isinstance(b, dict):
         out = dict(a)
         for k, v in b.items():
-            out[k] = _merge(out[k], v, (*path, k)) if k in out else v
+            out[k] = _merge(out[k], v, (*path, k), rep) if k in out else v
         return out
     if group == "pg_sig" and len(path) >= 3 and isinstance(a, list) and isinstance(b, list) \
             and len(a) == len(b) == 2 and all(_num(x) is not None for x in (*a, *b)):
         la, lb = cast("list[float]", a), cast("list[float]", b)
         merged = [min(la[0], lb[0]), max(la[1], lb[1])]
-        _note(path, b if merged == a else a)
+        _note(path, b if merged == a else a, rep)
         return merged
     na, nb = _num(a), _num(b)
     if na is not None and nb is not None:
@@ -306,24 +331,26 @@ def _merge(a: Any, b: Any, path: tuple) -> Any:
             merged = lo if (group == "pg" or lo != 0) else hi
         else:
             merged = max(na, nb)
-        _note(path, b if merged == na else a)
+        _note(path, b if merged == na else a, rep)
         return merged
     if isinstance(a, bool) and isinstance(b, bool):
-        _note(path, b if (a or b) == a else a)
+        _note(path, b if (a or b) == a else a, rep)
         return a or b
     if a is None and b is not None:
-        _note(path, a)
+        _note(path, a, rep)
         return b
-    _note(path, b)
+    _note(path, b, rep)
     return a
 
 
-def scrub_userinfo_obj(o: Any, _path: tuple = ()) -> Any:
+def scrub_userinfo_obj(o: Any, _path: tuple = (), report: dict | None = None) -> Any:
     """Bản sao của cấu trúc JSON với userinfo (có hoặc KHÔNG có scheme) bị bỏ khỏi mọi giá trị chuỗi VÀ mọi khoá dict kiểu chuỗi.
 
     - tuple -> list (như JSON); số, bool, None giữ nguyên; đối tượng gốc không bị sửa.
     - Khoá trùng sau khi che: gộp theo `_merge` (xác định, độc lập thứ tự khoá; xung đột được báo cáo, không mất dữ liệu).
+    - `report`: nơi ghi thống kê/xung đột (`new_scrub_report()`); None -> báo cáo toàn cục (tương thích ngược).
     """
+    rep = _GLOBAL_REPORT if report is None else report
     if isinstance(o, str):
         return strip_userinfo_text(o)
     if isinstance(o, dict):
@@ -334,14 +361,82 @@ def scrub_userinfo_obj(o: Any, _path: tuple = ()) -> Any:
         out = {}
         for nk, members in groups.items():
             if len(members) > 1:
-                SCRUB_STATS["key_collisions"] += len(members) - 1
+                rep["stats"]["key_collisions"] += len(members) - 1
                 members = sorted(members, key=lambda kv, nk=nk: (kv[0] != nk, str(kv[0])))
             merged = None
             for i, (_k, v) in enumerate(members):
-                nv = scrub_userinfo_obj(v, (*_path, nk))
-                merged = nv if i == 0 else _merge(merged, nv, (*_path, nk))
+                nv = scrub_userinfo_obj(v, (*_path, nk), rep)
+                merged = nv if i == 0 else _merge(merged, nv, (*_path, nk), rep)
             out[nk] = merged
         return out
     if isinstance(o, (list, tuple)):
-        return [scrub_userinfo_obj(v, (*_path, "[]")) for v in o]
+        return [scrub_userinfo_obj(v, (*_path, "[]"), rep) for v in o]
     return o
+
+
+def _overflow_count(x: Any) -> int | None:
+    if x is None:
+        return 0
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, int):
+        return x if x >= 0 else None
+    if isinstance(x, str) and x.strip().isdigit():
+        return int(x.strip())
+    return None
+
+
+def accumulate_conflicts(st: dict, report: dict, limit: int = MAX_CONFLICTS) -> dict:
+    """GD13-F E2: thêm xung đột của một lần scrub vào st["scrub_conflicts"] với giới hạn TÍCH LŨY.
+
+    - Giữ `limit` mục ĐẦU TIÊN (cũ nhất) theo thứ tự ghi nhận; mục mới hơn khi đã đầy chỉ được đếm vào
+      st["scrub_conflicts_overflow"] (quyết định có chủ đích: state.json không phình vô hạn qua nhiều lần chạy).
+    - Bỏ mục trùng y hệt mục đã lưu (cùng path và giá trị), để nạp lại cùng dữ liệu bẩn không làm danh sách lớn dần.
+    - Giá trị hỏng (scrub_conflicts không phải list, overflow không phải số nguyên không âm) không làm hỏng
+      load_state và không bị vứt: được giữ thành một mục xung đột.
+    Trả {"added", "duplicates", "dropped"}.
+    """
+    import json as _json
+
+    existing = st.get("scrub_conflicts")
+    if existing is None:
+        kept: list = []
+    elif isinstance(existing, list):
+        kept = list(existing)
+    else:
+        kept = [{"path": ["scrub_conflicts"], "other": existing}]
+    raw_over = st.get("scrub_conflicts_overflow", 0)
+    overflow = _overflow_count(raw_over)
+    if overflow is None:
+        kept.append({"path": ["scrub_conflicts_overflow"], "other": raw_over})
+        overflow = 0
+    overflow += int(report["stats"].get("conflicts_overflow") or 0)
+
+    def sig(entry: Any) -> str:
+        try:
+            return _json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            return repr(entry)
+
+    seen = {sig(e) for e in kept}
+    added = dups = dropped = 0
+    for entry in report["conflicts"]:
+        key = sig(entry)
+        if key in seen:
+            dups += 1
+            continue
+        if len(kept) >= limit:
+            dropped += 1
+            continue
+        kept.append(entry)
+        seen.add(key)
+        added += 1
+    if len(kept) > limit:          # danh sách cũ đã vượt (từ bản trước E2): cắt về giới hạn, đếm phần bị bỏ
+        dropped += len(kept) - limit
+        kept = kept[:limit]
+    overflow += dropped
+    if kept or existing is not None:
+        st["scrub_conflicts"] = kept
+    if overflow or "scrub_conflicts_overflow" in st:
+        st["scrub_conflicts_overflow"] = overflow
+    return {"added": added, "duplicates": dups, "dropped": dropped}
