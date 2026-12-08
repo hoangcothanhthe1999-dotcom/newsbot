@@ -432,4 +432,5 @@ DEFAULT_CHANNELS = [
     {"u": "khmertimesbreakingnews", "title": "Khmer Times Breaking News", "official": False},
     # RFI Khmer: kênh công khai có dấu xác minh, nguồn báo chí quốc tế độc lập.
     {"u": "RFI_Km", "title": "RFI Khmer", "official": False},
+    {"u": "kohsantepheapdaily", "title": "Koh Santepheap Daily", "official": False},
 ]
