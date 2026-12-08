@@ -2,9 +2,11 @@
 lỗi sau os.replace, ngắt giữa chừng, restore khi tệp đích chưa có. Dữ liệu giả lập, có tiêm lỗi."""
 import glob
 import hashlib
+import importlib
 import io
 import json
 import os
+import pathlib
 import stat
 import sys
 
@@ -21,7 +23,7 @@ def mig(monkeypatch):
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     sys.path.insert(0, ROOT)
     sys.modules.pop("scrub_decisions_jsonl", None)
-    import scrub_decisions_jsonl as m
+    m = importlib.import_module("scrub_decisions_jsonl")
     yield m
     sys.path.remove(os.path.join(ROOT, "scripts"))
     sys.path.remove(ROOT)
@@ -74,11 +76,11 @@ def test_symlink_target_refused_and_real_file_untouched(mig, tmp_path):
 def test_preexisting_backup_symlink_refused(mig, tmp_path):
     p = _dirty(tmp_path)
     decoy = tmp_path / "decoy"
-    decoy.write_bytes(open(p, "rb").read())          # cùng nội dung -> sha khớp, nhưng là link
+    decoy.write_bytes(pathlib.Path(p).read_bytes())          # cùng nội dung -> sha khớp, nhưng là link
     os.symlink(decoy, f"{p}.bak-{_sha(p)[:12]}")
     code, _, err = _run(mig, mig.process, p, apply=True)
     assert code == 2 and "symlink" in err
-    assert PW in open(p, encoding="utf-8").read()     # tệp gốc giữ nguyên
+    assert PW in pathlib.Path(p).read_text(encoding="utf-8")     # tệp gốc giữ nguyên
 
 
 @posix_only
@@ -92,7 +94,7 @@ def test_restore_refuses_symlinks(mig, tmp_path):
     blink = str(tmp_path / ("x.jsonl.bak-" + _sha(bak)[:12]))
     os.symlink(bak, blink)
     assert _run(mig, mig.restore, p, blink, apply=True)[0] == 2
-    assert PW not in open(p, encoding="utf-8").read()  # không khôi phục qua link
+    assert PW not in pathlib.Path(p).read_text(encoding="utf-8")  # không khôi phục qua link
 
 
 # ---- TOCTOU: ghi đồng thời giữa kiểm tra cuối và os.replace ------------------------------------------------------
@@ -111,7 +113,7 @@ def test_concurrent_append_during_replace_is_not_lost(mig, tmp_path, monkeypatch
     monkeypatch.setattr(mig.os, "replace", racing_replace)
     code, out, _ = _run(mig, mig.process, p, apply=True)
     assert code == 0
-    text = open(p, encoding="utf-8").read()
+    text = pathlib.Path(p).read_text(encoding="utf-8")
     assert PW not in text
     assert "news.example/z" in text and "muộn" in text   # bản trước E3: dòng này mất hẳn
     assert json.loads(out)["late_appended_lines"] == 1
@@ -133,7 +135,7 @@ def test_concurrent_rewrite_during_replace_is_preserved_and_reported(mig, tmp_pa
     assert code == 2 and "raced-" in err
     raced = glob.glob(p + ".raced-*")
     assert len(raced) == 1 and stat.S_IMODE(os.stat(raced[0]).st_mode) == 0o600
-    assert open(raced[0], "rb").read().startswith(b"X")
+    assert pathlib.Path(raced[0]).read_bytes().startswith(b"X")
 
 
 # ---- Lỗi sau os.replace: thông báo phải đúng trạng thái thực -----------------------------------------------------
@@ -149,7 +151,7 @@ def test_error_after_replace_reports_true_state(mig, tmp_path, monkeypatch):
     assert code == 2
     assert "SAU khi đã thay" in err                  # bản trước E3: báo "tệp gốc giữ nguyên" dù tệp đã bị thay
     assert "giữ nguyên" not in err
-    assert PW not in open(p, encoding="utf-8").read()
+    assert PW not in pathlib.Path(p).read_text(encoding="utf-8")
 
 
 # ---- Ngắt giữa chừng --------------------------------------------------------------------------------------------
@@ -253,7 +255,7 @@ def test_restore_refuses_when_target_changes_midway(mig, tmp_path, monkeypatch):
     monkeypatch.setattr(mig, "_write_tmp", racing)
     code, _, err = _run(mig, mig.restore, p, bak, apply=True)
     assert code == 2 and "đổi trong lúc khôi phục" in err
-    assert '{"late": 1}' in open(p, encoding="utf-8").read()   # không ghi đè mất dòng mới
+    assert '{"late": 1}' in pathlib.Path(p).read_text(encoding="utf-8")   # không ghi đè mất dòng mới
     assert _sha(p) != clean_sha and _leftovers(tmp_path) == []
 
 
@@ -262,7 +264,7 @@ def test_full_cycle_roundtrip_hashes(mig, tmp_path):
     sha0 = _sha(p)
     code, out, _ = _run(mig, mig.process, p, apply=True)
     rep = json.loads(out)
-    assert code == 0 and rep["sha256_backup"] == sha0 and PW not in open(p, encoding="utf-8").read()
+    assert code == 0 and rep["sha256_backup"] == sha0 and PW not in pathlib.Path(p).read_text(encoding="utf-8")
     assert _run(mig, mig.process, p, apply=True)[1].count("đã sạch") == 1        # idempotent
     bak = glob.glob(p + ".bak-*")[0]
     code, out, _ = _run(mig, mig.restore, p, bak, apply=True, expect_sha256=sha0)
