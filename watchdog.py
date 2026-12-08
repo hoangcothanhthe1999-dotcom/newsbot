@@ -16,11 +16,11 @@ from datetime import datetime, timedelta, timezone
 VN = timezone(timedelta(hours=7))
 START_H, END_MIN = 6, 16 * 60 + 15  # 06:00 - 16:15
 SILENT_AFTER = timedelta(hours=4)
-ALERT_UNTIL = SILENT_AFTER + timedelta(minutes=65)   # cron mỗi giờ: cửa sổ ~1 giờ để chỉ báo một lần mỗi đợt im
+ALERT_UNTIL = SILENT_AFTER + timedelta(hours=2)   # chỉ là chặn trên; chống báo lặp dựa vào lần chạy watchdog trước (prev_run)
 FAIL_WINDOW = timedelta(minutes=65)  # watchdog chạy mỗi giờ: chỉ báo run lỗi vừa kết thúc trong ~1 giờ qua (không báo lặp)
 
 
-def decide(now: datetime, last_activity: datetime | None) -> str | None:
+def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | None = None) -> str | None:
     """Trả về nội dung cảnh báo, hoặc None nếu không cần báo.
 
     last_activity = thời điểm gần nhất bot còn hoạt động (một phiên đang chạy, hoặc vừa kết thúc).
@@ -33,6 +33,8 @@ def decide(now: datetime, last_activity: datetime | None) -> str | None:
     day_start = n.replace(hour=START_H, minute=0, second=0, microsecond=0)
     ref = day_start if last_activity is None else max(last_activity.astimezone(VN), day_start)
     gap = n - ref
+    if prev_run is not None and prev_run - ref >= SILENT_AFTER:
+        return None   # lần chạy watchdog trước đã thấy bot im đủ lâu -> đã báo rồi, không báo lặp
     if SILENT_AFTER <= gap < ALERT_UNTIL:
         hrs = gap.total_seconds() / 3600
         when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \
@@ -62,7 +64,7 @@ def last_activity_from_runs(runs: list[dict]) -> datetime | None:
     return best
 
 
-def failed_runs_alert(now: datetime, runs: list[dict]) -> str | None:
+def failed_runs_alert(now: datetime, runs: list[dict], prev_run: datetime | None = None) -> str | None:
     """Báo run vừa kết thúc với conclusion=failure (vd. bước 'Lưu trạng thái' lỗi → run sau gửi trùng tin, 25/11).
 
     Không phụ thuộc giờ trong ngày. Chỉ xét run kết thúc trong FAIL_WINDOW gần nhất.
@@ -72,6 +74,8 @@ def failed_runs_alert(now: datetime, runs: list[dict]) -> str | None:
         if r.get("status") != "completed" or r.get("conclusion") != "failure" or not r.get("updated_at"):
             continue
         t = datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
+        if prev_run is not None and t <= prev_run:
+            continue   # run lỗi này đã nằm trước lần watchdog trước: đã báo
         if timedelta(0) <= now - t <= FAIL_WINDOW:
             lines.append(f"#{r.get('run_number', '?')} lúc {t.astimezone(VN):%H:%M}: {r.get('html_url', '')}")
     if not lines:
@@ -95,12 +99,33 @@ def owner_id_from_env() -> str | None:
     return owner
 
 
+def previous_run_time(runs: list[dict], current_run_id: str | None, now: datetime) -> datetime | None:
+    """Thời điểm bắt đầu của lần chạy watchdog gần nhất TRƯỚC lần này (bỏ qua chính run hiện tại)."""
+    best = None
+    for r in runs:
+        if str(r.get("id")) == str(current_run_id) or r.get("status") != "completed":
+            continue
+        ts = r.get("run_started_at") or r.get("created_at")
+        if not ts:
+            continue
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if t < now and (best is None or t > best):
+            best = t
+    return best
+
+
 def main() -> int:
     repo, gh_token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
     data = _get(f"https://api.github.com/repos/{repo}/actions/workflows/newsbot.yml/runs?per_page=20", gh_token)
     last = last_activity_from_runs(data.get("workflow_runs", []))
     now = datetime.now(timezone.utc)
-    parts = [m for m in (decide(now, last), failed_runs_alert(now, data.get("workflow_runs", []))) if m]
+    prev = None
+    try:
+        own = _get(f"https://api.github.com/repos/{repo}/actions/workflows/watchdog.yml/runs?per_page=10", gh_token)
+        prev = previous_run_time(own.get("workflow_runs", []), os.environ.get("GITHUB_RUN_ID"), now)
+    except Exception as exc:   # không lấy được lịch sử: vẫn báo (thà báo thừa còn hơn sót)
+        print(f"Không đọc được lịch sử watchdog: {type(exc).__name__}")
+    parts = [m for m in (decide(now, last, prev), failed_runs_alert(now, data.get("workflow_runs", []), prev)) if m]
     msg = "\n\n".join(parts)
     if not msg:
         print("Bot bình thường (hoặc ngoài giờ/ngoài cửa sổ báo): không gửi gì.")

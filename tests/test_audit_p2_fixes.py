@@ -51,9 +51,43 @@ def test_gdelt_seen_items_use_tight_age_limit():
     assert not bot.fresh({**base, "ts": now - 8 * 3600}, now)
 
 
-def test_watchdog_alert_window_is_about_one_hour():
+def test_watchdog_alerts_only_once_over_consecutive_hourly_runs():
     import watchdog
-    assert watchdog.ALERT_UNTIL - watchdog.SILENT_AFTER <= watchdog.timedelta(hours=1, minutes=10)
+    vn = watchdog.VN
+    last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=vn)      # lần hoạt động cuối
+    runs = [last + watchdog.timedelta(hours=4, minutes=m) for m in (2, 62, 122)]   # 4h02, 5h02, 6h02 sau
+    prev, alerts = None, 0
+    for t in runs:
+        if watchdog.decide(t, last, prev):
+            alerts += 1
+        prev = t
+    assert alerts == 1
+
+
+def test_watchdog_still_alerts_if_previous_run_was_before_threshold():
+    import watchdog
+    vn = watchdog.VN
+    last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=vn)
+    prev = last + watchdog.timedelta(hours=3, minutes=10)
+    now = last + watchdog.timedelta(hours=4, minutes=10)
+    assert watchdog.decide(now, last, prev)
+
+
+def test_watchdog_alerts_when_previous_run_unknown():
+    import watchdog
+    last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=watchdog.VN)
+    assert watchdog.decide(last + watchdog.timedelta(hours=4, minutes=10), last, None)
+
+
+def test_pending_missing_queued_at_gets_stamped_then_expires(monkeypatch):
+    monkeypatch.setattr(bot, "trace", lambda *a, **k: None)
+    now = 3_000_000.0
+    rec_old = {"item": {"id": "o", "title": "t", "ts": now - 40 * 3600}, "tags": []}
+    rec_new = {"item": {"id": "n", "title": "t", "ts": now - 2 * 3600}, "tags": [], "queued_at": "bad"}
+    cs = {"sent": {}, "pending": {"o": rec_old, "n": rec_new}}
+    got = bot.pending_entries(cs, now)
+    assert [it["id"] for it, _t in got] == ["n"]
+    assert "o" in cs["sent"] and rec_new["queued_at"] == now - 2 * 3600
 
 
 def test_ai_topic_prompt_does_not_force_keep_ceremonial_leaders():
