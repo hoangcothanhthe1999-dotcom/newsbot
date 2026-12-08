@@ -3389,7 +3389,7 @@ THEME_WORDS = CORE_WORDS + ["kinh tế", "vốn vay", "viện trợ", "thương 
                             "foreign minister", "scam", "trafficking", "politic", "election", "prime minister",
                             "เศรษฐกิจ", "ทหาร", "การทูต", "经济", "军事", "外交", "诈骗", "សេដ្ឋកិច្ច", "យោធា", "ការទូត"]
 JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุตบอล", "足球", "boxing", "muay thai", "miss grand",
-                    "miss universe", "concert", "horoscope", "lottery", "recipe", "ហ្វុតបុល",
+                    "miss universe", "concert", "horoscope", "lottery", "recipe", "ហ្វុតបុល", "ផលិតផលទេសចរណ៍",
                     "vaccin", "cancer", "hospital", "health", "wellness", "student", "teacher", "school", "festival",
                     "tourism", "tourist", "painting", "stamps", "exhibition", "wedding", "pagoda", "cuisine", "fashion",
                     "beauty", "vovinam", "kun khmer", "marathon", "golf", "weather", "temperature", "road accident",
@@ -3947,7 +3947,7 @@ def is_ceremonial_leader_item(it):
 
 FALLBACK_CAMBODIA_MARKERS = (
     "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
-    "funan techo",
+    "funan techo", "ardb",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
@@ -3959,13 +3959,15 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
+    # Kinh tế Khmer: gạo, xuất khẩu, thương mại, an ninh lương thực (AI hỏng vẫn giữ)
+    "នាំចេញ", "អង្ករ", "ស្រូវ", "ពាណិជ្ជកម្ម", "ស្បៀង",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "red cross", "កាកបាទក្រហម",
     "training", "workshop", "seminar", "capacity building", "capacity-building",
     "staff development", "orientation", "tourism", "exhibition", "festival",
     "cultural", "culture", "school", "student", "sports", "charity", "donation",
-    "birthday", "celebration", "goodwill", "courtesy call",
+    "birthday", "celebration", "goodwill", "courtesy call", "ទេសចរណ៍",
     "tax filing", "electronic tax filing", "tax declaration", "tax return",
     "monthly tax guide", "routine tax procedure", "hướng dẫn kê khai thuế",
     "kê khai thuế điện tử", "hướng dẫn nộp thuế", "thủ tục kê khai thuế",
@@ -3975,7 +3977,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "tourist arrivals", "fuel price", "prisoner of war", "prisoners of war",
+    "tourist arrivals", "ភ្ញៀវទេសចរណ៍", "fuel price", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
     "security", "sovereignty", "ceasefire", "army", "troops", "weapon",
@@ -4008,6 +4010,8 @@ def fallback_ok(it):
     title = str(it.get("title", "")).lower()
     domain = str(it.get("domain", "")).lower()
     source = str(it.get("source", "")).lower()
+    if "ផលិតផលទេសចរណ៍" in title:   # quảng bá sản phẩm du lịch (Boss 08/12: loại), kể cả khi có chức danh Bộ trưởng
+        return False
     # Không coi câu phủ định liên hệ (ví dụ "unrelated to Cambodia") là tín hiệu liên quan.
     cambodia_signal_text = re.sub(
         r"\b(?:unrelated to|not related to|no link to|without (?:any )?link to|not involving)\s+(?:the )?cambodia\b",
