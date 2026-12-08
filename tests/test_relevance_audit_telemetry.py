@@ -28,14 +28,22 @@ def bot(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("decision", "confidence", "provider", "provider_chain", "expected_stage", "expected_reason"),
+    ("decision", "confidence", "provider", "provider_chain", "expected_stage", "expected_reason",
+     "title", "description", "rationale", "score"),
     [
-        (True, "hi", "gemini", ["gemini"], "relevance", "ai_relevant"),
-        (False, "lo", "groq", ["gemini", "groq"], "ai_relevance", "ai_irrelevant_lowconf"),
+        (True, "hi", "gemini", ["gemini"], "relevance", "ai_relevant",
+         "Cambodia announces nationwide investment policy changes",
+         "The new policy revises approval rules for foreign investment across the country.",
+         "Công bố thay đổi chính sách đầu tư áp dụng toàn quốc.", 5),
+        (False, "lo", "groq", ["gemini", "groq"], "ai_relevance", "ai_irrelevant_lowconf",
+         "Cambodia publishes routine internal office notice",
+         "The notice reminds staff to submit monthly administrative forms.",
+         "Thông báo nội bộ thường kỳ, không có thay đổi chính sách.", 2),
     ],
 )
 def test_relevance_decision_records_input_model_score_confidence_and_rationale(
-    bot, monkeypatch, decision, confidence, provider, provider_chain, expected_stage, expected_reason
+    bot, monkeypatch, decision, confidence, provider, provider_chain, expected_stage, expected_reason,
+    title, description, rationale, score
 ):
     monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "test-groq-key")
@@ -46,8 +54,8 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
 
     story = {
         "id": f"relevance-audit-{decision}-{confidence}",
-        "title": "Local cultural ceremony opens in a provincial town",
-        "desc": "The event featured traditional performances and local community guests.",
+        "title": title,
+        "desc": description,
         "domain": "khmertimeskh.com",
         "source": "Khmer Times",
         "link": "https://khmertimeskh.com/relevance-audit-test",
@@ -56,8 +64,8 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
         "i": 1,
         "ok": decision,
         "c": confidence,
-        "s": 2 if not decision else 5,
-        "r": "Chỉ phản ánh hoạt động văn hóa địa phương, không có diễn biến chính sách.",
+        "s": score,
+        "r": rationale,
     }])
 
     def fake_gemini(prompt):
@@ -81,9 +89,9 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     assert record["review_input"]["title"] == story["title"]
     assert record["review_input"]["description"] == story["desc"]
     assert review["decision"] == ("keep" if decision else "drop")
-    assert review["score"] == (5 if decision else 2)
+    assert review["score"] == score
     assert review["confidence"] == confidence
-    assert review["rationale"].startswith("Chỉ phản ánh hoạt động văn hóa")
+    assert review["rationale"] == rationale
     assert review["provider"] == provider
     assert review["model"] == ("test-groq-model" if provider == "groq" else "test-gemini-model")
     assert [call["provider"] for call in review["provider_chain"]] == provider_chain
