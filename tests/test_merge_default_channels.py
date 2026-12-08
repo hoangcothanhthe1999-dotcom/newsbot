@@ -172,10 +172,10 @@ def test_legacy_state_migration_adds_rfi_khmer_channel_once(bot, monkeypatch, tm
 
     st = bot.load_state()
     usernames = [c["u"].lower() for c in st["channels"]]
-    expected = {"rfi_km", "mefcambodia", "modgovkhm"}
+    expected = {"rfi_km", "kohsantepheapdaily", "mefcambodia", "modgovkhm"}
     assert expected <= set(usernames)
     assert len(usernames) == len(set(usernames))
-    assert st["meta"]["seed_rfi_khmer_channel_20261208"] == 1
+    assert st["meta"]["seed_khmer_media_channels_20261208"] == 1
     assert st["meta"]["seed_mef_mod_channels_20261208"] == 1
 
     st_again = bot.load_state()
