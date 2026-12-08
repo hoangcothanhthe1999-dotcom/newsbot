@@ -1,0 +1,101 @@
+name: AI provider follow-up diagnostics
+
+on:
+  push:
+    branches:
+      - "test/provider-smoke-*"
+    paths:
+      - ".github/workflows/provider-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-ai-provider-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Diagnose Groq access and Cloudflare chat-completions path
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        shell: python
+        run: |
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          def report_http_error(name, exc):
+              try:
+                  body = json.loads(exc.read().decode("utf-8"))
+                  err = body.get("error", {})
+                  if isinstance(err, dict):
+                      code = err.get("code") or err.get("type") or "unspecified"
+                  else:
+                      code = "unspecified"
+              except Exception:
+                  code = "unavailable"
+              print(f"{name}: HTTP_{exc.code}, error_code={str(code)[:80]}")
+
+          groq = os.environ.get("GROQ_API_KEY", "").strip()
+          if groq:
+              req = urllib.request.Request(
+                  "https://api.groq.com/openai/v1/models",
+                  headers={"Authorization": "Bearer " + groq},
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as response:
+                      data = json.loads(response.read().decode("utf-8"))
+                  models = data.get("data", [])
+                  print(f"Groq models endpoint: PASS, models_visible={len(models) if isinstance(models, list) else 0}")
+              except urllib.error.HTTPError as exc:
+                  report_http_error("Groq models endpoint", exc)
+              except Exception as exc:
+                  print(f"Groq models endpoint: FAIL_{type(exc).__name__}")
+          else:
+              print("Groq models endpoint: SKIP_NOT_CONFIGURED")
+
+          account = os.environ.get("CF_ACCOUNT_ID", "").strip()
+          token = os.environ.get("CF_API_TOKEN", "").strip()
+          if account and token:
+              payload = {
+                  "model": "@cf/openai/gpt-oss-120b",
+                  "messages": [
+                      {"role": "system", "content": 'Return exactly {"ok":true} as JSON.'},
+                      {"role": "user", "content": "Return the required JSON."}
+                  ],
+                  "temperature": 0,
+                  "reasoning_effort": "low",
+                  "max_tokens": 128,
+              }
+              req = urllib.request.Request(
+                  f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as response:
+                      data = json.loads(response.read().decode("utf-8"))
+                  try:
+                      content = data["choices"][0]["message"]["content"]
+                  except Exception:
+                      print(f"Cloudflare chat-completions: FAIL_UNEXPECTED_RESPONSE top_keys={','.join(data.keys())[:120]}")
+                  else:
+                      if isinstance(content, str) and content.strip():
+                          print(f"Cloudflare chat-completions: PASS content_chars={len(content)}")
+                      else:
+                          print("Cloudflare chat-completions: FAIL_EMPTY_CONTENT")
+              except urllib.error.HTTPError as exc:
+                  report_http_error("Cloudflare chat-completions", exc)
+              except Exception as exc:
+                  print(f"Cloudflare chat-completions: FAIL_{type(exc).__name__}")
+          else:
+              print("Cloudflare chat-completions: SKIP_NOT_CONFIGURED")
