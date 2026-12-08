@@ -40,9 +40,22 @@ def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
 
 def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
     content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
-    assert 'cron: "*/5 * * * *"' in content
+    assert 'cron: "*/5 22,23,0-9 * * *"' in content
     assert "timeout-minutes: 360" in content
-    assert "github.event_name == 'schedule' && '350' || '55'" in content
+    assert "BASE_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}" in content
+    assert "RUN_MINUTES: ${{ steps.run_window.outputs.minutes }}" in content
     assert 'CHECK_INTERVAL: "60"' in content
     assert 'MAX_AGE_HOURS: "6"' in content
     assert "cancel-in-progress: false" in content
+
+
+def test_newsbot_runs_only_in_daytime_window():
+    """Boss 08/12: không chạy bot ban đêm. Cron giao trễ vẫn bị chặn bởi bước kiểm tra khung giờ."""
+    content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
+    assert "id: run_window" in content
+    assert "10#$NOW_VN >= 550 && 10#$NOW_VN < 1615" in content
+    bot_step = content[content.index("      - name: Chạy bot"):]
+    assert bot_step.split("\n")[1].strip() == "if: steps.run_window.outputs.ok == 'true'"
+    assert 'END_TIME_VN: "16:15"' in content
+    assert content.index("id: run_window") < content.index("id: shadow_restore") < content.index("name: Chạy bot")
+    assert "steps.run_window.outputs.ok == 'true'" in content[content.index("id: shadow_restore"):content.index("name: Chạy bot")]
