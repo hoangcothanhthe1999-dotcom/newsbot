@@ -2634,6 +2634,8 @@ ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: t
 _robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
 _article_block = {}           # domain -> thời điểm được thử lại
 _robots_reason = {}           # domain -> "" (cho phép) | "disallow" | "unverifiable:HTTP 403" ...
+_robots_meta = {}             # domain -> "HTTP 200, 123 byte, text/plain" (chỉ siêu dữ liệu, KHÔNG lưu nội dung robots.txt)
+_robots_diag_logged = set()   # (domain, hạn cache) đã ghi dòng chẩn đoán CẤM: mỗi lần tải robots.txt chỉ ghi 1 dòng
 
 
 def robots_block_message(url, tail=""):
@@ -2642,6 +2644,42 @@ def robots_block_message(url, tail=""):
     if reason.startswith("unverifiable:"):
         return "robots.txt không xác minh được (" + reason.split(":", 1)[1] + ")" + tail
     return "robots.txt không cho phép theo dõi" + tail
+
+
+def _log_robots_disallow(dom, url, rp):
+    """Chẩn đoán: robots.txt đã đọc được nhưng CẤM URL (vd Google News chặng 0) → ghi MỘT dòng cho mỗi lần tải
+    robots.txt: siêu dữ liệu phản hồi + dòng quy tắc khớp. Không ghi nội dung robots.txt, không đổi quyết định cho/cấm."""
+    try:
+        entry_cache = _robots.get(dom)
+        key = (dom, entry_cache[1] if entry_cache else 0)
+        if key in _robots_diag_logged:
+            return
+        _robots_diag_logged.add(key)
+        from urllib.parse import unquote
+        parsed = urlparse(url)
+        path = unquote(parsed.path + ("?" + parsed.query if parsed.query else "")) or "/"
+        matched = []
+        if getattr(rp, "disallow_all", False):
+            matched.append("disallow_all")
+        finder = getattr(rp, "_find_entry", None)       # Python 3.13+: có sẵn hàm chọn mục theo User-agent
+        entry = None
+        if callable(finder):
+            entry = finder(UA)
+        else:                                            # Python 3.12: mục riêng trước, rồi mục '*' (default_entry)
+            for ent in list(getattr(rp, "entries", [])):
+                if ent.applies_to(UA):
+                    entry = ent
+                    break
+            if entry is None:
+                entry = getattr(rp, "default_entry", None)
+        for rule in (getattr(entry, "rulelines", None) or []):
+            rule_path = unquote(str(rule.path))
+            if str(rule.path) == "*" or path.startswith(rule_path):
+                matched.append(("Allow: " if rule.allowance else "Disallow: ") + rule_path[:60])
+        log.info("robots.txt CẤM %s: %s; quy tắc khớp: %s", dom, _robots_meta.get(dom, "?"),
+                 "; ".join(matched[:3]) or "(không có dòng khớp)")
+    except Exception:
+        pass
 
 
 def robots_allows(url):
@@ -2667,6 +2705,11 @@ def robots_allows(url):
                 rp.parse(r.text.splitlines())
                 ttl = ROBOTS_CACHE_TTL
                 _robots_reason[dom] = ""
+                try:   # chỉ siêu dữ liệu để chẩn đoán; lỗi ở đây KHÔNG được đổi quyết định cho/cấm
+                    ctype = str((getattr(r, "headers", None) or {}).get("Content-Type", "?")).split(";")[0][:40]
+                    _robots_meta[dom] = f"HTTP {r.status_code}, {len(r.text)} ký tự, {ctype}"
+                except Exception:
+                    pass
             elif r.status_code in (404, 410):
                 rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
                 ttl = ROBOTS_CACHE_TTL
@@ -2688,6 +2731,8 @@ def robots_allows(url):
     try:
         allowed = rp.can_fetch(UA, url)
         _robots_reason[dom] = "" if allowed else "disallow"
+        if not allowed:
+            _log_robots_disallow(dom, url, rp)
         return allowed
     except Exception as e:
         log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
