@@ -3122,6 +3122,9 @@ def is_routine_trafficking_rescue(it):
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
     has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
+    # Từ 20 người trở lên là quy mô, không còn là vụ giải cứu đơn lẻ.
+    systemic = systemic or bool(re.search(
+        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b", text))
     return has_case and has_rescue and not systemic
 
 
@@ -3166,7 +3169,7 @@ def is_routine_scam_enforcement(it):
     significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
     # Nhận diện số lượng cụ thể gắn với người bị bắt/giải cứu, tránh coi ngày tháng là quy mô.
     significant = significant or bool(re.search(
-        r"\\b(?:[2-9]\\d|[1-9]\\d{2,})\\s+(?:suspects|people|workers|victims|persons)\\b",
+        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:suspects|people|workers|victims|persons)\b",
         text,
     ))
     return has_case and has_action and not significant
@@ -3634,7 +3637,7 @@ def fallback_ok(it):
 
 PROTECTED_SIGNAL_RE = re.compile(
     r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
-    r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol)\b"
+    r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
     r"|ព្រំដែន|កងទ័ព|ទាហាន|បទឈប់បាញ់|ชายแดน|หยุดยิง|ทหาร|เชลยศึก|边境|停火|战俘"
 )
 

@@ -56,3 +56,15 @@ def test_routine_items_stay_dropped(bot):
 def test_foreign_law_enforcement_is_not_routine_scam(bot):
     it = item("Cambodian police and FBI dismantle online scam network")
     assert bot.is_routine_scam_enforcement(it) is False
+
+
+def test_large_counts_are_not_routine_cases(bot):
+    """Regression: biểu thức đếm từng có \\b trong chuỗi raw nên không bao giờ khớp."""
+    assert bot.is_routine_scam_enforcement(item("Police raid online scam compound, arrest 50 suspects")) is False
+    assert bot.is_routine_trafficking_rescue(item("Police rescue 150 trafficking victims from compound in Bavet")) is False
+
+
+@pytest.mark.parametrize("title", ["Sources say tanks seen moving toward frontier", "UN to survey disputed maritime area",
+                                   "Thai commander says no escalation planned after meeting"])
+def test_more_protected_signals_go_to_review(bot, title):
+    assert bot.fallback_decision(item(title)) in ("KEEP", "REVIEW")
