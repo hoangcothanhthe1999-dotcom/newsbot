@@ -386,6 +386,19 @@ def load_state():
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_media_channels_20261201"] = 1
 
+    # Migration one-time: bảo đảm state cũ có các kênh chính thức MEF và Bộ Quốc phòng.
+    if not st["meta"].get("seed_mef_mod_channels_20261208"):
+        fallback_channels = [
+            {"u": "mefcambodia", "title": "Bộ Kinh tế và Tài chính Campuchia", "official": True},
+            {"u": "modgovkhm", "title": "Bộ Quốc phòng Campuchia", "official": True},
+        ]
+        existing_channels = {str(c.get("u", "")).lower() for c in st["channels"]}
+        for channel in fallback_channels:
+            if channel["u"].lower() not in existing_channels:
+                st["channels"].append(channel)
+                existing_channels.add(channel["u"].lower())
+        st["meta"]["seed_mef_mod_channels_20261208"] = 1
+
     # Migration one-time: bổ sung RFI Khmer, kênh báo chí Khmer công khai đã xác minh.
     if not st["meta"].get("seed_rfi_khmer_channel_20261208"):
         channel = {"u": "RFI_Km", "title": "RFI Khmer", "official": False}
