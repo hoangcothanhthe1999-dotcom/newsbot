@@ -478,6 +478,8 @@ def chat_state(cid):
         c.setdefault("titles", [])
         if not isinstance(c.get("pending"), dict):
             c["pending"] = {}
+        if not isinstance(c.get("ai_review"), dict):
+            c["ai_review"] = {}
         c.setdefault("scope", {"vn": True, "intl": True})
         c.setdefault("hot_only", False)
         c.setdefault("notify", "all")      # all | hot | off
@@ -5094,6 +5096,7 @@ def shadow_shutdown(timeout=10.0):
 
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
+    input_ids = {str(it.get("id") or "") for it, _tags in entries}
     with state_lock:
         recent = [set(t[0]) for t in cs["titles"]]
     out, same = [], []
@@ -5120,7 +5123,6 @@ def filter_new(cs, c, entries, now):
         out.append((it, tags))
     n_in = len(entries)
     review_candidates = []
-    processed_ids = {str(it.get("id") or "") for it, _tags in out}
     out, dropped = drop_irrelevant(out, review_candidates)
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
@@ -5135,15 +5137,22 @@ def filter_new(cs, c, entries, now):
                          if isinstance(review_queue[key], dict) else 0)
             review_queue.pop(oldest, None)
         old_record = review_queue.get(item_id, {})
+        old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
+        old_attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+        if not isinstance(old_queued_at, (int, float)):
+            old_queued_at = now
+        if not isinstance(old_attempts, int) or old_attempts < 0:
+            old_attempts = 0
         review_queue[item_id] = {
             "item": dict(it),
             "tags": sorted(set(tags)),
-            "queued_at": float(old_record.get("queued_at") or now),
+            "queued_at": float(old_queued_at),
             "last_attempt": float(now),
-            "attempts": int(old_record.get("attempts", 0)) + 1,
+            "attempts": old_attempts + 1,
         }
-    for item_id in processed_ids - review_ids:
-        review_queue.pop(item_id, None)
+    for item_id in input_ids - review_ids:
+        if item_id:
+            review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     out, dups = ai_dedupe(out, recent_titles(cs))
     with state_lock:
@@ -5420,8 +5429,10 @@ def run_cycle():
             # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
             review_queue = cs.setdefault("ai_review", {})
             for item_id, record in list(review_queue.items()):
+                queued_at = record.get("queued_at") if isinstance(record, dict) else None
                 if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
-                        or now - float(record.get("queued_at") or 0) >= 24 * 3600):
+                        or not isinstance(queued_at, (int, float))
+                        or now - queued_at >= 24 * 3600):
                     review_queue.pop(item_id, None)
                     continue
                 item = record["item"]
