@@ -58,7 +58,7 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
         "ts": datetime(2026, 11, 23, 13, 5, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
@@ -80,7 +80,7 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
         "ts": datetime(2026, 11, 23, 13, 10, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -101,7 +101,7 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
         "ts": datetime(2026, 11, 23, 13, 20, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -120,7 +120,7 @@ def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, time
         "ts": timestamp,
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -137,7 +137,7 @@ def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
         "source": "Fresh News",
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -157,7 +157,7 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
         "ts": datetime(2026, 11, 23, 23, 15, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -181,7 +181,10 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
           "real_link": "https://b.example/2", "source": "Source B", "ts": published,
           "desc": "ordinary policy"}, {"campuchia"}),
     ]
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(
+        bot, "item_info",
+        lambda item: {"title_vi": "Tiêu đề thứ nhất" if item["id"] == "1" else "Tiêu đề thứ hai"},
+    )
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     chunks = bot.format_item_batch(items)
