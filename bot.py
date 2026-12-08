@@ -146,13 +146,42 @@ VN_TZ = timezone(timedelta(hours=7))
 # Tự giới thiệu minh bạch là trình đọc RSS (giống Feedly, Inoreader…)
 UA = "Mozilla/5.0 (compatible; 3XNewsBot/4.0; RSS reader for personal news alerts)"
 
+# ---- Che thông tin xác thực trong URL (user:pass@host) trước khi ghi ra state.json / decisions.jsonl / log (GD13-C R3, GD13-D).
+# Logic nằm ở userinfo_scrub.py (dùng chung với script migration). Chỉ đổi chuỗi ĐƯỢC GHI RA (giá trị VÀ khoá dict);
+# id bài, link gốc trong bộ nhớ, canonical URL KHÔNG bị chạm. Khoá URL trong STATE (health/resolved/pg/pg_sig) luôn đi qua
+# `_sk()` (chuẩn hoá khoá) nên khoá cũ có userinfo vẫn khớp khoá mới đã che: dedup/health/resolved không đổi.
+from userinfo_scrub import (
+    URL_USERINFO_BROKEN_RE as _URL_USERINFO_BROKEN_RE,  # noqa: F401  (giữ tên cũ cho test GD13-C)
+)
+from userinfo_scrub import (
+    URL_USERINFO_RE as _URL_USERINFO_RE,  # noqa: F401
+)
+from userinfo_scrub import (
+    accumulate_conflicts,
+    new_scrub_report,
+    scrub_userinfo_obj,
+    strip_userinfo_text,
+)
+
+_sk = strip_userinfo_text
+
+
+class _ScrubFormatter(logging.Formatter):
+    """Che userinfo trong toàn bộ dòng log, kể cả traceback của exception."""
+
+    def format(self, record):
+        return strip_userinfo_text(super().format(record))
+
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                     datefmt="%H:%M:%S")
+for _h in logging.getLogger().handlers:
+    _h.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
 try:  # ghi thêm nhật ký ra file newsbot.log để dễ kiểm tra lỗi về sau
     from logging.handlers import RotatingFileHandler
     _fh = RotatingFileHandler(os.path.join(BASE_DIR, "newsbot.log"), maxBytes=1_000_000, backupCount=1,
                               encoding="utf-8")
-    _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
+    _fh.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
     logging.getLogger().addHandler(_fh)
 except Exception:
     pass
@@ -247,12 +276,30 @@ def merge_default_channels(st):
     return added
 
 
+def _accumulate_scrub_conflicts(st, rep):
+    """Lưu xung đột vào state với giới hạn TÍCH LŨY (GD13-F E2); không bao giờ làm hỏng nạp/lưu state."""
+    if not (rep["conflicts"] or rep["stats"]["conflicts_overflow"]
+            or "scrub_conflicts" in st or "scrub_conflicts_overflow" in st):
+        return
+    res = accumulate_conflicts(st, rep)
+    if res["dropped"]:
+        log.warning("state: %d xung đột userinfo vượt giới hạn lưu, chỉ đếm vào scrub_conflicts_overflow", res["dropped"])
+
+
 def load_state():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             st = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         st = {}
+    if isinstance(st, dict):
+        rep = new_scrub_report()      # báo cáo riêng cho lần nạp này (không dùng biến toàn cục: GD13-F E2)
+        st = scrub_userinfo_obj(st, report=rep)   # tệp cũ có thể còn user:pass@ ở khoá/giá trị: chuẩn hoá để khớp khoá `_sk()` (GD13-D)
+        if rep["stats"]["key_collisions"]:   # GD13-E2: khoá trùng sau khi che được gộp xác định; chỉ ghi SỐ LƯỢNG, không ghi giá trị
+            log.warning("state: %d khoá trùng sau khi che userinfo, %d trường xung đột (giá trị bị thay thế giữ trong state['scrub_conflicts']%s)",
+                        rep["stats"]["key_collisions"], rep["stats"]["conflict_fields"],
+                        f", {rep['stats']['conflicts_overflow']} vượt giới hạn lưu" if rep["stats"]["conflicts_overflow"] else "")
+        _accumulate_scrub_conflicts(st, rep)
     st.setdefault("offset", 0)
     st.setdefault("owner", None)
     st.setdefault("chats", {})
@@ -367,8 +414,16 @@ STATE = load_state()
 def save_state():
     with state_lock:
         tmp = STATE_FILE + ".tmp"
+        rep = new_scrub_report()
+        clean = scrub_userinfo_obj(STATE, report=rep)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
+        if rep["conflicts"] or rep["stats"]["conflicts_overflow"]:
+            # GD13-F E2: khoá trùng phát sinh lúc chạy (ví dụ khoá bẩn ghi ngoài `_sk`) không được mất im lặng khi lưu
+            _accumulate_scrub_conflicts(STATE, rep)
+            for k in ("scrub_conflicts", "scrub_conflicts_overflow"):
+                if k in STATE:
+                    clean[k] = STATE[k]
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(STATE, f, ensure_ascii=False, indent=1)
+            json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, STATE_FILE)
 
 
@@ -672,7 +727,7 @@ def domain_slot(url):
 
 def health(url):
     with state_lock:
-        return STATE["health"].setdefault(url, {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
+        return STATE["health"].setdefault(_sk(url), {"fail": 0, "ok": 0, "last_ok": 0, "last_attempt": 0,
                                                 "last_items": None, "err": "", "skip_until": 0,
                                                 "since": 0, "alerted": False, "last_status": "not_polled",
                                                 "last_note": ""})
@@ -696,7 +751,7 @@ def mark_fail(url, err, retry_after=None):
         h["last_status"] = "failed"
         h["last_note"] = ""
         h["fail"] += 1
-        h["err"] = str(err)[:120]
+        h["err"] = _sk(str(err))[:120]   # che TRƯỚC khi cắt: cắt giữa "user:pa|ss@" làm lọt một phần (GD13-E1)
         if not h["since"]:
             h["since"] = time.time()
         # lùi dần: 5, 10, 20, 40 phút … tối đa 6 giờ – không gõ cửa liên tục khi bị từ chối
@@ -712,11 +767,11 @@ def mark_not_reported(url, reason):
         h = health(url)
         h["last_attempt"] = time.time()
         h["last_status"] = "not_reported"
-        h["last_note"] = str(reason)[:120]
+        h["last_note"] = _sk(str(reason))[:120]
 
 
 def is_unhealthy(url):
-    h = STATE["health"].get(url)
+    h = STATE["health"].get(_sk(url))
     return bool(h and h["fail"] >= 2)
 
 
@@ -738,7 +793,7 @@ def resolve_source(url, force=False):
     """Tìm cách lấy tin của 1 trang báo: RSS trực tiếp / RSS khai báo trong trang / RSS ở đường dẫn quen thuộc
     / nếu không có thì theo dõi trang chủ. Lưu kết quả 7 ngày."""
     with state_lock:
-        r = STATE["resolved"].get(url)
+        r = STATE["resolved"].get(_sk(url))
     if r and not force and time.time() - r.get("at", 0) < 7 * 86400:
         return r
     res = {"type": "page", "url": url, "name": "", "at": time.time()}
@@ -775,9 +830,9 @@ def resolve_source(url, force=False):
                     continue
     except Exception as e:
         log.warning("Không dò được nguồn %s: %s", url, e)
-        res["error"] = str(e)[:100]
+        res["error"] = _sk(str(e))[:100]
     with state_lock:
-        STATE["resolved"][url] = res
+        STATE["resolved"][_sk(url)] = res
     log.info("Nguồn %s -> %s %s", url, res["type"], res["url"])
     return res
 
@@ -905,9 +960,9 @@ def fetch_page(url, name=""):
     now = time.time()
     born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
-        seen = STATE["pg"].setdefault(url, {})
+        seen = STATE["pg"].setdefault(_sk(url), {})
         first = not seen
-        sigs = STATE.setdefault("pg_sig", {}).setdefault(url, {})
+        sigs = STATE.setdefault("pg_sig", {}).setdefault(_sk(url), {})
         # lần đầu có khóa ổn định trên trang đã theo dõi (và trang đã có link mang mã xoay vòng): không đổ lại bài đang hiển thị
         migrate = bool(seen) and not sigs and any(page_link_signature(k) is not None for k in seen)
         for link, label in links.items():
@@ -915,20 +970,21 @@ def fetch_page(url, name=""):
             rec = sigs.get(sig) if sig is not None else None
             if rec is not None:
                 rec[1] = now
-            if link in seen:
+            lk = _sk(link)   # khoá lưu trong `seen` đã bỏ user:pass@ (link gốc vẫn dùng cho id bài và born_of)
+            if lk in seen:
                 if sig is not None and rec is None:
-                    sigs[sig] = [seen[link], now]
-                born_of[link] = seen[link]
+                    sigs[sig] = [seen[lk], now]
+                born_of[link] = seen[lk]
                 continue
             if sig is None:
-                seen[link] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
+                seen[lk] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
             elif rec is not None:
-                seen[link] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
+                seen[lk] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
             else:
                 born = now - 3 * 86400 if (first or migrate) else now
                 sigs[sig] = [born, now]
-                seen[link] = born
-            born_of[link] = seen[link]
+                seen[lk] = born
+            born_of[link] = seen[lk]
         if len(seen) > 800:
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
@@ -971,7 +1027,7 @@ def stat_src(key, items=None, err=None):
             d["n"] = max(d["n"], len(items or []))
         else:
             d["fail"] += 1
-            d["err"] = str(err)[:60]
+            d["err"] = _sk(str(err))[:60]
 
 
 def stat_src_skip(key, kind):
@@ -1073,7 +1129,7 @@ def log_session_summary():
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             for k, d in S["src"].items():
                 f.write(json.dumps({"ts": ts, "run": os.environ.get("GITHUB_RUN_ID", ""), "stage": "source_stats",
-                                    "src": (SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
+                                    "src": _sk(SRC_NAMES.get(k) or k)[:40], "n": d["n"], "ok": d["ok"], "fail": d["fail"],
                                     "cache_hit": d.get("cache_hit", 0), "cooldown_skip": d.get("cooldown_skip", 0),
                                     "not_reported": d.get("not_reported", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
@@ -1291,7 +1347,7 @@ def source_health_status(entry):
     key = entry["key"]
     if entry.get("kind") in ("proxy", "proxy_child") and not APPS_PROXY_URL:
         return "not_configured"
-    h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+    h = STATE.get("health", {}).get(_sk(entry.get("health_key") or key), {})
     try:
         last_attempt = float(h.get("last_attempt") or 0)
     except (TypeError, ValueError, OverflowError):
@@ -1316,7 +1372,7 @@ def source_health_snapshot():
     """Snapshot không làm thay đổi state; mỗi endpoint cha/con là một dòng độc lập."""
     rows = []
     for key, entry in source_health_inventory().items():
-        h = STATE.get("health", {}).get(entry.get("health_key") or key, {})
+        h = STATE.get("health", {}).get(_sk(entry.get("health_key") or key), {})
         rows.append({**entry, "status": source_health_status(entry),
                      "ok": h.get("ok", 0), "fail": h.get("fail", 0),
                      "last_attempt": h.get("last_attempt", 0), "last_ok": h.get("last_ok", 0),
@@ -1347,7 +1403,7 @@ def _redact(x):
             s = s.replace(secret, "***")
     s = re.sub(r"/macros/s/[\w-]+", "/macros/s/***", s)
     s = re.sub(r"(user_content_key|[?&]k)=[^&\s'\")]+", r"\1=***", s)
-    return s
+    return strip_userinfo_text(s)
 
 
 _PROXY_HOSTS = ("script.google.com", "script.googleusercontent.com")   # khớp CHÍNH XÁC tên host (không dùng "chứa chuỗi"/đuôi tên miền → chặn script.google.com.evil.com, evilgoogle.com…)
@@ -1573,19 +1629,19 @@ def _fetch_feed(url):
         if r.status_code in BLOCK_CODES:
             ra = r.headers.get("Retry-After", "")
             mark_fail(url, f"HTTP {r.status_code} (bị từ chối)", int(ra) if ra.isdigit() else None)
-            log.warning("Nguồn từ chối %s: HTTP %s", url[:90], r.status_code)
+            log.warning("Nguồn từ chối %s: HTTP %s", _sk(url)[:90], r.status_code)
             return cache.get("items", [])
         r.raise_for_status()
     except Exception as e:
         mark_fail(url, e)
-        log.warning("Lỗi tải %s: %s", url[:90], e)
+        log.warning("Lỗi tải %s: %s", _sk(url)[:90], e)
         return cache.get("items", [])
 
     try:
         parsed = feedparser.parse(r.content)
     except Exception as e:
         mark_fail(url, "RSS parsing error: " + str(e))
-        log.warning("Lỗi phân tích RSS %s: %s", url[:90], e)
+        log.warning("Lỗi phân tích RSS %s: %s", _sk(url)[:90], e)
         return cache.get("items", [])
     if not parsed.entries and not re.search(rb"<(rss|feed|rdf:RDF)[\s>]", r.content[:3000]):
         # trang trả về HTML (thường là trang chặn bot / captcha) thay vì RSS
@@ -1697,7 +1753,11 @@ TRACE_COUNTS = {}   # (bước, trạng thái, lý do) -> số bài, để in 1 
 def _trace_url(u):
     """Chỉ giữ máy chủ + đường dẫn (bỏ tham số truy vấn, có thể chứa mã theo dõi)."""
     try:
-        p = urlparse(str(u or ""))
+        raw = str(u or "")
+        clean = strip_userinfo_text(raw)   # che TRƯỚC khi cắt ngắn; có/không scheme (GD13-E1)
+        if clean != raw and "://" not in clean:
+            clean = "//" + clean           # đã bỏ userinfo không scheme: "host:8443/p" không bị urlparse hiểu nhầm "host" là scheme
+        p = urlparse(clean)
         return (p.netloc + p.path)[:160]
     except Exception:
         return ""
@@ -1712,6 +1772,9 @@ def trace(stage, status, reason, it, **extra):
     try:
         tid = trace_id(it)
         key = (tid, stage, reason)
+        reason_s = _sk(str(reason))
+        title_s = _sk(str(it.get("title", "")))   # che TRƯỚC khi cắt ngắn: cắt giữa "user:pa|ss@" sẽ làm lọt một phần
+        src_s = _sk(str(it.get("source") or it.get("domain") or "?"))
         with _trace_lock:
             if key in _trace_seen:
                 return
@@ -1720,20 +1783,21 @@ def trace(stage, status, reason, it, **extra):
             TRACE_COUNTS[ck] = TRACE_COUNTS.get(ck, 0) + 1
             is_low = reason in DEC_LOW_REASONS or stage in DEC_LOW_REASONS
             if len(DEC_BUF) < (DEC_LOW_MAX if is_low else DEC_MAX):
-                DEC_BUF.append("|".join([tid, stage, status, str(reason), str(it.get("source") or it.get("domain") or "?")[:24],
-                                         str(it.get("title", "")).replace("|", "/").replace("\n", " ")[:300], _trace_url(it.get("link")).replace("|", "/")]))
+                DEC_BUF.append("|".join([tid, stage, status, reason_s, src_s[:24],
+                                         title_s.replace("|", "/").replace("\n", " ")[:300], _trace_url(it.get("link")).replace("|", "/")]))
             else:
                 DEC_DROPPED["n"] += 1
                 if is_low:
                     DEC_DROPPED["low"] += 1
             if reason not in LEDGER_SKIP and len(LEDGER_BUF) < LEDGER_MAX:
-                LEDGER_BUF.append("|".join([tid, str(it.get("source") or it.get("domain") or "?")[:24], stage, status, str(reason),
-                                            str(it.get("title", "")).replace("|", "/").replace("\n", " ")[:60]]))
+                LEDGER_BUF.append("|".join([tid, src_s[:24], stage, status, reason_s,
+                                            title_s.replace("|", "/").replace("\n", " ")[:60]]))
             rec = {"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "run": os.environ.get("GITHUB_RUN_ID", ""),
-                   "tid": tid, "src": str(it.get("source") or it.get("domain") or "?")[:40],
-                   "title": str(it.get("title", ""))[:140], "url": _trace_url(it.get("link")),
+                   "tid": tid, "src": src_s[:40],
+                   "title": title_s[:140], "url": _trace_url(it.get("link")),
                    "stage": stage, "status": status, "reason": reason}
             rec.update(extra)
+            rec = scrub_userinfo_obj(rec, report=new_scrub_report())   # báo cáo riêng: luồng worker không đụng báo cáo của state
             with open(DECISIONS_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
@@ -1769,7 +1833,7 @@ def fresh(item, now, max_age=None):
         STALE_DROPPED["n"] += 1
         trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=MAX_AGE_HOURS)
         if item.get("official") and STALE_DROPPED["n"] <= 30:   # bài chính thức bị bỏ vì quá tuổi: ghi lại để truy vết (không ghi nguồn thường cho đỡ ồn)
-            log.info("BỊ BỎ | quá tuổi %.1fh | %s | %s", age / 3600, item.get("source", "?"), str(item.get("title", ""))[:100])
+            log.info("BỊ BỎ | quá tuổi %.1fh | %s | %s", age / 3600, item.get("source", "?"), _sk(str(item.get("title", "")))[:100])
     return ok
 
 
@@ -1942,8 +2006,8 @@ def probe_discovery_publishers(fetched, now=None):
             record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
         return 0
     items = fetch_source(home)
-    health_record = STATE.get("health", {}).get("src:" + home, {})
-    resolved = STATE.get("resolved", {}).get(home, {})
+    health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
+    resolved = STATE.get("resolved", {}).get(_sk(home), {})
     if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
         with state_lock:
             record.update(status="active", home_url=home, source_name=resolved.get("name") or domain,
@@ -1951,7 +2015,7 @@ def probe_discovery_publishers(fetched, now=None):
         fetched["src:" + home] = items
         log.info("PUBLISHER_DISCOVERY|active|%s|%s|items=%d", domain, resolved.get("type"), len(items))
         return 1
-    error = str(health_record.get("err") or resolved.get("error") or "publisher fetch chưa xác minh được")[:120]
+    error = _sk(str(health_record.get("err") or resolved.get("error") or "publisher fetch chưa xác minh được"))[:120]
     blocked = "robots.txt" in error.lower()
     with state_lock:
         record.update(status="blocked" if blocked else "candidate", error=error,
@@ -3783,8 +3847,8 @@ def note_dropped(reason, it):
     """Lưu 60 tiêu đề bị loại gần nhất vào state.json để rà soát loại nhầm (không cần mở log Actions)."""
     try:
         lst = STATE.setdefault("dropped", [])
-        lst.append({"t": int(time.time()), "why": reason, "src": str(it.get("source", "?"))[:40],
-                    "title": str(it.get("title", ""))[:140], "link": str(it.get("link", ""))[:200]})
+        lst.append({"t": int(time.time()), "why": reason, "src": _sk(str(it.get("source", "?")))[:40],
+                    "title": _sk(str(it.get("title", "")))[:140], "link": _sk(str(it.get("link", "")))[:200]})
         del lst[:-60]
     except Exception:
         pass
@@ -3856,7 +3920,7 @@ def drop_irrelevant(entries):
     if dropped:
         log.info("AI loại %d bài lạc đề", len(dropped))
         for _it in dropped[:20]:
-            log.info("BỊ LOẠI | lạc đề | %s | %s", _it.get("source", "?"), _it.get("title", "")[:110])
+            log.info("BỊ LOẠI | lạc đề | %s | %s", _it.get("source", "?"), _sk(str(_it.get("title", "")))[:110])
         for _it in dropped:
             note_dropped("lạc đề", _it)
             trace("ai_relevance", "dropped", why.get(_it["id"], "ai_irrelevant"), _it)
@@ -4324,7 +4388,7 @@ def feed_label(url):
     if url.startswith("px:"):
         return "Đọc hộ qua Apps Script (ADB, ASEAN, Fresh News)"
     if url.startswith("src:"):
-        r = STATE["resolved"].get(url[4:], {})
+        r = STATE["resolved"].get(_sk(url[4:]), {})
         kind = "RSS" if r.get("type") == "rss" else "theo dõi trang"
         return (SRC_NAMES.get(url) or domain_of(url[4:])) + f" ({kind})"
     if "news.google.com" in url:
@@ -4563,8 +4627,8 @@ def log_dropped(cs, items, reason):
     """Lưu 60 tin bị lọc gần nhất – xem bằng /daloc để chắc chắn không bỏ sót tin quan trọng."""
     lst = cs.setdefault("dropped", [])
     for it in items:
-        lst.append({"t": it.get("title", "")[:150], "l": it.get("real_link") or it.get("link", ""),
-                    "s": it.get("source", ""),
+        lst.append({"t": _sk(it.get("title", ""))[:150], "l": _sk(it.get("real_link") or it.get("link", "")),
+                    "s": _sk(it.get("source", "")),
                     "r": reason, "ts": time.time()})
     del lst[:-60]
 
@@ -4770,7 +4834,7 @@ def deliver(cid, cs, c, entries, now):
               msg=(r or {}).get("message_id") if isinstance(r, dict) else None)
         if not r:
             if not unclaim_send(cs, it):
-                log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, it.get("title", "")[:80])
+                log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, _sk(str(it.get("title", "")))[:80])
             time.sleep(1.1)
             continue
         SESSION_STATS["sent"] += 1
