@@ -20,7 +20,7 @@ def test_filter_new_bo_ban_den_sau(monkeypatch):
     cs = {"_id": "1", "sent": {}, "titles": [[["x"], __import__("time").time(), "Cambodia and China to launch 15-day Golden Dragon military exercise"]]}
     it = {"id": "n1", "title": "Cambodia, China to Begin Joint Military Exercises on November 25", "ts": None, "desc": "",
           "source": "Cambodianess", "link": "l", "domain": "cambodianess.com"}
-    monkeypatch.setattr(bot, "drop_irrelevant", lambda e: (e, []))
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda e, _review=None: (e, []))
     monkeypatch.setattr(bot, "ai_dedupe", lambda e, s: (e, []))
     assert bot.filter_new(cs, {}, [(it, {"t"})], __import__("time").time()) == []
     it2 = {**it, "id": "n2", "title": "Cambodia and Japan hold joint military exercise"}
