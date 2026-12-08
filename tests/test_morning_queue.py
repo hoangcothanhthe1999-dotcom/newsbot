@@ -18,6 +18,11 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Campuchia ra mắt nền tảng y tế số"
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     yield mod
     sys.path.remove(ROOT)
 
@@ -84,7 +89,7 @@ def test_queue_is_persistent_and_pending_items_are_not_queued_twice(bot):
 
 
 def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     entries = [
@@ -94,7 +99,8 @@ def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
 
     grouped = bot.format_item_batch_groups(entries)
 
-    assert [message for message, _items in grouped] == bot.format_item_batch(entries)
+    assert [message for message, _items in grouped] == bot.format_item_batch(entries, night=True)
+    assert grouped[0][0].count("🌙") == len(entries)
     assert len(grouped) == 1
     assert "[Biên giới]" in grouped[0][0]
     assert "https://example.com/story" in grouped[0][0]
@@ -116,7 +122,7 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     item = sample_item(bot)
     bot.queue_deferred_entries(cs, [(item, {"campuchia"})], local_ts(bot, 18, 0))
-    expected_message = bot.format_item_batch([(item, {"campuchia"})])[0]
+    expected_message = bot.format_item_batch([(item, {"campuchia"})], night=True)[0]
     old_sent_count = bot.SESSION_STATS["sent"]
     try:
         bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 4))
