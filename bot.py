@@ -3371,14 +3371,23 @@ def strong_match(tag, it):
 
 
 HARD_WORDS = [
-    # Chỉ tín hiệu an ninh/biên giới cụ thể mới được miễn AI.
-    # Tên lãnh đạo, chức danh, tên nước, CPP, Quốc hội/Senate và từ "quân đội"
-    # đứng riêng không đủ chứng minh bài viết có nội dung thuộc phạm vi.
-    "biên giới", "bien gioi", "cột mốc", "cửa khẩu", "ngừng bắn",
-    "border", "ceasefire", "cease-fire", "trừng phạt", "sanction",
-    "ព្រំដែន", "ព្រំប្រទល់", "បទឈប់បាញ់", "ទណ្ឌកម្ម",
-    "ชายแดน", "หยุดยิง", "ทุ่นระเบิด", "ปราสาทพระวิหาร", "คว่ำบาตร",
-    "边境", "柬泰", "制裁", "停火",
+    # Chỉ cụm từ mô tả diễn biến/cơ chế biên giới cụ thể mới được miễn AI.
+    # Không dùng riêng "border/biên giới/ព្រំដែន/ชายแดน/边境" vì có thể xuất hiện
+    # trong tin thăm hỏi địa phương, lễ nghi hoặc hoạt động dân sự không liên quan.
+    "tranh chấp biên giới", "căng thẳng biên giới", "xung đột biên giới",
+    "đụng độ biên giới", "vi phạm biên giới", "tuần tra biên giới",
+    "phân giới cắm mốc", "cột mốc biên giới", "cửa khẩu", "ngừng bắn",
+    "border dispute", "border tension", "border clash", "border conflict",
+    "border incident", "border violation", "border patrol", "border checkpoint",
+    "border crossing", "border talks", "border demarcation",
+    "ceasefire", "cease-fire", "trừng phạt", "sanction",
+    "ច្រកព្រំដែន", "ជម្លោះព្រំដែន", "ភាពតានតឹងតាមព្រំដែន",
+    "ការប៉ះទង្គិចតាមព្រំដែន", "ការរំលោភព្រំដែន", "ល្បាតតាមព្រំដែន",
+    "បទឈប់បាញ់", "ទណ្ឌកម្ម",
+    "ข้อพิพาทชายแดน", "ความตึงเครียดชายแดน", "ปะทะชายแดน",
+    "ด่านชายแดน", "ลาดตระเวนชายแดน", "หยุดยิง", "คว่ำบาตร",
+    "边境争端", "边境冲突", "边境紧张", "边境口岸", "边境巡逻",
+    "制裁", "停火",
 ]
 
 
@@ -3434,9 +3443,24 @@ JUNK_TITLE_WORDS = ["football", "soccer", "sea games", "bóng đá", "ฟุต�
                     "traffic accident", "drowned", "charity", "donates", "scholarship", "pho ", "mother's", "recipe"]
 
 
-# Từ CORE cho biết chủ đề an ninh/biên giới thật (không chỉ là tên/chức danh lãnh đạo).
-STRONG_CORE_WORDS = ["biên giới", "cửa khẩu", "ngừng bắn", "trừng phạt", "border", "ceasefire", "cease-fire", "sanction",
-                     "ព្រំដែន", "ទណ្ឌកម្ម", "ឈប់បាញ់", "ชายแดน", "หยุดยิง", "边境", "制裁", "停火"]
+# Chỉ cụm mô tả diễn biến/cơ chế cụ thể mới đủ để tự động giữ tin; từ địa danh chung
+# như "border province" không phải bằng chứng về một sự kiện biên giới.
+STRONG_CORE_WORDS = [
+    "tranh chấp biên giới", "căng thẳng biên giới", "xung đột biên giới",
+    "đụng độ biên giới", "vi phạm biên giới", "tuần tra biên giới",
+    "phân giới cắm mốc", "cột mốc biên giới", "cửa khẩu", "ngừng bắn",
+    "border dispute", "border tension", "border clash", "border conflict",
+    "border incident", "border violation", "border patrol", "border checkpoint",
+    "border crossing", "border talks", "border demarcation",
+    "ceasefire", "cease-fire", "trừng phạt", "sanction",
+    "ច្រកព្រំដែន", "ជម្លោះព្រំដែន", "ភាពតានតឹងតាមព្រំដែន",
+    "ការប៉ះទង្គិចតាមព្រំដែន", "ការរំលោភព្រំដែន", "ល្បាតតាមព្រំដែន",
+    "បទឈប់បាញ់", "ទណ្ឌកម្ម",
+    "ข้อพิพาทชายแดน", "ความตึงเครียดชายแดน", "ปะทะชายแดน",
+    "ด่านชายแดน", "ลาดตระเวนชายแดน", "หยุดยิง", "คว่ำบาตร",
+    "边境争端", "边境冲突", "边境紧张", "边境口岸", "边境巡逻",
+    "制裁", "停火",
+]
 
 
 def _cambo_text(it):
