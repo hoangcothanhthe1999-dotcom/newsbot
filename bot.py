@@ -3066,6 +3066,105 @@ def summarize(items):
             log.warning("Không đọc được JSON từ Gemini: %s", e)
 
 
+_VI_TITLE_WORDS = {
+    "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ", "khi",
+    "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "bộ",
+    "thủ", "tướng", "quốc", "gia", "campuchia", "thái", "lan", "việt", "nam",
+    "ra", "mắt", "tăng", "giảm", "tham", "dự", "ký", "kết", "hợp", "tác",
+    "phát", "triển", "bảo", "đảm", "an", "ninh", "biên", "giới", "kinh", "tế",
+    "ngoại", "giao", "nền", "tảng", "dịch", "vụ", "y", "tư", "nhân", "quan",
+    "chức", "thương", "mại", "sản", "phẩm", "lực", "lượng", "quân", "đội",
+    "chính", "phủ", "nhà", "nước", "địa", "phương", "công", "bố", "mới",
+}
+_VI_UNIQUE_CHARS = set(
+    "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩị"
+    "óòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ"
+)
+
+
+def _is_vietnamese_title(value):
+    """Kiểm tra thận trọng tiêu đề có dấu hiệu là tiếng Việt; không chấp nhận nguyên văn Khmer/Thái/Anh."""
+    value = str(value or "").strip()
+    if not value:
+        return False
+    for ch in value:
+        cp = ord(ch)
+        if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
+                or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
+                or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
+            return False
+    if any(ch.lower() in _VI_UNIQUE_CHARS for ch in value):
+        return True
+    words = set(re.findall(r"[a-zà-ỹđ]+", value.lower()))
+    return bool(words & _VI_TITLE_WORDS)
+
+
+def translate_titles(items):
+    """Dịch bắt buộc mọi tiêu đề sang tiếng Việt; chỉ trả về ID đã có tiêu đề tiếng Việt hợp lệ."""
+    unique = {}
+    for it in items:
+        item_id = str(it.get("id") or "")
+        if not item_id:
+            continue
+        unique.setdefault(item_id, it)
+
+    todo = []
+    translated = set()
+    for item_id, it in unique.items():
+        cached = _summary_cache.get(item_id, {})
+        stored = STATE.get("items", {}).get(item_id, {})
+        existing = (it.get("title_vi") or cached.get("title_vi")
+                    or (stored.get("title_vi") if isinstance(stored, dict) else ""))
+        if _is_vietnamese_title(existing):
+            it["title_vi"] = str(existing).strip()
+            translated.add(item_id)
+        else:
+            todo.append((item_id, it))
+
+    for offset in range(0, len(todo), 12):
+        chunk = todo[offset:offset + 12]
+        rows = [
+            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\n"
+            f"Tiêu đề gốc: {_untrusted(it.get('title'), 500)}"
+            for n, (_item_id, it) in enumerate(chunk, 1)
+        ]
+        prompt = (
+            glossary_for("\n".join(rows))
+            + "Bạn là biên dịch viên tin tức chuyên nghiệp. Hãy chuyển TỪNG tiêu đề dưới đây sang tiếng Việt tự nhiên, "
+            "đúng ngữ cảnh báo chí Campuchia, chính trị, ngoại giao, quân sự và kinh tế. "
+            "Nếu tiêu đề đã là tiếng Việt thì giữ nguyên nội dung, chỉ chỉnh lỗi hiển nhiên nếu có. "
+            "Giữ nguyên tên riêng, tên cơ quan, chữ viết tắt và số liệu; không thêm thông tin, không tóm tắt. "
+            "BẮT BUỘC trả về đủ một kết quả cho mọi số thứ tự; tuyệt đối không để nguyên tiêu đề tiếng Anh/Khmer/Thái. "
+            'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\n\n'
+            + "\n\n".join(rows)
+        )
+        data = ai_json(gemini(prompt))
+        if not isinstance(data, list):
+            log.warning("Không dịch được tiêu đề cho %d tin trong lô: AI không trả danh sách JSON hợp lệ.", len(chunk))
+            continue
+        for row in data:
+            try:
+                n = int(row.get("i", 0))
+                if not 1 <= n <= len(chunk):
+                    continue
+                item_id, it = chunk[n - 1]
+                title_vi = str(row.get("title_vi") or "").strip()
+                if not _is_vietnamese_title(title_vi):
+                    log.warning("Bỏ tiêu đề chưa xác nhận là tiếng Việt: %s", str(it.get("title", ""))[:100])
+                    continue
+                _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
+                it["title_vi"] = title_vi
+                translated.add(item_id)
+            except (AttributeError, TypeError, ValueError):
+                continue
+
+        missing = [it.get("title", "")[:90] for item_id, it in chunk if item_id not in translated]
+        if missing:
+            log.warning("Còn %d/%d tiêu đề chưa dịch được; giữ lại, không gửi nguyên văn.", len(missing), len(chunk))
+
+    return translated
+
+
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
 
@@ -4007,7 +4106,11 @@ def edit(cid, mid, text, markup=None):
 
 
 def item_info(it):
-    return _summary_cache.get(it["id"]) or STATE["items"].get(it["id"], {})
+    info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
+    info.update(_summary_cache.get(it["id"], {}) or {})
+    if it.get("title_vi"):
+        info["title_vi"] = it["title_vi"]
+    return info
 
 
 def short_ago(ts):
@@ -4035,7 +4138,9 @@ def fmt_item(it, tags, want_summary):
     """Render publication time, publisher, title, and original link."""
     e = html.escape
     info = item_info(it)
-    title = (info.get("title_vi") or it["title"]).strip()
+    title = str(info.get("title_vi") or "").strip()
+    if not _is_vietnamese_title(title):
+        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt: {it.get('id', '')}")
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
@@ -4051,14 +4156,19 @@ def fmt_item(it, tags, want_summary):
     return f"{mark}{published} {e(source)} đăng tin: {e(title)}\n{e(link)}"
 
 
+def _prefix_moon(item_text):
+    """Đặt biểu tượng trăng ở đầu từng tin, không phải chỉ đầu cả tin nhắn."""
+    header, sep, link = item_text.partition("\n")
+    return f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
+
+
 def format_item_batch(entries, limit=3600, night=False):
     """Batch items in the common format; prepend a moon to each night item."""
     chunks, current = [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
-            header, sep, link = item_text.partition("\n")
-            item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
+            item_text = _prefix_moon(item_text)
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
             chunks.append(current)
@@ -4084,7 +4194,8 @@ def store_item(it, cid=None, tags=None):
             to.setdefault(str(cid), time.time())
             tg_map[str(cid)] = sorted(set(tg_map.get(str(cid), [])) | set(tags or []))
         STATE["items"][it["id"]] = {
-            "id": it["id"], "title": it["title"], "link": it.get("real_link") or it["link"],
+            "id": it["id"], "title": it["title"], "title_vi": info.get("title_vi") or it.get("title_vi") or old.get("title_vi", ""),
+            "link": it.get("real_link") or it["link"],
             "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
@@ -4611,8 +4722,13 @@ def queue_deferred_entries(cs, entries, now):
         item_id = str(it.get("id") or "")
         if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
             continue
+        queued_item = dict(it)
+        title_vi = (_summary_cache.get(item_id, {}).get("title_vi")
+                    or STATE.get("items", {}).get(item_id, {}).get("title_vi"))
+        if title_vi:
+            queued_item["title_vi"] = title_vi
         pending[item_id] = {
-            "item": dict(it),
+            "item": queued_item,
             "tags": sorted(set(tags or [])),
             "queued_at": float(now),
         }
@@ -4658,11 +4774,13 @@ def include_pending_chats_for_morning_release(plan, active, now):
     return plan
 
 
-def format_item_batch_groups(entries, limit=3600):
-    """Tạo các lô gửi theo đúng định dạng từng mục hiện hành, không thêm/bớt nội dung."""
+def format_item_batch_groups(entries, limit=3600, night=True):
+    """Tạo lô tin đêm gửi buổi sáng; gắn 🌙 riêng ở đầu từng mục."""
     groups, current_entries, current_text = [], [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
+        if night:
+            item_text = _prefix_moon(item_text)
         separator = "\n\n" if current_text else ""
         if current_text and len(current_text) + len(separator) + len(item_text) > limit:
             groups.append((current_text, current_entries))
@@ -4679,8 +4797,12 @@ def deliver_deferred(cid, cs, entries, now):
     if not entries:
         return
     to = news_target(cid)
+    translated_ids = translate_titles([it for it, _tags in entries])
     sendable = []
     for it, tags in entries:
+        if str(it.get("id") or "") not in translated_ids:
+            # Giữ nguyên trong hàng đợi để thử dịch lại ở vòng sau; tuyệt đối không gửi tiêu đề gốc.
+            continue
         if claim_send(cs, it):
             sendable.append((it, tags))
         else:
@@ -4717,6 +4839,11 @@ def deliver(cid, cs, c, entries, now):
     to = news_target(cid)
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
+    translated_ids = translate_titles([it for it, _tags in entries])
+    entries = [(it, tags) for it, tags in entries if str(it.get("id") or "") in translated_ids]
+    if not entries:
+        log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin lại, không gửi nguyên văn.", cid)
+        return
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
@@ -4860,6 +4987,12 @@ def run_cycle():
         t0 = time.time()
         summarize(list(need.values()))
         log.info("Tóm tắt %d bài trong %.1fs", len(need), time.time() - t0)
+
+    # Dịch tiêu đề cho TOÀN BỘ tin, không phụ thuộc cài đặt tóm tắt của từng chat.
+    # Bản dịch được gắn vào item trước khi lưu hàng đợi đêm để sống sót qua lần khởi động lại.
+    for planned_entries in plan.values():
+        if planned_entries:
+            translate_titles([it for it, _tags in planned_entries])
 
     # Chốt khung giờ tại thời điểm chuẩn bị gửi, sau khi tải nguồn và xử lý AI xong.
     dispatch_now = time.time()
