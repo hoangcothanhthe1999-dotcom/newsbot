@@ -142,3 +142,56 @@ def test_hot_only_filter_uses_fallback_summary_without_gemini(bot, monkeypatch):
 
     assert kept == []
     assert "story-3" in chat_state["sent"]
+
+
+def test_ai_unavailable_relevance_is_persistently_queued_and_retried(bot, monkeypatch):
+    item = {
+        "id": "story-review-1",
+        "title": "Border policy update",
+        "desc": "Details unavailable during the provider outage",
+        "source": "Test source",
+        "link": "https://example.com/story",
+        "ts": time.time(),
+    }
+    cs = {"_id": "chat-1", "titles": [], "sent": {}, "dropped": []}
+
+    monkeypatch.setattr(bot, "title_tokens", lambda _text: set())
+    monkeypatch.setattr(bot, "desc_tokens", lambda _item: set())
+    monkeypatch.setattr(bot, "similar", lambda _a, _b: False)
+    monkeypatch.setattr(bot, "same_event_rule", lambda _a, _b: False)
+    monkeypatch.setattr(bot, "prio_key", lambda _item, _config: 0)
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _titles: (entries, []))
+    monkeypatch.setattr(bot, "trace", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot, "log_dropped", lambda *_args, **_kwargs: None)
+
+    def unavailable(entries, review_candidates=None):
+        if review_candidates is not None:
+            review_candidates.extend(entries)
+        return [], [entry[0] for entry in entries]
+
+    monkeypatch.setattr(bot, "drop_irrelevant", unavailable)
+
+    first = bot.filter_new(cs, {}, [(item, {"campuchia"})], time.time())
+
+    assert first == []
+    assert "story-review-1" in cs["ai_review"]
+    assert cs["sent"]["story-review-1"]
+
+    # Mô phỏng vòng quét sau: bot lấy lại bản ghi từ state và thử đánh giá lại.
+    record = cs["ai_review"]["story-review-1"]
+    cs["sent"].pop("story-review-1", None)
+
+    def now_available(entries, review_candidates=None):
+        return entries, []
+
+    monkeypatch.setattr(bot, "drop_irrelevant", now_available)
+    retried = bot.filter_new(
+        cs,
+        {},
+        [(record["item"], set(record["tags"]))],
+        time.time(),
+    )
+
+    assert [entry[0]["id"] for entry in retried] == ["story-review-1"]
+    assert "story-review-1" not in cs["ai_review"]
+    assert "story-review-1" not in cs["sent"]
