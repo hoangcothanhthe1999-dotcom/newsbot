@@ -222,3 +222,44 @@ def test_drop_irrelevant_exposes_only_ai_unavailable_strict_drops_for_review(bot
     assert kept == []
     assert dropped == [item]
     assert review == [(item, {bot.CAMBO_TAG})]
+
+
+def test_cloudflare_http_200_invalid_json_is_diagnosed_without_logging_body(bot, monkeypatch, caplog):
+    class FakeResponse:
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        content = b"SECRET-RESPONSE-BODY"
+
+        def json(self):
+            raise ValueError("not JSON")
+
+    monkeypatch.setattr(bot, "CF_KEY", "fallback-key")
+    monkeypatch.setattr(bot, "requests", type("Requests", (), {
+        "post": staticmethod(lambda *_args, **_kwargs: FakeResponse()),
+        "exceptions": bot.requests.exceptions,
+    }))
+    bot._cf.update(off_until=0, last=time.time())
+
+    assert bot._cf_call("test prompt") is None
+    assert "không phải JSON" in caplog.text
+    assert "SECRET-RESPONSE-BODY" not in caplog.text
+
+
+def test_cloudflare_http_200_missing_result_is_diagnosed(bot, monkeypatch, caplog):
+    class FakeResponse:
+        status_code = 200
+        headers = {"Content-Type": "application/json"}
+        content = b'{"success":true}'
+
+        def json(self):
+            return {"success": True}
+
+    monkeypatch.setattr(bot, "CF_KEY", "fallback-key")
+    monkeypatch.setattr(bot, "requests", type("Requests", (), {
+        "post": staticmethod(lambda *_args, **_kwargs: FakeResponse()),
+        "exceptions": bot.requests.exceptions,
+    }))
+    bot._cf.update(off_until=0, last=time.time())
+
+    assert bot._cf_call("test prompt") is None
+    assert "thiếu result object" in caplog.text
