@@ -26,9 +26,9 @@ def test_routine_drug_bust_is_dropped_when_it_is_the_only_entry(monkeypatch):
     assert dropped == [story]
 
 
-def test_routine_drug_bust_is_dropped_even_when_official_bypass_matches(monkeypatch):
+def test_routine_drug_bust_is_dropped_without_official_bypass(monkeypatch):
     story = _story("Thailand police seize 874kg of ketamine in Bangkok")
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
     monkeypatch.setattr(bot, "ai_relevant", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")))
     kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])

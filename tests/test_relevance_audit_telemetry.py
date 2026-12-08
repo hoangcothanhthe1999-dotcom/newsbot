@@ -1,0 +1,100 @@
+"""Regression tests for structured relevance-audit telemetry."""
+import importlib
+import json
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_abcDEF")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    mod._trace_seen.clear()
+    mod._relevance_cache.clear()
+    mod._relevance_lowconf.clear()
+    mod._relevance_audit.clear()
+    yield mod
+    sys.path.remove(ROOT)
+
+
+@pytest.mark.parametrize(
+    ("decision", "confidence", "provider", "provider_chain", "expected_stage", "expected_reason",
+     "title", "description", "rationale", "score"),
+    [
+        (True, "hi", "gemini", ["gemini"], "relevance", "ai_relevant",
+         "Cambodia announces nationwide investment policy changes",
+         "The new policy revises approval rules for foreign investment across the country.",
+         "Công bố thay đổi chính sách đầu tư áp dụng toàn quốc.", 5),
+        (False, "lo", "groq", ["gemini", "groq"], "ai_relevance", "ai_irrelevant_lowconf",
+         "Cambodia publishes routine internal office notice",
+         "The notice reminds staff to submit monthly administrative forms.",
+         "Thông báo nội bộ thường kỳ, không có thay đổi chính sách.", 2),
+    ],
+)
+def test_relevance_decision_records_input_model_score_confidence_and_rationale(
+    bot, monkeypatch, decision, confidence, provider, provider_chain, expected_stage, expected_reason,
+    title, description, rationale, score
+):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    monkeypatch.setattr(bot, "GROQ_KEY", "test-groq-key")
+    monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(bot, "CF_KEY", "")
+    bot._models["good"] = "test-gemini-model"
+    bot.GROQ_MODEL = "test-groq-model"
+
+    story = {
+        "id": f"relevance-audit-{decision}-{confidence}",
+        "title": title,
+        "desc": description,
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/relevance-audit-test",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": decision,
+        "c": confidence,
+        "s": score,
+        "r": rationale,
+    }])
+
+    def fake_gemini(prompt):
+        if provider == "groq":
+            bot.ai_track("gemini", lambda _: None, prompt)
+            return bot.ai_track("groq", lambda _: response, prompt)
+        return bot.ai_track("gemini", lambda _: response, prompt)
+
+    monkeypatch.setattr(bot, "gemini", fake_gemini)
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+
+    assert bool(kept) is decision
+    assert bool(dropped) is (not decision)
+
+    with open(bot.DECISIONS_FILE, encoding="utf-8") as stream:
+        records = [json.loads(line) for line in stream if line.strip()]
+    record = next(row for row in records if row["stage"] == expected_stage)
+    review = record["relevance_reviews"][0]
+
+    assert record["audit_version"] == 1
+    assert record["review_input"]["title"] == story["title"]
+    assert record["review_input"]["description"] == story["desc"]
+    assert review["decision"] == ("keep" if decision else "drop")
+    assert review["score"] == score
+    assert review["confidence"] == confidence
+    assert review["rationale"] == rationale
+    assert review["provider"] == provider
+    assert review["model"] == ("test-groq-model" if provider == "groq" else "test-gemini-model")
+    assert [call["provider"] for call in review["provider_chain"]] == provider_chain
+    assert record["reason"] == expected_reason
+    assert "prompt" not in record
+    assert "api_key" not in json.dumps(record).lower()

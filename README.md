@@ -160,3 +160,7 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
   - `MAX_PER_CYCLE` – quá số tin này trong 1 lượt thì gộp phần dư thành danh sách (mặc định 40).
   - `LINK_PREVIEW=1` – hiện ảnh xem trước của bài.
   - `ALLOWED_USERS` – ID Telegram được phép dùng bot (mặc định: người đầu tiên bấm Start là chủ bot; người khác nhắn vào sẽ thấy ID của họ để bạn thêm vào đây nếu muốn chia sẻ).
+
+---
+
+**Ghi chú cho nhà phát triển:** phần Event Store và A1 (nhánh PR219) được mô tả kỹ thuật trong `docs/PR219_HANDOVER_2026-12-07.md`. Phần này không ảnh hưởng cách chạy bot bên trên.

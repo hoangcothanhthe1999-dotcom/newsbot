@@ -1,4 +1,4 @@
-"""Test offline: Boss không quan tâm biên giới Việt Nam–Campuchia (23/11/2026)."""
+"""Regression tests for topic relevance and source-domain agnostic ingestion."""
 import importlib
 import os
 import sys
@@ -39,7 +39,7 @@ def test_ai_desc_keeps_vn_cpc_from_foreign_sources(bot):
     assert "biên giới, an ninh, kinh tế" in d
 
 
-def test_vietnam_topics_kept_but_vietnamese_sources_blocked():
+def test_vietnam_topics_and_query_coverage_remain_configured():
     from sources import TOPICS
     d = TOPICS["doingoai_songphuong"]
     assert "Việt Nam" in d["name"] and any("Vietnam relations" in q for q in d["gnews_en"])
@@ -49,9 +49,8 @@ def test_vietnam_topics_kept_but_vietnamese_sources_blocked():
     assert any("Vietnam Cambodia trade" in q for q in TOPICS["kinhte_taichinh"]["gnews_en"])
 
 
-def test_vn_press_blocks_vietnamese_domains_only():
-    import bot
-    for d in ("vnexpress.net", "baomoi.com", "vietnamplus.vn", "www.thanhnien.vn"):
-        assert bot.vn_press({"domain": d}), d
-    for d in ("khmertimeskh.com", "phnompenhpost.com", "reuters.com", "mfaic.gov.kh"):
-        assert not bot.vn_press({"domain": d}), d
+@pytest.mark.parametrize("domain", ["vnexpress.net", "baomoi.com", "vietnamplus.vn", "www.thanhnien.vn"])
+def test_vietnamese_publishers_are_not_hard_blocked(bot, domain):
+    item = {"domain": domain, "vn": True, "gnews": True}
+    assert bot.scope_ok(item, {"vn": True, "intl": True, "trusted": True}) is True
+    assert not hasattr(bot, "vn_press")

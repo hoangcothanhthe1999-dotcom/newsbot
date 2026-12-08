@@ -15,9 +15,9 @@ def test_minister_charity_goes_to_ai():
     assert pre_decide(CAMBO_TAG, it) is None
 
 
-def test_leader_policy_still_kept():
+def test_leader_policy_goes_to_ai_instead_of_keyword_auto_keep():
     it = _it("Hun Manet announces new investment policy for Cambodia")
-    assert pre_decide(CAMBO_TAG, it) is True
+    assert pre_decide(CAMBO_TAG, it) is None
 
 
 def test_border_story_with_junk_word_still_kept():
