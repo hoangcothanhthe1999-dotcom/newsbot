@@ -114,9 +114,15 @@ class Run:
         return {"message_id": len(self.sends)}
 
     def cycle(self) -> float:
+        """Time of ``run_cycle`` alone (what the bot waits for); then wait for the GD15 writer thread so the test
+        can read the DB. The flush is outside the measured time and is skipped when the adapter was never loaded."""
         started = time.monotonic()
         self.bot.run_cycle()
-        return time.monotonic() - started
+        elapsed = time.monotonic() - started
+        mod = sys.modules.get("event_store_shadow_ingest")
+        if mod is not None:
+            assert mod.flush(30), "shadow writer did not finish"
+        return elapsed
 
     def outcome(self) -> dict[str, Any]:
         """Everything the hook must not influence: filter in/out, delivery lists, send count, sent-state ids."""
@@ -205,7 +211,7 @@ def test_adapter_exception_does_not_touch_filter_or_deliver(tmp_path, monkeypatc
         raise RuntimeError("boom with secret-token-123")
 
     if where == "adapter":
-        monkeypatch.setattr(shadow(), "shadow_ingest", boom)          # escapes the adapter: bot's own guard catches it
+        monkeypatch.setattr(shadow(), "submit", boom)                 # escapes the adapter: bot's own guard catches it
     else:
         from event_store_a1 import A1Ledger
         monkeypatch.setattr(A1Ledger, "ingest_article", boom)       # raised inside the adapter: adapter catches it
@@ -249,7 +255,7 @@ def test_locked_db_times_out_and_recovers(tmp_path, monkeypatch):
     finally:
         locker.execute("ROLLBACK")
         locker.close()
-    assert elapsed < 2.5, f"two chats must wait ~2x250ms, not 2x3s (got {elapsed:.2f}s)"
+    assert elapsed < 2.5, f"the cycle must not wait on the locked DB (got {elapsed:.2f}s)"
     assert len(locked.deliver_calls) == 2 and locked.sends                       # the bot delivered anyway
     assert shadow().totals()["failed"] == 2 and rows(db) == 4                      # nothing half written
     # unlocked: next cycle recovers on the same process-wide cache, without duplicates

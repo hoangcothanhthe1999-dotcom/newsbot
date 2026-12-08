@@ -115,6 +115,7 @@ def test_restart_is_idempotent_and_state_roundtrips(dirty_cycle, monkeypatch):
     assert _article_ids(db) == before
     replay = [(make_item(i, again.now, DIRTY.get(i)), []) for i in range(4)]
     again.bot.shadow_observe(replay)                           # nạp lại trực tiếp cùng link có userinfo
+    assert shadow().flush(30)                                  # GD15: chờ luồng ghi riêng
     assert _article_ids(db) == before
     tot = shadow().totals()
     assert tot["duplicate"] == 4 and tot["ingested"] == 0 and tot["failed"] == 0

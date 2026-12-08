@@ -4565,12 +4565,14 @@ _shadow_warned_at = [float("-inf")]   # lỗi nạp adapter lặp lại mỗi ch
 def shadow_observe(entries):
     """PR219: ghi quan sát vào EventStore (mặc định TẮT; chỉ bật khi đặt NEWSBOT_EVENT_STORE_SHADOW_DB).
     Chỉ ghi, không đọc; mọi lỗi được nuốt để không ảnh hưởng luồng gửi tin. Lỗi bên trong adapter đã được
-    adapter tự đếm và ghi log (event_store_shadow_ingest.totals()); ở đây chỉ còn lỗi nạp/gọi adapter."""
+    adapter tự đếm và ghi log (event_store_shadow_ingest.totals()); ở đây chỉ còn lỗi nạp/gọi adapter.
+    GD15 (F5): chỉ sao chép và xếp hàng (không chờ ổ đĩa); việc ghi chạy ở luồng riêng của adapter, nên ổ đĩa
+    treo không chặn vòng lấy/lọc/gửi tin."""
     if not os.environ.get("NEWSBOT_EVENT_STORE_SHADOW_DB", "").strip():
         return
     try:
-        from event_store_shadow_ingest import shadow_ingest
-        shadow_ingest((it for it, _tags in entries), normalize=norm, tracking_keys=_TRACKING_QUERY_KEYS)
+        from event_store_shadow_ingest import submit
+        submit([it for it, _tags in entries], normalize=norm, tracking_keys=_TRACKING_QUERY_KEYS)
     except Exception as exc:
         try:
             now_m = time.monotonic()
@@ -4579,6 +4581,19 @@ def shadow_observe(entries):
                 log.warning("event_store_shadow: bỏ qua do lỗi (%s)", type(exc).__name__)
         except Exception:
             pass
+
+
+def shadow_shutdown(timeout=10.0):
+    """PR219 GD15: lúc thoát, chờ luồng ghi shadow tối đa ``timeout`` giây rồi thôi (không bao giờ chờ ổ đĩa treo).
+    Không nạp adapter nếu phiên này chưa dùng (cờ TẮT)."""
+    mod = sys.modules.get("event_store_shadow_ingest")
+    if mod is None:
+        return
+    try:
+        if not mod.shutdown(timeout):
+            log.warning("event_store_shadow: chưa ghi xong khi thoát, bỏ qua phần còn lại")
+    except Exception:
+        pass
 
 
 def filter_new(cs, c, entries, now):
@@ -5304,6 +5319,7 @@ def main():
         WAKE.set()
         th.join(timeout=150)
         save_state()
+        shadow_shutdown()
 
 
 if __name__ == "__main__":

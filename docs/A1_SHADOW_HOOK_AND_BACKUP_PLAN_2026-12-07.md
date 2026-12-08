@@ -33,5 +33,12 @@ Unset `NEWSBOT_EVENT_STORE_SHADOW_DB` (no code change; takes effect on the next 
   One INFO line when writing works again after a failure.
 - A cached connection that is closed, broken, owned by another thread or stuck in a transaction is dropped and rebuilt on
   the next call.
-- Lock wait: the shadow connections wait at most `BUSY_TIMEOUT_MS` (1000 ms; was 3000 ms) for a locked DB, per chat per
-  cycle. This is SQLite's lock timeout only; it does not guard against a hung filesystem (no watchdog exists for that).
+- Lock wait: the shadow connections wait at most `BUSY_TIMEOUT_MS` (1000 ms; was 3000 ms) for a locked DB, per batch.
+- Writer thread (GD15, closes F5): `bot.shadow_observe` only copies the five fields the store reads and calls
+  `submit`, which never blocks. One daemon thread (`newsbot-event-store-shadow`) writes the batches in order. A hung or
+  slow filesystem stalls only that thread; the bot cycle is unaffected. Up to `MAX_PENDING_BATCHES` (64) batches wait;
+  beyond that a batch is dropped and counted. `worker_stats()` returns `pending`, `busy`, `submitted_items`,
+  `dropped_items`, `dropped_batches`, `batches_done`. Extra WARNING stages: `queue (Full)`, `worker (Stalled)` (a
+  batch running over `STALL_WARN_S` = 60 s), `submit`, `worker`. At exit `bot.main` calls `shadow_shutdown(10)`:
+  it waits at most 10 s for the queue, then closes connections; a stuck writer is abandoned (daemon thread), never
+  waited for. Observations still queued at that point are lost: acceptable for observation-only data.

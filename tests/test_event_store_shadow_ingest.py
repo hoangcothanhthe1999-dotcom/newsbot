@@ -93,6 +93,8 @@ def test_bot_hook_on_writes_and_swallows_errors(tmp_path, monkeypatch):
     monkeypatch.setenv(shadow.ENV_DB, str(db))
     bot = _bot()
     bot.shadow_observe([(ITEMS[1], set())])
+    import importlib
+    assert importlib.import_module("event_store_shadow_ingest").flush(30)   # GD15: writer thread (module as bot sees it)
     assert sqlite3.connect(db).execute("SELECT count(*) FROM article").fetchone()[0] == 1
     monkeypatch.setenv(shadow.ENV_DB, str(tmp_path / "no" / "x.db"))
     bot.shadow_observe([(ITEMS[1], set())])  # must not raise

@@ -13,12 +13,20 @@ themselves exception-safe and cannot change what the caller returns.
 Scope: article rows plus two identity keys (canonical URL, content hash) per item, written atomically with
 ``A1Ledger.ingest_article``. No decisions, events or assessments. The database is created and provisioned on
 first use (one system bootstrap actor, one ingest actor limited to ``CAP_LEDGER_APPEND``).
+
+Threading (GD15, GD11 finding F5): the bot calls ``submit`` only. It copies the few fields the store needs and puts
+them on a bounded queue without ever blocking; one daemon thread drains the queue through ``shadow_ingest``. A
+filesystem that stops answering therefore stalls only that thread: the bot keeps fetching, filtering and sending.
+While the worker is stuck, new batches fill the queue (``MAX_PENDING_BATCHES``) and further batches are dropped and
+counted (``worker_stats()["dropped_batches"]``): shadow is observation only, so losing observations is the safe failure.
+``flush`` / ``shutdown`` wait for the queue with a timeout and never wait for a hung write.
 """
 from __future__ import annotations
 
 import hashlib
 import logging
 import os
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -69,6 +77,9 @@ def reset_totals() -> None:
         _last_failure = None
         _recovering = False
         _log_seen.clear()
+    with _pending_cv:
+        for key in _wstats:
+            _wstats[key] = 0
 
 
 def _count(key: str, n: int = 1) -> None:
@@ -271,14 +282,17 @@ def close_all() -> None:
 
 def shadow_ingest(
     items: Iterable[dict[str, Any]], *, normalize: Callable[[str], str], tracking_keys: Iterable[str],
+    path: str | None = None,
 ) -> ShadowStats | None:
-    """Write items to the shadow store. None when disabled or on any failure; never raises.
+    """Write items to the shadow store, synchronously, in the calling thread. None when disabled or on any
+    failure; never raises. The bot does not call this directly (it would block on a hung disk): it calls ``submit``.
 
+    ``path`` defaults to the flag's value at call time; the worker passes the value captured at ``submit`` time.
     A failure aborts the rest of the batch (counted once in ``failed``, logged with its stage); items already
     committed stay, and a later retry skips them as duplicates. ``ShadowStats`` is returned only for a call that
     ran to the end; ``totals()`` has the cumulative picture including failures.
     """
-    path = enabled()
+    path = path or enabled()
     if path is None:
         return None
     stats = ShadowStats()
@@ -325,3 +339,136 @@ def shadow_ingest(
         _count("failed")
         _note(stage, _error_name(exc), failure=True)
         return None
+
+
+# ---- GD15 / F5: dedicated writer thread ------------------------------------------------------------------------
+MAX_PENDING_BATCHES = 64   # one batch = one chat's candidates in one cycle; beyond this the worker is clearly stuck
+STALL_WARN_S = 60.0        # a batch running longer than this is reported (rate-limited) at the next submit
+_ITEM_FIELDS = ("link", "title", "desc", "source", "lang")   # everything build_rows reads, nothing else
+
+_queue: queue.Queue[tuple[str, list[dict[str, Any]], Callable[[str], str], tuple[str, ...]]] = \
+    queue.Queue(maxsize=MAX_PENDING_BATCHES)
+_worker: threading.Thread | None = None
+_worker_lock = threading.Lock()
+_pending_cv = threading.Condition()   # guards _pending, _busy_since and _wstats
+_pending = 0                          # batches accepted and not yet finished (queued + running)
+_busy_since: float | None = None
+_wstats: dict[str, int] = {"submitted_items": 0, "dropped_items": 0, "dropped_batches": 0, "batches_done": 0}
+
+
+def worker_stats() -> dict[str, Any]:
+    """Queue/worker counters (counts only). ``busy``: a batch is being written right now."""
+    with _pending_cv:
+        return {"pending": _pending, "busy": _busy_since is not None, **_wstats}
+
+
+def _snapshot(item: Any) -> dict[str, Any]:
+    """Copy the fields the store reads, so the bot may keep mutating its own dict. A non-dict becomes ``{}``,
+    which ``build_rows`` rejects (counted as skipped), exactly as before."""
+    try:
+        return {key: item[key] for key in _ITEM_FIELDS if key in item}
+    except Exception:
+        return {}
+
+
+def _process(job: tuple[str, list[dict[str, Any]], Callable[[str], str], tuple[str, ...]]) -> None:
+    path, batch, normalize, keys = job
+    shadow_ingest(batch, normalize=normalize, tracking_keys=keys, path=path)
+
+
+def _run() -> None:
+    global _pending, _busy_since
+    while True:
+        job = _queue.get()
+        with _pending_cv:
+            _busy_since = _clock()
+        try:
+            _process(job)
+        except BaseException as exc:          # shadow_ingest never raises; this guards the loop itself
+            _note("worker", _error_name(exc), failure=True)
+        finally:
+            with _pending_cv:
+                _busy_since = None
+                _pending -= 1
+                _wstats["batches_done"] += 1
+                _pending_cv.notify_all()
+
+
+def _ensure_worker() -> None:
+    global _worker
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_run, name="newsbot-event-store-shadow", daemon=True)
+            _worker.start()
+
+
+def submit(
+    items: Iterable[Any], *, normalize: Callable[[str], str], tracking_keys: Iterable[str],
+) -> bool:
+    """Hand a batch to the writer thread. Never blocks on I/O and never raises.
+
+    False when the flag is off (nothing imported, opened or started), when the queue is full (batch dropped,
+    counted, logged once per interval) or on an unexpected error. ``normalize`` runs in the writer thread, so it
+    must be a pure function (the bot passes ``norm``)."""
+    global _pending
+    path = enabled()
+    if path is None:
+        return False
+    try:
+        batch = [_snapshot(item) for item in items]
+        if not batch:
+            return True
+        keys = tuple(tracking_keys)
+        _ensure_worker()
+        with _pending_cv:
+            busy_since = _busy_since
+            try:
+                _queue.put_nowait((path, batch, normalize, keys))
+            except queue.Full:
+                _wstats["dropped_items"] += len(batch)
+                _wstats["dropped_batches"] += 1
+                accepted = False
+            else:
+                _pending += 1
+                _wstats["submitted_items"] += len(batch)
+                accepted = True
+        if not accepted:
+            _note("queue", "Full", failure=True)
+        if busy_since is not None and _clock() - busy_since > STALL_WARN_S:
+            _note("worker", "Stalled", failure=True)
+        return accepted
+    except Exception as exc:
+        _note("submit", _error_name(exc), failure=True)
+        return False
+
+
+def flush(timeout: float) -> bool:
+    """Wait until every accepted batch is written (or failed). False on timeout; never waits longer."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    with _pending_cv:
+        while _pending > 0:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _pending_cv.wait(remaining)
+    return True
+
+
+def shutdown(timeout: float) -> bool:
+    """Bounded exit path: flush, then close cached connections (checkpoints the WAL). False, with nothing
+    closed, if the worker is still stuck when ``timeout`` runs out; the daemon thread then dies with the process."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    if not flush(timeout):
+        return False
+    if not _lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        return False
+    try:
+        for store, _ in _open.values():
+            try:
+                store.close()
+            except Exception:
+                pass
+        _open.clear()
+    finally:
+        _lock.release()
+    return True

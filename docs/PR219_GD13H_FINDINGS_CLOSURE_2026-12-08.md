@@ -11,7 +11,7 @@ Branch `rnd/pr219-integration-20261208` (draft CI-only PR #273, do not merge). S
 | F2 (GD11) fd leak on repeated failure | Low | Evicted session close unclear | `_evict` closes connection; documented | `test_evict_closes_the_connection_so_the_fd_is_released` | CLOSED |
 | F3 (GD11) no success visibility | Low | Only failures logged | One INFO line per completed call, counts only | `test_completed_call_logs_one_info_summary...`, `...no_summary...`, `...cannot_change_the_result` | CLOSED |
 | F4 (GD11) title merging | Low | Out of scope | Not implemented | - | DEFERRED |
-| F5 (GD11) filesystem hang blocks bot | Med | Hook runs inline in bot thread | Needs dedicated ingest thread (touches bot.py) | - | OPEN, precondition before enabling shadow in production |
+| F5 (GD11) filesystem hang blocks bot | Med | Hook ran inline in bot thread | GD15: hook only enqueues (`submit`, never blocks); one daemon writer thread; bounded queue (64) with counted drops; bounded `shadow_shutdown` at exit | `test_gd15_f5_shadow_worker` (8; fail on pre-GD15 code, `run_cycle` waited the full 30 s hang) | CLOSED (GD15) |
 | F6 (GD11) stale docs | Low | Docs predate hook | 4 docs corrected | `git diff` | CLOSED |
 | F7 | - | - | - | - | RESOLVED earlier |
 | R1/R2 shadow-url-v2, fragment stripping from original_url | Med | Identity/provenance design choice | - | - | DECIDED by C under Boss's delegation (2026-12-08): keep `shadow-url-v1`, keep `original_url` as observed (userinfo already scrubbed). Reason: shadow is OFF and holds no data, v2 can be introduced later with a new `normalization_version` without migrating v1 rows; stripping fragments loses provenance for no proven gain. Revisit if Golden Event evaluation shows fragment-driven duplicates |
