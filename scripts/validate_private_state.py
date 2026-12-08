@@ -37,9 +37,29 @@ def validate_state(path: str | Path) -> dict[str, Any]:
     for key, expected_types in required_types.items():
         if key not in state or type(state[key]) not in expected_types:
             raise StateValidationError(f"state field has invalid structure: {key}")
-    if type(state["offset"]) is float and not math.isfinite(state["offset"]):
+    if type(state["offset"]) is float and (not math.isfinite(state["offset"]) or not state["offset"].is_integer()):
         raise StateValidationError("state field has invalid structure: offset")
+    _validate_inner(state)
     return state
+
+
+# Kiểu bắt buộc của các trường con mà bot.py thao tác trực tiếp (chat_state() không tự sửa các trường này).
+_CHAT_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
+    "sent": dict,
+    "titles": list,
+}
+
+
+def _validate_inner(state: dict[str, Any]) -> None:
+    for chat_id, chat in state["chats"].items():
+        if not isinstance(chat, dict):
+            raise StateValidationError(f"state chat record has invalid structure: {chat_id}")
+        for field, expected in _CHAT_FIELD_TYPES.items():
+            if field in chat and not isinstance(chat[field], expected):
+                raise StateValidationError(f"state chat field has invalid structure: {chat_id}.{field}")
+    for item_id, item in state["items"].items():
+        if not isinstance(item, dict):
+            raise StateValidationError(f"state item record has invalid structure: {item_id}")
 
 
 def main() -> int:

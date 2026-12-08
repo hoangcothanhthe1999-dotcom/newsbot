@@ -5287,6 +5287,9 @@ def apply_hot_filter(cs, c, entries, now):
     return kept
 
 
+_update_failures = {}       # update_id -> số lần xử lý lỗi (chỉ trong phiên)
+UPDATE_MAX_ATTEMPTS = 3     # lệnh Telegram lỗi: thử lại tối đa 3 lần rồi bỏ để không kẹt vì update độc
+
 NIGHT_START_HOUR, NIGHT_END_HOUR = 16, 6   # giờ VN: bot nghỉ từ 16h đến 06h sáng
 NIGHT_MORNING_UNTIL_HOUR = 8                # phiên chạy trước giờ này (VN) được nhận tin đêm quá MAX_AGE_HOURS
 NIGHT_MAX_HOURS = 16                        # tuổi tối đa của tin đêm khi nhận ở phiên sáng
@@ -5332,8 +5335,12 @@ def queue_deferred_entries(cs, entries, now):
     return added
 
 
-def pending_entries(cs):
-    """Đọc hàng đợi, bỏ bản ghi hỏng hoặc tin đã được đánh dấu gửi."""
+PENDING_MAX_HOURS = 24      # tin nằm hàng đợi quá số giờ này (bot ngưng nhiều ngày) bị loại, không phát lại tin cũ
+
+
+def pending_entries(cs, now=None):
+    """Đọc hàng đợi, bỏ bản ghi hỏng, tin đã được đánh dấu gửi, và tin nằm hàng đợi quá PENDING_MAX_HOURS."""
+    now = None if now is None else float(now)      # không truyền now thì không xét hết hạn
     pending = cs.setdefault("pending", {})
     entries = []
     for item_id, record in list(pending.items()):
@@ -5347,6 +5354,12 @@ def pending_entries(cs):
         if str(item.get("id") or "") != str(item_id):
             pending.pop(item_id, None)
             continue
+        queued_at = record.get("queued_at")
+        if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
+            pending.pop(item_id, None)
+            cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
+            trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+            continue
         entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
@@ -5358,7 +5371,7 @@ def release_pending_queues(active, now):
     for cid in active:
         cs = chat_state(cid)
         if cs.get("pending"):
-            deliver_deferred(cid, cs, pending_entries(cs), now)
+            deliver_deferred(cid, cs, pending_entries(cs, now), now)
 
 
 def include_pending_chats_for_morning_release(plan, active, now):
@@ -5935,8 +5948,7 @@ def main():
                 time.sleep(3)
                 continue
             for u in updates:
-                with state_lock:
-                    STATE["offset"] = u["update_id"] + 1
+                uid = u["update_id"]
                 try:
                     if "message" in u:
                         handle_message(u["message"])
@@ -5944,6 +5956,14 @@ def main():
                         handle_callback(u["callback_query"])
                 except Exception:
                     log.exception("Lỗi xử lý tin nhắn")
+                    _update_failures[uid] = _update_failures.get(uid, 0) + 1
+                    if _update_failures[uid] < UPDATE_MAX_ATTEMPTS:
+                        time.sleep(1)
+                        break      # không tăng offset: Telegram gửi lại lệnh này ở vòng sau
+                    log.error("Bỏ update %s sau %d lần lỗi.", uid, UPDATE_MAX_ATTEMPTS)
+                _update_failures.pop(uid, None)
+                with state_lock:
+                    STATE["offset"] = uid + 1
             if updates:
                 save_state()
     except KeyboardInterrupt:
