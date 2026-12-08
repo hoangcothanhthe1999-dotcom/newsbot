@@ -107,7 +107,7 @@ def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
 
 
 def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     sent_messages = []
