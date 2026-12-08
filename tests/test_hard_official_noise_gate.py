@@ -28,12 +28,30 @@ def test_leader_country_or_institution_names_do_not_hard_bypass_ai(title):
 
 
 @pytest.mark.parametrize("title", [
-    "Cambodia-Thailand border situation remains tense",
+    "Cambodia-Thailand border tension escalates",
     "Cambodia announces ceasefire violation at border",
     "កងទ័ពបញ្ជូនកម្លាំងទៅព្រំដែន",
     "柬泰边境局势出现新变化",
 ])
 def test_concrete_border_or_ceasefire_signals_still_hard_bypass_ai(title):
+    assert bot.hard_official(_official(title)) is True
+
+
+def test_generic_border_location_mention_does_not_bypass_ai():
+    story = _official(
+        "Hun Manet visits border province",
+        "The Prime Minister met local residents and attended a community event.",
+    )
+    assert bot.hard_official(story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is None
+
+
+@pytest.mark.parametrize("title", [
+    "Cambodia-Thailand border clash reported near checkpoint",
+    "Cambodia-Thailand border dispute escalates",
+    "Cambodia announces ceasefire violation at border",
+])
+def test_concrete_border_events_still_qualify_for_official_bypass(title):
     assert bot.hard_official(_official(title)) is True
 
 
