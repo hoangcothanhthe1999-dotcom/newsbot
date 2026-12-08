@@ -5151,8 +5151,15 @@ def filter_new(cs, c, entries, now):
             continue
         review_ids.add(item_id)
         if item_id not in review_queue and len(review_queue) >= 200:
-            oldest = min(review_queue, key=lambda key: review_queue[key].get("queued_at", 0)
-                         if isinstance(review_queue[key], dict) else 0)
+            oldest = min(
+                review_queue,
+                key=lambda key: (
+                    review_queue[key].get("queued_at", 0)
+                    if isinstance(review_queue[key], dict)
+                    and isinstance(review_queue[key].get("queued_at"), (int, float))
+                    else 0
+                ),
+            )
             review_queue.pop(oldest, None)
         old_record = review_queue.get(item_id, {})
         old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
@@ -5464,6 +5471,9 @@ def run_cycle():
                 if not tags:
                     review_queue.pop(item_id, None)
                     continue
+                last_attempt = record.get("last_attempt", queued_at)
+                if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
+                    continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
                 cs["sent"].pop(item_id, None)
                 cand[item_id] = [item, tags]
             for key, tag, items in subs:
