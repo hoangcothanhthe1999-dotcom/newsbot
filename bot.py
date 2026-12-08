@@ -4092,6 +4092,7 @@ PROTECTED_SIGNAL_RE = re.compile(
     r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
     r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
     r"|ព្រំដែន|កងទ័ព|ទាហាន|បទឈប់បាញ់|ชายแดน|หยุดยิง|ทหาร|เชลยศึก|边境|停火|战俘"
+    r"|ហ្វូណន|ប្រឡាយ|ฟูนัน|คลองฟูนัน|扶南|运河"   # Funan Techo / kênh đào (hạ tầng chiến lược): AI hỏng thì REVIEW, không DROP
 )
 
 
