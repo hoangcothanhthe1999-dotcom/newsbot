@@ -119,6 +119,7 @@ CHECK_INTERVAL = env_int("CHECK_INTERVAL", 60)       # giây giữa 2 lần qué
 RSS_EVERY = env_int("RSS_EVERY", 60)                 # RSS báo: tải lại tối đa mỗi 60 giây (nhanh nhất)
 GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phút (tránh bị Google chặn)
 BOT_NAME = os.environ.get("BOT_NAME", "").strip() or "Hoang"
+GDELT_MAX_AGE_HOURS = env_int("GDELT_MAX_AGE_HOURS", 6)   # tuổi tối đa của tin GDELT (ts = lúc chỉ mục thấy bài)
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
 # Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
@@ -1891,6 +1892,10 @@ def fresh(item, now, max_age=None):
     if item["ts"] > now + 600:
         return False
     age = now - item["ts"]
+    if item.get("timestamp_type") == "gdelt_seen":
+        # GDELT: ts là lúc chỉ mục thấy bài lần đầu, không phải giờ xuất bản -> giới hạn tuổi chặt hơn, không nới theo
+        # độ trễ feed / tin đêm / bắt bù (bài cũ mới được chỉ mục không bị coi là tin mới).
+        return age <= min(max_age or MAX_AGE_HOURS, GDELT_MAX_AGE_HOURS) * 3600
     if age <= ((max_age or MAX_AGE_HOURS) + feed_lag_hours(item)) * 3600:
         return True
     # Tin đêm (Boss 24/11): phiên buổi sáng (trước 08h VN) nhận MỌI nguồn đăng trong lúc bot nghỉ (16h hôm trước – 06h), tối đa
