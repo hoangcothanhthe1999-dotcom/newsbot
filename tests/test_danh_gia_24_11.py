@@ -98,7 +98,7 @@ def test_openrouter_empty_falls_through_to_cf(monkeypatch, quiet):
         calls.append(url.split("/")[2])
         if "openrouter" in url:
             return FakeResp(200, {"choices": [{"message": {"content": ""}}]})
-        return FakeResp(200, {"result": {"response": '[{"i": 1, "ok": true}]'}})
+        return FakeResp(200, {"choices": [{"message": {"content": '[{"i": 1, "ok": true}]'}}]})
     monkeypatch.setattr(bot.requests, "post", post)
     out = bot.gemini("x")
     assert out == '[{"i": 1, "ok": true}]'

@@ -2914,21 +2914,30 @@ def _cf_call(prompt):
     if wait > 0:
         time.sleep(wait)
     _cf["last"] = time.time()
-    # Workers AI mặc định max_tokens = 256 → JSON của lô 20–30 bài bị cắt cụt; đặt rõ trần đủ dài
-    body = {"max_tokens": CF_MAX_TOKENS, "temperature": 0.2,
+    # Dùng endpoint OpenAI-compatible; model được truyền trong request body.
+    # Giữ giới hạn token cấu hình để tránh JSON của lô tin bị cắt cụt.
+    body = {"model": CF_MODEL, "max_tokens": CF_MAX_TOKENS, "temperature": 0.2,
             "messages": [{"role": "user", "content": prompt + "\n\nChỉ trả lời bằng JSON hợp lệ, không thêm chữ nào khác."}]}
     try:
-        r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/run/{CF_MODEL}",
-                          headers={"Authorization": "Bearer " + CF_KEY}, json=body, timeout=60)
+        r = requests.post(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/v1/chat/completions",
+            headers={"Authorization": "Bearer " + CF_KEY},
+            json=body,
+            timeout=60,
+        )
     except Exception as e:
-        log.warning("Workers AI lỗi mạng: %s", type(e).__name__)   # chuỗi lỗi requests chứa URL có mã tài khoản CF → không in ra log công khai
+        log.warning("Workers AI lỗi mạng: %s", type(e).__name__)   # không in URL có mã tài khoản CF
         return None
     if r.status_code == 200:
         try:
-            out = r.json()["result"]["response"]
-        except Exception:
+            out = r.json()["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError, ValueError):
+            _cf["off_until"] = time.time() + 300
+            log.warning("Cloudflare Workers AI trả HTTP 200 nhưng phản hồi không đúng cấu trúc chat-completions.")
             return None
         if not isinstance(out, str) or not out.strip():
+            _cf["off_until"] = time.time() + 300
+            log.warning("Cloudflare Workers AI trả HTTP 200 nhưng nội dung rỗng; tạm ngừng 5 phút.")
             return None
         ai_set(True, f"hoạt động tốt (Cloudflare Workers AI dự phòng, {CF_MODEL})")
         return out
@@ -2938,7 +2947,13 @@ def _cf_call(prompt):
         log.warning("Cloudflare Workers AI rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
         _cf["off_until"] = time.time() + 3600
-        log.warning("Khóa Cloudflare Workers AI bị từ chối (HTTP %s)", r.status_code)
+        if r.status_code == 401:
+            log.warning("Cloudflare Workers AI xác thực thất bại (HTTP 401); kiểm tra CF_API_TOKEN.")
+        else:
+            log.warning(
+                "Cloudflare Workers AI từ chối quyền truy cập (HTTP 403); kiểm tra quyền Workers AI "
+                "của token và CF_ACCOUNT_ID.",
+            )
     else:
         log.warning("Workers AI trả lỗi %s: %s", r.status_code, r.text[:150])
         _cf["off_until"] = time.time() + 300
