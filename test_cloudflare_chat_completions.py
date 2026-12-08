@@ -5,11 +5,10 @@ import bot
 
 
 class FakeResponse:
-    status_code = 200
-    headers = {}
-    text = ""
-
     def __init__(self, payload):
+        self.status_code = 200
+        self.headers = {}
+        self.text = ""
         self.payload = payload
 
     def json(self):
