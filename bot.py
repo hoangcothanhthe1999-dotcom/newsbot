@@ -2257,8 +2257,23 @@ def kw_english(kw):
 _kx_tried = {}
 
 
+def configured_ai_providers():
+    """Danh sách provider đã cấu hình; không đồng nghĩa provider đang khỏe."""
+    return tuple(name for name, key in (
+        ("gemini", GEMINI_KEY),
+        ("groq", GROQ_KEY),
+        ("openrouter", OPENROUTER_KEY),
+        ("cloudflare", CF_KEY),
+    ) if key)
+
+
+def ai_available():
+    """Có ít nhất một provider được cấu hình để bộ điều phối thử gọi."""
+    return bool(configured_ai_providers())
+
+
 def ensure_expansions(kws):
-    if not GEMINI_KEY:
+    if not ai_available():
         return
     todo = [k for k in kws if (k not in STATE["kx"] or STATE["kx"][k].get("fallback")
                                 or (STATE["kx"][k].get("smart") and STATE["kx"][k].get("v", 1) < 2))
@@ -2342,7 +2357,7 @@ def ensure_lang_translations(kws, langs):
     """AI dịch từ khoá sang các ngôn ngữ báo đã bật (vd Hun Manet -> ហ៊ុន ម៉ាណែត, 洪玛奈).
     Gộp nhiều từ khoá vào 1 lần gọi AI cho nhanh."""
     langs = [l for l in langs if l in LANG_NAMES and l not in ("vi", "en")]
-    if not GEMINI_KEY or not langs:
+    if not ai_available() or not langs:
         return
     jobs = []
     for kw in list(dict.fromkeys(kws)):
@@ -3177,7 +3192,7 @@ def summarize(items):
     todo = [it for it in items if it["id"] not in _summary_cache]
     if not todo:
         return
-    if not GEMINI_KEY:
+    if not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
         texts = list(ex.map(fetch_text, todo))
@@ -4985,7 +5000,7 @@ def queue_summary(cid, mid, it, tags):
 
 def process_pending_summaries():
     """Mỗi vòng quét: tóm tắt bù các tin còn thiếu (do AI bận lúc gửi) rồi sửa lại tin nhắn đã gửi."""
-    if not _pending_sum or not GEMINI_KEY:
+    if not _pending_sum or not ai_available():
         return
     batch = [p for p in _pending_sum[:16] if time.time() - p["at"] < 6 * 3600]
     summarize([p["it"] for p in batch])
@@ -5128,7 +5143,7 @@ def log_dropped(cs, items, reason):
 
 
 def apply_hot_filter(cs, c, entries, now):
-    if not c.get("hot_only") or not GEMINI_KEY or AI["ok"] is False:
+    if not c.get("hot_only") or not ai_available() or AI["ok"] is False:
         return entries
     kept = []
     for it, tags in entries:
@@ -5708,7 +5723,8 @@ def main():
     if not me:
         print("❌ Token Telegram không hợp lệ hoặc máy chưa có mạng. Kiểm tra lại file .env / Internet.")
         sys.exit(1)
-    log.info("Bot @%s đã chạy. Gemini: %s", me.get("username"), "BẬT" if GEMINI_KEY else "TẮT")
+    providers = ", ".join(configured_ai_providers()) or "không có"
+    log.info("Bot @%s đã chạy. AI providers đã cấu hình: %s", me.get("username"), providers)
     try:
         note_session_start()
     except Exception as e:
