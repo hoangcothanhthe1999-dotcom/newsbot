@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 VN = timezone(timedelta(hours=7))
 START_H, END_MIN = 6, 16 * 60 + 15  # 06:00 - 16:15
 SILENT_AFTER = timedelta(hours=4)
-ALERT_UNTIL = SILENT_AFTER + timedelta(hours=2)   # chỉ là chặn trên; chống báo lặp dựa vào lần chạy watchdog trước (prev_run)
+ALERT_UNTIL = timedelta(hours=5, minutes=30)   # chặn trên; chống báo lặp dựa vào lần chạy watchdog trước (prev_run)
 FAIL_WINDOW = timedelta(minutes=65)  # watchdog chạy mỗi giờ: chỉ báo run lỗi vừa kết thúc trong ~1 giờ qua (không báo lặp)
 
 
