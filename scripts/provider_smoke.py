@@ -78,8 +78,12 @@ def main() -> int:
             "cloudflare": bot._cf_call,
         }
         if provider == "gemini":
-            # Keep the smoke test on the configured model; do not discover or
-            # rotate through a model catalogue during a limited live test.
+            # Keep the smoke test to the configured model; disable model
+            # discovery and model rotation during a limited live check.
+            bot._models["good"] = None
+            bot._models["list"] = []
+            bot._models["dead"] = set()
+            bot._models["discovered"] = True
             bot.model_candidates = lambda: [bot.GEMINI_MODEL]  # type: ignore[assignment]
 
         try:
