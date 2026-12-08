@@ -18,6 +18,10 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      # PR219: shadow Event Store (chỉ ghi quan sát, bot không đọc). "0" = TẮT, "1" = BẬT (bước 4).
+      # Rollback: đặt lại "0". Snapshot giữ ở nhánh shadow-state của newsbot-ops, không đụng main.
+      NEWSBOT_SHADOW_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -86,6 +90,17 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Khôi phục shadow DB (PR219, không chặn bot)
+        id: shadow_restore
+        if: env.NEWSBOT_SHADOW_ENABLED == '1'
+        continue-on-error: true   # mọi lỗi ở đây chỉ làm shadow TẮT cho phiên này
+        shell: bash
+        run: >-
+          python scripts/shadow_snapshot_branch.py restore
+          --repo .newsbot-state
+          --db "$RUNNER_TEMP/newsbot-shadow/shadow.db"
+          --github-output "$GITHUB_OUTPUT"
+
       - name: Chạy bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -104,6 +119,7 @@ jobs:
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}
           APPS_PROXY_KEY: ${{ secrets.APPS_PROXY_KEY }}
           STATE_FILE: ${{ github.workspace }}/.newsbot-state/runtime-state/state.json
+          NEWSBOT_EVENT_STORE_SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}   # rỗng = shadow TẮT
         run: python bot.py
 
       - name: Lưu sổ quyết định (artifact, giữ 1 ngày)
@@ -152,3 +168,18 @@ jobs:
           done
           echo "::error::Không lưu được private state sau 7 lần thử."
           exit 1
+
+      - name: Lưu snapshot shadow DB (PR219, không chặn bot)
+        if: always() && steps.shadow_restore.outputs.db != ''
+        continue-on-error: true   # lỗi chỉ làm mất snapshot phiên này; snapshot cũ được giữ
+        env:
+          SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}
+          SHADOW_LEASE: ${{ steps.shadow_restore.outputs.lease }}
+          SHADOW_BASE: ${{ steps.shadow_restore.outputs.base }}
+        shell: bash
+        run: >-
+          python scripts/shadow_snapshot_branch.py save
+          --repo .newsbot-state
+          --db "$SHADOW_DB"
+          --lease "$SHADOW_LEASE"
+          --base "$SHADOW_BASE"
