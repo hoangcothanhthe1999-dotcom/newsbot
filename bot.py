@@ -4155,7 +4155,7 @@ def drop_irrelevant(entries):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
-             and not strong_match(t, it) and not hard_official(it)
+             and not strong_match(t, it) and not hard_official(it, t)
              and pre_decide(t, it) is None]
     if pairs:
         ok, unknown = ai_relevant(pairs)
@@ -4176,7 +4176,7 @@ def drop_irrelevant(entries):
             return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
-        if hard_official(it):
+        if hard_official(it, t):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
