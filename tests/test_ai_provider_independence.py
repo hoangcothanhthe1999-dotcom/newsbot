@@ -1,0 +1,144 @@
+"""Regression tests: Newsbot AI features must not require a Gemini key."""
+import importlib
+import os
+import sys
+import time
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    monkeypatch.setattr(mod.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(mod, "GEMINI_KEY", "")
+    monkeypatch.setattr(mod, "GROQ_KEY", "")
+    monkeypatch.setattr(mod, "OPENROUTER_KEY", "")
+    monkeypatch.setattr(mod, "CF_KEY", "")
+    mod._summary_cache.clear()
+    mod._pending_sum.clear()
+    mod._kx_tried.clear()
+    mod._kt_tried.clear()
+    yield mod
+    mod._summary_cache.clear()
+    mod._pending_sum.clear()
+    sys.path.remove(ROOT)
+
+
+def test_any_configured_provider_is_sufficient_without_gemini(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    assert bot.configured_ai_providers() == ("groq",)
+    assert bot.ai_available() is True
+
+
+def test_keyword_expansion_uses_fallback_provider_without_gemini(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    monkeypatch.setattr(bot, "needs_smart", lambda _keyword: False)
+    monkeypatch.setattr(
+        bot, "gemini",
+        lambda _prompt: '{"vi": ["Campuchia"], "en": ["Cambodia"]}',
+    )
+    bot.STATE["kx"] = {}
+
+    bot.ensure_expansions(["Cambodia"])
+
+    assert bot.STATE["kx"]["Cambodia"] == {
+        "vi": ["Campuchia"],
+        "en": ["Cambodia"],
+    }
+
+
+def test_keyword_translation_uses_fallback_provider_without_gemini(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    monkeypatch.setattr(
+        bot, "kw_expansion",
+        lambda _keyword: {"desc": "Hun Manet", "lang": "en"},
+    )
+    monkeypatch.setattr(
+        bot, "ai_json",
+        lambda _raw: [{"i": 1, "km": ["ហ៊ុន ម៉ាណែត"]}],
+    )
+    bot.STATE["kt"] = {}
+
+    bot.ensure_lang_translations(["Hun Manet"], ["km"])
+
+    assert bot.STATE["kt"]["Hun Manet"]["km"] == ["ហ៊ុន ម៉ាណែត"]
+
+
+def test_summarize_uses_fallback_provider_without_gemini(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    monkeypatch.setattr(bot, "fetch_text", lambda _item: "Nội dung bài báo")
+    monkeypatch.setattr(
+        bot, "gemini",
+        lambda _prompt: '[{"i":1,"summary":"Tóm tắt thử nghiệm","hot":4,"title_vi":"Tiêu đề Việt"}]',
+    )
+    item = {
+        "id": "story-1",
+        "source": "Nguồn thử nghiệm",
+        "title": "Test headline",
+        "desc": "Mô tả",
+    }
+
+    bot.summarize([item])
+
+    assert bot._summary_cache["story-1"] == {
+        "summary": "Tóm tắt thử nghiệm",
+        "hot": 4,
+        "title_vi": "Tiêu đề Việt",
+    }
+
+
+def test_pending_summary_queue_retries_with_fallback_provider(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    item = {"id": "story-2", "title": "Headline"}
+    bot._pending_sum.append({
+        "cid": "chat-1",
+        "mid": 42,
+        "it": item,
+        "tags": [],
+        "tries": 0,
+        "at": time.time(),
+    })
+    calls = []
+
+    def fake_summarize(items):
+        calls.append(items)
+        bot._summary_cache["story-2"] = {"summary": "Đã tóm tắt", "hot": 3}
+
+    monkeypatch.setattr(bot, "summarize", fake_summarize)
+    monkeypatch.setattr(bot, "store_item", lambda *_args: None)
+    monkeypatch.setattr(bot, "news_target", lambda cid: cid)
+    monkeypatch.setattr(bot, "fmt_item", lambda *_args: "formatted")
+    monkeypatch.setattr(bot, "item_kb", lambda *_args: None)
+    monkeypatch.setattr(bot, "edit", lambda *_args: None)
+
+    bot.process_pending_summaries()
+
+    assert calls == [[item]]
+    assert bot._pending_sum == []
+
+
+def test_hot_only_filter_uses_fallback_summary_without_gemini(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    monkeypatch.setitem(bot.AI, "ok", True)
+    item = {"id": "story-3"}
+    bot._summary_cache["story-3"] = {"summary": "Tin ít nóng", "hot": 2}
+    chat_state = {"sent": {}}
+
+    kept = bot.apply_hot_filter(
+        chat_state,
+        {"hot_only": True},
+        [(item, ["topic"])],
+        time.time(),
+    )
+
+    assert kept == []
+    assert "story-3" in chat_state["sent"]
