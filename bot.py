@@ -4199,7 +4199,6 @@ def store_item(it, cid=None, tags=None):
             "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
-            "title_vi": info.get("title_vi") or old.get("title_vi", ""),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
 
 
