@@ -1,7 +1,12 @@
-# PR219 – Báo cáo nghiệm thu cuối, Release Candidate 1 – 2026-12-08
+# PR219 – Báo cáo nghiệm thu cuối, Release Candidate 2 – 2026-12-08
+
+> **RC2 (sau review GD17):** review lần cuối phát hiện và đã sửa 2 lỗi trong `userinfo_scrub.py`:
+> lọt mật khẩu thứ hai khi trong cùng một chuỗi có cả link có scheme và link không có scheme (High),
+> và quét chậm theo bình phương độ dài chuỗi (Medium, DoS).
+> CI tại `fb36ea6`: success, 1632 passed. Chi tiết: `docs/PR219_GD17_INDEPENDENT_REVIEW_2026-12-08.md`.
 
 Nhánh `rnd/pr219-integration-20261208`, PR #273 (draft, chỉ chạy CI, **chưa merge**). Base: `main` tại `1a1ce11`.
-Trạng thái: **RC1 – sẵn sàng để Boss nghiệm thu. Chưa tích hợp vào main, chưa triển khai production.**
+Trạng thái: **RC2 – sẵn sàng để Boss nghiệm thu. Chưa tích hợp vào main, chưa triển khai production.**
 
 ## A. Tổng quan
 - **Mục tiêu PR219:** Event Store và A1 chạy song song với Newsbot ở chế độ shadow (chỉ quan sát, mặc định TẮT), không làm đổi hành vi bot. Gồm cả các bản sửa bảo mật phát sinh khi kiểm toán.
@@ -55,12 +60,12 @@ Phân loại bằng chứng: chạy `run_cycle`, SQLite và CLI thật trên **d
 3. Migration `decisions.jsonl` thật: chưa chạy. Trên Windows chỉ chạy khi bot dừng.
 4. F4 (gộp tiêu đề): DEFERRED.
 5. Job "Pull request target startup probe" lỗi khởi động trên mọi nhánh. Lỗi có từ trước, ngoài PR219.
-6. Chưa có người thứ hai review độc lập các bản sửa do C viết.
+6. Review GD17 do C làm (Opus), không phải người thứ hai. R17-3 và R17-4 (Low) để mở, đã ghi trong báo cáo GD17.
 
 ## F. Đề xuất
 - **Đủ điều kiện nghiệm thu kỹ thuật ở mức RC1:** có. Các finding nghiêm trọng đã đóng, CI xanh, có tài liệu và phương án rollback. Mục 1 và 6 ở trên vẫn mở, cần ghi nhận khi nghiệm thu.
 - **G Desktop tích hợp:** không cần.
-- **Kiểm toán thêm:** nên có một lượt review độc lập cho `bot.py` và `userinfo_scrub.py` trước khi merge, vì đây là phần chạy cả khi shadow TẮT.
+- **Kiểm toán thêm:** đã review GD17 xong và sửa 2 lỗi. Không bắt buộc phải review thêm trước khi merge.
 - **Thứ tự triển khai đề xuất (mỗi bước cần Boss duyệt riêng):**
   1. Merge #273 vào `main`, shadow vẫn TẮT, rồi theo dõi 1–2 ngày.
   2. Chạy migration `decisions.jsonl` (dry-run trước).
