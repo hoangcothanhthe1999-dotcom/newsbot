@@ -4484,11 +4484,19 @@ def annotate_events(items):
     except Exception as e:
         log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
         return
-    for i in range(0, len(todo), 6):
-        chunk = list(zip(todo[i:i + 6], texts[i:i + 6]))
+    # Boss 08/12: bot không mở được bài (báo chặn, robots cấm, lỗi mạng) thì KHÔNG ghi thời gian; không đoán từ tiêu đề/mô tả RSS.
+    opened = []
+    for it, txt in zip(todo, texts):
+        if txt:
+            opened.append((it, txt))
+        else:
+            _event_cache[it["id"]] = None
+            log.info("EVT|%s|%s", trace_id(it), event_time.result_log("skip", "no_fulltext", None))
+    for i in range(0, len(opened), 6):
+        chunk = opened[i:i + 6]
         entries, hay = [], {}
         for n, (it, txt) in enumerate(chunk, 1):
-            body = txt or it.get("desc") or ""
+            body = txt
             entries.append((n, it.get("source", ""), it["title"], body, _item_pub_date(it)))
             hay[n] = f"{it['title']} {body}"
         for it, _txt in chunk:
