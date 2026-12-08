@@ -34,7 +34,10 @@ TOPICS = {
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
                    "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",
-                   "캄보디아", "캄보디아 대사", "김창룡", "온라인 스캠", "온라인 사기"],
+                   "캄보디아", "캄보디아 대사", "김창룡", "온라인 스캠", "온라인 사기",
+                   # Bổ sung 08/12/2026: tên lãnh đạo/dự án bằng Khmer, Thái, Trung để cổng từ khóa không loại nhầm tin không ghi chữ "Campuchia"
+                   "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្តេចតេជោ", "សម្ដេចតេជោ", "ហ្វូណនតេជោ", "ហ្វូណន តេជោ", "ព្រះវិហារ",
+                   "ฟูนัน เตโช", "泰柬", "柬泰", "扶南"],
         "gnews": [],
         "gnews_en": ["site:mfaic.gov.kh", "site:thaigov.go.th Cambodia", "site:khmertimeskh.com", "site:kiripost.com", "site:misti.gov.kh", "site:phnompenhpost.com", "site:freshnewsasia.com", "site:freshnews.com.kh", "Cambodia site:asean.org", "Cambodia site:nationthailand.com", "Cambodia site:en.thairath.co.th", "site:en.kampucheathmey.com", "Cambodia site:thestar.com.my", "Cambodia site:scmp.com", "Cambodia site:en.yna.co.kr", "Cambodia site:adb.org", "Cambodia politics", "Cambodia military", "Cambodia royal decree", "Cambodia sub-decree", "Cambodia appoints minister", "Cambodia military appointment general", "Cambodia cabinet reshuffle", "Thailand army chief reshuffle", "Thai military reshuffle", "Cambodia Thailand border", "Hun Manet", "site:afp.com Cambodia", "Cambodia site:eng.mod.gov.cn", "Cambodia site:mea.gov.in", "Cambodia site:mid.ru", "Cambodia site:consilium.europa.eu", "Cambodia site:mofa.gov.sg",
                      "Hun Sen", "Cambodia economy", "Cambodia foreign minister", "Cambodia China", "Ream naval base",
