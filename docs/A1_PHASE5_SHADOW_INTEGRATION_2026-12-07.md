@@ -13,7 +13,7 @@ Branch `claude/pr219-a1-integration`. Evidence tier: **real bot filter code + re
 | Real `SIGKILL` of a worker mid-run, then resume | ledger audit clean after the kill; resume converges to the uninterrupted run (same article/identity keys) |
 | Backup (`sqlite3` backup API) → live drifts → restore file → resume | converges to the state the live DB reached; audit clean |
 | Non-v8 SQLite file | rejected before DDL, file bytes unchanged |
-| Import isolation | `bot` does not import any `event_store*`; no root module other than `event_store*` imports it; the store does not import `bot` |
+| Import isolation | (superseded by GD11: `bot.shadow_observe` lazily imports `event_store_shadow_ingest` only when `NEWSBOT_EVENT_STORE_SHADOW_DB` is set; default OFF, never raises. The store itself does not import `bot`) |
 | Golden-16 | capability check only (expected classes are representable); replay NOT run |
 | Mutation check | disabling the dedupe step turns 3 tests red |
 
@@ -26,7 +26,7 @@ Throughput in the sandbox: 1500 synthetic articles in ~29 s (~52/s), DB 4.3 MB, 
 4. Ruff 0.17.x reports 25 style findings on files outside this PR's changes; the pinned 0.16.9 used by the project reports none.
 
 ## Not verified (explicit limits)
-- No live feed, no production state/DB copy, no wiring of the store into `bot.py` (deliberately not done: production code must not import it before Boss approves).
+- No live feed, no production state/DB copy, the store is wired into `bot.py` only through the opt-in shadow hook (default OFF, see GD11 report); enabling it in production needs Boss approval.
 - AI-dependent filter stages and Golden-16 classifier replay.
 - Real-disk durability/performance, multi-day volume, and v7→v8 migration (none exists).
 - G Chrome / C independent review of the final SHA.
