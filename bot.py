@@ -69,6 +69,7 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
+import event_time  # dòng 📅 thời điểm diễn ra sự kiện (chỉ thêm khi bài nói rõ)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -139,6 +140,8 @@ def end_ts_today():
 INIT_COUNT = env_int("INIT_COUNT", 5)                # số tin gửi ngay khi vừa đăng ký chủ đề/từ khoá
 MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp phần dư thành 1 tin danh sách
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
+EVENT_TIME = env_int("EVENT_TIME", 1)                # 1 = thêm dòng 📅 thời điểm sự kiện khi bài nói rõ; 0 = tắt hẳn (rollback không cần revert)
+EVENT_MAX_ITEMS = env_int("EVENT_MAX_ITEMS", 24)     # trần số tin hỏi AI thời điểm sự kiện mỗi lần gửi (tiết kiệm hạn mức AI)
 LINK_PREVIEW = env_int("LINK_PREVIEW", 0)
 STATE_FILE = os.environ.get("STATE_FILE", "").strip() or os.path.join(BASE_DIR, "state.json")
 
@@ -4449,6 +4452,65 @@ def edit(cid, mid, text, markup=None):
 
 
 
+_event_cache = {}   # id -> {"start","end","prec"} nếu bài nói rõ thời điểm sự kiện, None nếu không xác định được
+
+
+def _item_pub_date(it):
+    try:
+        return datetime.fromtimestamp(float(it["ts"]), VN_TZ).date()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def annotate_events(items):
+    """Hỏi AI thời điểm diễn ra sự kiện của các tin SẮP GỬI (theo lô 6 bài). Chỉ giữ kết quả qua được kiểm tra
+    chặt (event_time.parse_entry); bài không nói rõ thì _event_cache[id] = None và tin gửi như cũ, không thêm chữ.
+    Mọi lỗi (AI hết lượt, mạng…) đều im lặng bỏ qua: không bao giờ làm mất hoặc chậm tin."""
+    if not EVENT_TIME or not (GEMINI_KEY or GROQ_KEY or OPENROUTER_KEY or CF_KEY):
+        return
+    todo, seen = [], set()
+    for it in items:
+        iid = it.get("id")
+        if iid is None or iid in _event_cache or iid in seen or _item_pub_date(it) is None:
+            continue
+        seen.add(iid)
+        todo.append(it)
+    todo = todo[:EVENT_MAX_ITEMS]
+    if not todo:
+        return
+    try:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            texts = list(ex.map(fetch_text, todo))
+    except Exception as e:
+        log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
+        return
+    for i in range(0, len(todo), 6):
+        chunk = list(zip(todo[i:i + 6], texts[i:i + 6]))
+        entries, hay = [], {}
+        for n, (it, txt) in enumerate(chunk, 1):
+            body = txt or it.get("desc") or ""
+            entries.append((n, it.get("source", ""), it["title"], body, _item_pub_date(it)))
+            hay[n] = f"{it['title']} {body}"
+        for it, _txt in chunk:
+            _event_cache[it["id"]] = None      # mặc định: không xác định; ghi đè bên dưới khi AI trả hợp lệ
+        try:
+            data = ai_json(gemini(event_time.build_prompt(entries)))
+        except Exception as e:
+            log.warning("AI thời điểm sự kiện lỗi: %s", e)
+            continue
+        by_n = {}
+        for d in data or []:
+            try:
+                by_n[int(d.get("i", 0))] = d
+            except (TypeError, ValueError, AttributeError):
+                continue
+        for n, (it, _txt) in enumerate(chunk, 1):
+            ev, why = event_time.parse_entry(by_n.get(n), entries[n - 1][4], hay[n]) if n in by_n else (None, "ai_no_answer")
+            if ev:
+                _event_cache[it["id"]] = ev
+            log.info("EVT|%s|%s", trace_id(it), event_time.result_log("ok" if ev else "skip", why, ev))
+
+
 def item_info(it):
     return _summary_cache.get(it["id"]) or STATE["items"].get(it["id"], {})
 
@@ -4491,7 +4553,12 @@ def fmt_item(it, tags, want_summary):
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    return f"{mark}{published} {e(source)} đăng tin: {e(title)}\n{e(link)}"
+    event_line = ""
+    pub_date = _item_pub_date(it)
+    if pub_date and _event_cache.get(it.get("id")):
+        event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
+    return (f"{mark}{published} {e(source)} đăng tin: {e(title)}"
+            + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
 
 
 def format_item_batch(entries, limit=3600, night=False):
@@ -5177,6 +5244,7 @@ def deliver_deferred(cid, cs, entries, now):
         else:
             cs["pending"].pop(str(it.get("id") or ""), None)
 
+    annotate_events([it for it, _tags in sendable])
     for message, group in format_item_batch_groups(sendable):
         result = send(to, message, silent=True)
         if result:
@@ -5215,6 +5283,7 @@ def deliver(cid, cs, c, entries, now):
     lst = [e for e in lst if not is_night_item(e[0])]
     night += [e for e in overflow if is_night_item(e[0])]     # tin đêm tràn cũng vào danh sách đêm
     overflow = [e for e in overflow if not is_night_item(e[0])]
+    annotate_events([e[0] for e in lst + night + overflow])
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         night_ok = True
