@@ -177,7 +177,8 @@ def test_cambodian_nationals_recruited_for_russian_military_are_kept(bot):
     assert bot.fallback_decision(it) == "KEEP"
 
 
-def test_foreign_military_recruitment_without_cambodia_link_is_dropped(bot):
+def test_foreign_military_recruitment_without_cambodia_link_is_held_for_review(bot):
     it = item("Eight Nepalese identified as Russian military recruits on the frontline")
+    # Protected military signals are held for AI review, never auto-sent or hard-dropped.
     assert bot.fallback_ok(it) is False
-    assert bot.fallback_decision(it) == "DROP"
+    assert bot.fallback_decision(it) == "REVIEW"
