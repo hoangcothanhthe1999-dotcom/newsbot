@@ -111,3 +111,14 @@ def test_finance_story_without_cambodia_connection_is_not_kept(bot):
 
 def test_siem_reap_date_only_adb_items_get_same_day_feed_lag(bot):
     assert bot.feed_lag_hours({"link": "https://www.adb.org/news/adb-approves-30-million-financing"}) == 18
+
+
+def test_adb_date_only_same_day_article_is_not_marked_too_old(bot, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(bot, "MAX_AGE_HOURS", 6)
+    now = datetime(2026, 12, 9, 15, 0, tzinfo=bot.VN_TZ).timestamp()
+    published_day = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc).timestamp()
+    it = {"id": "adb-date-only", "title": "ADB approves $30 million financing in Siem Reap",
+          "desc": "", "link": "https://www.adb.org/news/adb-approves-30-million-financing",
+          "ts": published_day, "official": True}
+    assert bot.fresh(it, now) is True
