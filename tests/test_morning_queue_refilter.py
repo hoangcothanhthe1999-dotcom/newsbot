@@ -1,0 +1,91 @@
+import importlib
+import os
+import sys
+from datetime import datetime
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_test")
+    monkeypatch.setenv("STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ALLOWED_USERS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    monkeypatch.setattr(mod, "item_info", lambda _i: {})
+    monkeypatch.setattr(mod, "is_border_news", lambda _i: False)
+    monkeypatch.setattr(mod, "item_tier", lambda _i: 2)
+    monkeypatch.setattr(mod, "annotate_events", lambda _l: None)
+    monkeypatch.setattr(mod, "store_item", lambda *a, **k: None)
+    yield mod
+    sys.path.remove(ROOT)
+
+
+def item(bot, item_id):
+    ts = datetime(2026, 12, 8, 23, 30, tzinfo=bot.VN_TZ).timestamp()
+    return {"id": item_id, "title": f"t {item_id}", "link": "https://e.com/" + item_id,
+            "real_link": "https://e.com/" + item_id, "source": "S", "ts": ts, "desc": "d"}
+
+
+def run(bot, monkeypatch, decisions):
+    """decisions: id -> 'keep' | 'drop' | 'hold' (hold = AI không chấm được)."""
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda to, msg, silent=False: sent.append(msg) or True)
+
+    def fake_drop(entries, review_candidates=None):
+        kept, dropped = [], []
+        for it, tags in entries:
+            d = decisions[it["id"]]
+            if d == "keep":
+                kept.append((it, tags))
+            else:
+                dropped.append(it)
+                if d == "hold" and review_candidates is not None:
+                    review_candidates.append((it, set(tags)))
+        return kept, dropped
+
+    monkeypatch.setattr(bot, "drop_irrelevant", fake_drop)
+    now = datetime(2026, 12, 9, 6, 5, tzinfo=bot.VN_TZ).timestamp()
+    cs = {"sent": {}, "pending": {}, "titles": [], "events": []}
+    entries = [(item(bot, i), {"campuchia"}) for i in decisions]
+    bot.queue_deferred_entries(cs, entries, now - 3600)
+    bot.deliver_deferred(1, cs, bot.pending_entries(cs), now)
+    return cs, sent
+
+
+def test_release_refilters_and_blocks_irrelevant_items(bot, monkeypatch):
+    cs, sent = run(bot, monkeypatch, {"ok": "keep", "ceremony": "drop"})
+    text = "\n".join(sent)
+    assert "t ok" in text and "t ceremony" not in text
+    assert cs["pending"] == {}
+    assert "ceremony" in cs["sent"] and "ok" in cs["sent"]
+
+
+def test_unrated_items_are_held_for_ai_not_sent(bot, monkeypatch):
+    cs, sent = run(bot, monkeypatch, {"unknown": "hold"})
+    assert sent == []
+    assert cs["pending"] == {}
+    assert "unknown" in cs["ai_review"]
+    assert "unknown" not in cs["sent"]
+
+
+def test_review_signal_is_held_when_ai_unavailable(bot, monkeypatch):
+    monkeypatch.setattr(bot, "tag_criterion", lambda t: "crit")
+    monkeypatch.setattr(bot, "is_calendar_only_title", lambda it: False)
+    monkeypatch.setattr(bot, "strong_match", lambda t, it: False)
+    monkeypatch.setattr(bot, "hard_official", lambda it: False)
+    monkeypatch.setattr(bot, "pre_decide", lambda t, it: None)
+    monkeypatch.setattr(bot, "strict_ok", lambda t, it: False)
+    monkeypatch.setattr(bot, "fallback_decision", lambda it: "REVIEW")
+    monkeypatch.setattr(bot, "ai_relevant", lambda pairs: (set(), {(it["id"], c) for it, c in pairs}))
+    it = item(bot, "arakan")
+    held = []
+    kept, dropped = bot.drop_irrelevant([(it, {bot.CAMBO_TAG})], held)
+    assert kept == [] and dropped == [it]
+    assert [h[0]["id"] for h in held] == ["arakan"]

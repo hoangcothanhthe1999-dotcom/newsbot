@@ -4311,9 +4311,9 @@ def drop_irrelevant(entries, review_candidates=None):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
-            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): được gửi, ghi lý do riêng để đo.
+            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): KHÔNG tự gửi; giữ lại chờ AI chấm lại.
             if not sk and t == CAMBO_TAG and fallback_decision(it) == "REVIEW":
-                return True, "ai_unavailable_review_keep"
+                return False, "ai_unavailable_review_hold"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
         base = "ai_relevant" if sk else "ai_irrelevant"
@@ -4351,7 +4351,8 @@ def drop_irrelevant(entries, review_candidates=None):
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
             if review_candidates is not None and any(
-                    reason == "ai_unavailable_strict_drop" for _, reason in res.values()):
+                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold")
+                    for _, reason in res.values()):
                 review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
@@ -5412,6 +5413,26 @@ def format_item_batch_groups(entries, limit=3600):
 def deliver_deferred(cid, cs, entries, now):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
+        return
+    # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
+    held = []
+    entries, rejected = drop_irrelevant(entries, held)
+    held_ids = {str(it.get("id") or "") for it, _tags in held}
+    review_queue = cs.setdefault("ai_review", {})
+    for it in rejected:
+        item_id = str(it.get("id") or "")
+        cs.setdefault("pending", {}).pop(item_id, None)
+        if item_id in held_ids:
+            if item_id and (item_id in review_queue or len(review_queue) < 200):
+                tags = next((t for h, t in held if str(h.get("id") or "") == item_id), set())
+                review_queue.setdefault(item_id, {
+                    "item": dict(it), "tags": sorted(set(tags)),
+                    "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
+                })
+        elif item_id:
+            cs.setdefault("sent", {})[item_id] = now
+    if not entries:
+        save_state()
         return
     to = news_target(cid)
     sendable = []

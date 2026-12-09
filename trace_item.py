@@ -25,6 +25,7 @@ EXTRA_WHY = {
     "hard_word_official_bypass": "nguồn chính thức có từ cốt lõi (giữ)",
     "ai_relevant": "AI cho là liên quan (giữ)",
     "ai_unavailable_strict_keep": "AI không chấm được, lọc chặt dự phòng GIỮ",
+    "ai_unavailable_review_hold": "AI không chấm được, tín hiệu REVIEW: GIỮ LẠI chờ AI, không tự gửi",
     "ai_unavailable_strict_drop": "AI không chấm được, lọc chặt dự phòng LOẠI",
     "pre_decide_keep": "quyết định sớm bằng quy tắc: giữ",
     "pre_decide_drop": "quyết định sớm bằng quy tắc: loại",
