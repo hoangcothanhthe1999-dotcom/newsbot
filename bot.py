@@ -119,6 +119,7 @@ CHECK_INTERVAL = env_int("CHECK_INTERVAL", 60)       # giây giữa 2 lần qué
 RSS_EVERY = env_int("RSS_EVERY", 60)                 # RSS báo: tải lại tối đa mỗi 60 giây (nhanh nhất)
 GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phút (tránh bị Google chặn)
 BOT_NAME = os.environ.get("BOT_NAME", "").strip() or "Hoang"
+GDELT_MAX_AGE_HOURS = env_int("GDELT_MAX_AGE_HOURS", 6)   # tuổi tối đa của tin GDELT (ts = lúc chỉ mục thấy bài)
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
 # Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
@@ -1891,6 +1892,10 @@ def fresh(item, now, max_age=None):
     if item["ts"] > now + 600:
         return False
     age = now - item["ts"]
+    if item.get("timestamp_type") == "gdelt_seen":
+        # GDELT: ts là lúc chỉ mục thấy bài lần đầu, không phải giờ xuất bản -> giới hạn tuổi chặt hơn, không nới theo
+        # độ trễ feed / tin đêm / bắt bù (bài cũ mới được chỉ mục không bị coi là tin mới).
+        return age <= min(max_age or MAX_AGE_HOURS, GDELT_MAX_AGE_HOURS) * 3600
     if age <= ((max_age or MAX_AGE_HOURS) + feed_lag_hours(item)) * 3600:
         return True
     # Tin đêm (Boss 24/11): phiên buổi sáng (trước 08h VN) nhận MỌI nguồn đăng trong lúc bot nghỉ (16h hôm trước – 06h), tối đa
@@ -4306,9 +4311,9 @@ def drop_irrelevant(entries, review_candidates=None):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
-            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): được gửi, ghi lý do riêng để đo.
+            # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): KHÔNG tự gửi; giữ lại chờ AI chấm lại.
             if not sk and t == CAMBO_TAG and fallback_decision(it) == "REVIEW":
-                return True, "ai_unavailable_review_keep"
+                return False, "ai_unavailable_review_hold"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
         base = "ai_relevant" if sk else "ai_irrelevant"
@@ -4346,7 +4351,8 @@ def drop_irrelevant(entries, review_candidates=None):
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
             if review_candidates is not None and any(
-                    reason == "ai_unavailable_strict_drop" for _, reason in res.values()):
+                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold")
+                    for _, reason in res.values()):
                 review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
@@ -4476,6 +4482,7 @@ def split_message(text, limit=3800):
 def send(cid, text, markup=None, silent=False, reply_to=None):
     parts = split_message(text)
     res = None
+    all_ok = True
     for i, part in enumerate(parts):
         params = {"chat_id": cid, "text": part, "parse_mode": "HTML",
                   "link_preview_options": {"is_disabled": not LINK_PREVIEW}}
@@ -4490,7 +4497,9 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
             params.pop("parse_mode")
             params["text"] = html.unescape(strip_html(part))[:4096]   # gửi lại dạng chữ thường
             res = tg("sendMessage", **params)
-    return res
+        if not res:
+            all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
+    return res if all_ok else None
 
 
 def edit(cid, mid, text, markup=None):
@@ -4622,9 +4631,9 @@ def fmt_item(it, tags, want_summary):
             + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
 
 
-def format_item_batch(entries, limit=3600, night=False):
-    """Batch items in the common format; prepend a moon to each night item."""
-    chunks, current = [], ""
+def format_item_batch_groups_marked(entries, limit=3600, night=False):
+    """Như format_item_batch nhưng trả [(văn bản lô, [(it, tags)...])] để xác nhận gửi TỪNG lô."""
+    groups, current_entries, current = [], [], ""
     for it, tags in entries:
         item_text = fmt_item(it, tags, False)
         if night:
@@ -4632,13 +4641,37 @@ def format_item_batch(entries, limit=3600, night=False):
             item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
         separator = "\n\n" if current else ""
         if current and len(current) + len(separator) + len(item_text) > limit:
-            chunks.append(current)
-            current = ""
+            groups.append((current, current_entries))
+            current_entries, current = [], ""
             separator = ""
         current += separator + item_text
+        current_entries.append((it, tags))
     if current:
-        chunks.append(current)
-    return chunks
+        groups.append((current, current_entries))
+    return groups
+
+
+def format_item_batch(entries, limit=3600, night=False):
+    """Batch items in the common format; prepend a moon to each night item."""
+    return [text for text, _group in format_item_batch_groups_marked(entries, limit, night)]
+
+
+def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason):
+    """Gửi danh sách theo từng lô; chỉ đánh dấu đã gửi các tin của lô Telegram xác nhận. Lô lỗi để phiên sau thử lại
+    (không gửi trùng các lô đã thành công)."""
+    pos = 0
+    for text, group in format_item_batch_groups_marked(entries, night=night):
+        ok = bool(send(to, text, silent=True))
+        for it, tags in group:
+            pos += 1
+            trace("send", "sent" if ok else "error", ok_reason if ok else err_reason, it,
+                  chat=str(cid), tags=sorted(tags), pos=pos, of=len(entries),
+                  pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if it.get("ts") else "")
+            if not ok:
+                continue
+            SESSION_STATS["sent"] += 1
+            store_item(it, cid, tags)
+            remember_sent(cs, it, now)
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -5133,29 +5166,57 @@ def filter_new(cs, c, entries, now):
         recent = [set(t[0]) for t in cs["titles"]]
     out, same = [], []
     event_titles = recent_titles(cs)
+    n_hist_tk, n_hist_ev = len(recent), len(event_titles)
+    owner_tk, owner_ev = {}, {}    # chỉ số trong recent/event_titles -> id tin được giữ TRONG lượt này
+    pending_same = []              # (tin trùng, id bản được giữ); ghi "đã xử lý" SAU khi AI chấm bản giữ
     for it, tags in sorted(entries, key=lambda x: x[0]["ts"] or now):
         tk = title_tokens(it["title"])
         dk = desc_tokens(it)     # tin kênh Telegram tiêu đề Khmer nhưng mô tả = tiêu đề tiếng Anh của bản web
-        if any(similar(tk, o) for o in recent) or (dk and any(similar(dk, o) for o in recent)):
+        hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
+        if hit is not None:
             same.append(it)
             trace("title_dedupe", "dropped", "duplicate_title", it, chat=str(cs.get("_id", "")))
-            with state_lock:
-                cs["sent"][it["id"]] = now
+            if hit >= n_hist_tk:
+                pending_same.append((it, owner_tk[hit]))
+            else:
+                with state_lock:
+                    cs["sent"][it["id"]] = now
             continue
-        if any(same_event_rule(it["title"], t) for t in event_titles):
+        hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
+        if hit is not None:
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
-            with state_lock:
-                cs["sent"][it["id"]] = now
+            if hit >= n_hist_ev:
+                pending_same.append((it, owner_ev[hit]))
+            else:
+                with state_lock:
+                    cs["sent"][it["id"]] = now
             continue
+        owner_tk[len(recent)] = it["id"]
         recent.append(tk)
         if dk:
+            owner_tk[len(recent)] = it["id"]
             recent.append(dk)
+        owner_ev[len(event_titles)] = it["id"]
         event_titles.append(it["title"])
         out.append((it, tags))
     n_in = len(entries)
     review_candidates = []
     out, dropped = drop_irrelevant(out, review_candidates)
+    # Bản trùng chỉ được ghi "đã xử lý" nếu bản được giữ KHÔNG bị loại ở bước lọc liên quan; nếu bản giữ bị loại
+    # (lạc đề) thì bản trùng (vd. cơ quan chính thức đăng sau) để lại, được xét lại ở lượt sau, không mất tin.
+    dropped_ids = {it["id"] for it in dropped}
+    restored = 0
+    for it, keeper_id in pending_same:
+        if keeper_id in dropped_ids:
+            restored += 1
+            same.remove(it)
+            trace("title_dedupe", "restored", "keeper_dropped_irrelevant", it, chat=str(cs.get("_id", "")))
+        else:
+            with state_lock:
+                cs["sent"][it["id"]] = now
+    if restored:
+        log.info("Chat %s: khôi phục %d tin trùng vì bản được giữ bị loại lạc đề.", cs.get("_id", "?"), restored)
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
     review_ids = set()
@@ -5232,6 +5293,9 @@ def apply_hot_filter(cs, c, entries, now):
     return kept
 
 
+_update_failures = {}       # update_id -> số lần xử lý lỗi (chỉ trong phiên)
+UPDATE_MAX_ATTEMPTS = 3     # lệnh Telegram lỗi: thử lại tối đa 3 lần rồi bỏ để không kẹt vì update độc
+
 NIGHT_START_HOUR, NIGHT_END_HOUR = 16, 6   # giờ VN: bot nghỉ từ 16h đến 06h sáng
 NIGHT_MORNING_UNTIL_HOUR = 8                # phiên chạy trước giờ này (VN) được nhận tin đêm quá MAX_AGE_HOURS
 NIGHT_MAX_HOURS = 16                        # tuổi tối đa của tin đêm khi nhận ở phiên sáng
@@ -5277,8 +5341,12 @@ def queue_deferred_entries(cs, entries, now):
     return added
 
 
-def pending_entries(cs):
-    """Đọc hàng đợi, bỏ bản ghi hỏng hoặc tin đã được đánh dấu gửi."""
+PENDING_MAX_HOURS = 24      # tin nằm hàng đợi quá số giờ này (bot ngưng nhiều ngày) bị loại, không phát lại tin cũ
+
+
+def pending_entries(cs, now=None):
+    """Đọc hàng đợi, bỏ bản ghi hỏng, tin đã được đánh dấu gửi, và tin nằm hàng đợi quá PENDING_MAX_HOURS."""
+    now = None if now is None else float(now)      # không truyền now thì không xét hết hạn
     pending = cs.setdefault("pending", {})
     entries = []
     for item_id, record in list(pending.items()):
@@ -5292,6 +5360,17 @@ def pending_entries(cs):
         if str(item.get("id") or "") != str(item_id):
             pending.pop(item_id, None)
             continue
+        queued_at = record.get("queued_at")
+        if now is not None and (isinstance(queued_at, bool) or not isinstance(queued_at, (int, float))):
+            # thiếu/sai queued_at (dữ liệu cũ hoặc hỏng): bắt đầu đếm hạn từ giờ đăng của tin, không có thì từ bây giờ
+            ts = item.get("ts")
+            queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
+            record["queued_at"] = queued_at
+        if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
+            pending.pop(item_id, None)
+            cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
+            trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+            continue
         entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
@@ -5303,7 +5382,7 @@ def release_pending_queues(active, now):
     for cid in active:
         cs = chat_state(cid)
         if cs.get("pending"):
-            deliver_deferred(cid, cs, pending_entries(cs), now)
+            deliver_deferred(cid, cs, pending_entries(cs, now), now)
 
 
 def include_pending_chats_for_morning_release(plan, active, now):
@@ -5334,6 +5413,26 @@ def format_item_batch_groups(entries, limit=3600):
 def deliver_deferred(cid, cs, entries, now):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
+        return
+    # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
+    held = []
+    entries, rejected = drop_irrelevant(entries, held)
+    held_ids = {str(it.get("id") or "") for it, _tags in held}
+    review_queue = cs.setdefault("ai_review", {})
+    for it in rejected:
+        item_id = str(it.get("id") or "")
+        cs.setdefault("pending", {}).pop(item_id, None)
+        if item_id in held_ids:
+            if item_id and (item_id in review_queue or len(review_queue) < 200):
+                tags = next((t for h, t in held if str(h.get("id") or "") == item_id), set())
+                review_queue.setdefault(item_id, {
+                    "item": dict(it), "tags": sorted(set(tags)),
+                    "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
+                })
+        elif item_id:
+            cs.setdefault("sent", {})[item_id] = now
+    if not entries:
+        save_state()
         return
     to = news_target(cid)
     sendable = []
@@ -5385,30 +5484,9 @@ def deliver(cid, cs, c, entries, now):
     annotate_events([e[0] for e in lst + night + overflow])
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
-        night_ok = True
-        for part in format_item_batch(night, night=True):
-            night_ok = bool(send(to, part, silent=True)) and night_ok
-        for pos, (it, tags) in enumerate(night, 1):
-            trace("send", "sent" if night_ok else "error", "sent_night_list" if night_ok else "send_error", it,
-                  chat=str(cid), tags=sorted(tags), pos=pos, of=len(night),
-                  pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M"))
-            if not night_ok:
-                continue      # gửi lỗi: không đánh dấu đã gửi, phiên sau thử lại
-            SESSION_STATS["sent"] += 1
-            store_item(it, cid, tags)
-            remember_sent(cs, it, now)
+        send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error")
     if overflow:
-        over_ok = True
-        for part in format_item_batch(overflow):
-            over_ok = bool(send(to, part, silent=True)) and over_ok
-        for it, tags in overflow:
-            trace("send", "sent" if over_ok else "error", "sent_overflow_list" if over_ok else "send_error", it,
-                  chat=str(cid), tags=sorted(tags))
-            if not over_ok:
-                continue      # gửi lỗi: không đánh dấu đã gửi, phiên sau thử lại (như danh sách 🌙)
-            SESSION_STATS["sent"] += 1
-            store_item(it, cid, tags)
-            remember_sent(cs, it, now)
+        send_batch_groups(to, cid, cs, overflow, now, False, "sent_overflow_list", "send_error")
     for n, (it, tags) in enumerate(lst):
         if STOP.is_set() and RUN_MINUTES:
             break
@@ -5901,8 +5979,7 @@ def main():
                 time.sleep(3)
                 continue
             for u in updates:
-                with state_lock:
-                    STATE["offset"] = u["update_id"] + 1
+                uid = u["update_id"]
                 try:
                     if "message" in u:
                         handle_message(u["message"])
@@ -5910,6 +5987,14 @@ def main():
                         handle_callback(u["callback_query"])
                 except Exception:
                     log.exception("Lỗi xử lý tin nhắn")
+                    _update_failures[uid] = _update_failures.get(uid, 0) + 1
+                    if _update_failures[uid] < UPDATE_MAX_ATTEMPTS:
+                        time.sleep(1)
+                        break      # không tăng offset: Telegram gửi lại lệnh này ở vòng sau
+                    log.error("Bỏ update %s sau %d lần lỗi.", uid, UPDATE_MAX_ATTEMPTS)
+                _update_failures.pop(uid, None)
+                with state_lock:
+                    STATE["offset"] = uid + 1
             if updates:
                 save_state()
     except KeyboardInterrupt:

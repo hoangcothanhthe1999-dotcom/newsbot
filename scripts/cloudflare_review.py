@@ -79,7 +79,8 @@ def extract_summary(result: object) -> tuple[str, str]:
     except (KeyError, IndexError, TypeError, AttributeError):
         return "", "missing"
     if not isinstance(content, str):
-        return "", "missing"
+        # Mô hình suy luận có thể dùng hết max_tokens cho phần suy luận nên content = null; ghi rõ lý do kết thúc để chẩn đoán.
+        return "", "null_content_" + str(choice.get("finish_reason", "unknown"))
     return content, str(choice.get("finish_reason", "unknown"))
 
 
@@ -150,6 +151,9 @@ def main() -> int:
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
+        # gpt-oss là mô hình suy luận: nếu không giới hạn, phần suy luận có thể ăn hết max_tokens và content trả về null
+        # (log 08/12: EMPTY_CONTENT_MISSING). Smoke test đã dùng "low".
+        "reasoning_effort": "low",
         "max_tokens": 2048,
     }
     request = urllib.request.Request(

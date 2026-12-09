@@ -862,3 +862,29 @@ def test_workflow_runs_cloudflare_after_openrouter_from_trusted_base():
     assert "CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}" in workflow
     assert "python scripts/cloudflare_review.py" in workflow
     assert "CLOUDFLARE_OUTCOME: ${{ steps.cloudflare.outcome }}" in workflow
+
+
+def test_gate_names_all_providers_unavailable_instead_of_bare_empty_summary(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXPECTED_SHA", "a" * 40)
+    monkeypatch.setenv("GEMINI1_OUTCOME", "failure")
+    monkeypatch.setenv("GEMINI1_SUMMARY", "")
+    monkeypatch.setenv("GEMINI2_OUTCOME", "skipped")
+    monkeypatch.setenv("GEMINI2_SUMMARY", "")
+    monkeypatch.setenv("GEMINI_QUOTA_EXHAUSTED", "true")
+    monkeypatch.setenv("FALLBACK_OUTCOME", "failure")
+    monkeypatch.setenv("FALLBACK_SUMMARY", "")
+    monkeypatch.setenv("OPENROUTER_OUTCOME", "failure")
+    monkeypatch.setenv("OPENROUTER_SUMMARY", "")
+    monkeypatch.setenv("CF_REVIEW_ENABLED", "true")
+    monkeypatch.setenv("CLOUDFLARE_OUTCOME", "failure")
+    monkeypatch.setenv("CLOUDFLARE_SUMMARY", "")
+    output_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+
+    main()
+
+    assert "verdict=INCONCLUSIVE" in output_path.read_text(encoding="utf-8")
+    result = (tmp_path / ".gemini-review" / "result.md").read_text(encoding="utf-8")
+    assert "all_review_providers_unavailable_or_empty" in result
+    assert "cloudflare=failure" in result and "openrouter=failure" in result
