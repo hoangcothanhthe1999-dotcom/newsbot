@@ -112,11 +112,14 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
     )
     monkeypatch.setattr(bot, "store_item", lambda item, cid, tags: stored.append(item["id"]))
     monkeypatch.setattr(bot, "trace", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot, "summarize", lambda _items: None)
+    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
 
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     item = sample_item(bot)
     bot.queue_deferred_entries(cs, [(item, {"campuchia"})], local_ts(bot, 18, 0))
-    expected_message = bot.format_item_batch([(item, {"campuchia"})])[0]
+    expected_message = bot.format_item_batch([(item, {"campuchia"})], night=True)[0]
+    assert expected_message.startswith("\U0001f319 ")
     old_sent_count = bot.SESSION_STATS["sent"]
     try:
         bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 4))
@@ -183,3 +186,41 @@ def test_pending_queue_is_released_at_start_of_day_window(bot, monkeypatch):
 
     bot.release_pending_queues({"123": {"summary": False}}, local_ts(bot, 6, 0))
     assert delivered == [("123", 1, local_ts(bot, 6, 0))]
+
+
+def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkeypatch):
+    """Lỗi 09/12 6h05: tin từ hàng đợi bị gửi không có 🌙 và không dịch tiêu đề."""
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
+    monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
+    monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
+    translated = {}
+
+    def fake_summarize(items):
+        for it in items:
+            translated[it["id"]] = {"title_vi": "Tiêu đề tiếng Việt " + it["id"]}
+        bot._summary_cache.update(translated)
+
+    monkeypatch.setattr(bot, "summarize", fake_summarize)
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda _to, message, **_k: sent.append(message) or {"message_id": 1})
+
+    cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
+    late, early = sample_item(bot, "late"), sample_item(bot, "early")
+    late["ts"], early["ts"] = local_ts(bot, 23, 16), local_ts(bot, 16, 1)
+    late["title"], late["link"], late["real_link"] = "Late title", "https://example.com/late", "https://example.com/late"
+    early["title"], early["link"], early["real_link"] = "Early title", "https://example.com/early", "https://example.com/early"
+    bot.queue_deferred_entries(cs, [(late, {"c"}), (early, {"c"})], local_ts(bot, 23, 20))
+    try:
+        bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
+    finally:
+        for k in translated:
+            bot._summary_cache.pop(k, None)
+
+    text = "\n".join(sent)
+    lines = [ln for ln in text.splitlines() if "đăng tin:" in ln]
+    assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
+    assert "Tiêu đề tiếng Việt early" in lines[0] and "Tiêu đề tiếng Việt late" in lines[1]   # cũ -> mới
+    assert "Late title" not in text and "Early title" not in text

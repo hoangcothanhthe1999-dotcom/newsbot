@@ -5454,23 +5454,36 @@ def deliver_deferred(cid, cs, entries, now):
         else:
             cs["pending"].pop(str(it.get("id") or ""), None)
 
+    if not sendable:
+        save_state()
+        return
+    # Cùng định dạng với đường gửi tin đêm thường (deliver): dịch tiêu đề sang tiếng Việt (title_vi), thêm dòng
+    # thời điểm sự kiện, danh sách tin đêm cũ -> mới và mỗi dòng tin đêm có 🌙. Lỗi AI ở đây không được làm mất tin.
+    try:
+        summarize([it for it, _tags in sendable])
+    except Exception as e:      # chỉ mất bản dịch, tin vẫn gửi
+        log.warning("Dịch tiêu đề hàng đợi buổi sáng lỗi: %s", e)
     annotate_events([it for it, _tags in sendable])
-    for message, group in format_item_batch_groups(sendable):
-        result = send(to, message, silent=True)
-        if result:
-            for pos, (it, tags) in enumerate(group, 1):
-                cs["pending"].pop(str(it.get("id") or ""), None)
-                store_item(it, cid, tags)
-                SESSION_STATS["sent"] += 1
-                trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
-                      tags=sorted(tags), pos=pos, of=len(group))
-        else:
-            for it, tags in group:
-                if not unclaim_send(cs, it):
+    sendable.sort(key=lambda e: e[0].get("ts") or 0)
+    night_part = [e for e in sendable if is_night_item(e[0])]
+    day_part = [e for e in sendable if not is_night_item(e[0])]
+    for part, is_night in ((night_part, True), (day_part, False)):
+        for message, group in format_item_batch_groups_marked(part, night=is_night):
+            result = send(to, message, silent=True)
+            if result:
+                for pos, (it, tags) in enumerate(group, 1):
                     cs["pending"].pop(str(it.get("id") or ""), None)
-                trace("send", "error", "morning_queue_send_error", it,
-                      chat=str(cid), tags=sorted(tags))
-            log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
+                    store_item(it, cid, tags)
+                    SESSION_STATS["sent"] += 1
+                    trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
+                          tags=sorted(tags), pos=pos, of=len(group))
+            else:
+                for it, tags in group:
+                    if not unclaim_send(cs, it):
+                        cs["pending"].pop(str(it.get("id") or ""), None)
+                    trace("send", "error", "morning_queue_send_error", it,
+                          chat=str(cid), tags=sorted(tags))
+                log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
     save_state()
 
 
