@@ -89,3 +89,13 @@ def test_review_signal_is_held_when_ai_unavailable(bot, monkeypatch):
     kept, dropped = bot.drop_irrelevant([(it, {bot.CAMBO_TAG})], held)
     assert kept == [] and dropped == [it]
     assert [h[0]["id"] for h in held] == ["arakan"]
+
+
+def test_image_only_items_are_dropped_before_ai(bot):
+    """09/12: tin MISTI 'Image 16: ...' (link .jpg) không được gửi như tin."""
+    it = {"id": "img", "title": "Image 16: សភាពាណិជ្ជកម្មអឺរ៉ុប", "link": "https://cdn.misti.gov.kh/images/tiny/a.jpg",
+          "source": "MISTI", "desc": "", "ts": 0}
+    assert bot.is_image_only_item(it)
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    ok = dict(it, title="Cambodia border talks", link="https://example.com/news/1")
+    assert not bot.is_image_only_item(ok)
