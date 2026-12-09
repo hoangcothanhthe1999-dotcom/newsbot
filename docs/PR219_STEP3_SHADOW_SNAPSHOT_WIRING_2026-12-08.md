@@ -36,3 +36,6 @@ Change `NEWSBOT_SHADOW_ENABLED` to `"1"`. First session: fresh DB, snapshot push
 
 ## Rollback
 Set `NEWSBOT_SHADOW_ENABLED` back to `"0"` (or revert this PR). Optional cleanup: delete branch `shadow-state` in `newsbot-ops`. Production state on `main` of `newsbot-ops` is never written by this code.
+
+## Step 4 applied (PR "PR219 step 4")
+`NEWSBOT_SHADOW_ENABLED` is `"1"`. Acceptance: the first session after merge logs "no shadow-state branch yet" and pushes branch `shadow-state`; the next session logs `restored N articles from shadow/shadow.db.gz`; bot steps and state save stay green in both. Rollback: set the flag to `"0"`.
