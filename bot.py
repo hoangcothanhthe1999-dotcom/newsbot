@@ -4066,8 +4066,12 @@ def is_generic_recruitment_warning(it):
 
 
 def is_foreign_military_recruitment_story(it):
-    """Loại tin tuyển mộ công dân vào quân đội nước ngoài; không phải tin tuyển dụng dân sự."""
+    """Loại tin tuyển mộ công dân Campuchia/Nepal vào quân đội nước ngoài."""
     text = _cambo_text(it)
+    has_target_nationality = _has_fallback_marker(
+        text, ("cambodian", "cambodians", "cambodia citizen", "cambodia national",
+              "nepalese", "nepali", "nepal citizen", "nepal national")
+    )
     has_recruitment = _has_fallback_marker(
         text, ("military recruit", "military recruits", "recruited", "recruitment", "recruit")
     )
@@ -4077,7 +4081,7 @@ def is_foreign_military_recruitment_story(it):
     has_war_context = _has_fallback_marker(
         text, ("frontline", "front line", "war", "combat", "battlefield", "mercenary")
     )
-    return has_recruitment and has_foreign_military and has_war_context
+    return has_target_nationality and has_recruitment and has_foreign_military and has_war_context
 
 
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)

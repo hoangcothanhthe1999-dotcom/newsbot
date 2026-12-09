@@ -187,5 +187,6 @@ def test_foreign_military_recruitment_without_cambodia_link_is_dropped(bot):
 
 
 def test_civilian_job_recruitment_is_not_misclassified_as_foreign_military(bot):
-    it = item("Cambodia announces recruitment of 500 teachers for public schools")
+    it = item("Cambodia hires 500 engineers for national infrastructure project")
     assert bot.is_foreign_military_recruitment_story(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is None
