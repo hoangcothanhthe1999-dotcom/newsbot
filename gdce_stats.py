@@ -1,0 +1,145 @@
+"""GDCE – cổng thống kê thương mại quốc tế (stats.customs.gov.kh): trang dựng bằng JS nên bộ đọc HTML không thấy gì.
+Cổng có danh sách bản công bố dạng JSON công khai; module này biến mỗi tháng thành một tin.
+Quy tắc: chỉ GET công khai, không đăng nhập, không vượt cơ chế chặn. Nếu tải Excel bị từ chối thì tin chỉ báo
+"đã công bố" kèm link, không kèm số."""
+import hashlib
+import zipfile
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from xml.etree import ElementTree as ET
+
+HOST = "stats.customs.gov.kh"
+HOME = "https://stats.customs.gov.kh/en"
+LIST_URL = (f"https://{HOST}/api/publicationRelease/all?sortBy=refYear,refMonth,excelFn,flow"
+            "&sortDirection=DESC,DESC,ASC,DESC&pageNo=1&pageSize=12&locale=en")
+DOWNLOAD_URL = f"https://{HOST}/api/file/download"
+_M = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS = {"m": _M}
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def is_gdce_stats(url):
+    return HOST in (url or "")
+
+
+def _month_key(rel):
+    return int(rel["refYear"]), int(rel["refMonth"])
+
+
+def pick_country_releases(releases):
+    """Từ danh sách bản công bố: {(năm, tháng): {"EX": rel, "IM": rel, "published": "YYYY-MM-DD"}}.
+    Chỉ lấy báo cáo top 20 nước (mã TSC) của xuất khẩu và nhập khẩu."""
+    months = {}
+    for rel in releases or []:
+        try:
+            key = _month_key(rel)
+        except (KeyError, TypeError, ValueError):
+            continue
+        slot = months.setdefault(key, {})
+        slot["published"] = max(slot.get("published", ""), str(rel.get("publishedDate") or ""))
+        if rel.get("excelFn") == "TSC" and rel.get("flow") in ("EX", "IM") and rel.get("excelPath"):
+            slot[rel["flow"]] = rel
+    return {k: v for k, v in months.items() if "EX" in v or "IM" in v}
+
+
+def total_row(xlsx_bytes):
+    """Đọc dòng 'Total:' của file Excel top 20 nước. Trả dict hoặc None khi cấu trúc lạ."""
+    try:
+        zf = zipfile.ZipFile(BytesIO(xlsx_bytes))
+        strings = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in root.findall("m:si", _NS):
+                strings.append("".join(t.text or "" for t in si.iter(f"{{{_M}}}t")))
+        sheet = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        for row in sheet.iter(f"{{{_M}}}row"):
+            vals = []
+            for c in row.findall("m:c", _NS):
+                v = c.find("m:v", _NS)
+                if v is None or v.text is None:
+                    continue
+                vals.append(strings[int(v.text)] if c.get("t") == "s" else v.text)
+            if vals and vals[0].strip().lower().startswith("total"):
+                nums = [float(x) for x in vals[1:]]
+                # [tháng-năm trước, tỷ trọng, tháng-năm nay, tỷ trọng, %đổi, lũy kế trước, tỷ trọng, lũy kế nay, tỷ trọng, %đổi]
+                if len(nums) >= 10:
+                    return {"month_prev": nums[0], "month": nums[2], "month_chg": nums[4],
+                            "ytd_prev": nums[5], "ytd": nums[7], "ytd_chg": nums[9]}
+                return None
+    except Exception:
+        return None
+    return None
+
+
+def _usd_bn(thousand_usd):
+    return f"{thousand_usd / 1_000_000:.2f}".replace(".", ",")
+
+
+def _pct(x):
+    return f"{x * 100:+.1f}".replace(".", ",") + "%"
+
+
+def _flow_text(label, t):
+    return (f"{label} {_usd_bn(t['month'])} tỷ USD ({_pct(t['month_chg'])} so cùng kỳ), "
+            f"lũy kế {_usd_bn(t['ytd'])} tỷ USD ({_pct(t['ytd_chg'])})")
+
+
+def build_title(year, month, totals):
+    """totals: {"EX": dict|None, "IM": dict|None}. Không có số thì chỉ báo đã công bố."""
+    head = f"Hải quan Campuchia công bố thống kê thương mại tháng {month}/{year} (số tạm tính)"
+    parts = []
+    if totals.get("EX"):
+        parts.append(_flow_text("xuất khẩu", totals["EX"]))
+    if totals.get("IM"):
+        parts.append(_flow_text("nhập khẩu", totals["IM"]))
+    return head + (": " + "; ".join(parts) if parts else "")
+
+
+def _published_ts(date_str):
+    try:
+        d = datetime.strptime(date_str[:10], "%Y-%m-%d").replace(hour=8, tzinfo=VN_TZ)
+        return int(d.timestamp())
+    except ValueError:
+        return 0
+
+
+def make_items(months, totals_by_month, source_name="Tổng cục Hải quan Campuchia (GDCE)"):
+    items = []
+    for (year, month), slot in sorted(months.items(), reverse=True):
+        link = f"{HOME}#{year}-{month:02d}"
+        title = build_title(year, month, totals_by_month.get((year, month), {}))
+        items.append({
+            "id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": HOME,
+            "desc": "Nguồn: GDCE, International Merchandise Trade Statistics. Số liệu tạm tính, có thể được điều chỉnh.",
+            "source": source_name, "domain": HOST, "ts": _published_ts(slot.get("published", "")),
+            "gnews": False, "vn": False, "lang": "en", "official": True,
+        })
+    return items
+
+
+def fetch_items(http_get, latest_only=True):
+    """http_get(url, **kw) -> response có status_code/json()/content. Mọi lỗi mạng để caller xử lý."""
+    r = http_get(LIST_URL, timeout=20, headers={"Accept": "application/json"})
+    r.raise_for_status()
+    releases = (r.json().get("data") or {}).get("contents") or []
+    months = pick_country_releases(releases)
+    if latest_only and months:
+        newest = max(months)
+        months = {newest: months[newest]}
+    totals_by_month = {}
+    for key, slot in months.items():
+        totals = {}
+        for flow in ("EX", "IM"):
+            rel = slot.get(flow)
+            if not rel:
+                continue
+            try:
+                fr = http_get(DOWNLOAD_URL, timeout=30, params={
+                    "filePath": rel["excelPath"], "filename": rel["excelPath"].rsplit("/", 1)[-1]})
+                if fr.status_code == 200 and fr.content[:2] == b"PK":
+                    totals[flow] = total_row(fr.content)
+            except Exception:
+                totals[flow] = None
+        totals_by_month[key] = totals
+    return make_items(months, totals_by_month)
+
