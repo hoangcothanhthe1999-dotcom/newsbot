@@ -909,12 +909,40 @@ def _dom_labels(dom):
     return 3 if dom.endswith((".gov.kh", ".com.kh", ".org.kh", ".edu.kh", ".net.kh", ".go.th", ".co.th")) else 2
 
 
+_NEWS_PATH_RE = re.compile(r"/(news|recent-news|post|posts|article|articles|press|media|activities|detail)/[^/?#]+", re.IGNORECASE)
+_ATTR_RE = re.compile(r'\b(title|aria-label)\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
+_IMG_ALT_RE = re.compile(r'<img\b[^>]*\balt\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
+
+
+def _anchor_label(attrs, inner, full_url):
+    """Nhãn của link bài. Ưu tiên chữ trong thẻ; trang chỉ có ảnh (vd CDC: ảnh + tiêu đề Khmer) thì lấy
+    alt của ảnh, title/aria-label, cuối cùng là slug đường dẫn tin (chỉ khi đường dẫn có dạng /news/…, /post/…)."""
+    best = strip_html(inner)
+    if len(compact(best)) >= 12:
+        return best
+    cands = [best]
+    cands += [html.unescape(v).strip() for v in _IMG_ALT_RE.findall(inner or "")]
+    cands += [html.unescape(v).strip() for _, v in _ATTR_RE.findall(attrs or "")]
+    cands = [c for c in cands if len(compact(c)) >= 12]
+    if cands:
+        return max(cands, key=len)
+    try:
+        path = urlparse(full_url).path
+    except ValueError:
+        return best
+    if _NEWS_PATH_RE.search(path):
+        slug = unquote(path.rstrip("/").rsplit("/", 1)[-1]).replace("-", " ").replace("_", " ").strip()
+        if len(compact(slug)) >= 12 and not slug.replace(" ", "").isdigit():
+            return slug
+    return best
+
+
 def _page_links(text, base_url):
     """Lấy các link bài viết (cùng tên miền) từ HTML của trang chủ."""
     dom = domain_of(base_url)
     links = {}
-    for m in re.finditer(r'<a\s[^>]*href=["\']([^"\'#]+)["\'][^>]*>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
-        href, label = m.group(1), strip_html(m.group(2))
+    for m in re.finditer(r'<a\s([^>]*href=["\']([^"\'#]+)["\'][^>]*)>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
+        href, label = m.group(2), _anchor_label(m.group(1), m.group(3), urljoin(base_url, m.group(2)))
         full = urljoin(base_url, href)
         if domain_of(full).split(".")[-_dom_labels(dom):] != dom.split(".")[-_dom_labels(dom):]:
             continue
@@ -992,6 +1020,14 @@ def page_link_signature(link, label=""):
     return f"{p.netloc.lower()}{p.path}?{query}#{norm(label)[:200]}"
 
 
+_WAF_BLOCK_RE = re.compile(r"request rejected|rejected request|the requested url was rejected|support id", re.IGNORECASE)
+
+
+def _looks_waf_blocked(text):
+    """Tường lửa trả HTTP 200 kèm trang 'Request Rejected … support ID' (mã hỗ trợ): nguồn chủ động từ chối, không phải trang JS."""
+    return bool(_WAF_BLOCK_RE.search(strip_html(text or "")[:600])) and len(text or "") < 5000
+
+
 def fetch_page(url, name=""):
     """Theo dõi trang chủ báo không có RSS: lấy các link bài viết, bài nào MỚI xuất hiện thì coi là tin mới."""
     if not robots_allows(url):
@@ -1006,6 +1042,8 @@ def fetch_page(url, name=""):
         r.raise_for_status()
         text, dom = r.text, domain_of(r.url)
         links = _page_links(text, r.url)
+        if len(links) < 3 and _looks_waf_blocked(text):
+            raise ReaderBlocked("tường lửa từ chối truy cập (Request Rejected, bị từ chối)")
         if len(links) < 3:
             raise RuntimeError(f"chỉ đọc được {len(links)} bài trên trang chủ (trang dùng JavaScript hoặc chặn)")
     except Exception as e:
