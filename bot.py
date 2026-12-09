@@ -4383,7 +4383,7 @@ def ai_dedupe(entries, sent_titles):
                   "\n\nVới mỗi tin B, cho biết nó có TRÙNG không: trùng = cùng một sự kiện / cùng một câu chuyện với một tin A hoặc một "
                   "tin B đứng trước nó (dù khác báo, khác tiêu đề, khác ngôn ngữ, hay chỉ thêm chi tiết nhỏ, "
                   "lời bình luận, phản ứng). Người dùng cần bản đến sớm nhất của mỗi sự kiện, nên các bản "
-                  "viết lại hoặc đưa lại cùng nội dung đều là trùng. Coi là KHÔNG trùng khi đó là một sự kiện khác "
+                  "viết lại hoặc đưa lại cùng nội dung đều là trùng. Tin BÁO TRƯỚC (sẽ diễn ra, sáng nay sẽ), phát trực tiếp, tường thuật hoặc thông báo lại của một sự kiện đã có tin A cũng là TRÙNG. Coi là KHÔNG trùng khi đó là một sự kiện khác "
                   "(hành động mới xảy ra, quyết định mới, nhân vật hoặc địa điểm khác) HOẶC là DIỄN BIẾN MỚI có thật của "
                   "cùng câu chuyện: kết quả đàm phán/cuộc họp, ký hoặc vi phạm thỏa thuận, lệnh ngừng bắn mới hoặc bị phá, "
                   "con số/số liệu mới, tuyên bố hay quyết định chính thức mới, thương vong hoặc chuyển quân mới. "

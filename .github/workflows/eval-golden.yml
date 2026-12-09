@@ -51,6 +51,12 @@ jobs:
           fi
           python eval_golden.py --min-recall 1.0 --min-precision 0.9
 
+      - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
+        if: inputs.run_live_ai == true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/eval_dedupe.py
+
       - name: Live AI evaluation not requested
         if: inputs.run_live_ai != true
         run: echo "Live AI evaluation skipped. Offline Golden fixture validation completed; no provider credentials were passed."
