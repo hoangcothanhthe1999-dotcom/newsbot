@@ -55,7 +55,9 @@ jobs:
         if: inputs.run_live_ai == true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/eval_dedupe.py
+        run: |
+          python scripts/eval_dedupe.py
+          python scripts/eval_dedupe.py --batch
 
       - name: Live AI evaluation not requested
         if: inputs.run_live_ai != true

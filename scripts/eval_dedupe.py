@@ -13,7 +13,28 @@ def load():
         return [json.loads(x) for x in f if x.strip()]
 
 
+def batch(n_runs=5):
+    """Lô nhiều tin + 50 tiêu đề đã gửi như run thật: lặp n_runs lần, đếm số lần AI bắt đúng tin trùng và không loại nhầm tin khác."""
+    import bot
+    with open(os.path.join(os.path.dirname(PATH), "dedupe_batch.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    hit = false_drop = 0
+    for k in range(n_runs):
+        entries = [({"id": f"b{i}", "title": t, "source": "eval"}, ["t"]) for i, t in enumerate(d["new"])]
+        _, dropped = bot.ai_dedupe(entries, list(d["sent"]))
+        ids = {it["id"] for it in dropped}
+        ok = f"b{d['expect_dup_index']}" in ids
+        extra = len(ids - {f"b{d['expect_dup_index']}"})
+        hit += ok
+        false_drop += extra
+        print(f"lần {k + 1}: bắt đúng tin trùng={ok} | loại nhầm tin khác={extra}")
+    print(f"Bắt đúng {hit}/{n_runs}; loại nhầm tổng {false_drop}")
+    return 1 if hit < n_runs or false_drop else 0
+
+
 def main():
+    if "--batch" in sys.argv:
+        return batch()
     import bot
     if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
         print("Thiếu khóa AI: không chạy được.")
