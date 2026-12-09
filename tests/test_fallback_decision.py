@@ -93,6 +93,37 @@ def test_leader_with_strong_signal_still_kept(bot):
 
 
 @pytest.mark.parametrize("title", [
+    "Fed kept rates unchanged as funding costs ease",
+    "World Bank grant for Kenya: skeptics question funding",
+    "IMF disburses grant to Nigeria as officials kept silent on terms",
+    "ADB approves $100 million loan for Nepal; officials say project kept on schedule",
+])
+def test_foreign_finance_and_kep_substring_do_not_trigger_cambodia(bot, title):
+    assert bot.fallback_ok(item(title)) is False
+    assert bot.fallback_decision(item(title)) == "DROP"
+
+
+@pytest.mark.parametrize("title", [
+    "Cambodian NGO funding workshop",
+    "Microfinance loans for farmers in Kampong Cham",
+    "Japan grant helps Kampot farmers",
+])
+def test_small_local_finance_items_are_not_national_development_finance(bot, title):
+    assert bot.fallback_ok(item(title)) is False
+    assert bot.fallback_decision(item(title)) == "DROP"
+
+
+@pytest.mark.parametrize("title", [
+    "ADB approves $30 million financing for safer road links in Siem Reap, Cambodia",
+    "World Bank approves US$120 million development financing for Cambodia",
+    "ADB អនុម័តហិរញ្ញប្បទាន ៣០លានដុល្លារ សាងសង់ផ្លូវនៅខេត្តសៀមរាប",
+])
+def test_large_international_development_finance_for_cambodia_is_kept(bot, title):
+    assert bot.fallback_ok(item(title)) is True
+    assert bot.fallback_decision(item(title)) == "KEEP"
+
+
+@pytest.mark.parametrize("title", [
     "ADB Approves $30 Million Financing for Safer Road Links in Cambodia’s Siem Reap Province",
     "ADB approves concessional loan of $30 million for Siem Reap road corridor",
     "ADB អនុម័តហិរញ្ញប្បទាន ៣០លានដុល្លារ សាងសង់ផ្លូវនៅខេត្តសៀមរាប",
