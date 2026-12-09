@@ -4142,6 +4142,41 @@ FALLBACK_DEVELOPMENT_FINANCE_MARKERS = (
     "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
     "贷款", "融资", "赠款", "援助", "资金支持",
 )
+FALLBACK_FINANCE_INSTITUTION_MARKERS = (
+    "adb", "asian development bank", "world bank", "international monetary fund",
+    "imf", "aiib", "asian infrastructure investment bank", "jica",
+    "japan international cooperation agency", "afdb", "african development bank",
+    "isdb", "islamic development bank", "usaid", "united nations",
+    "european union", "european investment bank", "eib", "korea eximbank",
+    "kexim", "french development agency", "afd",
+)
+FALLBACK_FINANCE_AMOUNT_RE = re.compile(
+    r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
+    r"(?:million|billion|mn|bn|triệu|tỷ|លាន|ពាន់លាន|ล้าน|พันล้าน|百万|亿)\b|"
+    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
+    re.IGNORECASE,
+)
+
+
+def _has_fallback_marker(text, markers):
+    """Match Latin markers as whole words/phrases; retain substring matching for non-Latin scripts."""
+    for marker in markers:
+        if marker.isascii():
+            if re.search(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", text):
+                return True
+        elif marker in text:
+            return True
+    return False
+
+
+def _has_qualified_development_finance(text):
+    """Avoid treating small local loans/grants as national development-finance alerts."""
+    if not _has_fallback_marker(text, FALLBACK_DEVELOPMENT_FINANCE_MARKERS):
+        return False
+    return (
+        _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
+        or bool(FALLBACK_FINANCE_AMOUNT_RE.search(text))
+    )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
@@ -4153,13 +4188,6 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
     # Kinh tế Khmer: gạo, xuất khẩu, thương mại, an ninh lương thực (AI hỏng vẫn giữ)
     "នាំចេញ", "អង្ករ", "ស្រូវ", "ពាណិជ្ជកម្ម", "ស្បៀង",
-    # Development finance / external assistance: deterministic fallback when every AI provider is unavailable.
-    "loan", "loans", "concessional loan", "soft loan", "financing", "development finance",
-    "project finance", "project funding", "funding", "grant", "grants", "disbursement",
-    "budget support", "credit line", "development assistance", "foreign aid",
-    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "ជំនួយ", "ថវិកាគាំទ្រ",
-    "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
-    "贷款", "融资", "赠款", "援助", "资金支持",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "red cross", "កាកបាទក្រហម",
@@ -4176,9 +4204,6 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "loan", "concessional loan", "soft loan", "financing", "development finance",
-    "grant", "funding", "disbursement", "budget support", "credit line",
-    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "เงินกู้", "สินเชื่อ", "贷款", "融资",
     "tourist arrivals", "ភ្ញៀវទេសចរណ៍", "fuel price", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
@@ -4220,14 +4245,14 @@ def fallback_ok(it):
         " ",
         text,
     )
-    has_development_finance = any(w in text for w in FALLBACK_DEVELOPMENT_FINANCE_MARKERS)
-    has_finance_geo = any(w in text for w in FALLBACK_FINANCE_GEO_MARKERS)
-    has_cambodia = (any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
+    has_development_finance = _has_qualified_development_finance(text)
+    has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
+    has_cambodia = (_has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
                     or (has_development_finance and has_finance_geo))
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
-    has_topic = has_pow or any(w in text for w in FALLBACK_TOPIC_WORDS)
-    has_priority = has_pow or any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    has_topic = has_pow or has_development_finance or any(w in text for w in FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or has_development_finance or any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
