@@ -4123,12 +4123,24 @@ def is_ceremonial_leader_item(it):
 
 FALLBACK_CAMBODIA_MARKERS = (
     "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
-    "funan techo", "ardb", "siem reap", "battambang", "kampong cham", "kampong speu",
-    "sihanoukville", "preah sihanouk", "bavet", "poipet", "svay rieng", "kandal", "takeo",
-    "pursat", "kampot", "kep", "mondulkiri", "ratanakiri", "stung treng", "preah vihear",
-    "oddar meanchey", "banteay meanchey", "kratie", "tbong khmum", "prey veng", "kampong thom",
-    "koh kong", "pailin", "សៀមរាប", "បាត់ដំបង", "កំពង់ចាម", "កំពង់ស្ពឺ", "ព្រះសីហនុ", "បាវិត", "ប៉ោយប៉ែត",
+    "funan techo", "ardb",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
+)
+# Province/city names are not general Cambodia anchors: use them only alongside a development-finance signal.
+FALLBACK_FINANCE_GEO_MARKERS = (
+    "siem reap", "battambang", "kampong cham", "kampong speu", "sihanoukville", "preah sihanouk",
+    "bavet", "poipet", "svay rieng", "kandal", "takeo", "pursat", "kampot", "kep",
+    "mondulkiri", "ratanakiri", "stung treng", "preah vihear", "oddar meanchey",
+    "banteay meanchey", "kratie", "tbong khmum", "prey veng", "kampong thom", "koh kong", "pailin",
+    "សៀមរាប", "បាត់ដំបង", "កំពង់ចាម", "កំពង់ស្ពឺ", "ព្រះសីហនុ", "បាវិត", "ប៉ោយប៉ែត",
+)
+FALLBACK_DEVELOPMENT_FINANCE_MARKERS = (
+    "loan", "loans", "concessional loan", "soft loan", "financing", "development finance",
+    "project finance", "project funding", "funding", "grant", "grants", "disbursement",
+    "budget support", "credit line", "development assistance", "foreign aid",
+    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "ជំនួយ", "ថវិកាគាំទ្រ",
+    "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
+    "贷款", "融资", "赠款", "援助", "资金支持",
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
@@ -4208,7 +4220,10 @@ def fallback_ok(it):
         " ",
         text,
     )
-    has_cambodia = any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
+    has_development_finance = any(w in text for w in FALLBACK_DEVELOPMENT_FINANCE_MARKERS)
+    has_finance_geo = any(w in text for w in FALLBACK_FINANCE_GEO_MARKERS)
+    has_cambodia = (any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
+                    or (has_development_finance and has_finance_geo))
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
     has_topic = has_pow or any(w in text for w in FALLBACK_TOPIC_WORDS)
