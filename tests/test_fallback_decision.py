@@ -90,3 +90,24 @@ def test_ceremonial_leader_goes_to_ai_not_hard_keep(bot):
 def test_leader_with_strong_signal_still_kept(bot):
     it = {"title": "Hun Manet signs border ceasefire deal in Cambodia", "desc": "", "domain": "", "official": False}
     assert bot.pre_decide(bot.CAMBO_TAG, it) is True
+
+
+@pytest.mark.parametrize("title", [
+    "ADB Approves $30 Million Financing for Safer Road Links in Cambodia’s Siem Reap Province",
+    "ADB approves concessional loan of $30 million for Siem Reap road corridor",
+    "ADB អនុម័តហិរញ្ញប្បទាន ៣០លានដុល្លារ សាងសង់ផ្លូវនៅខេត្តសៀមរាប",
+])
+def test_cambodia_development_finance_is_kept_when_ai_is_unavailable(bot, title):
+    it = item(title)
+    assert bot.fallback_ok(it) is True
+    assert bot.fallback_decision(it) == "KEEP"
+
+
+def test_finance_story_without_cambodia_connection_is_not_kept(bot):
+    it = item("ADB approves $30 million loan for a road project in Nepal")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_siem_reap_date_only_adb_items_get_same_day_feed_lag(bot):
+    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/adb-approves-30-million-financing"}) == 18
