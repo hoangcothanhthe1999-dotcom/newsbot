@@ -4133,6 +4133,24 @@ def is_generic_recruitment_warning(it):
     return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+def is_foreign_military_recruitment_story(it):
+    """Loại tin tuyển mộ công dân Campuchia/Nepal vào quân đội nước ngoài."""
+    text = _cambo_text(it)
+    has_target_nationality = any(marker in text for marker in (
+        "cambodian", "cambodians", "cambodia citizen", "cambodia national",
+        "nepalese", "nepali", "nepal citizen", "nepal national",
+    ))
+    has_recruitment = any(marker in text for marker in (
+        "military recruit", "military recruits", "recruited", "recruitment", "recruit",
+    ))
+    has_foreign_military = any(marker in text for marker in (
+        "russian", "russia", "រុស្ស៊ី", "foreign army", "foreign military",
+    ))
+    has_war_context = any(marker in text for marker in (
+        "frontline", "front line", "war", "combat", "battlefield", "mercenary",
+    ))
+    return has_target_nationality and has_recruitment and has_foreign_military and has_war_context
+
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
 
@@ -4146,6 +4164,8 @@ def is_image_only_item(it):
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
+    if is_foreign_military_recruitment_story(it):
+        return False
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if tag != CAMBO_TAG:
@@ -4243,6 +4263,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
+    if is_foreign_military_recruitment_story(it):
+        return False
     if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
         return False
@@ -4357,6 +4379,8 @@ def fallback_decision(it):
     """Quyết định dự phòng 3 trạng thái khi AI không khả dụng: 'KEEP' | 'REVIEW' | 'DROP'.
     fallback_ok (bool) giữ nguyên để không phá lời gọi và test hiện có. Tín hiệu biên giới/quân sự/ngừng bắn
     bị fallback_ok loại chỉ vì thiếu tên Campuchia hoặc thiếu mô tả thì chuyển REVIEW, không DROP (P0/P1)."""
+    if is_foreign_military_recruitment_story(it):
+        return "DROP"
     if fallback_ok(it):
         return "KEEP"
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
