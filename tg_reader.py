@@ -69,7 +69,8 @@ class Reader:
             text = (m.message or "").strip()
             if not text:
                 continue
-            out.append({"id": m.id, "ts": m.date.timestamp(), "text": text, "photo": bool(m.photo or m.document),
+            out.append({"id": m.id, "ts": m.date.timestamp() if m.date and m.date.tzinfo else None,
+                        "published_raw": m.date.isoformat() if m.date and m.date.tzinfo else None, "text": text, "photo": bool(m.photo or m.document),
                         "channel": getattr(ent, "title", username), "verified": bool(getattr(ent, "verified", False))})
         return out
 

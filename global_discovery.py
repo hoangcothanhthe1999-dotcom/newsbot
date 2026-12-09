@@ -7,10 +7,13 @@ relevance and event-deduplication pipeline remains authoritative.
 from __future__ import annotations
 
 import hashlib
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import requests
+
+import item_time
 
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_QUERY = (
@@ -87,6 +90,7 @@ def normalize_gdelt_articles(payload):
     if not isinstance(payload, dict) or not isinstance(payload.get("articles"), list):
         raise TypeError("GDELT response has no articles array")
     items, seen = [], set()
+    scan_now = time.time()
     for article in payload["articles"]:
         if not isinstance(article, dict):
             continue
@@ -103,7 +107,7 @@ def normalize_gdelt_articles(payload):
             continue
         domain = str(article.get("domain") or parsed.hostname).lower().strip()
         raw_language = str(article.get("language") or "").strip().lower()
-        items.append({
+        item = {
             "id": hashlib.sha1(link.encode("utf-8")).hexdigest()[:16],
             "title": title,
             "link": link,
@@ -116,7 +120,11 @@ def normalize_gdelt_articles(payload):
             "lang": _LANGUAGE_CODES.get(raw_language, "unknown"),
             "discovery": "gdelt",
             "timestamp_type": "gdelt_seen",
-        })
+        }
+        # seendate = lúc GDELT chỉ mục thấy bài, KHÔNG phải giờ xuất bản: giữ làm mốc tuổi (giới hạn riêng, chặt hơn),
+        # không thay bằng lúc bot quét để bài cũ mới được chỉ mục không biến thành tin mới.
+        item_time.stamp_index_seen(item, timestamp, scan_now)
+        items.append(item)
     return items
 
 

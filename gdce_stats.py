@@ -3,10 +3,13 @@ Cổng có danh sách bản công bố dạng JSON công khai; module này biế
 Quy tắc: chỉ GET công khai, không đăng nhập, không vượt cơ chế chặn. Nếu tải Excel bị từ chối thì tin chỉ báo
 "đã công bố" kèm link, không kèm số."""
 import hashlib
+import time
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, timedelta, timezone
 from io import BytesIO
 from xml.etree import ElementTree as ET
+
+import item_time
 
 HOST = "stats.customs.gov.kh"
 HOME = "https://stats.customs.gov.kh/en"
@@ -95,12 +98,12 @@ def build_title(year, month, totals):
     return head + (": " + "; ".join(parts) if parts else "")
 
 
-def _published_ts(date_str):
+def _published_date(date_str):
+    """Ngày công bố "YYYY-MM-DD" hợp lệ hoặc None. API chỉ cho NGÀY, không có giờ: không dựng giờ giả (trước đây 08:00 VN)."""
     try:
-        d = datetime.strptime(date_str[:10], "%Y-%m-%d").replace(hour=8, tzinfo=VN_TZ)
-        return int(d.timestamp())
+        return date.fromisoformat(str(date_str)[:10]).isoformat()
     except ValueError:
-        return 0
+        return None
 
 
 def make_items(months, totals_by_month, source_name="Tổng cục Hải quan Campuchia (GDCE)"):
@@ -111,9 +114,11 @@ def make_items(months, totals_by_month, source_name="Tổng cục Hải quan Cam
         items.append({
             "id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": HOME,
             "desc": "Nguồn: GDCE, International Merchandise Trade Statistics. Số liệu tạm tính, có thể được điều chỉnh.",
-            "source": source_name, "domain": HOST, "ts": _published_ts(slot.get("published", "")),
+            "source": source_name, "domain": HOST,
             "gnews": False, "vn": False, "lang": "en", "official": True,
         })
+        # chỉ có ngày -> effective = lúc phát hiện (bot.py ghi đè bằng mốc phát hiện LẦN ĐẦU lưu bền để quét lại không làm mới)
+        item_time.stamp_feed_entry(items[-1], _published_date(slot.get("published", "")), None, time.time())
     return items
 
 

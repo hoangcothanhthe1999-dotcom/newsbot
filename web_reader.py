@@ -3,12 +3,11 @@
 không cần api_id / api_hash / session. Chỉ đọc được kênh công khai (kênh riêng tư thì không).
 
 Trả về cùng dạng với tg_reader.Reader.fetch(): danh sách dict
-  {"id": số bài, "ts": giờ (epoch), "text": nội dung, "photo": có ảnh/tệp không, "channel": tên kênh}
+  {"id": số bài, "ts": giờ (epoch) hoặc None nếu Telegram không cho giờ hợp lệ, "published_raw": chuỗi giờ gốc, "text": nội dung, "photo": có ảnh/tệp không, "channel": tên kênh}
 """
 import html
 import logging
 import re
-import time
 from datetime import datetime
 from urllib.parse import urlparse
 
@@ -78,11 +77,17 @@ def fetch(username, limit=25, timeout=20):
         if not text:
             continue
         t = _TIME.search(block)
-        try:
-            ts = datetime.fromisoformat(t.group(1)).timestamp() if t else time.time()
-        except ValueError:
-            ts = time.time()
-        item = {"id": int(pm.group(2)), "ts": ts, "text": text, "photo": bool(_MEDIA.search(block)),
+        # Giờ đăng do Telegram cung cấp (ISO có múi giờ). Thiếu/sai/không có múi giờ -> ts = None để bot dùng lúc phát hiện;
+        # không tự đoán múi giờ máy chủ và không thay bằng giờ hiện tại ở đây.
+        raw_time = t.group(1) if t else None
+        ts = None
+        if raw_time:
+            try:
+                parsed = datetime.fromisoformat(raw_time)
+                ts = parsed.timestamp() if parsed.tzinfo is not None else None
+            except ValueError:
+                ts = None
+        item = {"id": int(pm.group(2)), "ts": ts, "published_raw": raw_time, "text": text, "photo": bool(_MEDIA.search(block)),
                 "channel": channel, "verified": False}
         article_url = _preferred_article_link(tm.group(1), username) if tm else None
         if article_url:
