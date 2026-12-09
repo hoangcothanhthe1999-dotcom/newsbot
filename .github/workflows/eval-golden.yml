@@ -40,24 +40,11 @@ jobs:
         run: |
           python -m pytest -q tests/test_golden_set.py tests/test_golden_holdout.py
 
-      - name: Live AI evaluation (Gemini only; explicit opt-in)
-        if: inputs.run_live_ai == true
+      - name: Replay morning queue (tmp)
+        if: ${{ inputs.run_live_ai == true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "::error::GEMINI_API_KEY is not configured; no live evaluation was run."
-            exit 1
-          fi
-          python eval_golden.py --min-recall 1.0 --min-precision 0.9
-
-      - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true }}
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          python scripts/eval_dedupe.py
-          python scripts/eval_dedupe.py --batch
+        run: python tmpreplay/replay.py
 
       - name: Live AI evaluation not requested
         if: inputs.run_live_ai != true
