@@ -4247,8 +4247,19 @@ def fallback_ok(it):
     )
     has_development_finance = _has_qualified_development_finance(text)
     has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
-    has_cambodia = (_has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
-                    or (has_development_finance and has_finance_geo))
+    # A Cambodian-national recruitment story tied to Russia's military/frontline is
+    # a Cambodia-relevant security issue even when the title omits the country name.
+    has_cambodian_foreign_military_recruitment = (
+        _has_fallback_marker(text, ("cambodian", "cambodians", "កម្ពុជា", "ពលរដ្ឋខ្មែរ"))
+        and _has_fallback_marker(text, ("russian", "russia", "រុស្ស៊ី"))
+        and _has_fallback_marker(text, ("military recruit", "military recruits", "recruited", "recruitment"))
+        and _has_fallback_marker(text, ("frontline", "front line", "war", "combat"))
+    )
+    has_cambodia = (
+        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
+        or (has_development_finance and has_finance_geo)
+        or has_cambodian_foreign_military_recruitment
+    )
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
     has_topic = has_pow or has_development_finance or any(w in text for w in FALLBACK_TOPIC_WORDS)
