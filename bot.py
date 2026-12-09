@@ -30,6 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+import gdce_stats
 from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from sources import TOPICS
 
@@ -1260,6 +1261,22 @@ def fetch_source(home, name=""):
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
         stat_src_skip(key, "cache_hit")
         return cache.get("items", [])
+    if gdce_stats.is_gdce_stats(home):
+        # cổng thống kê GDCE dựng bằng JS: đọc danh sách bản công bố JSON thay vì phân tích HTML
+        try:
+            items = gdce_stats.fetch_items(robots_get)
+            if name:
+                for it in items:
+                    it["source"] = name
+            mark_ok(key, item_count=len(items))
+            stat_src(key, items=items)
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
     res = resolve_source(home)
     try:
         if res["type"] == "rss":
