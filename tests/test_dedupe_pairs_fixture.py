@@ -1,7 +1,6 @@
 """Bộ cặp ai_dedupe hợp lệ và lời nhắc có luật tin báo trước/trực tiếp (không gọi AI)."""
 import json
 
-import bot
 from scripts import eval_dedupe
 
 
