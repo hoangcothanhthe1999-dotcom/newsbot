@@ -71,6 +71,7 @@ try:
 except Exception:
     web_reader = None
 import event_time  # dòng 📅 thời điểm diễn ra sự kiện (chỉ thêm khi bài nói rõ)
+import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -464,6 +465,32 @@ def save_state():
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, STATE_FILE)
+
+
+DISC_KEEP = 800   # số mốc "lần đầu bot phát hiện" giữ lại cho mỗi nguồn (cùng cỡ sổ link của trang theo dõi)
+
+
+def first_discovery(store_key, item_id, now):
+    """Lần ĐẦU bot phát hiện tin này (epoch giây), lưu bền trong state. Chỉ dùng cho tin mà nguồn không cho giờ đăng
+    chính xác: các lần quét/cache sau không được làm mới tuổi của cùng một bài (T11)."""
+    with state_lock:
+        seen = STATE["pg"].setdefault("disc:" + _sk(store_key), {})
+        first = seen.get(item_id)
+        if isinstance(first, bool) or not isinstance(first, (int, float)) or first > now:
+            first = seen[item_id] = int(now)
+        if len(seen) > DISC_KEEP:
+            for k in sorted(seen, key=seen.get)[:len(seen) - DISC_KEEP]:
+                seen.pop(k)
+    return first
+
+
+def stamp_feed_time(item, store_key, raw, parsed_ts, now, precise=False):
+    """Gán published_at / discovered_at / effective_published_at / ts cho tin từ nguồn có chuỗi thời gian thô `raw`.
+    Quy tắc ở item_time.py; chỉ tin không có giờ đăng chính xác mới dùng mốc phát hiện lần đầu (lưu bền)."""
+    src = item_time.classify(raw, parsed_ts, precise)
+    needs_discovery = src["kind"] != "exact" or src["ts"] > now + item_time.FUTURE_TOLERANCE_SEC
+    first = first_discovery(store_key, item["id"], now) if needs_discovery else None
+    return item_time.apply(item, item_time.resolve(src, now, first))
 
 
 def chat_state(cid):
@@ -1057,6 +1084,7 @@ def fetch_page(url, name=""):
             raise err
         dom = domain_of(url)
     now = time.time()
+    boot_links = set()   # link vừa được ghi sổ lần đầu và bị lùi 3 ngày (chống đổ lại cả trang): chỉ để ghi cờ kiểm toán
     born_of = {}   # giờ thấy lần đầu của từng link trong lần đọc này (không đọc lại từ `seen` sau khi cắt 800 mục: link mang giờ cũ bị cắt trước)
     with state_lock:
         seen = STATE["pg"].setdefault(_sk(url), {})
@@ -1076,11 +1104,15 @@ def fetch_page(url, name=""):
                 born_of[link] = seen[lk]
                 continue
             if sig is None:
+                if first:
+                    boot_links.add(link)
                 seen[lk] = now - 3 * 86400 if first else now   # lần đầu: coi như tin cũ, chỉ báo bài mới
             elif rec is not None:
                 seen[lk] = rec[0]   # cùng bài, mã link đã đổi: giữ giờ thấy lần đầu (không thành tin mới)
             else:
                 born = now - 3 * 86400 if (first or migrate) else now
+                if first or migrate:
+                    boot_links.add(link)
                 sigs[sig] = [born, now]
                 seen[lk] = born
             born_of[link] = seen[lk]
@@ -1088,9 +1120,12 @@ def fetch_page(url, name=""):
             for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
                 seen.pop(k)
     source = name or page_title(text) or dom
-    return [{"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": label, "link": link, "desc": "",
-             "source": source, "domain": dom, "ts": int(born_of.get(link, now)), "gnews": False,
-             "vn": is_vn(dom), "lang": detect_lang(label)} for link, label in list(links.items())[:120]]
+    # Trang web không có giờ đăng: mốc tuổi = lần đầu bot thấy link (lưu bền trong sổ trang), không phải lúc quét hiện tại,
+    # để cùng một link không "mới lại" mỗi vòng quét (T11). Giờ gốc của nguồn: không có -> published_at = None.
+    return [item_time.stamp_state_first_seen(
+        {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": label, "link": link, "desc": "",
+         "source": source, "domain": dom, "gnews": False, "vn": is_vn(dom), "lang": detect_lang(label)},
+        born_of.get(link, now), now, bootstrap=link in boot_links) for link, label in list(links.items())[:120]]
 
 
 SESSION_STATS = {"src": {}, "sent": 0, "ai_offtopic": 0, "ai_dup": 0, "ai": {}}
@@ -1265,6 +1300,10 @@ def fetch_source(home, name=""):
         # cổng thống kê GDCE dựng bằng JS: đọc danh sách bản công bố JSON thay vì phân tích HTML
         try:
             items = gdce_stats.fetch_items(robots_get)
+            gdce_now = time.time()
+            for it in items:
+                # bản công bố chỉ có NGÀY (publishedDate): không dựng giờ giả 08:00; mốc = lần đầu bot phát hiện (lưu bền)
+                stamp_feed_time(it, key, it.get("published_raw"), None, gdce_now)
             if name:
                 for it in items:
                     it["source"] = name
@@ -1372,15 +1411,19 @@ def fetch_channel(username):
         return cache.get("items", [])
     mark_ok("tgreader:reader")
     items = []
+    tg_now = time.time()
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
         title = lines[0][:200] if lines else m["text"][:200]
         link = m.get("url") or f"https://t.me/{username}/{m['id']}"
-        items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
-                      "desc": " ".join(lines[1:])[:900], "source": conf.get("title") or m["channel"],
-                      "domain": domain_of(link), "ts": m["ts"], "gnews": False, "vn": False,
-                      "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
-                      "photo": m["photo"]})
+        item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
+                "desc": " ".join(lines[1:])[:900], "source": conf.get("title") or m["channel"],
+                "domain": domain_of(link), "gnews": False, "vn": False,
+                "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
+                "photo": m["photo"]}
+        # Telegram cho giờ chính xác đến giây (có múi giờ): giữ nguyên làm giờ đăng. Chỉ khi thiếu/sai mới dùng lúc phát hiện.
+        stamp_feed_time(item, key, m.get("published_raw"), m.get("ts"), tg_now, precise=True)
+        items.append(item)
     _feed_cache[key] = {"items": items, "at": time.time()}
     mark_ok(key, item_count=len(items))
     stat_src(key, items=items)
@@ -1664,19 +1707,18 @@ def fetch_proxy(url):
             first = not seen
             if link not in seen:
                 seen[link] = now - 3 * 86400 if first else now
-            ts = int(seen[link])
-        if row.get("pub"):
-            try:
-                ts = int(email.utils.parsedate_to_datetime(row["pub"]).timestamp())
-            except Exception:
-                pass
+            state_first = int(seen[link])
         dom = domain_of(link)
         need = PX_NEED.get(source)
         if need and not any(word in title.lower() for word in need):
             continue
-        items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
-                      "source": source, "domain": dom, "ts": ts, "gnews": False, "vn": is_vn(dom),
-                      "lang": detect_lang(title)})
+        item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": "",
+                "source": source, "domain": dom, "gnews": False, "vn": is_vn(dom), "lang": detect_lang(title)}
+        # giờ đăng chính xác của proxy -> dùng; ngày thiếu giờ / không có / sai -> mốc phát hiện lần đầu (sổ px:), không 00:00
+        src = item_time.classify(row.get("pub"))
+        needs_discovery = src["kind"] != "exact" or src["ts"] > now + item_time.FUTURE_TOLERANCE_SEC
+        item_time.apply(item, item_time.resolve(src, now, state_first if needs_discovery else None))
+        items.append(item)
 
     # Giữ lịch sử link theo endpoint ở mức hữu hạn, như hành vi trước khi tách health cha/con.
     # Việc đọc/ghi/prune STATE["pg"] phải nằm trong state_lock vì fetch_many chạy đa luồng.
@@ -1780,21 +1822,18 @@ def _fetch_feed(url):
     is_gnews = "news.google.com" in url
     feed_title = strip_html(parsed.feed.get("title", "")) if parsed.get("feed") else ""
     items = []
+    scan_now = time.time()   # lúc bot thực sự thu thập các bài của lần quét này
     for e in parsed.entries:
         link = e.get("link", "")
         title = strip_html(e.get("title", ""))
         if not link or not title:
             continue
-        ts = None
+        ts, raw_time = None, None
         for key in ("published_parsed", "updated_parsed"):
             if e.get(key):
                 ts = calendar.timegm(e[key])
+                raw_time = e.get(key[:-7])   # chuỗi gốc của nguồn (published / updated), để biết có giờ và múi giờ hay không
                 break
-        if ts and ts > time.time() + 600:
-            # nhiều báo Việt ghi giờ VN nhưng thiếu múi giờ -> bị hiểu nhầm là giờ UTC (lệch +7h)
-            ts -= 7 * 3600
-            if ts > time.time() + 600:
-                ts = int(time.time())
         if is_gnews:
             src = e.get("source") or {}
             src_title = src.get("title", "") if hasattr(src, "get") else ""
@@ -1808,11 +1847,15 @@ def _fetch_feed(url):
             dom = domain_of(link)
             source = SOURCE_NAMES.get(dom) or SOURCE_NAMES.get(domain_of(url)) or feed_title or dom
             desc = strip_html(e.get("summary", ""))[:600]
-        items.append({
+        item = {
             "id": hashlib.sha1(link.encode()).hexdigest()[:16],
             "title": title, "link": link, "desc": desc, "source": source,
-            "domain": dom, "ts": ts, "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
-        })
+            "domain": dom, "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
+        }
+        # Giờ đăng chính xác -> dùng. Chỉ có ngày (feedparser tự gán 00:00), thiếu ngày giờ, sai hoặc ở tương lai vô lý
+        # -> lấy lúc bot phát hiện (lần đầu, lưu bền). Không đoán múi giờ, không sửa -7h.
+        stamp_feed_time(item, url, raw_time, ts, scan_now)
+        items.append(item)
     mark_ok(url, item_count=len(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
                         "items": items, "at": time.time()}
@@ -1941,12 +1984,21 @@ def feed_lag_hours(item):
     return 0
 
 
+def effective_ts(item):
+    """Mốc dùng để tính tuổi tin: effective_published_at (nếu có), không thì ts (tin cũ trong hàng đợi/state)."""
+    eff = item.get("effective_published_at")
+    if isinstance(eff, (int, float)) and not isinstance(eff, bool):
+        return eff
+    return item["ts"]
+
+
 def fresh(item, now, max_age=None):
-    if item["ts"] is None:
+    ts = effective_ts(item)
+    if ts is None:
         return True
-    if item["ts"] > now + 600:
+    if ts > now + 600:
         return False
-    age = now - item["ts"]
+    age = now - ts
     if item.get("timestamp_type") == "gdelt_seen":
         # GDELT: ts là lúc chỉ mục thấy bài lần đầu, không phải giờ xuất bản -> giới hạn tuổi chặt hơn, không nới theo
         # độ trễ feed / tin đêm / bắt bù (bài cũ mới được chỉ mục không bị coi là tin mới).
@@ -1959,11 +2011,12 @@ def fresh(item, now, max_age=None):
         return True
     # Bắt bù: nguồn chính thức đăng trong lúc bot nghỉ (sau phiên trước kết thúc) vẫn được nhận, tối đa CATCHUP_MAX_HOURS giờ.
     last_end = STATE.get("last_end", 0)
-    ok = bool(item.get("official") and last_end and item["ts"] >= last_end - 600
+    ok = bool(item.get("official") and last_end and ts >= last_end - 600
               and age <= CATCHUP_MAX_HOURS * 3600)
     if not ok:
         STALE_DROPPED["n"] += 1
-        trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=MAX_AGE_HOURS)
+        trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=MAX_AGE_HOURS,
+              basis=item.get("time_basis"), tflags=item.get("time_flags"))
         if item.get("official") and STALE_DROPPED["n"] <= 30:   # bài chính thức bị bỏ vì quá tuổi: ghi lại để truy vết (không ghi nguồn thường cho đỡ ồn)
             log.info("BỊ BỎ | quá tuổi %.1fh | %s | %s", age / 3600, item.get("source", "?"), _sk(str(item.get("title", "")))[:100])
     return ok

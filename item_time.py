@@ -1,0 +1,204 @@
+"""Thời điểm đăng hiệu lực của tin (không gọi mạng, không gọi AI).
+
+Quy tắc thống nhất cho MỌI nguồn (RSS/Atom, Google News, trang web, proxy/API, Telegram, GDELT):
+
+1. Ngày + giờ + múi giờ xác định được  -> published_at = thời điểm đó, effective = published_at.
+2. Chỉ có ngày (không có giờ)           -> effective = thời điểm bot phát hiện (không tự gán 00:00).
+3. Không có ngày giờ                    -> effective = thời điểm bot phát hiện.
+4. Dữ liệu sai / không phân tích được / ở tương lai vô lý -> effective = thời điểm bot phát hiện + ghi cờ lỗi.
+
+Các trường trên mỗi tin:
+- published_at            : giờ đăng do NGUỒN cung cấp (epoch giây) hoặc None. Không bao giờ là giờ suy diễn.
+- published_raw           : chuỗi thời gian gốc của nguồn (phục vụ kiểm toán), hoặc None.
+- discovered_at           : lúc bot thu thập được bài trong lần quét hiện tại.
+- first_discovered_at     : lúc bot phát hiện bài LẦN ĐẦU (lưu bền); chỉ có khi nguồn không cho giờ đăng chính xác.
+                            Dùng để nhiều lần quét/cache cùng một bài không làm mới tuổi tin (T11).
+- effective_published_at  : mốc dùng để tính tuổi tin. `ts` được đặt bằng đúng giá trị này (tương thích ngược).
+- time_basis              : "source" | "discovered" | "discovered_bounded" | "gdelt_index_seen" | "state_first_seen".
+- time_flags              : danh sách cờ (date_only, midnight_placeholder, no_time, invalid_time, future_time, tz_assumed_utc...).
+
+Biên an toàn cho tin chỉ có ngày: nếu NGÀY đó đã trôi qua hẳn (kể cả múi giờ chậm nhất UTC-12) thì bài chắc chắn
+đã đăng trước mốc đó, nên effective = min(thời điểm phát hiện, hết ngày đó theo múi giờ chậm nhất). Nhờ vậy bài chỉ có
+ngày NHƯNG đã cũ nhiều ngày không biến thành tin mới chỉ vì bot mới thấy nó. Bài ghi ngày hôm nay vẫn lấy
+thời điểm phát hiện (ví dụ 09/12 phát hiện lúc 15:30 -> 15:30 ngày 09/12).
+"""
+import email.utils
+import re
+from datetime import UTC, datetime, timedelta
+
+FUTURE_TOLERANCE_SEC = 600          # lệch đồng hồ cho phép: giờ đăng > bây giờ + 10 phút là bất hợp lý
+LATEST_TZ_OFFSET_SEC = -12 * 3600   # múi giờ chậm nhất (UTC-12): cận trên của giờ đăng thật khi chỉ có ngày
+
+_TIME_RE = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])")
+_TZ_RE = re.compile(r"(?:^|[\s\d.])(Z|UTC|GMT|UT|[ECMP][SD]T|[+-]\d{2}:?\d{2})(?![A-Za-z])")
+_OFFSET_RE = re.compile(r"(?:^|[\s\d.])([+-])(\d{2}):?(\d{2})(?!\d)")
+_PM_RE = re.compile(r"\b([ap])\.?m\b", re.IGNORECASE)
+
+
+def _offset_seconds(tail):
+    """Độ lệch UTC (giây) nếu chuỗi ghi rõ dạng +hh:mm; Z/UTC/GMT = 0; không rõ -> None."""
+    m = _OFFSET_RE.search(tail)
+    if m:
+        sign = -1 if m.group(1) == "-" else 1
+        return sign * (int(m.group(2)) * 3600 + int(m.group(3)) * 60)
+    if re.search(r"(?:^|[\s\d.])(Z|UTC|GMT|UT)(?![A-Za-z])", tail):
+        return 0
+    return None
+
+
+def parse_raw_datetime(raw):
+    """Phân tích chuỗi thời gian thô thành epoch giây (UTC) hoặc None. Không tự đoán múi giờ cho chuỗi
+    thiếu múi giờ: chuỗi như vậy được tính là UTC (đúng như feedparser) và được cờ tz_assumed_utc báo ở classify()."""
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        tup = email.utils.parsedate_tz(s)
+        if tup is not None and tup[0] >= 1970:
+            offset = tup[9] or 0
+            return int(email.utils.mktime_tz(tup[:9] + (offset,)))
+    except (TypeError, ValueError, OverflowError, IndexError):
+        pass
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00") if s.endswith("Z") else s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return int(dt.timestamp())
+
+
+def classify(raw, parsed_ts=None, precise=False):
+    """Phân loại chuỗi thời gian của nguồn.
+
+    Trả về dict:
+      kind: "exact" | "date_only" | "none" | "invalid"
+      ts: epoch giây (chỉ khi kind == "exact")
+      date_ts: epoch giây lúc 00:00 UTC của ngày ghi trong nguồn (chỉ khi kind == "date_only")
+      end_of_day_latest: cận trên của giờ đăng thật khi chỉ có ngày (chỉ khi kind == "date_only")
+      flags: list cờ
+      raw: chuỗi gốc đã cắt gọn hoặc None
+    `parsed_ts` là kết quả của bộ phân tích có sẵn (vd feedparser) nếu có; dùng để biết ngày khi chuỗi lạ.
+    `precise=True` cho nguồn luôn cho giờ chính xác đến giây (Telegram): 00:00:00 là giờ thật, không phải giờ giả.
+    """
+    s = None if raw is None else str(raw).strip()
+    out = {"kind": "none", "ts": None, "flags": [], "raw": s[:120] if s else None}
+    if not s:
+        if parsed_ts is not None:
+            # bộ phân tích có giờ nhưng không còn chuỗi gốc để kiểm: giữ hành vi cũ (tin cậy bộ phân tích)
+            out.update(kind="exact", ts=int(parsed_ts))
+            out["flags"].append("raw_missing")
+        else:
+            out["flags"].append("no_time")
+        return out
+    ts = int(parsed_ts) if parsed_ts is not None else parse_raw_datetime(s)
+    if ts is None:
+        out.update(kind="invalid")
+        out["flags"].append("invalid_time")
+        return out
+    m = _TIME_RE.search(s)
+    if not m:
+        # có ngày nhưng không có giờ: bộ phân tích (feedparser...) đã tự gán 00:00 UTC -> bỏ giờ giả đó
+        day = datetime.fromtimestamp(ts, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        out.update(kind="date_only", date_ts=int(day.timestamp()),
+                   end_of_day_latest=int((day + timedelta(days=1)).timestamp()) - LATEST_TZ_OFFSET_SEC)
+        out["flags"].append("date_only")
+        return out
+    hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    pm = _PM_RE.search(s[m.end():])
+    if pm and hh == 12:
+        hh = 0 if pm.group(1).lower() == "a" else 12
+    elif pm and pm.group(1).lower() == "p" and hh < 12:
+        hh += 12
+    tail = s[m.end():]
+    has_tz = bool(_TZ_RE.search(tail))
+    if hh == 0 and mm == 0 and ss == 0 and not precise:
+        # 00:00:00 đúng từng giây: dấu hiệu CMS chỉ lưu ngày rồi điền giờ giả -> coi như chỉ có ngày
+        offset = _offset_seconds(tail) if has_tz else 0
+        local_midnight = ts + (offset or 0)
+        day = datetime.fromtimestamp(local_midnight, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        if has_tz and offset is not None:
+            end_latest = int((day + timedelta(days=1)).timestamp()) - offset
+        else:
+            end_latest = int((day + timedelta(days=1)).timestamp()) - LATEST_TZ_OFFSET_SEC
+        out.update(kind="date_only", date_ts=int(day.timestamp()), end_of_day_latest=end_latest)
+        out["flags"] += ["date_only", "midnight_placeholder"]
+        return out
+    out.update(kind="exact", ts=ts)
+    if not has_tz:
+        out["flags"].append("tz_assumed_utc")   # nguồn thiếu múi giờ; bộ phân tích xử lý như UTC (hành vi cũ, không đoán thêm)
+    return out
+
+
+def resolve(src, discovered_at, first_discovered_at=None):
+    """Áp dụng quy tắc ưu tiên. `src` là kết quả classify(). Trả về dict các trường thời gian của tin."""
+    disc = float(discovered_at)
+    base = float(first_discovered_at) if first_discovered_at is not None else disc
+    base = min(base, disc)
+    flags = list(src.get("flags") or [])
+    res = {"published_at": None, "published_raw": src.get("raw"), "discovered_at": disc}
+    kind = src.get("kind")
+    if kind == "exact":
+        ts = float(src["ts"])
+        if ts > disc + FUTURE_TOLERANCE_SEC:
+            # giờ đăng ở tương lai vô lý: không tin, không sửa múi giờ; dùng lúc phát hiện và ghi lỗi dữ liệu
+            flags.append("future_time")
+            res.update(effective_published_at=base, time_basis="discovered")
+        else:
+            res.update(published_at=ts, effective_published_at=ts, time_basis="source")
+    elif kind == "date_only":
+        eff, basis = base, "discovered"
+        bound = src.get("end_of_day_latest")
+        if bound is not None and bound < base:
+            eff, basis = float(bound), "discovered_bounded"   # ngày đã qua hẳn: bài chắc chắn không mới hơn mốc này
+            flags.append("date_only_past_day")
+        res.update(effective_published_at=eff, time_basis=basis)
+    else:
+        res.update(effective_published_at=base, time_basis="discovered")
+    if res["time_basis"] != "source" and first_discovered_at is not None:
+        res["first_discovered_at"] = base
+    res["time_flags"] = flags
+    return res
+
+
+def apply(item, fields):
+    """Ghi các trường thời gian vào tin; `ts` = effective_published_at để mọi chỗ dùng ts vẫn đúng."""
+    item.update(fields)
+    item["ts"] = fields["effective_published_at"]
+    return item
+
+
+def stamp_feed_entry(item, raw, parsed_ts, discovered_at, first_discovered_at=None, precise=False):
+    """RSS/Atom/Google News/proxy/Telegram: phân loại chuỗi thời gian của nguồn rồi gán trường cho tin."""
+    return apply(item, resolve(classify(raw, parsed_ts, precise), discovered_at, first_discovered_at))
+
+
+def stamp_state_first_seen(item, first_seen_ts, discovered_at, bootstrap=False):
+    """Nguồn không có giờ đăng (trang web theo dõi bằng sổ link): mốc là LẦN ĐẦU bot thấy link, lưu bền trong state.
+    Không lấy lúc quét hiện tại để cùng một link không 'mới lại' mỗi vòng quét (T11)."""
+    flags = ["no_time"] + (["bootstrap_backdated"] if bootstrap else [])
+    fields = {"published_at": None, "published_raw": None, "discovered_at": float(discovered_at),
+              "first_discovered_at": int(first_seen_ts), "effective_published_at": int(first_seen_ts),
+              "time_basis": "state_first_seen", "time_flags": flags}
+    return apply(item, fields)
+
+
+def stamp_index_seen(item, seen_ts, discovered_at):
+    """GDELT: seendate là lúc CHỈ MỤC thấy bài, không phải giờ xuất bản. Giữ nguyên làm mốc tuổi (chặt hơn, xem
+    GDELT_MAX_AGE_HOURS) và KHÔNG thay bằng lúc bot quét, để bài cũ mới được chỉ mục không thành tin mới."""
+    fields = {"published_at": None, "published_raw": None, "discovered_at": float(discovered_at),
+              "effective_published_at": float(seen_ts), "time_basis": "gdelt_index_seen",
+              "time_flags": ["index_seen_not_published"]}
+    return apply(item, fields)
+
+
+__all__ = [
+    "FUTURE_TOLERANCE_SEC",
+    "apply",
+    "classify",
+    "parse_raw_datetime",
+    "resolve",
+    "stamp_feed_entry",
+    "stamp_index_seen",
+    "stamp_state_first_seen",
+]
