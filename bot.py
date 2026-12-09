@@ -2542,6 +2542,37 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
 
 CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh", "Hun Manet", "Hun Sen"]
 
+# Neo Khmer có chọn lọc cho truy vấn smart Campuchia. Chỉ dùng với báo Khmer đã biết
+# và vẫn chuyển ứng viên qua AI relevance; không mở cổng cho mọi bài tiếng Khmer.
+# Mỗi phần tử là một mẫu AND (+), tránh cho từ đơn như "quân đội", "kinh tế"
+# hoặc tên nước kéo tin quốc tế/đời sống không liên quan vào hàng đợi AI.
+CAMBODIA_KH_PATTERNS = [
+    # Lãnh đạo cấp cao / cứu công dân khỏi mạng lưới lừa đảo, tuyển mộ chiến sự
+    "ហ៊ុន ម៉ាណែត + អ៊ុយក្រែន", "ហ៊ុន ម៉ាណែត + បោកបញ្ឆោត",
+    "ឯកអគ្គរដ្ឋទូត + រុស្ស៊ី + អ៊ុយក្រែន",
+    # Biên giới, quốc phòng và tập trận
+    "សាធារណការ + ព្រំដែន", "ព្រំដែន + កម្ពុជា",
+    "ហ៊ុន សែន + អាវុធ", "សមយុទ្ធ + កងទ័ពជើងទឹក",
+    "រុស្ស៊ី + អ៊ុយក្រែន + ពលរដ្ឋកម្ពុជា",
+    # Chính sách thương mại / tài chính và đầu tư công nghiệp cấp quốc gia
+    "ពន្ធគយ + កម្ពុជា", "វង្សី វិស្សុត + វិនិយោគ",
+
+    # Dự án hợp tác quốc tế quy mô lớn gắn trực tiếp với Phnom Penh
+    "សហភាពអឺរ៉ុប + ទឹកស្អាត",
+    # Diễn biến đối ngoại, lừa đảo tuyển mộ công dân và chính sách kinh tế cấp quốc gia
+    "មេខ្យល់ + រុស្ស៊ី",
+    "សេចក្តីថ្លែងការណ៍រួម + គូឡាឡាំពួ",
+    "សំណល់បរិក្ខារអគ្គិសនី + នាំចូល",
+    "ពន្ធដារ + ចំណូល",
+    "ហ៊ុន សែន + ប្រទេសអភិវឌ្ឍន៍តិចតួច", "ហ៊ុន សែន + សាច់ប្រាក់",
+    "ហ៊ុន ម៉ាណែត + សន្តិសុខអាកាសចរណ៍",
+    "សន្តិសុខអាកាសចរណ៍ + អាទិភាព",
+    "ផ្អាក + សាច់បង្កក",
+    "វង្សី វិស្សុត + សិង្ហបុរី",
+
+]
+CAMBODIA_KH_CHANNELS = {"kiripostkhmer", "freshnewsasia"}
+
 
 def en_anchors(en_terms):
     """Từ neo chung của các cụm tiếng Anh do AI sinh (vd 'Cambodia politics', 'Cambodia military' -> 'Cambodia').
@@ -2570,6 +2601,19 @@ def cambodia_en_outlet(it):
     return bool(m and m.group(1).lower() in CAMBODIA_EN_CHANNELS)
 
 
+def cambodia_kh_anchor_match(kw, x, it, text):
+    """Neo Khmer cho truy vấn smart Campuchia trên báo Khmer đã biết; AI vẫn lọc liên quan."""
+    if not x.get("smart") or "campuchia" not in unaccent(kw).lower():
+        return False
+    if it.get("vn") or it.get("lang") != "km":
+        return False
+    if item_tier(it) != 2:
+        m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
+        if not (m and m.group(1).lower() in CAMBODIA_KH_CHANNELS):
+            return False
+    return any(keyword_match(pattern, text) for pattern in CAMBODIA_KH_PATTERNS)
+
+
 def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
     res = []
     x = kw_expansion(kw)
@@ -2585,6 +2629,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
             text = it["title"] + " " + it["desc"]
             if (item_tier(it) == 1      # nguồn chính thức: không chặn bằng chữ, để AI (ai_relevant) quyết định
                     or (x.get("smart") and cambodia_en_outlet(it))   # báo Anh ngữ chuyên Campuchia: chỉ với từ khóa 'smart' (cụm chủ đề do AI mở rộng), từ khóa thường vẫn phải khớp chữ
+                    or cambodia_kh_anchor_match(kw, x, it, text)
                     or any(keyword_match(v, text) for v in vi_all)
                     or (not it["vn"] and en and keyword_match(en, text))
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))
