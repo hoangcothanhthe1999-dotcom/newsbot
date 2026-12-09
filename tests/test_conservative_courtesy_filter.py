@@ -149,7 +149,7 @@ def test_red_cross_security_and_border_reporting_is_not_hard_dropped(bot, title)
 
 
 def test_golden_sets_have_stable_unique_ids_and_expected_sizes():
-    expected = {"golden_set.jsonl": 59, "golden_holdout.jsonl": 10}
+    expected = {"golden_set.jsonl": 65, "golden_holdout.jsonl": 10}
     for filename, expected_count in expected.items():
         path = os.path.join(ROOT, "golden", filename)
         with open(path, encoding="utf-8") as handle:
