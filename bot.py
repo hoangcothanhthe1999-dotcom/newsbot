@@ -4025,9 +4025,21 @@ def is_generic_recruitment_warning(it):
     return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+_IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
+_IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
+
+
+def is_image_only_item(it):
+    """Mục chỉ là tệp ảnh (link .jpg/.png... hoặc tiêu đề dạng 'Image 16: ...' lấy từ ảnh trang chủ), không phải bài tin."""
+    link = str(it.get("real_link") or it.get("link") or "").strip()
+    return bool(_IMAGE_URL_RE.search(link) or _IMAGE_TITLE_RE.match(str(it.get("title", ""))))
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
+    if is_image_only_item(it):
+        return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if tag != CAMBO_TAG:
         return None
     if is_out_of_scope_cambo_content(it):
