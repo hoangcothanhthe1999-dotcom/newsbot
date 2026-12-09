@@ -166,3 +166,18 @@ def test_adb_date_only_same_day_article_is_not_marked_too_old(bot, monkeypatch):
           "desc": "", "link": "https://www.adb.org/news/adb-approves-30-million-financing",
           "ts": published_day, "official": True}
     assert bot.fresh(it, now) is True
+
+
+def test_cambodian_nationals_recruited_for_russian_military_are_kept(bot):
+    it = item(
+        "Eight Cambodians identified as Russian military recruits; "
+        "experts warn of deadly frontline"
+    )
+    assert bot.fallback_ok(it) is True
+    assert bot.fallback_decision(it) == "KEEP"
+
+
+def test_foreign_military_recruitment_without_cambodia_link_is_dropped(bot):
+    it = item("Eight Nepalese identified as Russian military recruits on the frontline")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
