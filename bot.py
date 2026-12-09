@@ -4366,6 +4366,14 @@ def drop_irrelevant(entries, review_candidates=None):
     return kept, dropped
 
 
+def _note_dedupe_unavailable(batch):
+    """AI không chấm được trùng sự kiện cho lô này: tin vẫn được giữ (như cũ) nhưng ghi dấu vết để không im lặng."""
+    log.warning("ai_dedupe: AI không trả kết quả hợp lệ cho %d tin, giữ nguyên cả lô (không chấm trùng sự kiện)", len(batch))
+    SESSION_STATS["ai_dedupe_fail"] = SESSION_STATS.get("ai_dedupe_fail", 0) + len(batch)
+    for _it, _tags in batch:
+        trace("ai_dedupe", "skipped", "ai_dedupe_unavailable", _it)
+
+
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
@@ -4392,6 +4400,10 @@ def ai_dedupe(entries, sent_titles):
                   'Với tin trùng, ghi thêm "of" là mã tin nó trùng (vd "A3" hoặc "B1").\n'
                   'Trả JSON: [{"i": 1, "dup": false}, {"i": 2, "dup": true, "of": "A3"}, ...]')
         data = ai_json(gemini(prompt))
+        if not isinstance(data, list):
+            data = ai_json(gemini(prompt))     # thử lại 1 lần: kết quả rỗng/sai định dạng thì cả lô bị giữ nguyên (fail-open)
+        if not isinstance(data, list):
+            _note_dedupe_unavailable(entries[i:i + 30])
         dups = {}
         try:
             for d in data or []:
