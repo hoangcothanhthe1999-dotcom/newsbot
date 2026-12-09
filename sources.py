@@ -291,6 +291,10 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Bộ Thông tin – cổng thông tin hiện hành", "url": "https://info.gov.kh/"},
     {"name": "Bộ Thương mại", "url": "https://www.moc.gov.kh/"},
     {"name": "Hội đồng Phát triển Campuchia (CDC)", "url": "https://www.cdc.gov.kh/"},
+    # 09/12/2026: trang chủ CDC chỉ liệt kê 3 bài chọn lọc và có lúc đọc 0 bài ("0 bài trên trang chủ"), nên bản tin
+    # đầu tư tháng 11 (đăng 09/12, chỉ ảnh + tiêu đề Khmer) không vào bot. Trang danh sách /recent-news/ liệt kê đủ bài
+    # mới; robots.txt CDC chỉ chặn /wp-admin/. Giữ trang chủ làm đường thứ hai.
+    {"name": "Hội đồng Phát triển Campuchia (CDC) – tin mới", "url": "https://cdc.gov.kh/recent-news/"},
     {"name": "Quốc hội Campuchia", "url": "https://en.nac.org.kh/"},
     {"name": "Thượng viện Campuchia", "url": "https://www.senate.gov.kh/"},
     {"name": "ODC – tổng hợp thông cáo các bộ (thay cho MEF bị chặn)", "url": "https://opendevelopmentcambodia.net/en/public_announcement_source/government"},
