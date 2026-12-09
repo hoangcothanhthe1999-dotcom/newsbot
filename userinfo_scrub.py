@@ -27,6 +27,8 @@ _HOST_TAIL = frozenset("/?# \t\r\n\"'<>),;]}")
 _AT = re.compile("@")
 _COLON = re.compile(":")
 _TOKEN_END = re.compile(r"[\s\"'<>]")         # str.isspace() or a quote/angle bracket
+_AUTH_END = re.compile(r"[/?#]")
+_QUERY_START = re.compile(r"[?#]")
 _USER_BAD = re.compile(r"[\s/?#@\"'<>]")
 _SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.\-]")
 # Kept for bot.py's legacy compatibility imports; stripping is handled by the parser below.
@@ -150,6 +152,8 @@ class _Scan:
         self.ats = [m.start() for m in _AT.finditer(text)]
         self.colons = [m.start() for m in _COLON.finditer(text)]
         self.stops = [m.start() for m in _TOKEN_END.finditer(text)]
+        self.slashes = [m.start() for m in _AUTH_END.finditer(text)]
+        self.queries = [m.start() for m in _QUERY_START.finditer(text)]
         self._next = {}
 
     @staticmethod
@@ -161,6 +165,16 @@ class _Scan:
         """First whitespace or quote/angle bracket at or after ``i`` (where every original scan stopped)."""
         k = bisect.bisect_left(self.stops, i)
         return self.stops[k] if k < len(self.stops) else self.n
+
+    def authority_end(self, i):
+        """R17-3: end of the URL authority that starts at ``i``: the first '/', '?' or '#', or the token end."""
+        k = bisect.bisect_left(self.slashes, i)
+        end = self.token_end(i)
+        return self.slashes[k] if k < len(self.slashes) and self.slashes[k] < end else end
+
+    def query_start(self, lo, hi):
+        """First '?' or '#' in [lo, hi), or -1: from there a URL's text is query/fragment, not path."""
+        return self._first(self.queries, lo, hi)
 
     def find_at(self, lo, hi):
         return self._first(self.ats, lo, hi)
@@ -268,17 +282,27 @@ def _scheme_matches(text):
 
 def _strip_userinfo(text):
     scan = _Scan(text)
-    spans, ranges = [], []
+    spans, blocked = [], []
     for scheme in _scheme_matches(text):
         start = scheme.end()
-        url_end = scan.token_end(start)
-        if ranges and scheme.start() <= ranges[-1][1]:
-            ranges[-1][1] = max(ranges[-1][1], url_end)
-        else:
-            ranges.append([scheme.start(), url_end])
         end = _scheme_credential_end(scan, start)
         if end is not None:
             spans.append((start, end))
+        # R17-3: a schemeless candidate is closed off inside the URL's own authority (the scheme scan above covers it)
+        # and inside its query/fragment (GD13-E: "?e=x:y@z.com" is not userinfo); its PATH is open, so
+        # "http://x.com/p;g:h@i.com" loses "g:h@" like "x.com/p g:h@i.com" does.
+        url_end = scan.token_end(start)
+        auth_end = scan.authority_end(start if end is None else end)
+        blocked.append((scheme.start(), auth_end))
+        query = scan.query_start(auth_end, url_end)
+        if query >= 0:
+            blocked.append((query, url_end))
+    ranges = []
+    for lo, hi in sorted(blocked):
+        if ranges and lo <= ranges[-1][1]:
+            ranges[-1][1] = max(ranges[-1][1], hi)
+        else:
+            ranges.append([lo, hi])
     range_starts = [r[0] for r in ranges]
     for candidate in _SCHEMELESS_START.finditer(text):
         k = bisect.bisect_right(range_starts, candidate.start()) - 1
