@@ -14,20 +14,20 @@ Các trường trên mỗi tin:
 - first_discovered_at     : lúc bot phát hiện bài LẦN ĐẦU (lưu bền); chỉ có khi nguồn không cho giờ đăng chính xác.
                             Dùng để nhiều lần quét/cache cùng một bài không làm mới tuổi tin (T11).
 - effective_published_at  : mốc dùng để tính tuổi tin. `ts` được đặt bằng đúng giá trị này (tương thích ngược).
-- time_basis              : "source" | "discovered" | "discovered_bounded" | "gdelt_index_seen" | "state_first_seen".
+- time_basis              : "source" | "discovered" | "date_noon" | "gdelt_index_seen" | "state_first_seen".
 - time_flags              : danh sách cờ (date_only, midnight_placeholder, no_time, invalid_time, future_time, tz_assumed_utc...).
 
-Biên an toàn cho tin chỉ có ngày: nếu NGÀY đó đã trôi qua hẳn (kể cả múi giờ chậm nhất UTC-12) thì bài chắc chắn
-đã đăng trước mốc đó, nên effective = min(thời điểm phát hiện, hết ngày đó theo múi giờ chậm nhất). Nhờ vậy bài chỉ có
-ngày NHƯNG đã cũ nhiều ngày không biến thành tin mới chỉ vì bot mới thấy nó. Bài ghi ngày hôm nay vẫn lấy
-thời điểm phát hiện (ví dụ 09/12 phát hiện lúc 15:30 -> 15:30 ngày 09/12).
+Tin chỉ có ngày (múi giờ không quan trọng): nếu NGÀY đó đã trước ngày bot phát hiện (tính theo giờ VN) thì coi bài
+đăng lúc 12:00 ngày đó; nếu là ngày phát hiện (hôm nay) hoặc sau đó thì lấy thời điểm phát hiện (ví dụ 09/12 phát hiện lúc
+15:30 -> 15:30 ngày 09/12). Nhờ vậy bài chỉ có ngày nhưng đã cũ không biến thành tin mới.
 """
 import email.utils
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 FUTURE_TOLERANCE_SEC = 600          # lệch đồng hồ cho phép: giờ đăng > bây giờ + 10 phút là bất hợp lý
-LATEST_TZ_OFFSET_SEC = -12 * 3600   # múi giờ chậm nhất (UTC-12): cận trên của giờ đăng thật khi chỉ có ngày
+VN_TZ = timezone(timedelta(hours=7))   # ngày của tin chỉ có ngày được so với ngày phát hiện theo giờ VN (múi giờ nguồn bỏ qua)
+DATE_ONLY_NOON_HOUR = 12               # ngày đã cũ -> coi là 12:00 ngày đó
 
 _TIME_RE = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])")
 _TZ_RE = re.compile(r"(?:^|[\s\d.])(Z|UTC|GMT|UT|[ECMP][SD]T|[+-]\d{2}:?\d{2})(?![A-Za-z])")
@@ -74,8 +74,7 @@ def classify(raw, parsed_ts=None, precise=False):
     Trả về dict:
       kind: "exact" | "date_only" | "none" | "invalid"
       ts: epoch giây (chỉ khi kind == "exact")
-      date_ts: epoch giây lúc 00:00 UTC của ngày ghi trong nguồn (chỉ khi kind == "date_only")
-      end_of_day_latest: cận trên của giờ đăng thật khi chỉ có ngày (chỉ khi kind == "date_only")
+      date: ngày ghi trong nguồn, dạng "YYYY-MM-DD" (chỉ khi kind == "date_only")
       flags: list cờ
       raw: chuỗi gốc đã cắt gọn hoặc None
     `parsed_ts` là kết quả của bộ phân tích có sẵn (vd feedparser) nếu có; dùng để biết ngày khi chuỗi lạ.
@@ -99,9 +98,7 @@ def classify(raw, parsed_ts=None, precise=False):
     m = _TIME_RE.search(s)
     if not m:
         # có ngày nhưng không có giờ: bộ phân tích (feedparser...) đã tự gán 00:00 UTC -> bỏ giờ giả đó
-        day = datetime.fromtimestamp(ts, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        out.update(kind="date_only", date_ts=int(day.timestamp()),
-                   end_of_day_latest=int((day + timedelta(days=1)).timestamp()) - LATEST_TZ_OFFSET_SEC)
+        out.update(kind="date_only", date=datetime.fromtimestamp(ts, UTC).date().isoformat())
         out["flags"].append("date_only")
         return out
     hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
@@ -115,13 +112,8 @@ def classify(raw, parsed_ts=None, precise=False):
     if hh == 0 and mm == 0 and ss == 0 and not precise:
         # 00:00:00 đúng từng giây: dấu hiệu CMS chỉ lưu ngày rồi điền giờ giả -> coi như chỉ có ngày
         offset = _offset_seconds(tail) if has_tz else 0
-        local_midnight = ts + (offset or 0)
-        day = datetime.fromtimestamp(local_midnight, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        if has_tz and offset is not None:
-            end_latest = int((day + timedelta(days=1)).timestamp()) - offset
-        else:
-            end_latest = int((day + timedelta(days=1)).timestamp()) - LATEST_TZ_OFFSET_SEC
-        out.update(kind="date_only", date_ts=int(day.timestamp()), end_of_day_latest=end_latest)
+        written = datetime.fromtimestamp(ts + (offset or 0), UTC).date()   # ngày như nguồn viết
+        out.update(kind="date_only", date=written.isoformat())
         out["flags"] += ["date_only", "midnight_placeholder"]
         return out
     out.update(kind="exact", ts=ts)
@@ -148,9 +140,14 @@ def resolve(src, discovered_at, first_discovered_at=None):
             res.update(published_at=ts, effective_published_at=ts, time_basis="source")
     elif kind == "date_only":
         eff, basis = base, "discovered"
-        bound = src.get("end_of_day_latest")
-        if bound is not None and bound < base:
-            eff, basis = float(bound), "discovered_bounded"   # ngày đã qua hẳn: bài chắc chắn không mới hơn mốc này
+        try:
+            day = datetime.fromisoformat(str(src.get("date"))).date()
+        except ValueError:
+            day = None
+        if day is not None and day < datetime.fromtimestamp(base, VN_TZ).date():
+            # ngày đã cũ (trước ngày phát hiện): coi là 12:00 ngày đó, không biến bài cũ thành tin mới
+            noon = datetime(day.year, day.month, day.day, DATE_ONLY_NOON_HOUR, tzinfo=VN_TZ).timestamp()
+            eff, basis = min(noon, base), "date_noon"
             flags.append("date_only_past_day")
         res.update(effective_published_at=eff, time_basis=basis)
     else:

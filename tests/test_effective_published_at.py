@@ -169,8 +169,8 @@ def test_t07_old_exact_post_discovered_late_stays_old(bot, monkeypatch):
 
 def test_t07_old_date_only_post_is_not_turned_into_new(bot, monkeypatch):
     it = scan(bot, monkeypatch, atom_date_only("2026-12-04"))[0]            # chỉ có ngày 04/12, bot thấy 09/12
-    assert it["time_basis"] == "discovered_bounded" and "date_only_past_day" in it["time_flags"]
-    assert it["effective_published_at"] < NOW - 3 * 24 * H
+    assert it["time_basis"] == "date_noon" and "date_only_past_day" in it["time_flags"]
+    assert it["effective_published_at"] == vn(4, 12)                       # ngày đã cũ -> 12:00 ngày đó
     assert bot.fresh(it, NOW, 12) is False
 
 
@@ -180,11 +180,16 @@ def test_t08_new_post_without_time_is_not_dropped(bot, monkeypatch):
     assert all(i["effective_published_at"] == NOW for i in items)
 
 
-def test_date_only_yesterday_in_unknown_zone_is_still_possibly_new():
-    # ngày 08/12 phát hiện sáng 09/12 07:00 UTC: ở múi giờ UTC-12 bài có thể mới đăng -> dùng lúc phát hiện
-    disc = datetime(2026, 12, 9, 7, tzinfo=timezone.utc).timestamp()
-    res = item_time.resolve(item_time.classify("2026-12-08"), disc)
-    assert res["effective_published_at"] == disc and res["time_basis"] == "discovered"
+def test_date_only_past_day_is_noon_and_today_is_discovery_time():
+    disc = vn(9, 15, 30)
+    past = item_time.resolve(item_time.classify("2026-12-08"), disc)       # hôm qua -> 12:00 ngày 08/12
+    assert past["effective_published_at"] == vn(8, 12) and past["time_basis"] == "date_noon"
+    today = item_time.resolve(item_time.classify("2026-12-09"), disc)      # hôm nay -> lúc phát hiện
+    assert today["effective_published_at"] == disc and today["time_basis"] == "discovered"
+    ahead = item_time.resolve(item_time.classify("2026-12-10"), disc)      # ngày tương lai -> lúc phát hiện
+    assert ahead["effective_published_at"] == disc
+    zone = item_time.resolve(item_time.classify("Tue, 08 Dec 2026 00:00:00 -0500"), disc)   # múi giờ không quan trọng
+    assert zone["effective_published_at"] == vn(8, 12)
 
 
 # ---------- Telegram / GDELT / proxy / trang web / GDCE ----------
