@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - uses: actions/setup-python@v7
@@ -50,6 +50,14 @@ jobs:
             exit 1
           fi
           python eval_golden.py --min-recall 1.0 --min-precision 0.9
+
+      - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
+        if: ${{ !cancelled() && inputs.run_live_ai == true }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python scripts/eval_dedupe.py
+          python scripts/eval_dedupe.py --batch
 
       - name: Live AI evaluation not requested
         if: inputs.run_live_ai != true
