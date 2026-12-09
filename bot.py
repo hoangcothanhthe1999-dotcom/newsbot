@@ -125,7 +125,9 @@ CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đ
 # Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
 # (kiểm 01/12/2026 trên log 11 phiên: giờ VN của bài = giờ UTC lúc bài hiện trong feed), nên mọi bài AKP vừa được bot thấy
 # đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
-FEED_LAG_HOURS = {"akp.gov.kh": 8}
+# ADB country-office news pages often expose publication date without a time; the parser anchors it at 00:00.
+# Allow one calendar day for this date-only feed so a same-day financing announcement is not dropped as >6h old.
+FEED_LAG_HOURS = {"akp.gov.kh": 8, "adb.org": 18}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
@@ -4121,7 +4123,11 @@ def is_ceremonial_leader_item(it):
 
 FALLBACK_CAMBODIA_MARKERS = (
     "cambodia", "cambodian", "campuchia", "khmer", "phnom penh", "hun manet", "hun sen",
-    "funan techo", "ardb",
+    "funan techo", "ardb", "siem reap", "battambang", "kampong cham", "kampong speu",
+    "sihanoukville", "preah sihanouk", "bavet", "poipet", "svay rieng", "kandal", "takeo",
+    "pursat", "kampot", "kep", "mondulkiri", "ratanakiri", "stung treng", "preah vihear",
+    "oddar meanchey", "banteay meanchey", "kratie", "tbong khmum", "prey veng", "kampong thom",
+    "koh kong", "pailin", "សៀមរាប", "បាត់ដំបង", "កំពង់ចាម", "កំពង់ស្ពឺ", "ព្រះសីហនុ", "បាវិត", "ប៉ោយប៉ែត",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
@@ -4135,6 +4141,13 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
     # Kinh tế Khmer: gạo, xuất khẩu, thương mại, an ninh lương thực (AI hỏng vẫn giữ)
     "នាំចេញ", "អង្ករ", "ស្រូវ", "ពាណិជ្ជកម្ម", "ស្បៀង",
+    # Development finance / external assistance: deterministic fallback when every AI provider is unavailable.
+    "loan", "loans", "concessional loan", "soft loan", "financing", "development finance",
+    "project finance", "project funding", "funding", "grant", "grants", "disbursement",
+    "budget support", "credit line", "development assistance", "foreign aid",
+    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "ជំនួយ", "ថវិកាគាំទ្រ",
+    "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
+    "贷款", "融资", "赠款", "援助", "资金支持",
 )
 FALLBACK_ROUTINE_ADMIN_WORDS = (
     "red cross", "កាកបាទក្រហម",
@@ -4151,6 +4164,9 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
+    "loan", "concessional loan", "soft loan", "financing", "development finance",
+    "grant", "funding", "disbursement", "budget support", "credit line",
+    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "เงินกู้", "สินเชื่อ", "贷款", "融资",
     "tourist arrivals", "ភ្ញៀវទេសចរណ៍", "fuel price", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment", "energy project", "port project", "logistics infrastructure", "digital infrastructure", "money laundering", "anti-money laundering", "aml", "fatf", "financial crime", "high-risk jurisdiction", "sanction", "border", "military", "defense", "defence",
