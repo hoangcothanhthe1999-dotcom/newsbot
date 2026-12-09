@@ -140,6 +140,19 @@ def test_finance_story_without_cambodia_connection_is_not_kept(bot):
     assert bot.fallback_decision(it) == "DROP"
 
 
+def test_green_loan_golden_case_remains_dropped(bot):
+    it = item("Green loan backs energy-efficient rice mill in Banteay Meanchey")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_adb_feed_lag_does_not_change_other_sources(bot):
+    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example"}) == 18
+    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 0
+    assert bot.feed_lag_hours({"link": "https://example.com/news/example"}) == 0
+    assert bot.feed_lag_hours({"link": "https://www.akp.gov.kh/feed/example"}) == 8
+
+
 def test_siem_reap_date_only_adb_items_get_same_day_feed_lag(bot):
     assert bot.feed_lag_hours({"link": "https://www.adb.org/news/adb-approves-30-million-financing"}) == 18
 
