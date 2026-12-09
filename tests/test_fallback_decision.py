@@ -90,3 +90,30 @@ def test_ceremonial_leader_goes_to_ai_not_hard_keep(bot):
 def test_leader_with_strong_signal_still_kept(bot):
     it = {"title": "Hun Manet signs border ceasefire deal in Cambodia", "desc": "", "domain": "", "official": False}
     assert bot.pre_decide(bot.CAMBO_TAG, it) is True
+
+
+
+def test_cambodian_nationals_recruited_for_russian_military_are_dropped(bot):
+    it = item("Eight Cambodians identified as Russian military recruits; experts warn of deadly frontline")
+    assert bot.is_foreign_military_recruitment_story(it) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is False
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_nepalese_foreign_military_recruitment_is_dropped_when_ai_is_unavailable(bot):
+    it = item("Eight Nepalese identified as Russian military recruits on the frontline")
+    assert bot.is_foreign_military_recruitment_story(it) is True
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_civilian_recruitment_is_not_misclassified_as_military(bot):
+    it = item("Cambodia hires 500 engineers for national infrastructure project")
+    assert bot.is_foreign_military_recruitment_story(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is None
+
+
+def test_other_nationality_military_recruitment_is_not_this_policy_drop(bot):
+    it = item("Eight French citizens recruited into Russian military units on the frontline")
+    assert bot.is_foreign_military_recruitment_story(it) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, it) is None
