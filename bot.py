@@ -4302,6 +4302,56 @@ def is_generic_recruitment_warning(it):
     return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+
+def is_one_off_social_media_sale_fraud(it):
+    """Drop isolated social-media sale fraud; not a systemic scam/security development."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    vehicle_sale = (
+        "car for $1" in title or "car for 1 dollar" in title
+        or "one-dollar car" in title or "vehicle for $1" in title
+        or ("រថយន្ត ១ដុល្លារ" in title and "បណ្តាញសង្គម" in title)
+    )
+    return vehicle_sale and any(
+        marker in title for marker in ("social media", "money transfer", "រថយន្ត ១ដុល្លារ", "បណ្តាញសង្គម")
+    )
+
+
+def is_routine_migrant_smuggling_case(it):
+    """Drop an isolated broker/migrant-worker smuggling case, not organized cross-border networks."""
+    text = unicodedata.normalize(
+        "NFKC", (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300])
+    ).casefold()
+    broker = any(w in text for w in ("broker", "smuggler", "មេខ្យល់", "អ្នកនាំពលករ"))
+    workers = any(w in text for w in ("migrant worker", "workers", "ពលករ"))
+    action = any(w in text for w in ("arrest", "detain", "ឃាត់ខ្លួន", "ចាប់ខ្លួន", "จับกุม"))
+    cross_border = any(w in text for w in ("cross-border", "across the border", "ឆ្លងដែន", "ទៅថៃ"))
+    systemic = any(w in text for w in (
+        "network", "syndicate", "organized", "organised", "transnational",
+        "large-scale", "nationwide", "បណ្តាញ",
+    ))
+    small_case = ("៤នាក់" in text or "4 workers" in text or "four workers" in text or "ម្នាក់" in text)
+    return broker and workers and action and cross_border and small_case and not systemic
+
+
+def is_routine_local_flood_relief(it):
+    """Drop routine provincial distribution of flood relief; retain national disaster policy/response."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    local_actor = any(w in title for w in ("governor", "provincial governor", "អភិបាលខេត្ត"))
+    relief = any(w in title for w in ("food aid", "emergency food", "relief supplies", "ជំនួយស្បៀង"))
+    flood = any(w in title for w in ("flood", "flood victims", "flood-affected", "ទឹកជំនន់"))
+    return local_actor and relief and flood
+
+
+def is_historical_book_promotion(it):
+    """Drop book-promotion headlines; preserve new legal decisions or tribunal proceedings."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    return (
+        "book" in title
+        and any(w in title for w in ("khmer rouge tribunal", "historical memory", "historical justice"))
+        and not any(w in title for w in ("court rules", "verdict", "appeal", "prosecutor", "indictment"))
+    )
+
+
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
 
@@ -4626,42 +4676,6 @@ def fallback_strict_ok(it):
         or _has_qualified_macro_update(title)
     )
 
-
-
-def fallback_strict_ok(it):
-    """Fail closed on AI outage: require direct Cambodia/Thai-military evidence in the headline itself.
-
-    The broad fallback_ok remains available for offline calibration/backward compatibility. Snippets can
-    contain publisher boilerplate or unrelated context; they are not sufficient to authorize a Telegram send.
-    """
-    if not fallback_ok(it):
-        return False
-    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
-    # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
-    thai_actor = any(w in title for w in (
-        "thai army", "royal thai army", "thai military", "thai armed forces",
-        "thai navy", "thai air force", "thailand",
-    ))
-    thai_capability = any(w in title for w in (
-        "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
-        "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
-        "military exercises", "military drill", "military drills", "procurement",
-        "deployment", "deploys", "deploy",
-    ))
-    if thai_actor and thai_capability:
-        return True
-    direct_cambodia = (
-        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
-        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
-    )
-    if not direct_cambodia:
-        return False
-    # A place/person/country mention alone is not a topic; require a substantive topic in the headline.
-    return (
-        _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
-        or _has_qualified_development_finance(title)
-        or _has_qualified_macro_update(title)
-    )
 
 
 PROTECTED_SIGNAL_RE = re.compile(
