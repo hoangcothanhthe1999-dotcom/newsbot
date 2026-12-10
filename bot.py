@@ -3776,7 +3776,7 @@ def hard_official(it):
     # Publisher snippets can mention a border issue unrelated to the article.
     # Only the actual headline can authorize the no-AI official-source bypass.
     text = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
-    return any(w in text for w in HARD_WORDS)
+    return any(unicodedata.normalize("NFKC", str(w)).casefold() in text for w in HARD_WORDS)
 
 
 CAMBO_TAG = TOPICS["campuchia"]["name"]
