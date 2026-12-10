@@ -4866,7 +4866,10 @@ def drop_irrelevant(entries, review_candidates=None):
                     reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
                                 "ai_low_confidence_review_hold")
                     for _, reason in res.values()):
-                review_candidates.append((it, set(tags)))
+                positive_low_confidence = any(
+                    reason == "ai_low_confidence_review_hold" for _, reason in res.values()
+                )
+                review_candidates.append((it, set(tags), positive_low_confidence))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
         log.info("AI loại %d bài lạc đề", len(dropped))
@@ -5802,7 +5805,7 @@ def filter_new(cs, c, entries, now):
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
     review_ids = set()
-    for it, tags in review_candidates:
+    for it, tags, positive_low_confidence in review_candidates:
         item_id = str(it.get("id") or "")
         if not item_id:
             continue
@@ -5831,6 +5834,10 @@ def filter_new(cs, c, entries, now):
             "queued_at": float(old_queued_at),
             "last_attempt": float(now),
             "attempts": old_attempts + 1,
+            "positive_low_confidence": bool(
+                positive_low_confidence
+                or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
+            ),
         }
     for item_id in input_ids - review_ids:
         if item_id:
@@ -6235,6 +6242,11 @@ def run_cycle():
                 if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
                     continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
                 cs["sent"].pop(item_id, None)
+                if record.get("positive_low_confidence"):
+                    for tag in tags:
+                        criterion = tag_criterion(tag)
+                        if criterion:
+                            _relevance_pending.add((str(item_id), criterion))
                 cand[item_id] = [item, tags]
             for key, tag, items in subs:
                 if not cs["init"].get(key):
