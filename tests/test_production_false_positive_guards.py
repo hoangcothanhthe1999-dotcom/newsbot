@@ -687,3 +687,45 @@ def test_substantive_cambodia_thailand_border_story_is_preserved_by_noise_gate()
         official=False,
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_foreign_incident_is_not_rescued_by_generic_cambodian_source_footer():
+    story = _story(
+        "Two dead in suspected shooting at Japan dental clinic",
+        "For more Cambodia news, follow Khmer Times.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_cambodian_national_involved_in_foreign_incident_is_not_auto_dropped():
+    story = _story(
+        "Cambodian worker shot dead in Japan",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_generic_expert_opinion_about_overseas_missions_is_dropped():
+    story = _story(
+        "Cambodia urged to use overseas missions to boost business",
+        "Economic experts said Cambodia should use its overseas missions to promote trade.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_single_broker_attempting_small_worker_crossing_is_dropped():
+    story = _story(
+        "យោធានិងអាវុធហត្ថឃាត់ខ្លួនមេខ្យល់ម្នាក់ បម្រុងនាំពលករខ្មែរ៤នាក់ឆ្លងដែនទៅថៃ",
+        domain="kohsantepheapdaily.com.kh",
+        source="Koh Santepheap Daily",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
