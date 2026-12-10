@@ -3742,7 +3742,10 @@ def hard_official(it):
     if (domain_in(d, FOREIGN_OFFICIAL_DOMAINS) or domain_in(d, THAI_GOV_SELF_DOMAINS)
             or domain_in(d, ["mod.go.th", "rta.mi.th"])):
         return False
-    text = (it["title"] + " " + it.get("desc", "")).lower()
+    # A publisher snippet/footer can mention border affairs unrelated to this article.
+    # The no-AI bypass is intentionally limited to the actual headline; description-only
+    # matches must pass through the relevance classifier.
+    text = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     return any(w in text for w in HARD_WORDS)
 
 
