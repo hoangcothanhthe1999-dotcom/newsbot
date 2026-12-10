@@ -63,7 +63,7 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
+        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
         "https://example.gov.kh/story"
     )
 
@@ -164,7 +164,7 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Night headline\n"
+        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
         "https://example.com/night"
     )
 
@@ -188,8 +188,8 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
 
     assert chunks == [
         (
-            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: First title\nhttps://a.example/1\n\n"
-            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Second title\nhttps://b.example/2"
+            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://a.example/1\n\n"
+            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://b.example/2"
         )
     ]
 
