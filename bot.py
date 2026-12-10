@@ -3464,7 +3464,7 @@ def translate_titles(items):
         if not chunk:
             return False
         rows = [
-            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\\n"
+            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\n"
             f"Tiêu đề gốc: {_untrusted(it.get('title'), 500)}"
             for n, (_item_id, it) in enumerate(chunk, 1)
         ]
@@ -3475,13 +3475,13 @@ def translate_titles(items):
             "BẮT BUỘC trả về đủ một kết quả cho mọi số thứ tự; tuyệt đối không để nguyên tiêu đề ngoại ngữ."
         )
         prompt = (
-            glossary_for("\\n".join(rows))
+            glossary_for("\n".join(rows))
             + "Bạn là biên dịch viên tin tức chuyên nghiệp. Chuyển TỪNG tiêu đề sang tiếng Việt tự nhiên, "
             "đúng ngữ cảnh báo chí Campuchia, chính trị, ngoại giao, quân sự và kinh tế. "
             "Giữ nguyên tên riêng, tên cơ quan, chữ viết tắt và số liệu; không thêm thông tin, không tóm tắt. "
-            + retry_instruction + "\\n"
-            + 'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\\n\\n'
-            + "\\n\\n".join(rows)
+            + retry_instruction + "\n"
+            + 'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\n\n'
+            + "\n\n".join(rows)
         )
         data = ai_json(gemini(prompt))
         if not isinstance(data, list):
