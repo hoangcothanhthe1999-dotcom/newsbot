@@ -29,6 +29,7 @@ def test_persistent_failure_keeps_all_but_is_traced(monkeypatch):
     before = bot.SESSION_STATS.get("ai_dedupe_fail", 0)
     traced, calls = _setup(monkeypatch, [None, None])
     kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
-    assert len(calls) == 2 and dropped == [] and len(kept) == 2
+    assert len(calls) == 2 and dropped == [] and kept == []
     assert [t for t in traced if t[2] == "ai_dedupe_unavailable"] == [("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a1"), ("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a2")]
     assert bot.SESSION_STATS["ai_dedupe_fail"] == before + 2
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
