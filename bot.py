@@ -6061,18 +6061,30 @@ def deliver_deferred(cid, cs, entries, now):
     # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
     held = []
     entries, rejected = drop_irrelevant(entries, held)
-    held_ids = {str(it.get("id") or "") for it, _tags in held}
+    held_ids = {str(it.get("id") or "") for it, _tags, _positive_low_confidence in held}
     review_queue = cs.setdefault("ai_review", {})
     for it in rejected:
         item_id = str(it.get("id") or "")
         cs.setdefault("pending", {}).pop(item_id, None)
         if item_id in held_ids:
             if item_id and (item_id in review_queue or len(review_queue) < 200):
-                tags = next((t for h, t in held if str(h.get("id") or "") == item_id), set())
-                review_queue.setdefault(item_id, {
-                    "item": dict(it), "tags": sorted(set(tags)),
-                    "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
-                })
+                tags = next((t for h, t, _positive_low_confidence in held
+                             if str(h.get("id") or "") == item_id), set())
+                positive_low_confidence = next(
+                    (flag for h, _t, flag in held if str(h.get("id") or "") == item_id),
+                    False,
+                )
+                old_record = review_queue.get(item_id)
+                if isinstance(old_record, dict):
+                    old_record["positive_low_confidence"] = bool(
+                        old_record.get("positive_low_confidence") or positive_low_confidence
+                    )
+                else:
+                    review_queue[item_id] = {
+                        "item": dict(it), "tags": sorted(set(tags)),
+                        "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
+                        "positive_low_confidence": bool(positive_low_confidence),
+                    }
         elif item_id:
             cs.setdefault("sent", {})[item_id] = now
     if not entries:
