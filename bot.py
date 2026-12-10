@@ -3565,6 +3565,12 @@ def _untrusted(x, n=250):
 
 def ai_relevant(pairs):
     """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
+    # Clear per-attempt flags first: direct callers and later review attempts must not inherit stale state.
+    for it, kw in pairs:
+        key = (it["id"], kw)
+        _relevance_pending.discard(key)
+        _relevance_lowconf.discard(key)
+        _relevance_audit.pop(key, None)
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
         for i in range(0, len(todo), 20):
