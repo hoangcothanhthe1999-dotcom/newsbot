@@ -5674,9 +5674,9 @@ def event_key(title):
 
     # Two publishers often rewrite the same monthly trade-total release in Khmer and English.
     if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text:
-        period = re.search(r"(?<![0-9])(10|11|12)\\s*(?:months?|ខែ)", text)
-        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\\s*(?:billion|bn|ពាន់លាន)", text)
-        year = re.search(r"\\b(20[0-9]{2})\\b", text)
+        period = re.search(r"(?<![0-9])(10|11|12)\s*(?:months?|ខែ)", text)
+        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\s*(?:billion|bn|ពាន់លាន)", text)
+        year = re.search(r"\b(20[0-9]{2})\b", text)
         if period and amount:
             value = float(amount.group(1).replace(",", ""))
             return "cambodia_trade_total", year.group(1) if year else "", int(period.group(1)), value
@@ -5688,7 +5688,7 @@ def event_key(title):
         "displaced", "remain displaced", "not yet returned home",
         "ជនភៀសសឹក", "មិនទាន់អាចត្រឡប់ទៅផ្ទះវិញ",
     ))
-    count_20k = bool(re.search(r"(?<![0-9])20,?000(?![0-9])", text) or re.search(r"(?<![0-9])2\\s*ម៉ឺន", text))
+    count_20k = bool(re.search(r"(?<![0-9])20,?000(?![0-9])", text) or re.search(r"(?<![0-9])2\s*ម៉ឺន", text))
     if has_thai_army and has_border_control and has_displacement and count_20k:
         return "thai_border_control_displacement", 20000
     return None
