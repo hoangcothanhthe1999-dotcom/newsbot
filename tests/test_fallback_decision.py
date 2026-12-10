@@ -148,7 +148,7 @@ def test_green_loan_golden_case_remains_dropped(bot):
 
 def test_adb_feed_lag_does_not_change_other_sources(bot):
     assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example"}) == 18
-    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 0
+    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 18
     assert bot.feed_lag_hours({"link": "https://example.com/news/example"}) == 0
     assert bot.feed_lag_hours({"link": "https://www.akp.gov.kh/feed/example"}) == 8
 
@@ -189,3 +189,20 @@ def test_foreign_military_recruitment_without_cambodia_link_is_dropped(bot):
 def test_civilian_job_recruitment_is_not_misclassified_as_foreign_military(bot):
     it = item("Cambodia announces recruitment of 500 teachers for public schools")
     assert bot.is_foreign_military_recruitment_story(it) is False
+
+
+def test_world_bank_cambodia_macro_update_is_kept_when_ai_is_unavailable(bot):
+    titles = [
+        "World Bank: Cambodia economic growth forecast revised to 3.5% in 2026",
+        "ធនាគារពិភពលោក៖ កំណើនសេដ្ឋកិច្ចកម្ពុជា នៅក្នុងឆ្នាំ២០២៦ កើនត្រឹម៣.៥ភាគរយ",
+    ]
+    for title in titles:
+        it = item(title)
+        assert bot.fallback_ok(it) is True
+        assert bot.fallback_decision(it) == "KEEP"
+
+
+def test_world_bank_macro_update_for_another_country_is_not_kept(bot):
+    it = item("World Bank lowers Kenya economic growth forecast for 2026")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"

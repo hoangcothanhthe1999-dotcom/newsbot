@@ -94,3 +94,11 @@ def test_plain_keyword_does_not_bypass_gate_for_listed_outlets(bot):
 def test_kiripost_short_domain_is_listed(bot):
     got = run(bot, [("Funan Techo canal works advance", "kiripo.st", "https://kiripo.st/abc")])
     assert got == ["Funan Techo canal works advance"]
+
+
+def test_khmer_fresh_news_world_bank_macro_headline_passes_cambodia_anchor_gate(bot):
+    title = "ធនាគារពិភពលោក៖ កំណើនសេដ្ឋកិច្ចកម្ពុជា នៅក្នុងឆ្នាំ២០២៦ កើនត្រឹម៣.៥ភាគរយ"
+    got = run(bot, [(title, "freshnews.com.kh",
+                     "https://freshnews.com.kh/business/450445-2026-12-09-16-22-37-436",
+                     "Fresh News", "km")])
+    assert got == [title]

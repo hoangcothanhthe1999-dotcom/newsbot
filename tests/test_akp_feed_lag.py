@@ -60,3 +60,11 @@ def test_feed_lag_matches_subdomain_and_ignores_empty_link(bot):
     assert bot.feed_lag_hours({"link": ""}) == 0
     assert bot.feed_lag_hours({"link": None}) == 0
     assert bot.feed_lag_hours({}) == 0
+
+
+def test_world_bank_document_subdomains_get_same_day_discovery_grace(bot):
+    now = ts(bot, 1, 15, 54)
+    link = "https://documents1.worldbank.org/curated/en/example/report.pdf"
+    assert bot.feed_lag_hours({"link": link}) == 18
+    assert bot.fresh(item(bot, link, 1, 7, 24), now)  # 8h30 after first discovery, within 6h + 18h grace
+    assert not bot.fresh(item(bot, link, 1, 0, 0), now)  # beyond the 24h combined limit

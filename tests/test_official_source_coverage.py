@@ -64,3 +64,12 @@ def test_search_only_official_agencies_are_configured_without_domain_allowlist()
     assert any("site:mosvy.gov.kh" in q and "site:ncdm.gov.kh" in q for q in en)
     assert any("site:moi.go.th" in q and "site:isoc.go.th" in q for q in en)
     assert any("site:moi.go.th" in q and "site:isoc.go.th" in q for q in th)
+
+
+def test_world_bank_newsroom_and_cambodia_office_are_both_configured():
+    urls = {row["url"] for row in sources.OFFICIAL_SITES}
+    assert "https://www.worldbank.org/en/country/cambodia" in urls
+    assert "https://www.worldbank.org/ext/en/news" in urls
+    queries = sources.TOPICS["campuchia"]["gnews_en"]
+    assert any("World Bank Cambodia economic outlook" in query for query in queries)
+    assert any("World Bank Cambodia GDP growth forecast" in query for query in queries)

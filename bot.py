@@ -127,7 +127,7 @@ CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đ
 # đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
 # ADB country-office news pages often expose publication date without a time; the parser anchors it at 00:00.
 # Allow one calendar day for this date-only feed so a same-day financing announcement is not dropped as >6h old.
-FEED_LAG_HOURS = {"akp.gov.kh": 8, "adb.org": 18}
+FEED_LAG_HOURS = {"akp.gov.kh": 8, "adb.org": 18, "worldbank.org": 18}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
@@ -2542,7 +2542,9 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     return [it for it in res if fresh(it, now, max_age)]
 
 
-CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh", "Hun Manet", "Hun Sen"]
+CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh", "Hun Manet", "Hun Sen",
+                    "កម្ពុជា", "ខ្មែរ", "ភ្នំពេញ", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន",
+                    "กัมพูชา", "เขมร", "พนมเปญ", "柬埔寨", "柬国", "金边"]
 
 
 def en_anchors(en_terms):
@@ -4166,6 +4168,13 @@ FALLBACK_FINANCE_INSTITUTION_MARKERS = (
     "isdb", "islamic development bank", "usaid", "united nations",
     "european union", "european investment bank", "eib", "korea eximbank",
     "kexim", "french development agency", "afd",
+    "ធនាគារពិភពលោក", "ធនាគារអភិវឌ្ឍន៍អាស៊ី",
+)
+FALLBACK_MACROECONOMIC_MARKERS = (
+    "economic growth", "growth forecast", "economic forecast", "economic outlook", "economic update",
+    "gdp", "gross domestic product", "macroeconomic", "inflation", "employment outlook",
+    "កំណើនសេដ្ឋកិច្ច", "ផលិតផលក្នុងស្រុកសរុប", "អតិផរណា", "ទស្សនវិស័យសេដ្ឋកិច្ច",
+    "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ", "经济增长", "经济展望", "国内生产总值", "通货膨胀",
 )
 FALLBACK_FINANCE_AMOUNT_RE = re.compile(
     r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
@@ -4194,6 +4203,16 @@ def _has_qualified_development_finance(text):
         _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
         or bool(FALLBACK_FINANCE_AMOUNT_RE.search(text))
     )
+
+
+def _has_qualified_macro_update(text):
+    """Keep country-specific macroeconomic updates from recognized development institutions during AI outages."""
+    return (
+        _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
+        and _has_fallback_marker(text, FALLBACK_MACROECONOMIC_MARKERS)
+    )
+
+
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
@@ -4265,6 +4284,7 @@ def fallback_ok(it):
         text,
     )
     has_development_finance = _has_qualified_development_finance(text)
+    has_macro_update = _has_qualified_macro_update(text)
     has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
     has_cambodia = (
         _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
@@ -4272,8 +4292,8 @@ def fallback_ok(it):
     )
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
-    has_topic = has_pow or has_development_finance or any(w in text for w in FALLBACK_TOPIC_WORDS)
-    has_priority = has_pow or has_development_finance or any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    has_topic = has_pow or has_development_finance or has_macro_update or any(w in text for w in FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or has_development_finance or has_macro_update or any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
