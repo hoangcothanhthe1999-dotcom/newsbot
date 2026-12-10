@@ -4801,7 +4801,7 @@ def is_calendar_only_title(it):
 
 def drop_irrelevant(entries, review_candidates=None):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
-    review_candidates nhận các bài bị loại chỉ vì AI không chấm được để xếp hàng đánh giá lại bền vững."""
+    review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it) and not hard_official(it)
