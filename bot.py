@@ -4743,23 +4743,39 @@ def ai_dedupe(entries, sent_titles):
         if not isinstance(data, list):
             _note_dedupe_unavailable(entries[i:i + 30])
             continue
-        dups = {}
+        decisions = {}
         try:
-            for d in data or []:
-                if isinstance(d, dict) and d.get("dup") is True:
-                    dups[int(d.get("i", 0))] = str(d.get("of", "") or "").strip().upper()
-        except Exception:
-            dups = {}
+            for row in data:
+                if not isinstance(row, dict):
+                    raise ValueError("dedupe row is not an object")
+                n = int(row.get("i", 0))
+                is_duplicate = row.get("dup")
+                if not 1 <= n <= len(chunk) or n in decisions or not isinstance(is_duplicate, bool):
+                    raise ValueError("dedupe response has a missing, duplicate, or invalid decision")
+                ref = str(row.get("of", "") or "").strip().upper()
+                if is_duplicate:
+                    match = re.fullmatch(r"([AB])(\d+)", ref)
+                    if not match:
+                        raise ValueError("duplicate decision has no valid reference")
+                    ref_index = int(match.group(2))
+                    if not ((match.group(1) == "A" and 1 <= ref_index <= len(a_list))
+                            or (match.group(1) == "B" and 1 <= ref_index < n)):
+                        raise ValueError("duplicate reference is outside the available prior items")
+                decisions[n] = (is_duplicate, ref)
+            if set(decisions) != set(range(1, len(chunk) + 1)):
+                raise ValueError("dedupe response omitted one or more items")
+        except (AttributeError, TypeError, ValueError):
+            _note_dedupe_unavailable(chunk)
+            continue
+
         for n, (it, tags) in enumerate(chunk, 1):
-            if n in dups:
-                ref = dups[n]
-                m = re.fullmatch(r"([AB])(\d+)", ref)
-                if m and m.group(1) == "A" and 1 <= int(m.group(2)) <= len(a_list):
-                    dup_of[it["id"]] = a_list[int(m.group(2)) - 1]
-                elif m and m.group(1) == "B" and 1 <= int(m.group(2)) < n:
-                    dup_of[it["id"]] = chunk[int(m.group(2)) - 1][0]["title"]
+            is_duplicate, ref = decisions[n]
+            if is_duplicate:
+                match = re.fullmatch(r"([AB])(\d+)", ref)
+                if match.group(1) == "A":
+                    dup_of[it["id"]] = a_list[int(match.group(2)) - 1]
                 else:
-                    dup_of[it["id"]] = "?"
+                    dup_of[it["id"]] = chunk[int(match.group(2)) - 1][0]["title"]
                 dropped.append(it)
             else:
                 kept.append((it, tags))
