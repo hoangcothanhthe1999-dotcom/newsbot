@@ -3547,7 +3547,7 @@ def translate_titles(items):
     return translated
 
 _relevance_cache = {}  # (id, kw) -> True/False
-_relevance_pending = set()  # (id, criterion) -> AI thiếu/không rõ độ tin cậy, bất kể CÓ/KHÔNG; chờ đánh giá lại
+_relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại
 _relevance_lowconf = set()  # (id, kw) AI trả thiếu hoặc độ tin cậy thấp; không tự động gửi
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
 
@@ -3639,14 +3639,14 @@ def ai_relevant(pairs):
                             score = max(1, min(5, int(d.get("s"))))
                         except (TypeError, ValueError):
                             score = None
-                        if confidence != "hi":
-                            # Any low/unknown-confidence decision is unresolved; never auto-keep or auto-drop.
+                        if confidence != "hi" and decision:
+                            # A positive low/unknown-confidence decision must never reach Telegram.
                             # Leave it uncached so it is retried from the persistent review queue.
                             _relevance_pending.add((it["id"], kw))
                         else:
                             _relevance_cache[(it["id"], kw)] = decision
                         _relevance_audit[(it["id"], kw)] = {
-                            "decision": "review" if confidence != "hi" else ("keep" if decision else "drop"),
+                            "decision": "review" if confidence != "hi" and decision else ("keep" if decision else "drop"),
                             "score": score,
                             "confidence": confidence,
                             "rationale": _untrusted(d.get("r", ""), 240),
