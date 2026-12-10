@@ -146,16 +146,26 @@ def test_green_loan_golden_case_remains_dropped(bot):
     assert bot.fallback_decision(it) == "DROP"
 
 
-def test_adb_feed_lag_does_not_change_other_sources(bot):
-    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example"}) == 18
-    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 0
-    assert bot.feed_lag_hours({"link": "https://documents1.worldbank.org/news/example.pdf"}) == 18
-    assert bot.feed_lag_hours({"link": "https://example.com/news/example"}) == 0
-    assert bot.feed_lag_hours({"link": "https://www.akp.gov.kh/feed/example"}) == 8
+def test_adb_feed_lag_only_applies_to_date_only_items(bot):
+    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example", "timestamp_type": "date_only"}) == 18
+    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example"}) == 0
+    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example", "timestamp_type": "date_only"}) == 0
+    assert bot.feed_lag_hours({"link": "https://documents1.worldbank.org/news/example.pdf", "timestamp_type": "date_only"}) == 18
+    assert bot.feed_lag_hours({"link": "https://example.com/news/example", "timestamp_type": "date_only"}) == 0
+    assert bot.feed_lag_hours({"link": "https://www.akp.gov.kh/feed/example", "timestamp_type": "date_only"}) == 8
+
+
+def test_feed_entry_timestamp_type_distinguishes_date_only_from_explicit_time(bot):
+    assert bot._feed_entry_timestamp_type({"published": "2026-12-09"}) == "date_only"
+    assert bot._feed_entry_timestamp_type({"published": "2026-12-09T09:30:00Z"}) == ""
+    assert bot._feed_entry_timestamp_type({"updated": "Wed, 09 Dec 2026 09:30:00 GMT"}) == ""
 
 
 def test_siem_reap_date_only_adb_items_get_same_day_feed_lag(bot):
-    assert bot.feed_lag_hours({"link": "https://www.adb.org/news/adb-approves-30-million-financing"}) == 18
+    assert bot.feed_lag_hours({
+        "link": "https://www.adb.org/news/adb-approves-30-million-financing",
+        "timestamp_type": "date_only",
+    }) == 18
 
 
 def test_adb_date_only_same_day_article_is_not_marked_too_old(bot, monkeypatch):
@@ -165,8 +175,22 @@ def test_adb_date_only_same_day_article_is_not_marked_too_old(bot, monkeypatch):
     published_day = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc).timestamp()
     it = {"id": "adb-date-only", "title": "ADB approves $30 million financing in Siem Reap",
           "desc": "", "link": "https://www.adb.org/news/adb-approves-30-million-financing",
-          "ts": published_day, "official": True}
+          "ts": published_day, "timestamp_type": "date_only", "official": True}
     assert bot.fresh(it, now) is True
+
+
+
+def test_adb_precise_timestamp_does_not_get_date_only_grace(bot, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(bot, "MAX_AGE_HOURS", 6)
+    now = datetime(2026, 12, 9, 15, 0, tzinfo=bot.VN_TZ).timestamp()
+    precise_publication = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc).timestamp()
+    it = {
+        "id": "adb-precise-time", "title": "ADB announces financing",
+        "desc": "", "link": "https://www.adb.org/news/example",
+        "ts": precise_publication, "timestamp_type": "", "official": False,
+    }
+    assert bot.fresh(it, now) is False
 
 
 def test_cambodian_nationals_recruited_for_russian_military_are_dropped(bot):
@@ -195,6 +219,7 @@ def test_civilian_job_recruitment_is_not_misclassified_as_foreign_military(bot):
 def test_world_bank_cambodia_macro_update_is_kept_when_ai_is_unavailable(bot):
     titles = [
         "World Bank: Cambodia economic growth forecast revised to 3.5% in 2026",
+        "As Growth Slows, Stronger Productivity Key to Better Jobs in Cambodia",
         "ធនាគារពិភពលោក៖ កំណើនសេដ្ឋកិច្ចកម្ពុជា នៅក្នុងឆ្នាំ២០២៦ កើនត្រឹម៣.៥ភាគរយ",
     ]
     for title in titles:
@@ -204,9 +229,14 @@ def test_world_bank_cambodia_macro_update_is_kept_when_ai_is_unavailable(bot):
 
 
 def test_world_bank_macro_update_for_another_country_is_not_kept(bot):
-    it = item("World Bank lowers Kenya economic growth forecast for 2026")
-    assert bot.fallback_ok(it) is False
-    assert bot.fallback_decision(it) == "DROP"
+    titles = [
+        "World Bank lowers Kenya economic growth forecast for 2026",
+        "As Growth Slows, Stronger Productivity Key to Better Jobs in Kenya",
+    ]
+    for title in titles:
+        it = item(title)
+        assert bot.fallback_ok(it) is False
+        assert bot.fallback_decision(it) == "DROP"
 
 
 def test_non_ascii_and_symbol_only_titles_are_safe_to_classify(bot):
