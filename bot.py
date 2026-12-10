@@ -4836,7 +4836,7 @@ def drop_irrelevant(entries, review_candidates=None):
         review_rows = []
         for tag, (_, route_reason) in res.items():
             criterion = tag_criterion(tag)
-            if criterion:
+            if criterion and route_reason != "ai_low_confidence_review_hold":
                 _relevance_pending.discard((it["id"], criterion))
             audit = _relevance_audit.get((it["id"], criterion)) if criterion else None
             if audit:
