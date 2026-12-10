@@ -216,8 +216,7 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     late["title"], late["link"], late["real_link"] = "Late title", "https://example.com/late", "https://example.com/late"
     early["title"], early["link"], early["real_link"] = "Early title", "https://example.com/early", "https://example.com/early"
     bot.queue_deferred_entries(cs, [(late, {"c"}), (early, {"c"})], local_ts(bot, 23, 20))
-    try:
-        bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
+    bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
     text = "\n".join(sent)
     lines = [ln for ln in text.splitlines() if "đăng tin:" in ln]
     assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
