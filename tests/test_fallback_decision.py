@@ -214,3 +214,13 @@ def test_non_ascii_and_symbol_only_titles_are_safe_to_classify(bot):
         it = item(title)
         assert bot.fallback_ok(it) is False
         assert bot.fallback_decision(it) == "DROP"
+
+
+def test_official_url_builder_tolerates_empty_and_malformed_configuration(bot, monkeypatch):
+    monkeypatch.setattr(bot, "OFFICIAL_SITES", [])
+    assert bot.official_urls() == []
+    monkeypatch.setattr(bot, "OFFICIAL_SITES", [
+        None, {}, {"name": "missing URL"}, {"url": "javascript:alert(1)"},
+        {"name": "valid", "url": "https://example.gov.kh/news"},
+    ])
+    assert bot.official_urls() == ["src:https://example.gov.kh/news"]
