@@ -3564,7 +3564,7 @@ def _untrusted(x, n=250):
 
 
 def ai_relevant(pairs):
-    """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
+    """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
         for i in range(0, len(todo), 20):
@@ -3688,6 +3688,16 @@ def tag_criterion(tag):
     if tag in FILTER_TOPICS:
         return "chủ đề " + FILTER_TOPICS[tag]
     return None
+
+
+def restore_ai_review_hold(item_id, record, tags):
+    """Khôi phục cờ giữ tin tích cực độ tin cậy thấp từ hàng đợi bền vững."""
+    if not isinstance(record, dict) or not record.get("positive_low_confidence"):
+        return
+    for tag in tags:
+        criterion = tag_criterion(tag)
+        if criterion:
+            _relevance_pending.add((str(item_id), criterion))
 
 
 def strict_ok(tag, it):
@@ -6242,11 +6252,7 @@ def run_cycle():
                 if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
                     continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
                 cs["sent"].pop(item_id, None)
-                if record.get("positive_low_confidence"):
-                    for tag in tags:
-                        criterion = tag_criterion(tag)
-                        if criterion:
-                            _relevance_pending.add((str(item_id), criterion))
+                restore_ai_review_hold(item_id, record, tags)
                 cand[item_id] = [item, tags]
             for key, tag, items in subs:
                 if not cs["init"].get(key):
