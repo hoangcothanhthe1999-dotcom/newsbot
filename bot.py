@@ -4604,9 +4604,9 @@ def _note_dedupe_unavailable(batch):
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
+    _DEDUPE_UNAVAILABLE_IDS.clear()
     if not entries or len(entries) + len(sent_titles) < 2:
         return entries, []
-    _DEDUPE_UNAVAILABLE_IDS.clear()
     if not ai_available():
         _note_dedupe_unavailable(entries)
         return [], []
