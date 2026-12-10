@@ -167,7 +167,28 @@ def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, m
     assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
 
 
-def test_negative_low_confidence_ai_decision_is_dropped_not_held():
-    # Explicit AI "no" remains a rejection; only uncertain positive keeps need retry.
-    # The confidence field is still recorded in the audit log for later calibration.
-    pass
+def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "low-confidence-negative",
+        "title": "Cambodia announces an unclear border security measure",
+        "desc": "The report may contain a new measure but the available description is incomplete.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/low-confidence-negative",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": False,
+        "c": "lo",
+        "s": 2,
+        "r": "Không đủ dữ liệu để kết luận đây là tin ngoài phạm vi.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+
+    assert kept == []
+    assert dropped == [story]
+    assert bot._relevance_cache[(story["id"], bot.CAMBO_TAG)] is False
+    assert (story["id"], bot.CAMBO_TAG) not in bot._relevance_pending
