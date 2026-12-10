@@ -77,4 +77,4 @@ def test_batch_keeps_time_and_source_day_and_night(bot, monkeypatch, night):
     assert len(chunks) == 1
     moon = "🌙 " if night else ""
     for n, block in enumerate(chunks[0].split("\n\n"), 1):
-        assert block == f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Headline {n}\nhttps://publisher.example/story/{n}"
+        assert block == f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-{n}\nhttps://publisher.example/story/{n}"
