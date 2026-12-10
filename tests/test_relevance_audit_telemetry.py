@@ -165,3 +165,35 @@ def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, m
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
     assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
+
+
+def test_negative_low_confidence_ai_decision_is_also_held_for_review(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "low-confidence-negative",
+        "title": "Cambodia announces an unclear border security measure",
+        "desc": "The report may contain a new measure but the available description is incomplete.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/low-confidence-negative",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": False,
+        "c": "lo",
+        "s": 2,
+        "r": "Không đủ dữ liệu để kết luận đây là tin ngoài phạm vi.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
+    assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
