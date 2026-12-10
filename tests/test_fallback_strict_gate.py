@@ -111,3 +111,8 @@ def test_high_confidence_positive_without_score_is_held_for_review(monkeypatch):
     assert dropped == [story]
     assert key in bot._relevance_pending
     assert review_candidates[0][2] is True
+
+
+def test_thai_navy_submarine_delivery_survives_strict_fallback():
+    story = item("Thai Navy receives new submarine", "")
+    assert bot.fallback_strict_ok(story) is True
