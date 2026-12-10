@@ -4760,14 +4760,15 @@ def fallback_strict_ok(it):
     thai_capability = any(w in title for w in (
         "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
         "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
-        "military exercises", "military drill", "military drills", "procurement",
+        "military exercises", "military drill", "military drills", "exercise", "exercises",
+        "drill", "drills", "procurement",
         "deployment", "deploys", "deploy",
     ))
     thai_procurement_context = any(w in title for w in (
         "buy", "buys", "purchase", "purchases", "procurement", "acquire", "acquires",
         "receive", "receives", "received", "order", "orders", "ordered", "delivery",
         "commission", "commissioned", "unveil", "unveils", "deploy", "deploys",
-        "deployment", "exercise", "exercises", "military", "army", "navy", "air force",
+        "deployment", "exercise", "exercises", "drill", "drills", "military", "army", "navy", "air force",
         "armed forces", "defense", "defence",
     ))
     if thai_actor and thai_capability and thai_procurement_context:
