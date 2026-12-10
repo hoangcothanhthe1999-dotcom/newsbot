@@ -132,8 +132,8 @@ def test_positive_low_confidence_ai_decision_is_held_for_review(bot, monkeypatch
     assert dropped == [story]
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
-    assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
-    assert (story["id"], bot.CAMBO_TAG) in bot._relevance_pending
+    assert bot._relevance_cache.get((story["id"], bot.tag_criterion(bot.CAMBO_TAG))) is None
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) in bot._relevance_pending
 
 
 def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, monkeypatch):
@@ -164,8 +164,8 @@ def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, m
     assert dropped == [story]
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
-    assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
-    assert (story["id"], bot.CAMBO_TAG) in bot._relevance_pending
+    assert bot._relevance_cache.get((story["id"], bot.tag_criterion(bot.CAMBO_TAG))) is None
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) in bot._relevance_pending
 
 
 def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatch):
@@ -191,8 +191,8 @@ def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatc
 
     assert kept == []
     assert dropped == [story]
-    assert bot._relevance_cache[(story["id"], bot.CAMBO_TAG)] is False
-    assert (story["id"], bot.CAMBO_TAG) not in bot._relevance_pending
+    assert bot._relevance_cache[(story["id"], bot.tag_criterion(bot.CAMBO_TAG))] is False
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) not in bot._relevance_pending
 
 
 def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatch):
@@ -205,7 +205,7 @@ def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatc
         "source": "Khmer Times",
         "link": "https://khmertimeskh.com/retry-after-low-confidence",
     }
-    key = (story["id"], bot.CAMBO_TAG)
+    key = (story["id"], bot.tag_criterion(bot.CAMBO_TAG))
     bot._relevance_pending.add(key)
     bot._relevance_lowconf.add(key)
     bot._relevance_audit[key] = {"decision": "review", "confidence": "lo"}
@@ -235,7 +235,7 @@ def test_ai_outage_does_not_release_an_existing_review_hold(bot, monkeypatch):
         "source": "Khmer Times",
         "link": "https://khmertimeskh.com/held-during-ai-outage",
     }
-    key = (story["id"], bot.CAMBO_TAG)
+    key = (story["id"], bot.tag_criterion(bot.CAMBO_TAG))
     bot._relevance_pending.add(key)
     review_candidates = []
 
