@@ -78,6 +78,10 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
         self.assertFalse(bot._is_vietnamese_title("Hun Manet visits Việt Nam"))
 
+    def test_short_vietnamese_headline_is_not_rejected_by_language_gate(self):
+        self.assertTrue(bot._is_vietnamese_title("Hun Manet ký kết thỏa thuận mới"))
+        self.assertTrue(bot._is_vietnamese_title("Thủ tướng Hun Manet gặp đại sứ Nga"))
+
     def test_native_vietnamese_title_does_not_require_ai(self):
         item = make_item("native-vi", "Campuchia công bố kế hoạch mới")
         with patch.object(bot, "gemini", side_effect=AssertionError("AI must not be called")):
