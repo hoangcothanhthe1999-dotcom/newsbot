@@ -69,9 +69,11 @@ class TelegramTitleGuardTests(unittest.TestCase):
         }
         key = ("123", item["id"])
         bot._send_fail.pop(key, None)
-        with patch.object(bot, "drop_irrelevant", return_value=([(item, set())], [])), \\
-             patch.object(bot, "translate_titles", return_value=set()), \\
-             patch.object(bot, "save_state"):
+        with (
+            patch.object(bot, "drop_irrelevant", return_value=([(item, set())], [])),
+            patch.object(bot, "translate_titles", return_value=set()),
+            patch.object(bot, "save_state"),
+        ):
             for _ in range(4):
                 bot.deliver_deferred("123", chat, [(item, set())], 1796641080)
                 self.assertNotIn(item["id"], chat["sent"])
