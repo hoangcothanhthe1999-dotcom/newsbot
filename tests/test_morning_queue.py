@@ -201,14 +201,12 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
-    translated = {}
-
-    def fake_summarize(items):
+    def translate_for_test(items):
         for it in items:
-            translated[it["id"]] = {"title_vi": "Tiêu đề tiếng Việt " + it["id"]}
-        bot._summary_cache.update(translated)
+            it["title_vi"] = "Tiêu đề tiếng Việt " + it["id"]
+        return {it["id"] for it in items}
 
-    monkeypatch.setattr(bot, "summarize", fake_summarize)
+    monkeypatch.setattr(bot, "translate_titles", translate_for_test)
     sent = []
     monkeypatch.setattr(bot, "send", lambda _to, message, **_k: sent.append(message) or {"message_id": 1})
 
