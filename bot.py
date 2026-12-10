@@ -4587,19 +4587,29 @@ def drop_irrelevant(entries, review_candidates=None):
     return kept, dropped
 
 
+_DEDUPE_UNAVAILABLE_IDS = set()
+
+
 def _note_dedupe_unavailable(batch):
-    """AI không chấm được trùng sự kiện cho lô này: tin vẫn được giữ (như cũ) nhưng ghi dấu vết để không im lặng."""
-    log.warning("ai_dedupe: AI không trả kết quả hợp lệ cho %d tin, giữ nguyên cả lô (không chấm trùng sự kiện)", len(batch))
+    """AI không chấm được trùng sự kiện: giữ bền vững để đánh giá lại, không phát ngay."""
+    log.warning("ai_dedupe: AI không trả kết quả hợp lệ cho %d tin; giữ hàng chờ kiểm tra, không gửi.", len(batch))
     SESSION_STATS["ai_dedupe_fail"] = SESSION_STATS.get("ai_dedupe_fail", 0) + len(batch)
     for _it, _tags in batch:
+        item_id = str(_it.get("id") or "")
+        if item_id:
+            _DEDUPE_UNAVAILABLE_IDS.add(item_id)
         trace("ai_dedupe", "skipped", "ai_dedupe_unavailable", _it)
 
 
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
-    if not ai_available() or len(entries) + len(sent_titles) < 2 or not entries:
+    if not entries or len(entries) + len(sent_titles) < 2:
         return entries, []
+    _DEDUPE_UNAVAILABLE_IDS.clear()
+    if not ai_available():
+        _note_dedupe_unavailable(entries)
+        return [], []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
     prev = list(sent_titles[-50:])
@@ -4625,6 +4635,7 @@ def ai_dedupe(entries, sent_titles):
             data = ai_json(gemini(prompt))     # thử lại 1 lần: kết quả rỗng/sai định dạng thì cả lô bị giữ nguyên (fail-open)
         if not isinstance(data, list):
             _note_dedupe_unavailable(entries[i:i + 30])
+            continue
         dups = {}
         try:
             for d in data or []:
@@ -5493,7 +5504,24 @@ def filter_new(cs, c, entries, now):
         if item_id:
             review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
+    dedupe_input = list(out)
     out, dups = ai_dedupe(out, recent_titles(cs))
+    if _DEDUPE_UNAVAILABLE_IDS:
+        review_queue = cs.setdefault("ai_review", {})
+        for it, tags in dedupe_input:
+            item_id = str(it.get("id") or "")
+            if item_id not in _DEDUPE_UNAVAILABLE_IDS:
+                continue
+            if item_id not in review_queue and len(review_queue) >= 200:
+                continue
+            old_record = review_queue.get(item_id, {})
+            queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
+            attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+            review_queue[item_id] = {
+                "item": dict(it), "tags": sorted(set(tags or [])),
+                "queued_at": float(queued_at), "last_attempt": float(now),
+                "attempts": int(attempts or 0) + 1,
+            }
     with state_lock:
         for it in dropped + dups:
             cs["sent"][it["id"]] = now
