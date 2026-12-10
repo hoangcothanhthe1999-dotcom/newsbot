@@ -4328,6 +4328,25 @@ BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS = (
     "new evidence", "court ruling", "tribunal ruling", "new indictment",
     "new prosecution", "new verdict", "new judgment", "new judgement",
 )
+GENERIC_ECONOMIC_OPINION_MARKERS = (
+    "urged to use overseas missions", "experts urge cambodia to use",
+    "experts call on cambodia to use", "urged cambodia to use its overseas missions",
+)
+GENERIC_ECONOMIC_OPINION_EXCEPTIONS = (
+    "government announced", "minister announced", "policy adopted",
+    "new policy", "agreement signed", "investment project approved",
+    "official plan adopted", "cabinet approved",
+)
+SMALL_MIGRANT_SMUGGLING_MARKERS = (
+    "broker", "migrant workers", "workers across the border",
+    "មេខ្យល់", "ពលករ", "ឆ្លងដែន",
+)
+SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS = (
+    "trafficking network", "organized network", "organised network",
+    "transnational", "cross-border network", "syndicate", "dozens of victims",
+    "large-scale", "national campaign", "policy", "law",
+    "បណ្តាញជួញដូរមនុស្ស", "ឆ្លងដែនជាបណ្តាញ",
+)
 LOCAL_RELIEF_MARKERS = (
     "distributes emergency food aid", "food aid to flood victims",
     "distributes food aid", "emergency food assistance", "relief supplies",
@@ -4385,11 +4404,13 @@ def is_clear_non_news_noise(it):
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
     # A foreign crime incident is not Cambodia coverage merely because it appears in a Cambodian outlet.
-    has_cambodia = any(marker in text for marker in (
+    # Country relevance must be visible in the headline; generic source footers/descriptions
+    # are not enough to rescue an unrelated foreign crime story.
+    has_cambodia = any(marker in title for marker in (
         "cambodia", "cambodian", "campuchia", "khmer", "phnom penh",
         "hun manet", "hun sen", "កម្ពុជា", "កម្ពុជ", "柬埔寨",
     ))
-    has_border_context = any(marker in text for marker in (
+    has_border_context = any(marker in title for marker in (
         "cambodia-thailand", "thai-cambodian border", "border dispute",
         "border clash", "ceasefire", "ព្រំដែន", "ជម្លោះព្រំដែន",
     ))
@@ -4427,6 +4448,17 @@ def is_clear_non_news_noise(it):
         and ("koica" in text or "korea international cooperation agency" in text)
         and any(marker in text for marker in ("meeting", "កិច្ចប្រជុំ"))
         and not any(marker in text for marker in PREPARATORY_FEASIBILITY_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in title for marker in GENERIC_ECONOMIC_OPINION_MARKERS)
+        and not any(marker in text for marker in GENERIC_ECONOMIC_OPINION_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
+        and ("thailand" in text or "ថៃ" in text)
+        and not any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS)
     ):
         return True
     return False
