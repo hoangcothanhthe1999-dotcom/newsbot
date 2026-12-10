@@ -116,3 +116,8 @@ def test_high_confidence_positive_without_score_is_held_for_review(monkeypatch):
 def test_thai_navy_submarine_delivery_survives_strict_fallback():
     story = item("Thai Navy receives new submarine", "")
     assert bot.fallback_strict_ok(story) is True
+
+
+def test_thai_army_drills_survive_strict_fallback():
+    story = item("Thai Army holds annual Cobra Gold drills", "")
+    assert bot.fallback_strict_ok(story) is True
