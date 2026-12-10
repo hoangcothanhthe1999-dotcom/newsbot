@@ -67,4 +67,6 @@ def test_world_bank_document_subdomains_get_same_day_discovery_grace(bot):
     link = "https://documents1.worldbank.org/curated/en/example/report.pdf"
     assert bot.feed_lag_hours({"link": link}) == 18
     assert bot.fresh(item(bot, link, 1, 7, 24), now)  # 8h30 after first discovery, within 6h + 18h grace
-    assert not bot.fresh(item(bot, link, 1, 0, 0), now)  # beyond the 24h combined limit
+    stale = item(bot, link, 1, 0, 0)
+    stale["ts"] = now - (24 * 3600 + 60)
+    assert not bot.fresh(stale, now)  # beyond the 24h combined limit
