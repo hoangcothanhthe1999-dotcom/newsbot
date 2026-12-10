@@ -1946,13 +1946,15 @@ def trace(stage, status, reason, it, **extra):
 
 
 def feed_lag_hours(item):
-    """Chỉ bù trễ cho feed có trường ngày đăng không kèm giờ; không nới tin có timestamp chính xác."""
-    if item.get("timestamp_type") != "date_only":
-        return 0
+    """Bù độ trễ feed AKP; chỉ bù date-only cho ADB/WB, không nới timestamp chính xác."""
     dom = domain_of(str(item.get("link") or ""))
     for key, hours in FEED_LAG_HOURS.items():
         if dom == key or dom.endswith("." + key):
-            return hours
+            # AKP xuất hiện trễ khoảng 7 giờ trong RSS; timestamp của bài vẫn là giờ đăng chính xác.
+            # ADB/WB thường chỉ công bố ngày, parser gán 00:00 nên chỉ các mục date-only được gia hạn.
+            if key == "akp.gov.kh" or item.get("timestamp_type") == "date_only":
+                return hours
+            return 0
     return 0
 
 
