@@ -44,5 +44,7 @@ def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
     assert "timeout-minutes: 360" in content
     assert "github.event_name == 'schedule' && '350' || '55'" in content
     assert 'CHECK_INTERVAL: "60"' in content
-    assert 'MAX_AGE_HOURS: "6"' in content
+    assert 'MAX_AGE_HOURS: "24"' in content
+    assert 'GDELT_MAX_AGE_HOURS: "24"' in content
+    assert 'retention-days: 7' in content
     assert "cancel-in-progress: false" in content
