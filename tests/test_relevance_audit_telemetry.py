@@ -221,3 +221,30 @@ def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatc
     assert key not in bot._relevance_pending
     assert key not in bot._relevance_lowconf
     assert bot._relevance_audit[key]["decision"] == "keep"
+
+
+def test_ai_outage_does_not_release_an_existing_review_hold(bot, monkeypatch):
+    for name in ("GEMINI_KEY", "GROQ_KEY", "OPENROUTER_KEY", "CF_KEY"):
+        monkeypatch.setattr(bot, name, "")
+    story = {
+        "id": "held-during-ai-outage",
+        "title": "Cambodia ministry considers a new national security measure",
+        "desc": "The first AI pass marked this as relevant but low confidence.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/held-during-ai-outage",
+    }
+    key = (story["id"], bot.CAMBO_TAG)
+    bot._relevance_pending.add(key)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert key in bot._relevance_pending
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
