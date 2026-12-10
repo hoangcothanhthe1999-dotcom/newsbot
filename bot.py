@@ -3645,14 +3645,15 @@ def ai_relevant(pairs):
                             score = max(1, min(5, int(d.get("s"))))
                         except (TypeError, ValueError):
                             score = None
-                        if confidence != "hi" and decision:
-                            # A positive low/unknown-confidence decision must never reach Telegram.
+                        low_confidence = confidence != "hi" or score is None or score < 4
+                        if low_confidence and decision:
+                            # A positive low-confidence/low-score decision must never reach Telegram.
                             # Leave it uncached so it is retried from the persistent review queue.
                             _relevance_pending.add((it["id"], kw))
                         else:
                             _relevance_cache[(it["id"], kw)] = decision
                         _relevance_audit[(it["id"], kw)] = {
-                            "decision": "review" if confidence != "hi" and decision else ("keep" if decision else "drop"),
+                            "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),
                             "score": score,
                             "confidence": confidence,
                             "rationale": _untrusted(d.get("r", ""), 240),
@@ -3665,7 +3666,7 @@ def ai_relevant(pairs):
                                 for call in ai_calls
                             ],
                         }
-                        if confidence != "hi":
+                        if low_confidence:
                             _relevance_lowconf.add((it["id"], kw))
             except Exception as e:
                 log.warning("AI lọc liên quan lỗi: %s", e)
@@ -3704,7 +3705,7 @@ def strict_ok(tag, it):
     """Bộ lọc dự phòng khi AI không chấm được: với yêu cầu dạng câu (🧠) chỉ giữ bài khớp biểu thức
     có ≥ 2 cụm (vd campuchia + thái lan + xung đột) hoặc cụm ngôn ngữ gốc; từ khoá thường thì giữ."""
     if tag == CAMBO_TAG:
-        return fallback_ok(it)
+        return fallback_strict_ok(it)
     if tag in REGION_TAGS:      # nhóm khu vực: AI không chấm được thì bỏ, thà sót còn hơn tràn tin rác
         return False
     if not tag.startswith("🔎 "):
@@ -3765,7 +3766,9 @@ def hard_official(it):
     if (domain_in(d, FOREIGN_OFFICIAL_DOMAINS) or domain_in(d, THAI_GOV_SELF_DOMAINS)
             or domain_in(d, ["mod.go.th", "rta.mi.th"])):
         return False
-    text = (it["title"] + " " + it.get("desc", "")).lower()
+    # Publisher snippets can mention a border issue unrelated to the article.
+    # Only the actual headline can authorize the no-AI official-source bypass.
+    text = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     return any(w in text for w in HARD_WORDS)
 
 
@@ -4635,8 +4638,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
-            or is_generic_recruitment_warning(it)):
+    if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
+            or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -4732,6 +4735,37 @@ def fallback_ok(it):
     if any(w in title for w in JUNK_TITLE_WORDS) and not has_priority:
         return False
     return has_cambodia and has_topic
+
+
+def fallback_strict_ok(it):
+    """AI outage fallback: require direct topic evidence in the headline itself."""
+    if not fallback_ok(it):
+        return False
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
+    thai_actor = any(w in title for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "thai air force", "thailand",
+    ))
+    thai_capability = any(w in title for w in (
+        "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
+        "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
+        "military exercises", "military drill", "military drills", "procurement",
+        "deployment", "deploys", "deploy",
+    ))
+    if thai_actor and thai_capability:
+        return True
+    direct_cambodia = (
+        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
+        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+    )
+    if not direct_cambodia:
+        return False
+    return (
+        _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
+        or _has_qualified_development_finance(title)
+        or _has_qualified_macro_update(title)
+    )
 
 
 PROTECTED_SIGNAL_RE = re.compile(
