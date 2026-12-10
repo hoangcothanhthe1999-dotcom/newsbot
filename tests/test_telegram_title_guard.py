@@ -27,6 +27,45 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertEqual(translated, {"foreign-1"})
         self.assertEqual(item["title_vi"], "Campuchia ra mắt nền tảng y tế số")
 
+    def test_partial_ai_response_retries_only_omitted_titles(self):
+        items = [
+            make_item("partial-1", "Cambodia announces new trade policy"),
+            make_item("partial-2", "Thailand reopens border crossing"),
+            make_item("partial-3", "Cambodian government approves new investment"),
+        ]
+        first = (
+            '[{"i":1,"title_vi":"Campuchia công bố chính sách thương mại mới"},'
+            '{"i":3,"title_vi":"Chính phủ Campuchia thông qua khoản đầu tư mới"}]'
+        )
+        retry = '[{"i":1,"title_vi":"Thái Lan mở lại cửa khẩu biên giới"}]'
+        with patch.object(bot, "gemini", side_effect=[first, retry]) as call:
+            translated = bot.translate_titles(items)
+        self.assertEqual(translated, {"partial-1", "partial-2", "partial-3"})
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(items[1]["title_vi"], "Thái Lan mở lại cửa khẩu biên giới")
+
+    def test_duplicate_ai_index_is_not_accepted_and_is_retried(self):
+        item = make_item("duplicate-index", "Cambodia signs a new loan agreement")
+        first = (
+            '[{"i":1,"title_vi":"Campuchia ký thỏa thuận vay mới"},'
+            '{"i":1,"title_vi":"Campuchia ký một thỏa thuận khác"}]'
+        )
+        retry = '[{"i":1,"title_vi":"Campuchia ký thỏa thuận vay vốn mới"}]'
+        with patch.object(bot, "gemini", side_effect=[first, retry]) as call:
+            translated = bot.translate_titles([item])
+        self.assertEqual(translated, {"duplicate-index"})
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(item["title_vi"], "Campuchia ký thỏa thuận vay vốn mới")
+
+    def test_summary_cache_entry_without_title_is_not_treated_as_translated(self):
+        item = make_item("summary-only-cache")
+        bot._summary_cache[item["id"]] = {"summary": "Đã có tóm tắt", "hot": 4, "title_vi": ""}
+        answer = '[{"i":1,"title_vi":"Campuchia triển khai nền tảng y tế số mới"}]'
+        with patch.object(bot, "gemini", return_value=answer):
+            translated = bot.translate_titles([item])
+        self.assertEqual(translated, {"summary-only-cache"})
+        self.assertEqual(item["title_vi"], "Campuchia triển khai nền tảng y tế số mới")
+
     def test_failed_translation_never_falls_back_to_original_title(self):
         item = make_item()
         with patch.object(bot, "gemini", return_value=None):
@@ -38,6 +77,10 @@ class TelegramTitleGuardTests(unittest.TestCase):
     def test_vietnamese_proper_name_in_english_title_is_not_enough(self):
         self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
         self.assertFalse(bot._is_vietnamese_title("Hun Manet visits Việt Nam"))
+
+    def test_short_vietnamese_headline_is_not_rejected_by_language_gate(self):
+        self.assertTrue(bot._is_vietnamese_title("Hun Manet ký kết thỏa thuận mới"))
+        self.assertTrue(bot._is_vietnamese_title("Thủ tướng Hun Manet gặp đại sứ Nga"))
 
     def test_native_vietnamese_title_does_not_require_ai(self):
         item = make_item("native-vi", "Campuchia công bố kế hoạch mới")
