@@ -4751,17 +4751,17 @@ def ai_dedupe(entries, sent_titles):
                     is_duplicate = row.get("dup")
                     if not 1 <= n <= len(chunk) or n in candidate or not isinstance(is_duplicate, bool):
                         raise ValueError("dedupe response has a missing, duplicate, or invalid decision")
-                    ref = str(row.get("of", "") or "").strip().upper()
+                    ref_kind, ref_index = "", 0
                     if is_duplicate:
+                        ref = str(row.get("of", "") or "").strip().upper()
                         match = re.fullmatch(r"([AB])(\d+)", ref)
                         if not match:
                             raise ValueError("duplicate decision has no valid reference")
+                        ref_kind = match.group(1)
                         ref_index = int(match.group(2))
-                        if not ((match.group(1) == "A" and 1 <= ref_index <= len(a_list))
-                                or (match.group(1) == "B" and 1 <= ref_index < n)):
+                        if not ((ref_kind == "A" and 1 <= ref_index <= len(a_list))
+                                or (ref_kind == "B" and 1 <= ref_index < n)):
                             raise ValueError("duplicate reference is outside the available prior items")
-                    ref_kind = match.group(1) if is_duplicate else ""
-                    ref_index = int(match.group(2)) if is_duplicate else 0
                     candidate[n] = (is_duplicate, ref_kind, ref_index)
                 if set(candidate) != set(range(1, len(chunk) + 1)):
                     raise ValueError("dedupe response omitted one or more items")
