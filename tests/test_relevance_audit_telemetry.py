@@ -249,3 +249,21 @@ def test_ai_outage_does_not_release_an_existing_review_hold(bot, monkeypatch):
     assert key in bot._relevance_pending
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
+
+
+def test_persisted_review_hold_is_restored_for_active_cambodia_topic(bot):
+    criterion = bot.tag_criterion(bot.CAMBO_TAG)
+    bot.restore_ai_review_hold(
+        "persisted-low-confidence",
+        {"positive_low_confidence": True},
+        {bot.CAMBO_TAG},
+    )
+    assert ("persisted-low-confidence", criterion) in bot._relevance_pending
+
+    bot._relevance_pending.clear()
+    bot.restore_ai_review_hold(
+        "ordinary-ai-review",
+        {"positive_low_confidence": False},
+        {bot.CAMBO_TAG},
+    )
+    assert ("ordinary-ai-review", criterion) not in bot._relevance_pending
