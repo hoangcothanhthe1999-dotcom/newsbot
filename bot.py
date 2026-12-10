@@ -4627,6 +4627,43 @@ def fallback_strict_ok(it):
     )
 
 
+
+def fallback_strict_ok(it):
+    """Fail closed on AI outage: require direct Cambodia/Thai-military evidence in the headline itself.
+
+    The broad fallback_ok remains available for offline calibration/backward compatibility. Snippets can
+    contain publisher boilerplate or unrelated context; they are not sufficient to authorize a Telegram send.
+    """
+    if not fallback_ok(it):
+        return False
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
+    thai_actor = any(w in title for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "thai air force", "thailand",
+    ))
+    thai_capability = any(w in title for w in (
+        "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
+        "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
+        "military exercises", "military drill", "military drills", "procurement",
+        "deployment", "deploys", "deploy",
+    ))
+    if thai_actor and thai_capability:
+        return True
+    direct_cambodia = (
+        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
+        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+    )
+    if not direct_cambodia:
+        return False
+    # A place/person/country mention alone is not a topic; require a substantive topic in the headline.
+    return (
+        _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
+        or _has_qualified_development_finance(title)
+        or _has_qualified_macro_update(title)
+    )
+
+
 PROTECTED_SIGNAL_RE = re.compile(
     r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
     r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
