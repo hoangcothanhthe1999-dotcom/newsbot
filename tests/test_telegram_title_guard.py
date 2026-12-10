@@ -1,0 +1,62 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("STATE_FILE", os.path.join(tempfile.gettempdir(), "newsbot-title-guard-test-state.json"))
+import bot
+
+
+def make_item(item_id="foreign-1", title="Cambodia launches a digital health platform"):
+    return {
+        "id": item_id, "title": title, "link": f"https://example.com/{item_id}",
+        "real_link": f"https://example.com/{item_id}", "source": "AKP",
+        "domain": "akp.gov.kh", "ts": 1796641080, "desc": "", "vn": False,
+    }
+
+
+class TelegramTitleGuardTests(unittest.TestCase):
+    def setUp(self):
+        bot._summary_cache.clear()
+
+    def test_foreign_headline_is_translated_and_cached(self):
+        item = make_item()
+        answer = '[{"i":1,"title_vi":"Campuchia ra mắt nền tảng y tế số"}]'
+        with patch.object(bot, "gemini", return_value=answer):
+            translated = bot.translate_titles([item])
+        self.assertEqual(translated, {"foreign-1"})
+        self.assertEqual(item["title_vi"], "Campuchia ra mắt nền tảng y tế số")
+
+    def test_failed_translation_never_falls_back_to_original_title(self):
+        item = make_item()
+        with patch.object(bot, "gemini", return_value=None):
+            translated = bot.translate_titles([item])
+        self.assertNotIn("foreign-1", translated)
+        with self.assertRaises(ValueError):
+            bot.fmt_item(item, set(), False)
+
+    def test_day_delivery_holds_untranslated_item(self):
+        item = make_item("hold-1")
+        chat = {"sent": {}, "titles": [], "translation_pending": {}}
+        with patch.object(bot, "translate_titles", return_value=set()), patch.object(bot, "save_state"):
+            bot.deliver("123", chat, {"summary": False}, [(item, {"campuchia"})], 1796641080)
+        self.assertIn("hold-1", chat["translation_pending"])
+        self.assertEqual(chat["sent"], {})
+
+    def test_morning_delivery_does_not_send_partial_untranslated_batch(self):
+        first, second = make_item("ready"), make_item("untranslated")
+        chat = {"sent": {}, "pending": {"ready": {"item": first}, "untranslated": {"item": second}}}
+        with patch.object(bot, "drop_irrelevant", return_value=([(first, set()), (second, set())], [])), \
+             patch.object(bot, "claim_send", return_value=True), \
+             patch.object(bot, "unclaim_send", return_value=True), \
+             patch.object(bot, "translate_titles", return_value={"ready"}), \
+             patch.object(bot, "save_state"):
+            sent = []
+            with patch.object(bot, "send", side_effect=lambda *a, **k: sent.append(a) or {"message_id": 1}):
+                bot.deliver_deferred("123", chat, [(first, set()), (second, set())], 1796641080)
+        self.assertEqual(sent, [])
+        self.assertEqual(chat["sent"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
