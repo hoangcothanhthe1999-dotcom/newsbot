@@ -1,4 +1,4 @@
-"""ai_dedupe: AI lỗi/sai định dạng -> thử lại 1 lần, vẫn lỗi thì giữ tin nhưng ghi dấu vết (không im lặng)."""
+"""ai_dedupe: lỗi, JSON thiếu quyết định hoặc tham chiếu sai -> giữ tin để đánh giá lại."""
 import bot
 
 
@@ -25,10 +25,27 @@ def test_retry_recovers_from_bad_first_reply(monkeypatch):
     assert not any(r == "ai_dedupe_unavailable" for _, _, r, _ in traced)
 
 
+def test_valid_but_incomplete_json_response_is_held(monkeypatch):
+    traced, calls = _setup(monkeypatch, ["[]", "[]"])
+    kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
+    assert len(calls) == 2 and kept == [] and dropped == []
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
+    assert [t[3] for t in traced if t[2] == "ai_dedupe_unavailable"] == ["a1", "a2"]
+
+
+def test_duplicate_decision_without_valid_reference_is_held(monkeypatch):
+    bad = '[{"i":1,"dup":true,"of":"B2"},{"i":2,"dup":false}]'
+    _traced, calls = _setup(monkeypatch, [bad, bad])
+    kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
+    assert len(calls) == 2 and kept == [] and dropped == []
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
+
+
 def test_persistent_failure_keeps_all_but_is_traced(monkeypatch):
     before = bot.SESSION_STATS.get("ai_dedupe_fail", 0)
     traced, calls = _setup(monkeypatch, [None, None])
     kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
-    assert len(calls) == 2 and dropped == [] and len(kept) == 2
+    assert len(calls) == 2 and dropped == [] and kept == []
     assert [t for t in traced if t[2] == "ai_dedupe_unavailable"] == [("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a1"), ("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a2")]
     assert bot.SESSION_STATS["ai_dedupe_fail"] == before + 2
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}

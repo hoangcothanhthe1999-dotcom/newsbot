@@ -52,18 +52,18 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
 
     item = {
         "id": "official-1",
-        "title": "Official announcement",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.gov.kh/story",
         "source": "B\u1ed9 Ngo\u1ea1i giao",
         "ts": datetime(2026, 11, 23, 13, 5, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Official announcement\n"
+        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
         "https://example.gov.kh/story"
     )
 
@@ -74,13 +74,13 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
 
     item = {
         "id": "prefixed-1",
-        "title": "Already prefixed source",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.com/prefixed",
         "source": "B\u00e1o Fresh News",
         "ts": datetime(2026, 11, 23, 13, 10, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -95,13 +95,13 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
 
     item = {
         "id": "agency-1",
-        "title": "Agency headline",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.com/agency",
         "source": source,
         "ts": datetime(2026, 11, 23, 13, 20, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -114,13 +114,13 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
 def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, timestamp):
     item = {
         "id": "bad-time",
-        "title": "Headline with invalid timestamp",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.com/bad-time",
         "source": "Fresh News",
         "ts": timestamp,
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -132,12 +132,12 @@ def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, time
 def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
     item = {
         "id": "missing-time",
-        "title": "Headline without timestamp",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.com/missing-time",
         "source": "Fresh News",
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
@@ -151,20 +151,20 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
 
     item = {
         "id": "night-1",
-        "title": "Night headline",
+        "title": "Tiêu đề tiếng Việt",
         "link": "https://example.com/night",
         "source": "Fresh News",
         "ts": datetime(2026, 11, 23, 23, 15, tzinfo=bot.VN_TZ).timestamp(),
         "desc": "",
     }
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Night headline\n"
+        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
         "https://example.com/night"
     )
 
@@ -174,22 +174,22 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
 
     published = datetime(2026, 11, 23, 13, 0, tzinfo=bot.VN_TZ).timestamp()
     items = [
-        ({"id": "1", "title": "First title", "link": "https://a.example/1",
+        ({"id": "1", "title": "Tiêu đề thứ nhất", "link": "https://a.example/1",
           "real_link": "https://a.example/1", "source": "Source A", "ts": published,
           "desc": "border Cambodia Thailand"}, {"campuchia"}),
-        ({"id": "2", "title": "Second title", "link": "https://b.example/2",
+        ({"id": "2", "title": "Tiêu đề thứ hai", "link": "https://b.example/2",
           "real_link": "https://b.example/2", "source": "Source B", "ts": published,
           "desc": "ordinary policy"}, {"campuchia"}),
     ]
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Tiêu đề tiếng Việt"})
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     chunks = bot.format_item_batch(items)
 
     assert chunks == [
         (
-            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: First title\nhttps://a.example/1\n\n"
-            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Second title\nhttps://b.example/2"
+            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://a.example/1\n\n"
+            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://b.example/2"
         )
     ]
 

@@ -37,6 +37,7 @@ def test_deliver_sends_to_group_and_records_under_owner(load, monkeypatch):
     bot = load("-100999")
     sent = []
     monkeypatch.setattr(bot, "send", lambda cid, *a, **k: sent.append(cid) or {"message_id": 1})
+    monkeypatch.setattr(bot, "translate_titles", lambda items: {it["id"] for it in items})
     monkeypatch.setattr(bot, "fmt_item", lambda *a: "x")
     monkeypatch.setattr(bot.time, "sleep", lambda _s: None)
     cs = bot.chat_state("111")
