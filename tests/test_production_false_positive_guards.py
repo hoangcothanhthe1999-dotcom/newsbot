@@ -274,7 +274,7 @@ def test_routine_drug_bust_is_dropped_without_official_bypass(monkeypatch):
         domain="pressocm.gov.kh",
         source="Press OCM",
     )
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     monkeypatch.setattr(
         bot, "ai_relevant",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")),
