@@ -3747,7 +3747,7 @@ HARD_WORDS = [
     "phân giới cắm mốc", "cột mốc biên giới", "cửa khẩu", "ngừng bắn",
     "border dispute", "border tension", "border tensions", "border clash", "border conflict",
     "border incident", "border violation", "border patrol", "border checkpoint",
-    "border crossing", "border talks", "border demarcation", "border security", "border row", "border police",
+    "border crossing", "border talks", "border demarcation", "border security", "border row",
     "ceasefire", "cease-fire", "trừng phạt", "sanction",
     "ច្រកព្រំដែន", "ជម្លោះព្រំដែន", "ភាពតានតឹងតាមព្រំដែន",
     "ការប៉ះទង្គិចតាមព្រំដែន", "ការរំលោភព្រំដែន", "ល្បាតតាមព្រំដែន",
