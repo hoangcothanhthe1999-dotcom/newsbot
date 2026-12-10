@@ -218,10 +218,6 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     bot.queue_deferred_entries(cs, [(late, {"c"}), (early, {"c"})], local_ts(bot, 23, 20))
     try:
         bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
-    finally:
-        for k in translated:
-            bot._summary_cache.pop(k, None)
-
     text = "\n".join(sent)
     lines = [ln for ln in text.splitlines() if "đăng tin:" in ln]
     assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
