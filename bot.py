@@ -3433,7 +3433,7 @@ def _valid_vietnamese_translation(value, original=""):
 
 
 def translate_titles(items):
-    """Dịch bắt buộc mọi tiêu đề sang tiếng Việt; chỉ trả về ID đã có tiêu đề tiếng Việt hợp lệ."""
+    """Dịch mọi tiêu đề; tự yêu cầu dịch bù những mục AI bỏ sót, không phụ thuộc cache tóm tắt."""
     unique = {}
     for it in items:
         item_id = str(it.get("id") or "")
@@ -3441,8 +3441,8 @@ def translate_titles(items):
             continue
         unique.setdefault(item_id, it)
 
-    todo = []
     translated = set()
+    todo = []
     for item_id, it in unique.items():
         cached = _summary_cache.get(item_id, {})
         stored = STATE.get("items", {}).get(item_id, {})
@@ -3453,56 +3453,95 @@ def translate_titles(items):
             it["title_vi"] = str(existing).strip()
             translated.add(item_id)
         elif _is_vietnamese_title(original):
-            # Nguồn đã đăng bằng tiếng Việt: không cần phụ thuộc AI để phát hành.
             it["title_vi"] = original
             _summary_cache.setdefault(item_id, {})["title_vi"] = original
             translated.add(item_id)
         else:
             todo.append((item_id, it))
 
-    for offset in range(0, len(todo), 12):
-        chunk = todo[offset:offset + 12]
+    def request_chunk(chunk, attempt):
+        """Gọi AI cho một nhóm; chỉ nhận chỉ số duy nhất và bản dịch đạt chuẩn."""
+        if not chunk:
+            return False
         rows = [
-            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\n"
+            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\\n"
             f"Tiêu đề gốc: {_untrusted(it.get('title'), 500)}"
             for n, (_item_id, it) in enumerate(chunk, 1)
         ]
+        retry_instruction = (
+            "Đây là lượt dịch bù. Chỉ xử lý đúng các mục được liệt kê; không bỏ sót mục nào. "
+            "Mỗi số thứ tự phải xuất hiện đúng một lần. Không thêm giải thích."
+            if attempt else
+            "BẮT BUỘC trả về đủ một kết quả cho mọi số thứ tự; tuyệt đối không để nguyên tiêu đề ngoại ngữ."
+        )
         prompt = (
-            glossary_for("\n".join(rows))
-            + "Bạn là biên dịch viên tin tức chuyên nghiệp. Hãy chuyển TỪNG tiêu đề dưới đây sang tiếng Việt tự nhiên, "
+            glossary_for("\\n".join(rows))
+            + "Bạn là biên dịch viên tin tức chuyên nghiệp. Chuyển TỪNG tiêu đề sang tiếng Việt tự nhiên, "
             "đúng ngữ cảnh báo chí Campuchia, chính trị, ngoại giao, quân sự và kinh tế. "
-            "Nếu tiêu đề đã là tiếng Việt thì giữ nguyên nội dung, chỉ chỉnh lỗi hiển nhiên nếu có. "
             "Giữ nguyên tên riêng, tên cơ quan, chữ viết tắt và số liệu; không thêm thông tin, không tóm tắt. "
-            "BẮT BUỘC trả về đủ một kết quả cho mọi số thứ tự; tuyệt đối không để nguyên tiêu đề tiếng Anh/Khmer/Thái. "
-            'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\n\n'
-            + "\n\n".join(rows)
+            + retry_instruction + "\\n"
+            + 'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\\n\\n'
+            + "\\n\\n".join(rows)
         )
         data = ai_json(gemini(prompt))
         if not isinstance(data, list):
-            log.warning("Không dịch được tiêu đề cho %d tin trong lô: AI không trả danh sách JSON hợp lệ.", len(chunk))
-            continue
+            log.warning("Dịch tiêu đề: AI không trả danh sách JSON hợp lệ cho %d mục (lượt %d).",
+                        len(chunk), attempt + 1)
+            return False
+
+        by_index = {}
+        duplicate_indices = set()
         for row in data:
+            if not isinstance(row, dict):
+                continue
             try:
                 n = int(row.get("i", 0))
-                if not 1 <= n <= len(chunk):
-                    continue
-                item_id, it = chunk[n - 1]
-                title_vi = str(row.get("title_vi") or "").strip()
-                if not _valid_vietnamese_translation(title_vi, it.get("title", "")):
-                    log.warning("Bỏ tiêu đề chưa xác nhận là bản dịch tiếng Việt: %s", str(it.get("title", ""))[:100])
-                    continue
-                _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
-                it["title_vi"] = title_vi
-                translated.add(item_id)
-            except (AttributeError, TypeError, ValueError):
+            except (TypeError, ValueError):
                 continue
+            if not 1 <= n <= len(chunk):
+                continue
+            if n in by_index:
+                duplicate_indices.add(n)
+            else:
+                by_index[n] = row
 
-        missing = [it.get("title", "")[:90] for item_id, it in chunk if item_id not in translated]
-        if missing:
-            log.warning("Còn %d/%d tiêu đề chưa dịch được; giữ lại, không gửi nguyên văn.", len(missing), len(chunk))
+        for n, (_item_id, it) in enumerate(chunk, 1):
+            if n in duplicate_indices or n not in by_index:
+                continue
+            title_vi = str(by_index[n].get("title_vi") or "").strip()
+            if not _valid_vietnamese_translation(title_vi, it.get("title", "")):
+                continue
+            item_id = str(it.get("id") or "")
+            _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
+            it["title_vi"] = title_vi
+            translated.add(item_id)
+        return True
+
+    # Lượt đầu giữ nhóm vừa phải để giảm xác suất JSON bị cắt hoặc AI bỏ qua mục.
+    for offset in range(0, len(todo), 8):
+        chunk = todo[offset:offset + 8]
+        request_chunk(chunk, 0)
+        missing = [(item_id, it) for item_id, it in chunk if item_id not in translated]
+        if not missing:
+            continue
+
+        # Dịch bù CHỈ các mục thiếu, chia nhóm tối đa 3 để không làm AI phải nhớ lại cả lô lớn.
+        log.warning("AI bỏ sót %d/%d tiêu đề; yêu cầu dịch bù theo nhóm nhỏ.", len(missing), len(chunk))
+        for retry_offset in range(0, len(missing), 3):
+            request_chunk(missing[retry_offset:retry_offset + 3], 1)
+
+        # Nếu còn tối đa 3 mục, cô lập từng tiêu đề để loại bỏ lỗi bỏ sót do xử lý theo lô.
+        remaining = [(item_id, it) for item_id, it in missing if item_id not in translated]
+        if len(remaining) <= 3:
+            for item_id, it in remaining:
+                request_chunk([(item_id, it)], 2)
+
+        remaining_ids = [item_id for item_id, _it in chunk if item_id not in translated]
+        if remaining_ids:
+            log.warning("Giữ lại %d tiêu đề chưa dịch sau các lượt thử; IDs=%s",
+                        len(remaining_ids), ",".join(remaining_ids))
 
     return translated
-
 
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
