@@ -35,7 +35,7 @@ def test_valid_but_incomplete_json_response_is_held(monkeypatch):
 
 def test_duplicate_decision_without_valid_reference_is_held(monkeypatch):
     bad = '[{"i":1,"dup":true,"of":"B2"},{"i":2,"dup":false}]'
-    traced, calls = _setup(monkeypatch, [bad, bad])
+    _traced, calls = _setup(monkeypatch, [bad, bad])
     kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
     assert len(calls) == 2 and kept == [] and dropped == []
     assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
