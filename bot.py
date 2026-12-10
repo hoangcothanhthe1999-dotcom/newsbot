@@ -3540,7 +3540,7 @@ REGION_TAGS = {TOPICS[k]["name"] for k in REGION_KEYS if k in TOPICS}
 def eff_topics(c):
     """Chat đã bật chủ đề Campuchia tự nhận thêm các nhóm bổ sung (chỉ ở bộ nhớ, không ghi state.json)."""
     t = list(c["topics"])
-    if "campuchia" in t:
+    if "campuchia" in t and "campuchia" in TOPICS:
         t += [k for k in REGION_KEYS if k in TOPICS and k not in t]
     return t
 
