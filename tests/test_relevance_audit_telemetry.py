@@ -192,3 +192,32 @@ def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatc
     assert dropped == [story]
     assert bot._relevance_cache[(story["id"], bot.CAMBO_TAG)] is False
     assert (story["id"], bot.CAMBO_TAG) not in bot._relevance_pending
+
+
+def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "retry-after-low-confidence",
+        "title": "Cambodia signs a substantive border security agreement",
+        "desc": "The agreement establishes a concrete joint mechanism.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/retry-after-low-confidence",
+    }
+    key = (story["id"], bot.CAMBO_TAG)
+    bot._relevance_pending.add(key)
+    bot._relevance_lowconf.add(key)
+    bot._relevance_audit[key] = {"decision": "review", "confidence": "lo"}
+    monkeypatch.setattr(
+        bot,
+        "gemini",
+        lambda _prompt: json.dumps([{"i": 1, "ok": True, "c": "hi", "s": 5, "r": "Agreement is substantive."}]),
+    )
+
+    ok, unknown = bot.ai_relevant([(story, bot.CAMBO_TAG)])
+
+    assert key in ok
+    assert key not in unknown
+    assert key not in bot._relevance_pending
+    assert key not in bot._relevance_lowconf
+    assert bot._relevance_audit[key]["decision"] == "keep"
