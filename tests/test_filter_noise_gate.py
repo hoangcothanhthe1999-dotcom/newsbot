@@ -111,3 +111,42 @@ def test_official_border_headline_still_uses_hard_bypass():
         source="MFAIC",
     )
     assert bot.hard_official(story) is True
+
+
+def test_country_name_without_a_topic_is_not_enough_for_outage_fallback():
+    story = item("Cambodia", "Cambodia")
+    assert bot.fallback_strict_ok(story) is False
+
+
+def test_official_source_without_a_hard_headline_signal_does_not_bypass_ai():
+    story = item(
+        "Ministry reviews routine administrative procedures",
+        "",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    assert bot.hard_official(story) is False
+
+
+def test_ai_parser_marks_low_confidence_positive_as_hold(monkeypatch):
+    story = item("Cambodia announces new investment policy", "")
+    criterion = bot.tag_criterion(bot.CAMBO_TAG)
+    key = (story["id"], criterion)
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: '[{"i":1,"ok":true,"c":"lo","s":3,"r":"Chưa đủ căn cứ."}]')
+    monkeypatch.setattr(bot, "ai_json", lambda _raw: [{"i": 1, "ok": True, "c": "lo", "s": 3, "r": "Chưa đủ căn cứ."}])
+    bot._relevance_cache.clear()
+    bot._relevance_lowconf.clear()
+    bot._relevance_audit.clear()
+    ok, unknown = bot.ai_relevant([(story, criterion)])
+    assert key in ok
+    assert unknown == set()
+    assert key in bot._relevance_lowconf
+    review = []
+    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})], review)
+    assert kept == []
+    assert dropped == [story]
+    assert review == [(story, {bot.CAMBO_TAG})]
+    bot._relevance_cache.clear()
+    bot._relevance_lowconf.clear()
+    bot._relevance_audit.clear()
