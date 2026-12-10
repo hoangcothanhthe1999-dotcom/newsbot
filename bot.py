@@ -4628,6 +4628,7 @@ FALLBACK_PRIORITY_WORDS = (
 THAI_MILITARY_FALLBACK_WORDS = (
     "defense procurement", "defence procurement", "defense equipment", "defence equipment",
     "military equipment", "weapon", "weapons", "arms", "tank", "artillery",
+    "rocket", "rocket launcher", "rocket system",
     "fighter", "aircraft", "f-16", "f16", "gripen", "jas 39", "drone", "missile",
     "radar", "air defense", "air defence", "howitzer", "armored vehicle", "armoured vehicle",
     "troop", "troops", "deployment", "deploy", "border", "ceasefire",
