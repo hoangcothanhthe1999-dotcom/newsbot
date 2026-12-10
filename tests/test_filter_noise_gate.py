@@ -80,7 +80,7 @@ def test_historical_book_promotion_is_not_a_current_political_development():
 
 def test_ai_positive_without_high_confidence_and_score_is_held_for_review(monkeypatch):
     story = item("Cambodia announces new investment policy", "")
-    criterion = "chủ đề Campuchia"
+    criterion = bot.tag_criterion(bot.CAMBO_TAG)
     key = (story["id"], criterion)
     bot._relevance_lowconf.add(key)
     monkeypatch.setattr(bot, "ai_relevant", lambda _pairs: ({key}, set()))
