@@ -18,6 +18,11 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Campuchia ra mắt nền tảng y tế số"
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     yield mod
     sys.path.remove(ROOT)
 
@@ -84,7 +89,7 @@ def test_queue_is_persistent_and_pending_items_are_not_queued_twice(bot):
 
 
 def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     entries = [
@@ -101,7 +106,7 @@ def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
 
 
 def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     sent_messages = []
