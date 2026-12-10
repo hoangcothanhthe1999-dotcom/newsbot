@@ -3382,12 +3382,15 @@ def summarize(items):
 _VI_TITLE_WORDS = {
     "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ", "khi",
     "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "bộ",
-    "thủ", "tướng", "quốc", "gia", "campuchia", "thái", "lan", "việt", "nam",
-    "ra", "mắt", "tăng", "giảm", "tham", "dự", "ký", "kết", "hợp", "tác",
+    "thủ", "tướng", "ra", "mắt", "tăng", "giảm", "tham", "dự", "ký", "kết", "hợp", "tác",
     "phát", "triển", "bảo", "đảm", "an", "ninh", "biên", "giới", "kinh", "tế",
     "ngoại", "giao", "nền", "tảng", "dịch", "vụ", "y", "tư", "nhân", "quan",
     "chức", "thương", "mại", "sản", "phẩm", "lực", "lượng", "quân", "đội",
-    "chính", "phủ", "nhà", "nước", "địa", "phương", "công", "bố", "mới", "tiêu", "đề", "tiếng", "thăm", "gặp",
+    "chính", "phủ", "nhà", "nước", "địa", "phương", "công", "bố", "mới", "tiêu",
+    "đề", "tiếng", "thăm", "gặp", "họp", "tiếp", "mở", "đóng", "xây", "dựng",
+    "khai", "phê", "duyệt", "thông", "qua", "đạt", "vượt", "giữ", "đưa",
+    "yêu", "cầu", "cảnh", "báo", "đề", "xuất", "tuyên", "điều", "chỉnh",
+    "thay", "đổi", "trưởng", "quốc", "phòng", "cơ", "sở", "ngân", "hàng",
 }
 _VI_UNIQUE_CHARS = set(
     "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩị"
@@ -3411,12 +3414,12 @@ def _is_vietnamese_title(value):
         "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
         "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "tiêu", "đề", "tiếng",
     }
-    # Một ký tự có dấu có thể chỉ là tên riêng Việt Nam trong tiêu đề tiếng Anh.
-    # Chỉ coi là tiếng Việt khi có từ chức năng Việt hoặc ít nhất hai từ vựng Việt.
+    # Tên nước/địa danh Việt Nam không được tính là bằng chứng ngôn ngữ.
+    # Hai từ vựng tiếng Việt có dấu là đủ nhận diện tiêu đề ngắn như "ký kết thỏa thuận".
     matches = words & _VI_TITLE_WORDS
     if words & function_words:
         return True
-    return len(matches) >= 3 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
+    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
 
 
 def _valid_vietnamese_translation(value, original=""):
