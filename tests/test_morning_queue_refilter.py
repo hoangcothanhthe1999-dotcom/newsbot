@@ -18,7 +18,7 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
-    monkeypatch.setattr(mod, "item_info", lambda _i: {})
+    monkeypatch.setattr(mod, "item_info", lambda item: {"title_vi": item.get("title_vi", "")})
     def translate_for_test(items):
         for item in items:
             item["title_vi"] = "Tiêu đề " + item["id"]
