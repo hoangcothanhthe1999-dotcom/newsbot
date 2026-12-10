@@ -19,6 +19,11 @@ def bot(monkeypatch, tmp_path):
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod, "item_info", lambda _i: {})
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Tiêu đề " + item["id"]
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     monkeypatch.setattr(mod, "is_border_news", lambda _i: False)
     monkeypatch.setattr(mod, "item_tier", lambda _i: 2)
     monkeypatch.setattr(mod, "annotate_events", lambda _l: None)
