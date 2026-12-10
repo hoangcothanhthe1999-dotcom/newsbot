@@ -90,3 +90,79 @@ def test_ceremonial_leader_goes_to_ai_not_hard_keep(bot):
 def test_leader_with_strong_signal_still_kept(bot):
     it = {"title": "Hun Manet signs border ceasefire deal in Cambodia", "desc": "", "domain": "", "official": False}
     assert bot.pre_decide(bot.CAMBO_TAG, it) is True
+
+@pytest.mark.parametrize("title", [
+    "Fed kept rates unchanged as funding costs ease",
+    "World Bank grant for Kenya: skeptics question funding",
+    "IMF disburses grant to Nigeria as officials kept silent on terms",
+    "ADB approves $100 million loan for Nepal; officials say project kept on schedule",
+])
+def test_foreign_finance_and_kep_substring_do_not_trigger_cambodia(bot, title):
+    assert bot.fallback_ok(item(title)) is False
+    assert bot.fallback_decision(item(title)) == "DROP"
+
+
+@pytest.mark.parametrize("title", [
+    "Cambodian NGO funding workshop",
+    "Microfinance loans for farmers in Kampong Cham",
+    "Japan grant helps Kampot farmers",
+])
+def test_small_local_finance_items_are_not_national_development_finance(bot, title):
+    assert bot.fallback_ok(item(title)) is False
+    assert bot.fallback_decision(item(title)) == "DROP"
+
+
+@pytest.mark.parametrize("title", [
+    "ADB approves $30 million financing for safer road links in Siem Reap, Cambodia",
+    "World Bank approves US$120 million development financing for Cambodia",
+    "ADB អនុម័តហិរញ្ញប្បទាន ៣០លានដុល្លារ សាងសង់ផ្លូវនៅខេត្តសៀមរាប",
+])
+def test_large_international_development_finance_for_cambodia_is_kept(bot, title):
+    assert bot.fallback_ok(item(title)) is True
+    assert bot.fallback_decision(item(title)) == "KEEP"
+
+
+@pytest.mark.parametrize("title", [
+    "ADB Approves $30 Million Financing for Safer Road Links in Cambodia’s Siem Reap Province",
+    "ADB approves concessional loan of $30 million for Siem Reap road corridor",
+    "ADB អនុម័តហិរញ្ញប្បទាន ៣០លានដុល្លារ សាងសង់ផ្លូវនៅខេត្តសៀមរាប",
+])
+def test_cambodia_development_finance_is_kept_when_ai_is_unavailable(bot, title):
+    assert bot.fallback_ok(item(title)) is True
+    assert bot.fallback_decision(item(title)) == "KEEP"
+
+
+def test_finance_story_without_cambodia_connection_is_not_kept(bot):
+    it = item("ADB approves $30 million loan for a road project in Nepal")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_green_loan_golden_case_remains_dropped(bot):
+    it = item("Green loan backs energy-efficient rice mill in Banteay Meanchey")
+    assert bot.fallback_ok(it) is False
+    assert bot.fallback_decision(it) == "DROP"
+
+
+def test_world_bank_cambodia_macro_update_is_kept_when_ai_is_unavailable(bot):
+    titles = [
+        "World Bank: Cambodia economic growth forecast revised to 3.5% in 2026",
+        "As Growth Slows, Stronger Productivity Key to Better Jobs in Cambodia",
+        "ធនាគារពិភពលោក៖ កំណើនសេដ្ឋកិច្ចកម្ពុជា នៅក្នុងឆ្នាំ២០២៦ កើនត្រឹម៣.៥ភាគរយ",
+    ]
+    for title in titles:
+        it = item(title)
+        assert bot.fallback_ok(it) is True
+        assert bot.fallback_decision(it) == "KEEP"
+
+
+def test_world_bank_macro_update_for_another_country_is_not_kept(bot):
+    titles = [
+        "World Bank lowers Kenya economic growth forecast for 2026",
+        "As Growth Slows, Stronger Productivity Key to Better Jobs in Kenya",
+    ]
+    for title in titles:
+        it = item(title)
+        assert bot.fallback_ok(it) is False
+        assert bot.fallback_decision(it) == "DROP"
+
