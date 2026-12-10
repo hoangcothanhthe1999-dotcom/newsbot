@@ -3409,14 +3409,14 @@ def _is_vietnamese_title(value):
     words = set(re.findall(r"[a-zà-ỹđ]+", value.lower()))
     function_words = {
         "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
-        "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều",
+        "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "tiêu", "đề", "tiếng",
     }
     # Một ký tự có dấu có thể chỉ là tên riêng Việt Nam trong tiêu đề tiếng Anh.
     # Chỉ coi là tiếng Việt khi có từ chức năng Việt hoặc ít nhất hai từ vựng Việt.
     matches = words & _VI_TITLE_WORDS
     if words & function_words:
         return True
-    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
+    return len(matches) >= 3 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
 
 
 def _valid_vietnamese_translation(value, original=""):
