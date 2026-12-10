@@ -3701,6 +3701,13 @@ def restore_ai_review_hold(item_id, record, tags):
             _relevance_pending.add((str(item_id), criterion))
 
 
+def unpack_review_candidate(candidate):
+    """Tương thích cả review tuple cũ (item,tags) và mới (item,tags,lowconf)."""
+    if len(candidate) >= 3:
+        return candidate[0], candidate[1], bool(candidate[2])
+    return candidate[0], candidate[1], False
+
+
 def strict_ok(tag, it):
     """Bộ lọc dự phòng khi AI không chấm được: với yêu cầu dạng câu (🧠) chỉ giữ bài khớp biểu thức
     có ≥ 2 cụm (vd campuchia + thái lan + xung đột) hoặc cụm ngôn ngữ gốc; từ khoá thường thì giữ."""
@@ -5869,7 +5876,8 @@ def filter_new(cs, c, entries, now):
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
     review_ids = set()
-    for it, tags, positive_low_confidence in review_candidates:
+    for candidate in review_candidates:
+        it, tags, positive_low_confidence = unpack_review_candidate(candidate)
         item_id = str(it.get("id") or "")
         if not item_id:
             continue
@@ -6115,17 +6123,18 @@ def deliver_deferred(cid, cs, entries, now):
     # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
     held = []
     entries, rejected = drop_irrelevant(entries, held)
-    held_ids = {str(it.get("id") or "") for it, _tags, _positive_low_confidence in held}
+    normalized_held = [unpack_review_candidate(candidate) for candidate in held]
+    held_ids = {str(it.get("id") or "") for it, _tags, _positive_low_confidence in normalized_held}
     review_queue = cs.setdefault("ai_review", {})
     for it in rejected:
         item_id = str(it.get("id") or "")
         cs.setdefault("pending", {}).pop(item_id, None)
         if item_id in held_ids:
             if item_id and (item_id in review_queue or len(review_queue) < 200):
-                tags = next((t for h, t, _positive_low_confidence in held
+                tags = next((t for h, t, _positive_low_confidence in normalized_held
                              if str(h.get("id") or "") == item_id), set())
                 positive_low_confidence = next(
-                    (flag for h, _t, flag in held if str(h.get("id") or "") == item_id),
+                    (flag for h, _t, flag in normalized_held if str(h.get("id") or "") == item_id),
                     False,
                 )
                 old_record = review_queue.get(item_id)
