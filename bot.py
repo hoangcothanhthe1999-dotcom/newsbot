@@ -3548,7 +3548,7 @@ def translate_titles(items):
 
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng độ tin cậy thấp; chờ đánh giá lại
-_relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
+_relevance_lowconf = set()  # (id, kw) AI tự nhận lưng chừng; quyết định KEEP độ tin cậy thấp được giữ ở review queue
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
 
 
