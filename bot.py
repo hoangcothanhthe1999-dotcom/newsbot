@@ -1722,6 +1722,15 @@ def fetch_proxy(url):
     _feed_cache[url] = {"items": items, "at": now}
     return items
 
+def _feed_entry_timestamp_type(entry):
+    """Distinguish an ISO date-only publication field from a timestamp with an explicit time."""
+    for key in ("published", "updated"):
+        raw = str(entry.get(key) or "").strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            return "date_only"
+    return ""
+
+
 def _fetch_feed(url):
     if url.startswith("tgch:"):
         return fetch_channel(url[5:])
@@ -1788,6 +1797,7 @@ def _fetch_feed(url):
         if not link or not title:
             continue
         ts = None
+        timestamp_type = _feed_entry_timestamp_type(e)
         for key in ("published_parsed", "updated_parsed"):
             if e.get(key):
                 ts = calendar.timegm(e[key])
@@ -1813,7 +1823,8 @@ def _fetch_feed(url):
         items.append({
             "id": hashlib.sha1(link.encode()).hexdigest()[:16],
             "title": title, "link": link, "desc": desc, "source": source,
-            "domain": dom, "ts": ts, "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
+            "domain": dom, "ts": ts, "timestamp_type": timestamp_type,
+            "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
         })
     mark_ok(url, item_count=len(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
@@ -1935,7 +1946,9 @@ def trace(stage, status, reason, it, **extra):
 
 
 def feed_lag_hours(item):
-    """Số giờ nguồn của tin hiện bài trễ trong feed (0 nếu không biết); khớp theo miền của link, kể cả tên miền con."""
+    """Chỉ bù trễ cho feed có trường ngày đăng không kèm giờ; không nới tin có timestamp chính xác."""
+    if item.get("timestamp_type") != "date_only":
+        return 0
     dom = domain_of(str(item.get("link") or ""))
     for key, hours in FEED_LAG_HOURS.items():
         if dom == key or dom.endswith("." + key):
@@ -4192,6 +4205,7 @@ FALLBACK_FINANCE_INSTITUTION_MARKERS = (
 )
 FALLBACK_MACROECONOMIC_MARKERS = (
     "economic growth", "growth forecast", "economic forecast", "economic outlook", "economic update",
+    "productivity", "better jobs", "jobs outlook", "job creation",
     "gdp", "gross domestic product", "macroeconomic", "inflation", "employment outlook",
     "កំណើនសេដ្ឋកិច្ច", "ផលិតផលក្នុងស្រុកសរុប", "អតិផរណា", "ទស្សនវិស័យសេដ្ឋកិច្ច",
     "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ", "经济增长", "经济展望", "国内生产总值", "通货膨胀",
@@ -4226,11 +4240,18 @@ def _has_qualified_development_finance(text):
 
 
 def _has_qualified_macro_update(text):
-    """Keep country-specific macroeconomic updates from recognized development institutions during AI outages."""
-    return (
+    """Keep recognized-institution macro updates and strong Cambodia productivity/jobs report headlines."""
+    institutional_update = (
         _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
         and _has_fallback_marker(text, FALLBACK_MACROECONOMIC_MARKERS)
     )
+    # Some World Bank country-report headlines omit the institution name and use editorial wording.
+    # Require BOTH distinctive productivity/jobs phrases; Cambodia relevance is checked separately below.
+    country_jobs_update = (
+        _has_fallback_marker(text, ("productivity",))
+        and _has_fallback_marker(text, ("better jobs",))
+    )
+    return institutional_update or country_jobs_update
 
 
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
