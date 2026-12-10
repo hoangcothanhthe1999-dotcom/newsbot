@@ -88,6 +88,7 @@ def bot(monkeypatch, tmp_path):
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    monkeypatch.setattr(mod, "item_info", lambda _item: {"title_vi": "Campuchia công bố kế hoạch mới"})
     monkeypatch.setattr(mod, "GEMINI_KEY", "fake")
     mod._event_cache.clear()
     yield mod
