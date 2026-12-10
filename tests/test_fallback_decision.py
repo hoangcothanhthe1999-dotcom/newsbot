@@ -148,7 +148,8 @@ def test_green_loan_golden_case_remains_dropped(bot):
 
 def test_adb_feed_lag_does_not_change_other_sources(bot):
     assert bot.feed_lag_hours({"link": "https://www.adb.org/news/example"}) == 18
-    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 18
+    assert bot.feed_lag_hours({"link": "https://www.worldbank.org/news/example"}) == 0
+    assert bot.feed_lag_hours({"link": "https://documents1.worldbank.org/news/example.pdf"}) == 18
     assert bot.feed_lag_hours({"link": "https://example.com/news/example"}) == 0
     assert bot.feed_lag_hours({"link": "https://www.akp.gov.kh/feed/example"}) == 8
 

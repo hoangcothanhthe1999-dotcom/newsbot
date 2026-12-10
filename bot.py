@@ -127,7 +127,8 @@ CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đ
 # đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
 # ADB country-office news pages often expose publication date without a time; the parser anchors it at 00:00.
 # Allow one calendar day for this date-only feed so a same-day financing announcement is not dropped as >6h old.
-FEED_LAG_HOURS = {"akp.gov.kh": 8, "adb.org": 18, "worldbank.org": 18}
+FEED_LAG_HOURS = {"akp.gov.kh": 8, "adb.org": 18, "documents1.worldbank.org": 18,
+                  "documents.worldbank.org": 18, "openknowledge.worldbank.org": 18}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
