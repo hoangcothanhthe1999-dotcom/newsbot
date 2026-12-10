@@ -18,7 +18,7 @@ def _story(title, domain="pressocm.gov.kh", desc="", official=True):
 
 def test_routine_drug_bust_is_dropped_when_it_is_the_only_entry(monkeypatch):
     story = _story("Cambodian border police seize 874kg of ketamine in local operation")
-    assert bot.hard_official(story) is True
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
     monkeypatch.setattr(bot, "ai_relevant", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")))
     kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
@@ -41,7 +41,8 @@ def test_birthday_greeting_is_dropped_even_when_description_has_border_keyword(m
         "Happy birthday to Hun Manet",
         desc="Cambodia-Thailand border security statement",
     )
-    assert bot.hard_official(story) is True
+    # Description-only border phrases must not grant the official-source bypass.
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
     monkeypatch.setattr(bot, "ai_relevant", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("AI should not be called")))
     kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])

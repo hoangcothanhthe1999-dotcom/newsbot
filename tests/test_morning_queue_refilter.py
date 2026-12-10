@@ -39,7 +39,7 @@ def item(bot, item_id):
 
 
 def run(bot, monkeypatch, decisions):
-    """decisions: id -> 'keep' | 'drop' | 'hold' (hold = AI không chấm được)."""
+    """decisions: id -> 'keep' | 'drop' | 'hold' | 'lowconf'."""
     sent = []
     monkeypatch.setattr(bot, "send", lambda to, msg, silent=False: sent.append(msg) or True)
 
@@ -51,8 +51,8 @@ def run(bot, monkeypatch, decisions):
                 kept.append((it, tags))
             else:
                 dropped.append(it)
-                if d == "hold" and review_candidates is not None:
-                    review_candidates.append((it, set(tags)))
+                if d in ("hold", "lowconf") and review_candidates is not None:
+                    review_candidates.append((it, set(tags), d == "lowconf"))
         return kept, dropped
 
     monkeypatch.setattr(bot, "drop_irrelevant", fake_drop)
@@ -104,3 +104,11 @@ def test_image_only_items_are_dropped_before_ai(bot):
     assert bot.pre_decide(bot.CAMBO_TAG, it) is False
     ok = dict(it, title="Cambodia border talks", link="https://example.com/news/1")
     assert not bot.is_image_only_item(ok)
+
+
+def test_positive_low_confidence_hold_is_persisted_in_deferred_queue(bot, monkeypatch):
+    cs, sent = run(bot, monkeypatch, {"uncertain": "lowconf"})
+    assert sent == []
+    assert cs["pending"] == {}
+    assert cs["ai_review"]["uncertain"]["positive_low_confidence"] is True
+    assert "uncertain" not in cs["sent"]

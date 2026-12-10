@@ -244,7 +244,7 @@ def test_drop_irrelevant_exposes_only_ai_unavailable_strict_drops_for_review(bot
 
     assert kept == []
     assert dropped == [item]
-    assert review == [(item, {bot.CAMBO_TAG})]
+    assert review == [(item, {bot.CAMBO_TAG}, False)]
 
 
 def test_cloudflare_http_200_invalid_json_is_diagnosed_without_logging_body(bot, monkeypatch, caplog):

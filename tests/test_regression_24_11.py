@@ -28,14 +28,15 @@ def _run(monkeypatch, recorded_json):
 def test_recorded_ai_output_drops_admin_birthday_culture(monkeypatch):
     rec = json.dumps([{"i": n, "ok": v} for n, (_, _, _, v) in enumerate(RECORDED, 1)])
     passed, unknown = _run(monkeypatch, rec)
-    assert passed == {"pol1"}
-    assert not unknown
+    assert passed == set()
+    assert unknown == {("pol1", CRIT)}
 
 
 def test_recorded_ai_output_accepts_fenced_json(monkeypatch):
     rec = "```json\n" + json.dumps([{"i": n, "ok": v} for n, (_, _, _, v) in enumerate(RECORDED, 1)]) + "\n```"
-    passed, _ = _run(monkeypatch, rec)
-    assert passed == {"pol1"}
+    passed, unknown = _run(monkeypatch, rec)
+    assert passed == set()
+    assert unknown == {("pol1", CRIT)}
 
 
 def test_unparseable_ai_output_marks_unknown_not_pass_all(monkeypatch):

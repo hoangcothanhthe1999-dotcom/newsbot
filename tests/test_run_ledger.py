@@ -100,7 +100,7 @@ def test_ai_relevant_records_lowconf(bot, monkeypatch):
     bot.GEMINI_KEY = "x"
     bot._relevance_cache.clear()
     bot._relevance_lowconf.clear()
-    monkeypatch.setattr(bot, "gemini", lambda p: '[{"i":1,"ok":false,"c":"lo"},{"i":2,"ok":true,"c":"hi"}]')
+    monkeypatch.setattr(bot, "gemini", lambda p: '[{"i":1,"ok":false,"c":"lo","s":2},{"i":2,"ok":true,"c":"hi","s":5}]')
     a = {"id": "a1", "title": "A", "desc": "", "domain": "x.com"}
     b = {"id": "b1", "title": "B", "desc": "", "domain": "x.com"}
     ok, unknown = bot.ai_relevant([(a, "chủ đề X"), (b, "chủ đề X")])

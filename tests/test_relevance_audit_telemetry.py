@@ -22,6 +22,7 @@ def bot(monkeypatch, tmp_path):
     mod._trace_seen.clear()
     mod._relevance_cache.clear()
     mod._relevance_lowconf.clear()
+    mod._relevance_pending.clear()
     mod._relevance_audit.clear()
     yield mod
     sys.path.remove(ROOT)
@@ -88,7 +89,8 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     assert record["audit_version"] == 1
     assert record["review_input"]["title"] == story["title"]
     assert record["review_input"]["description"] == story["desc"]
-    assert review["decision"] == ("keep" if decision else "drop")
+    assert review["decision"] == ("review" if decision and confidence != "hi" else
+                                  "keep" if decision else "drop")
     assert review["score"] == score
     assert review["confidence"] == confidence
     assert review["rationale"] == rationale
@@ -98,3 +100,170 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     assert record["reason"] == expected_reason
     assert "prompt" not in record
     assert "api_key" not in json.dumps(record).lower()
+
+
+
+def test_positive_low_confidence_ai_decision_is_held_for_review(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "low-confidence-positive",
+        "title": "Cambodia ministry holds an unclear administrative progress meeting",
+        "desc": "The ministry reviewed routine progress without a policy decision.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/low-confidence-positive",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": True,
+        "c": "lo",
+        "s": 3,
+        "r": "Chưa đủ căn cứ xác định nội dung thực chất.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
+    assert bot._relevance_cache.get((story["id"], bot.tag_criterion(bot.CAMBO_TAG))) is None
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) in bot._relevance_pending
+
+
+def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "missing-confidence-positive",
+        "title": "Cambodia ministry reviews an unclear administrative matter",
+        "desc": "No concrete policy or outcome is described.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/missing-confidence-positive",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": True,
+        "s": 3,
+        "r": "The supplied text does not establish a substantive development.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
+    assert bot._relevance_cache.get((story["id"], bot.tag_criterion(bot.CAMBO_TAG))) is None
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) in bot._relevance_pending
+
+
+def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "low-confidence-negative",
+        "title": "Cambodia announces an unclear border security measure",
+        "desc": "The report may contain a new measure but the available description is incomplete.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/low-confidence-negative",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": False,
+        "c": "lo",
+        "s": 2,
+        "r": "Không đủ dữ liệu để kết luận đây là tin ngoài phạm vi.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+
+    ok, unknown = bot.ai_relevant([(story, bot.tag_criterion(bot.CAMBO_TAG))])
+
+    assert ok == set()
+    assert unknown == set()
+    assert bot._relevance_cache[(story["id"], bot.tag_criterion(bot.CAMBO_TAG))] is False
+    assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) not in bot._relevance_pending
+
+
+def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "retry-after-low-confidence",
+        "title": "Cambodia signs a substantive border security agreement",
+        "desc": "The agreement establishes a concrete joint mechanism.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/retry-after-low-confidence",
+    }
+    key = (story["id"], bot.tag_criterion(bot.CAMBO_TAG))
+    bot._relevance_pending.add(key)
+    bot._relevance_lowconf.add(key)
+    bot._relevance_audit[key] = {"decision": "review", "confidence": "lo"}
+    monkeypatch.setattr(
+        bot,
+        "gemini",
+        lambda _prompt: json.dumps([{"i": 1, "ok": True, "c": "hi", "s": 5, "r": "Agreement is substantive."}]),
+    )
+
+    ok, unknown = bot.ai_relevant([(story, bot.tag_criterion(bot.CAMBO_TAG))])
+
+    assert key in ok
+    assert key not in unknown
+    assert key not in bot._relevance_pending
+    assert key not in bot._relevance_lowconf
+    assert bot._relevance_audit[key]["decision"] == "keep"
+
+
+def test_ai_outage_does_not_release_an_existing_review_hold(bot, monkeypatch):
+    for name in ("GEMINI_KEY", "GROQ_KEY", "OPENROUTER_KEY", "CF_KEY"):
+        monkeypatch.setattr(bot, name, "")
+    story = {
+        "id": "held-during-ai-outage",
+        "title": "Cambodia ministry considers a new national security measure",
+        "desc": "The first AI pass marked this as relevant but low confidence.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/held-during-ai-outage",
+    }
+    key = (story["id"], bot.tag_criterion(bot.CAMBO_TAG))
+    bot._relevance_pending.add(key)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert key in bot._relevance_pending
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
+
+
+def test_persisted_review_hold_is_restored_for_active_cambodia_topic(bot):
+    criterion = bot.tag_criterion(bot.CAMBO_TAG)
+    bot.restore_ai_review_hold(
+        "persisted-low-confidence",
+        {"positive_low_confidence": True},
+        {bot.CAMBO_TAG},
+    )
+    assert ("persisted-low-confidence", criterion) in bot._relevance_pending
+
+    bot._relevance_pending.clear()
+    bot.restore_ai_review_hold(
+        "ordinary-ai-review",
+        {"positive_low_confidence": False},
+        {bot.CAMBO_TAG},
+    )
+    assert ("ordinary-ai-review", criterion) not in bot._relevance_pending

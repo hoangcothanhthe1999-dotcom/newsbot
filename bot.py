@@ -3547,7 +3547,8 @@ def translate_titles(items):
     return translated
 
 _relevance_cache = {}  # (id, kw) -> True/False
-_relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
+_relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại
+_relevance_lowconf = set()  # (id, kw) AI trả thiếu hoặc độ tin cậy thấp; không tự động gửi
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
 
 
@@ -3563,7 +3564,7 @@ def _untrusted(x, n=250):
 
 
 def ai_relevant(pairs):
-    """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
+    """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
         for i in range(0, len(todo), 20):
@@ -3607,6 +3608,7 @@ def ai_relevant(pairs):
                 "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
                 "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Cảnh báo chung của công an/bộ ngành kêu gọi người dân cảnh giác với tuyển dụng đi làm ở nước ngoài, việc nhẹ lương cao hoặc môi giới giả mạo, nếu chỉ nhắc nguy cơ và khuyến cáo phòng tránh mà không có vụ án, điều tra, bắt giữ, giải cứu nạn nhân, số liệu chính thức hoặc chính sách/quy định mới => KHÔNG. Không nhầm cảnh báo tuyên truyền chung với diễn biến thực chất về buôn người/lừa đảo.\n"
+                "- CHỈ dựa vào tiêu đề và mô tả được cung cấp; tuyệt đối không tự bịa hoặc suy đoán chính sách, cơ quan, nhân vật, dự án hay quan hệ với Campuchia. Nếu căn cứ không xuất hiện trong dữ liệu đầu vào, không được dùng làm lý do giữ tin. Tin giới thiệu sách/lịch sử, vụ án dân sự ở nước ngoài không liên quan Campuchia, cứu trợ địa phương, cảnh báo chung và cuộc họp hành chính chỉ rà tiến độ hệ thống không có quyết định/kết quả mới => KHÔNG.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -3633,13 +3635,25 @@ def ai_relevant(pairs):
                         confidence = str(d.get("c", "")).strip().lower()
                         if confidence not in ("hi", "lo"):
                             confidence = "unknown"
+                        key = (it["id"], kw)
+                        # Clear a previous hold only after a valid new AI verdict arrives.
+                        # If the provider is unavailable or omits "ok", retain the existing hold.
+                        _relevance_pending.discard(key)
+                        _relevance_lowconf.discard(key)
+                        _relevance_audit.pop(key, None)
                         try:
                             score = max(1, min(5, int(d.get("s"))))
                         except (TypeError, ValueError):
                             score = None
-                        _relevance_cache[(it["id"], kw)] = decision
+                        low_confidence = confidence != "hi" or score is None or score < 4
+                        if low_confidence and decision:
+                            # A positive low-confidence/low-score decision must never reach Telegram.
+                            # Leave it uncached so it is retried from the persistent review queue.
+                            _relevance_pending.add((it["id"], kw))
+                        else:
+                            _relevance_cache[(it["id"], kw)] = decision
                         _relevance_audit[(it["id"], kw)] = {
-                            "decision": "keep" if decision else "drop",
+                            "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),
                             "score": score,
                             "confidence": confidence,
                             "rationale": _untrusted(d.get("r", ""), 240),
@@ -3652,11 +3666,11 @@ def ai_relevant(pairs):
                                 for call in ai_calls
                             ],
                         }
-                        if confidence == "lo":
+                        if low_confidence:
                             _relevance_lowconf.add((it["id"], kw))
             except Exception as e:
                 log.warning("AI lọc liên quan lỗi: %s", e)
-    ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), True)}
+    ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), False)}
     unknown = {(it["id"], kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache}
     if unknown:
         log.warning("AI chưa chấm được %d bài (hết lượt/quá tải) – dùng bộ lọc chặt dự phòng", len(unknown))
@@ -3677,11 +3691,28 @@ def tag_criterion(tag):
     return None
 
 
+def restore_ai_review_hold(item_id, record, tags):
+    """Khôi phục cờ giữ tin tích cực độ tin cậy thấp từ hàng đợi bền vững."""
+    if not isinstance(record, dict) or not record.get("positive_low_confidence"):
+        return
+    for tag in tags:
+        criterion = tag_criterion(tag)
+        if criterion:
+            _relevance_pending.add((str(item_id), criterion))
+
+
+def unpack_review_candidate(candidate):
+    """Tương thích cả review tuple cũ (item,tags) và mới (item,tags,lowconf)."""
+    if len(candidate) >= 3:
+        return candidate[0], candidate[1], bool(candidate[2])
+    return candidate[0], candidate[1], False
+
+
 def strict_ok(tag, it):
     """Bộ lọc dự phòng khi AI không chấm được: với yêu cầu dạng câu (🧠) chỉ giữ bài khớp biểu thức
     có ≥ 2 cụm (vd campuchia + thái lan + xung đột) hoặc cụm ngôn ngữ gốc; từ khoá thường thì giữ."""
     if tag == CAMBO_TAG:
-        return fallback_ok(it)
+        return fallback_strict_ok(it)
     if tag in REGION_TAGS:      # nhóm khu vực: AI không chấm được thì bỏ, thà sót còn hơn tràn tin rác
         return False
     if not tag.startswith("🔎 "):
@@ -3716,7 +3747,7 @@ HARD_WORDS = [
     "phân giới cắm mốc", "cột mốc biên giới", "cửa khẩu", "ngừng bắn",
     "border dispute", "border tension", "border tensions", "border clash", "border conflict",
     "border incident", "border violation", "border patrol", "border checkpoint",
-    "border crossing", "border talks", "border demarcation", "border security", "border row", "border police",
+    "border crossing", "border talks", "border demarcation", "border security", "border row",
     "ceasefire", "cease-fire", "trừng phạt", "sanction",
     "ច្រកព្រំដែន", "ជម្លោះព្រំដែន", "ភាពតានតឹងតាមព្រំដែន",
     "ការប៉ះទង្គិចតាមព្រំដែន", "ការរំលោភព្រំដែន", "ល្បាតតាមព្រំដែន",
@@ -3734,6 +3765,11 @@ THAI_GOV_SELF_DOMAINS = ["thailand.go.th", "thaigov.go.th", "prd.go.th"]
 
 def hard_official(it):
     """Chỉ miễn AI cho tin chính thức có tín hiệu an ninh/biên giới cụ thể."""
+    # Deterministic exclusions take precedence over an official-source headline signal.
+    if (is_greeting_only(it) or is_pure_courtesy_title(it)
+            or is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it) or is_clear_non_news_noise(it)):
+        return False
     d = it.get("domain", "")
     if not (domain_in(d, OFFICIAL_DOMAINS) and not domain_in(d, ["tvk.gov.kh"])):
         return False
@@ -3742,8 +3778,10 @@ def hard_official(it):
     if (domain_in(d, FOREIGN_OFFICIAL_DOMAINS) or domain_in(d, THAI_GOV_SELF_DOMAINS)
             or domain_in(d, ["mod.go.th", "rta.mi.th"])):
         return False
-    text = (it["title"] + " " + it.get("desc", "")).lower()
-    return any(w in text for w in HARD_WORDS)
+    # Publisher snippets can mention a border issue unrelated to the article.
+    # Only the actual headline can authorize the no-AI official-source bypass.
+    text = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    return any(unicodedata.normalize("NFKC", str(w)).casefold() in text for w in HARD_WORDS)
 
 
 CAMBO_TAG = TOPICS["campuchia"]["name"]
@@ -4263,7 +4301,8 @@ def is_routine_red_cross_activity(it):
 
 
 GENERIC_RECRUITMENT_WARNING_MARKERS = (
-    "warns citizens", "warns the public", "urges citizens", "urges the public",
+    "warns citizens", "warns the public", "warns against", "warning against",
+    "warns of fake", "urges citizens", "urges the public",
     "calls on citizens", "calls on the public", "remain vigilant", "stay vigilant",
     "be vigilant", "public warning", "public awareness", "awareness notice",
     "cảnh báo người dân", "khuyến cáo người dân", "kêu gọi người dân cảnh giác",
@@ -4302,6 +4341,137 @@ def is_generic_recruitment_warning(it):
     return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+FOREIGN_INCIDENT_COUNTRIES = (
+    "japan", "japanese", "tokyo", "osaka", "sri lanka", "nepal", "kenya",
+    "nigeria", "pakistan", "india", "indian", "united states", "u.s.",
+    "united kingdom", "britain", "france", "germany", "italy", "spain",
+    "australia", "canada", "south korea", "north korea", "taiwan",
+)
+FOREIGN_INCIDENT_CRIME_MARKERS = (
+    "shooting", "shot dead", "gunfire", "murder", "homicide", "robbery",
+    "dental clinic", "school attack", "stabbing", "dead in", "killed in",
+)
+BOOK_HISTORY_PROMOTION_MARKERS = (
+    "book on", "new book", "book highlights", "historical memory",
+    "historical account", "history book", "publication about",
+)
+BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS = (
+    "new evidence", "court ruling", "tribunal ruling", "new indictment",
+    "new prosecution", "new verdict", "new judgment", "new judgement",
+)
+SMALL_MIGRANT_SMUGGLING_MARKERS = (
+    "broker", "migrant workers", "workers across the border",
+    "មេខ្យល់", "ពលករ", "ឆ្លងដែន",
+)
+SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS = (
+    "trafficking network", "organized network", "organised network",
+    "transnational", "cross-border network", "syndicate", "dozens of victims",
+    "large-scale", "national campaign", "policy", "law",
+    "បណ្តាញជួញដូរមនុស្ស", "ឆ្លងដែនជាបណ្តាញ",
+)
+SMALL_MIGRANT_SMUGGLING_CASE_MARKERS = (
+    "4 workers", "four workers", "4 cambodian workers", "one broker", "a broker",
+    "៤នាក់", "ម្នាក់",
+)
+SMALL_MIGRANT_SMUGGLING_ACTION_MARKERS = (
+    "arrest", "detain", "held", "ឃាត់ខ្លួន", "ចាប់ខ្លួន",
+)
+LOCAL_RELIEF_MARKERS = (
+    "distributes emergency food aid", "food aid to flood victims",
+    "distributes food aid", "emergency food assistance", "relief supplies",
+    "flood victims", "storm victims", "drought victims",
+)
+LOCAL_RELIEF_ACTORS = (
+    "provincial governor", "governor of", "district governor", "governor",
+    "provincial authorities", "provincial administration",
+)
+LOCAL_RELIEF_NATIONAL_EXCEPTIONS = (
+    "national emergency", "nationwide relief program", "national relief programme",
+    "national disaster response policy", "international aid package",
+    "adb", "world bank", "united nations", "jica", "foreign-funded",
+    "border", "cambodia-thailand", "thai-cambodian", "displaced", "evacuation",
+    "ព្រំដែន", "ជម្លៀស", "ជនភៀសសឹក",
+)
+PETTY_CONSUMER_FRAUD_MARKERS = (
+    "car for $1", "vehicle for $1", "selling a car for $1",
+    "fake car listing", "fraudulent car listing", "online car sale",
+    "រថយន្ត ១ដុល្លារ", "រថយន្តតម្លៃ ១ដុល្លារ",
+)
+PETTY_CONSUMER_FRAUD_SYSTEMIC_EXCEPTIONS = (
+    "organized network", "organised network", "transnational", "cross-border",
+    "large-scale", "national campaign", "national crackdown", "syndicate",
+    "បណ្តាញឆបោក", "ឆ្លងដែន", "ទ្រង់ទ្រាយធំ",
+)
+ROUTINE_SYSTEM_PROGRESS_MEETING_MARKERS = (
+    "meeting to review progress", "reviews progress of", "progress review meeting",
+    "កិច្ចប្រជុំត្រួតពិនិត្យវឌ្ឍនភាព", "កិច្ចប្រជុំពិនិត្យវឌ្ឍនភាព",
+)
+ROUTINE_SYSTEM_MARKERS = (
+    "civil registration system", "registration system", "crs v2.0",
+    "ប្រព័ន្ធចុះបញ្ជីអត្រានុកូលដ្ឋាន",
+)
+ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS = (
+    "launched", "launches", "nationwide rollout", "rolled out nationwide",
+    "implemented nationwide", "new law", "new regulation", "new policy",
+    "signed agreement", "approved budget", "secured funding", "loan approved",
+    "ចាប់ផ្តើមដាក់ឱ្យប្រើប្រាស់", "អនុវត្តទូទាំងប្រទេស", "ច្បាប់ថ្មី",
+    "គោលនយោបាយថ្មី", "អនុម័តថវិកា",
+)
+
+
+def is_clear_non_news_noise(it):
+    """Hard-drop only unmistakable out-of-scope stories; preserve policy, diplomacy and strategic projects."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
+    # A foreign crime incident is not Cambodia coverage merely because it appears in a Cambodian outlet.
+    # Country relevance must be visible in the headline; generic source footers/descriptions
+    # are not enough to rescue an unrelated foreign crime story.
+    has_cambodia = any(marker in title for marker in (
+        "cambodia", "cambodian", "campuchia", "khmer", "phnom penh",
+        "hun manet", "hun sen", "កម្ពុជា", "កម្ពុជ", "柬埔寨",
+    ))
+    has_border_context = any(marker in title for marker in (
+        "cambodia-thailand", "thai-cambodian border", "border dispute",
+        "border clash", "ceasefire", "ព្រំដែន", "ជម្លោះព្រំដែន",
+    ))
+    if (
+        any(country in text for country in FOREIGN_INCIDENT_COUNTRIES)
+        and any(marker in text for marker in FOREIGN_INCIDENT_CRIME_MARKERS)
+        and not has_cambodia and not has_border_context
+    ):
+        return True
+    if (
+        any(marker in title for marker in BOOK_HISTORY_PROMOTION_MARKERS)
+        and any(marker in title for marker in ("khmer rouge", "tribunal", "historical", "history"))
+        and not any(marker in text for marker in BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in LOCAL_RELIEF_MARKERS)
+        and any(marker in text for marker in LOCAL_RELIEF_ACTORS)
+        and not any(marker in text for marker in LOCAL_RELIEF_NATIONAL_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in PETTY_CONSUMER_FRAUD_MARKERS)
+        and not any(marker in text for marker in PETTY_CONSUMER_FRAUD_SYSTEMIC_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in ROUTINE_SYSTEM_PROGRESS_MEETING_MARKERS)
+        and any(marker in text for marker in ROUTINE_SYSTEM_MARKERS)
+        and not any(marker in text for marker in ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS)
+    ):
+        return True
+    return (
+        any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
+        and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_CASE_MARKERS)
+        and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_ACTION_MARKERS)
+        and ("thailand" in text or "ថៃ" in text)
+        and not any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS)
+    )
+
+
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
 
@@ -4320,6 +4490,8 @@ def pre_decide(tag, it):
     if tag != CAMBO_TAG:
         return None
     if is_out_of_scope_cambo_content(it):
+        return False
+    if (is_clear_non_news_noise(it)):
         return False
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
@@ -4477,6 +4649,7 @@ FALLBACK_PRIORITY_WORDS = (
 THAI_MILITARY_FALLBACK_WORDS = (
     "defense procurement", "defence procurement", "defense equipment", "defence equipment",
     "military equipment", "weapon", "weapons", "arms", "tank", "artillery",
+    "rocket", "rocket launcher", "rocket system",
     "fighter", "aircraft", "f-16", "f16", "gripen", "jas 39", "drone", "missile",
     "radar", "air defense", "air defence", "howitzer", "armored vehicle", "armoured vehicle",
     "troop", "troops", "deployment", "deploy", "border", "ceasefire",
@@ -4487,8 +4660,8 @@ THAI_MILITARY_FALLBACK_WORDS = (
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
-            or is_generic_recruitment_warning(it)):
+    if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
+            or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -4586,6 +4759,47 @@ def fallback_ok(it):
     return has_cambodia and has_topic
 
 
+def fallback_strict_ok(it):
+    """AI outage fallback: require direct topic evidence in the headline itself."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    if is_clear_non_news_noise(it) or is_generic_recruitment_warning(it):
+        return False
+    # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
+    thai_actor = any(w in title for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "thai air force", "thailand",
+    ))
+    thai_capability = any(w in title for w in (
+        "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
+        "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
+        "military exercises", "military drill", "military drills", "exercise", "exercises",
+        "drill", "drills", "procurement",
+        "deployment", "deploys", "deploy",
+    ))
+    thai_procurement_context = any(w in title for w in (
+        "buy", "buys", "purchase", "purchases", "procurement", "acquire", "acquires",
+        "receive", "receives", "received", "order", "orders", "ordered", "delivery",
+        "commission", "commissioned", "unveil", "unveils", "deploy", "deploys",
+        "deployment", "exercise", "exercises", "drill", "drills", "military", "army", "navy", "air force",
+        "armed forces", "defense", "defence",
+    ))
+    if thai_actor and thai_capability and thai_procurement_context:
+        return True
+    if not fallback_ok(it):
+        return False
+    direct_cambodia = (
+        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
+        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+    )
+    if not direct_cambodia:
+        return False
+    return (
+        _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
+        or _has_qualified_development_finance(title)
+        or _has_qualified_macro_update(title)
+    )
+
+
 PROTECTED_SIGNAL_RE = re.compile(
     r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
     r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
@@ -4653,7 +4867,7 @@ def is_calendar_only_title(it):
 
 def drop_irrelevant(entries, review_candidates=None):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
-    review_candidates nhận các bài bị loại chỉ vì AI không chấm được để xếp hàng đánh giá lại bền vững."""
+    review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it) and not hard_official(it)
@@ -4679,6 +4893,8 @@ def drop_irrelevant(entries, review_candidates=None):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
+        if (it["id"], crit) in _relevance_pending:
+            return False, "ai_low_confidence_review_hold"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): KHÔNG tự gửi; giữ lại chờ AI chấm lại.
@@ -4696,6 +4912,8 @@ def drop_irrelevant(entries, review_candidates=None):
         review_rows = []
         for tag, (_, route_reason) in res.items():
             criterion = tag_criterion(tag)
+            if criterion and route_reason != "ai_low_confidence_review_hold":
+                _relevance_pending.discard((it["id"], criterion))
             audit = _relevance_audit.get((it["id"], criterion)) if criterion else None
             if audit:
                 review_rows.append({
@@ -4721,9 +4939,13 @@ def drop_irrelevant(entries, review_candidates=None):
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
             if review_candidates is not None and any(
-                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold")
+                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
+                                "ai_low_confidence_review_hold")
                     for _, reason in res.values()):
-                review_candidates.append((it, set(tags)))
+                positive_low_confidence = any(
+                    reason == "ai_low_confidence_review_hold" for _, reason in res.values()
+                )
+                review_candidates.append((it, set(tags), positive_low_confidence))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
         log.info("AI loại %d bài lạc đề", len(dropped))
@@ -5527,15 +5749,33 @@ _EVENT_NOUNS = {"exercise": "exercise", "exercises": "exercise", "drill": "exerc
 
 
 def event_key(title):
-    """(các nước, loại sự kiện) của một tiêu đề tiếng Anh, hoặc None nếu không đủ chắc (cần ≥2 nước + 1 loại sự kiện).
-    Bắt cặp tin cùng sự kiện mà AI so tiêu đề bỏ sót (vd tập trận Campuchia–Trung Quốc: Khmer Times gọi 'Golden Dragon',
-    Cambodianess chỉ ghi 'Joint Military Exercises'). Cố ý hẹp: chỉ tập trận/diễn tập."""
-    words = re.findall(r"[a-z]+", str(title or "").lower())
+    """Khóa sự kiện chắc chắn: tập trận song phương, số liệu thương mại cùng kỳ hoặc cùng diễn biến biên giới."""
+    text = str(title or "").lower().translate(str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789"))
+    words = re.findall(r"[a-z]+", text)
     actors = {_EVENT_ACTORS[w] for w in words if w in _EVENT_ACTORS}
     kinds = {_EVENT_NOUNS[w] for w in words if w in _EVENT_NOUNS}
-    if len(actors) < 2 or not kinds:
-        return None
-    return frozenset(actors), frozenset(kinds)
+    if len(actors) >= 2 and kinds:
+        return frozenset(actors), frozenset(kinds)
+
+    # Two publishers often rewrite the same monthly trade-total release in Khmer and English.
+    if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text:
+        period = re.search(r"(?<![0-9])(10|11|12)\s*(?:months?|ខែ)", text)
+        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\s*(?:billion|bn|ពាន់លាន)", text)
+        if period and amount:
+            value = float(amount.group(1).replace(",", ""))
+            return "cambodia_trade_total", int(period.group(1)), value
+
+    # Match the same Thai claim + 20,000 displaced Cambodians across Khmer/English headlines.
+    has_thai_army = "thai army" in text or "កងទ័ពថៃ" in text
+    has_border_control = "border control" in text or "គ្រប់គ្រងតំបន់ព្រំដែន" in text
+    has_displacement = any(marker in text for marker in (
+        "displaced", "remain displaced", "not yet returned home",
+        "ជនភៀសសឹក", "មិនទាន់អាចត្រឡប់ទៅផ្ទះវិញ",
+    ))
+    count_20k = bool(re.search(r"(?<![0-9])20,?000(?![0-9])", text) or re.search(r"(?<![0-9])2\s*ម៉ឺន", text))
+    if has_thai_army and has_border_control and has_displacement and count_20k:
+        return "thai_border_control_displacement", 20000
+    return None
 
 
 def same_event_rule(t1, t2):
@@ -5641,7 +5881,8 @@ def filter_new(cs, c, entries, now):
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
     review_queue = cs.setdefault("ai_review", {})
     review_ids = set()
-    for it, tags in review_candidates:
+    for candidate in review_candidates:
+        it, tags, positive_low_confidence = unpack_review_candidate(candidate)
         item_id = str(it.get("id") or "")
         if not item_id:
             continue
@@ -5670,6 +5911,10 @@ def filter_new(cs, c, entries, now):
             "queued_at": float(old_queued_at),
             "last_attempt": float(now),
             "attempts": old_attempts + 1,
+            "positive_low_confidence": bool(
+                positive_low_confidence
+                or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
+            ),
         }
     for item_id in input_ids - review_ids:
         if item_id:
@@ -5883,18 +6128,31 @@ def deliver_deferred(cid, cs, entries, now):
     # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
     held = []
     entries, rejected = drop_irrelevant(entries, held)
-    held_ids = {str(it.get("id") or "") for it, _tags in held}
+    normalized_held = [unpack_review_candidate(candidate) for candidate in held]
+    held_ids = {str(it.get("id") or "") for it, _tags, _positive_low_confidence in normalized_held}
     review_queue = cs.setdefault("ai_review", {})
     for it in rejected:
         item_id = str(it.get("id") or "")
         cs.setdefault("pending", {}).pop(item_id, None)
         if item_id in held_ids:
             if item_id and (item_id in review_queue or len(review_queue) < 200):
-                tags = next((t for h, t in held if str(h.get("id") or "") == item_id), set())
-                review_queue.setdefault(item_id, {
-                    "item": dict(it), "tags": sorted(set(tags)),
-                    "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
-                })
+                tags = next((t for h, t, _positive_low_confidence in normalized_held
+                             if str(h.get("id") or "") == item_id), set())
+                positive_low_confidence = next(
+                    (flag for h, _t, flag in normalized_held if str(h.get("id") or "") == item_id),
+                    False,
+                )
+                old_record = review_queue.get(item_id)
+                if isinstance(old_record, dict):
+                    old_record["positive_low_confidence"] = bool(
+                        old_record.get("positive_low_confidence") or positive_low_confidence
+                    )
+                else:
+                    review_queue[item_id] = {
+                        "item": dict(it), "tags": sorted(set(tags)),
+                        "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
+                        "positive_low_confidence": bool(positive_low_confidence),
+                    }
         elif item_id:
             cs.setdefault("sent", {})[item_id] = now
     if not entries:
@@ -6074,6 +6332,7 @@ def run_cycle():
                 if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
                     continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
                 cs["sent"].pop(item_id, None)
+                restore_ai_review_hold(item_id, record, tags)
                 cand[item_id] = [item, tags]
             for key, tag, items in subs:
                 if not cs["init"].get(key):
