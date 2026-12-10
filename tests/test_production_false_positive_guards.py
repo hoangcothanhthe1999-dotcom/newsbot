@@ -658,14 +658,14 @@ def test_routine_civil_registration_progress_meeting_is_dropped():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
 
 
-def test_preparatory_koica_feasibility_meeting_without_project_decision_is_dropped():
+def test_koica_feasibility_study_remains_eligible_for_ai_assessment():
     story = _story(
         "ឯកឧត្តម នាយឧត្តមសេនីយ៍ អញ្ជើញដឹកនាំកិច្ចប្រជុំត្រៀមទទួលអ្នកជំនាញ KOICA ដើម្បីពិភាក្សាអំពី Feasibility Study",
         domain="t.me",
         source="Bộ Nội vụ Campuchia",
         official=True,
     )
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_nationwide_civil_registration_rollout_is_preserved():
@@ -710,7 +710,7 @@ def test_cambodian_national_involved_in_foreign_incident_is_not_auto_dropped():
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
-def test_generic_expert_opinion_about_overseas_missions_is_dropped():
+def test_economic_diplomacy_recommendation_remains_eligible_for_ai_assessment():
     story = _story(
         "Cambodia urged to use overseas missions to boost business",
         "Economic experts said Cambodia should use its overseas missions to promote trade.",
@@ -718,7 +718,7 @@ def test_generic_expert_opinion_about_overseas_missions_is_dropped():
         source="Khmer Times",
         official=False,
     )
-    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
 
 
 def test_single_broker_attempting_small_worker_crossing_is_dropped():
