@@ -4749,9 +4749,9 @@ def fallback_ok(it):
 
 def fallback_strict_ok(it):
     """AI outage fallback: require direct topic evidence in the headline itself."""
-    if not fallback_ok(it):
-        return False
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    if is_clear_non_news_noise(it) or is_generic_recruitment_warning(it):
+        return False
     # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
     thai_actor = any(w in title for w in (
         "thai army", "royal thai army", "thai military", "thai armed forces",
@@ -4763,8 +4763,14 @@ def fallback_strict_ok(it):
         "military exercises", "military drill", "military drills", "procurement",
         "deployment", "deploys", "deploy",
     ))
-    if thai_actor and thai_capability:
+    thai_procurement_context = any(w in title for w in (
+        "buy", "buys", "purchase", "purchases", "procurement", "acquire", "acquires",
+        "military", "army", "armed forces", "defense", "defence",
+    ))
+    if thai_actor and thai_capability and thai_procurement_context:
         return True
+    if not fallback_ok(it):
+        return False
     direct_cambodia = (
         _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
         or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
