@@ -35,6 +35,23 @@ class TelegramTitleGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bot.fmt_item(item, set(), False)
 
+    def test_vietnamese_proper_name_in_english_title_is_not_enough(self):
+        self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
+        self.assertFalse(bot._is_vietnamese_title("Hun Manet visits Việt Nam"))
+
+    def test_native_vietnamese_title_does_not_require_ai(self):
+        item = make_item("native-vi", "Campuchia công bố kế hoạch mới")
+        with patch.object(bot, "gemini", side_effect=AssertionError("AI must not be called")):
+            translated = bot.translate_titles([item])
+        self.assertEqual(translated, {"native-vi"})
+        self.assertEqual(item["title_vi"], item["title"])
+
+    def test_identical_english_title_is_not_accepted_as_translation(self):
+        item = make_item("english-with-vietnamese-name", "Hun Manet visits Việt Nam")
+        with patch.object(bot, "gemini", return_value='[{"i":1,"title_vi":"Hun Manet visits Việt Nam"}]'):
+            translated = bot.translate_titles([item])
+        self.assertNotIn(item["id"], translated)
+
     def test_day_delivery_holds_untranslated_item(self):
         item = make_item("hold-1")
         chat = {"sent": {}, "titles": [], "translation_pending": {}}
