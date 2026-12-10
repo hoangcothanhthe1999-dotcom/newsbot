@@ -3652,7 +3652,8 @@ def ai_relevant(pairs):
                                 for call in ai_calls
                             ],
                         }
-                        if confidence == "lo":
+                        if confidence != "hi" or score is None or score < 4:
+                            # REVIEW không phải KEEP: thiếu độ tin cậy hoặc điểm thấp thì không tự gửi.
                             _relevance_lowconf.add((it["id"], kw))
             except Exception as e:
                 log.warning("AI lọc liên quan lỗi: %s", e)
@@ -3678,10 +3679,9 @@ def tag_criterion(tag):
 
 
 def strict_ok(tag, it):
-    """Bộ lọc dự phòng khi AI không chấm được: với yêu cầu dạng câu (🧠) chỉ giữ bài khớp biểu thức
-    có ≥ 2 cụm (vd campuchia + thái lan + xung đột) hoặc cụm ngôn ngữ gốc; từ khoá thường thì giữ."""
+    """Bộ lọc dự phòng khi AI không chấm được: chỉ tự gửi khi tiêu đề có bằng chứng trực tiếp."""
     if tag == CAMBO_TAG:
-        return fallback_ok(it)
+        return fallback_strict_ok(it)
     if tag in REGION_TAGS:      # nhóm khu vực: AI không chấm được thì bỏ, thà sót còn hơn tràn tin rác
         return False
     if not tag.startswith("🔎 "):
@@ -4322,7 +4322,9 @@ def pre_decide(tag, it):
     if is_out_of_scope_cambo_content(it):
         return False
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
-            or is_generic_recruitment_warning(it)):
+            or is_generic_recruitment_warning(it) or is_one_off_social_media_sale_fraud(it)
+            or is_routine_migrant_smuggling_case(it) or is_routine_local_flood_relief(it)
+            or is_historical_book_promotion(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -4488,7 +4490,9 @@ THAI_MILITARY_FALLBACK_WORDS = (
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
     if (is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
-            or is_generic_recruitment_warning(it)):
+            or is_generic_recruitment_warning(it) or is_one_off_social_media_sale_fraud(it)
+            or is_routine_migrant_smuggling_case(it) or is_routine_local_flood_relief(it)
+            or is_historical_book_promotion(it)):
         return False
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
             or is_routine_scam_enforcement(it)):
@@ -4584,6 +4588,43 @@ def fallback_ok(it):
     if any(w in title for w in JUNK_TITLE_WORDS) and not has_priority:
         return False
     return has_cambodia and has_topic
+
+
+
+def fallback_strict_ok(it):
+    """Fail closed on AI outage: require direct Cambodia/Thai-military evidence in the headline itself.
+
+    The broad fallback_ok remains available for offline calibration/backward compatibility. Snippets can
+    contain publisher boilerplate or unrelated context; they are not sufficient to authorize a Telegram send.
+    """
+    if not fallback_ok(it):
+        return False
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
+    thai_actor = any(w in title for w in (
+        "thai army", "royal thai army", "thai military", "thai armed forces",
+        "thai navy", "thai air force", "thailand",
+    ))
+    thai_capability = any(w in title for w in (
+        "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
+        "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
+        "military exercises", "military drill", "military drills", "procurement",
+        "deployment", "deploys", "deploy",
+    ))
+    if thai_actor and thai_capability:
+        return True
+    direct_cambodia = (
+        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
+        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+    )
+    if not direct_cambodia:
+        return False
+    # A place/person/country mention alone is not a topic; require a substantive topic in the headline.
+    return (
+        _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
+        or _has_qualified_development_finance(title)
+        or _has_qualified_macro_update(title)
+    )
 
 
 PROTECTED_SIGNAL_RE = re.compile(
@@ -4686,8 +4727,10 @@ def drop_irrelevant(entries, review_candidates=None):
                 return False, "ai_unavailable_review_hold"
             return sk, "ai_unavailable_strict_keep" if sk else "ai_unavailable_strict_drop"
         sk = (it["id"], crit) in ok
+        if sk and (it["id"], crit) in _relevance_lowconf:
+            return False, "ai_low_confidence_hold"
         base = "ai_relevant" if sk else "ai_irrelevant"
-        return sk, base + "_lowconf" if (it["id"], crit) in _relevance_lowconf else base
+        return sk, base
 
     kept, dropped, why = [], [], {}
     for it, tags in entries:
@@ -4721,7 +4764,7 @@ def drop_irrelevant(entries, review_candidates=None):
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
             if review_candidates is not None and any(
-                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold")
+                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold", "ai_low_confidence_hold")
                     for _, reason in res.values()):
                 review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
