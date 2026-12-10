@@ -18,6 +18,11 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Campuchia ra mắt nền tảng y tế số"
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     yield mod
     sys.path.remove(ROOT)
 
@@ -84,7 +89,7 @@ def test_queue_is_persistent_and_pending_items_are_not_queued_twice(bot):
 
 
 def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     entries = [
@@ -101,7 +106,7 @@ def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
 
 
 def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {})
+    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     sent_messages = []
@@ -196,14 +201,12 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
-    translated = {}
-
-    def fake_summarize(items):
+    def translate_for_test(items):
         for it in items:
-            translated[it["id"]] = {"title_vi": "Tiêu đề tiếng Việt " + it["id"]}
-        bot._summary_cache.update(translated)
+            it["title_vi"] = "Tiêu đề tiếng Việt " + it["id"]
+        return {it["id"] for it in items}
 
-    monkeypatch.setattr(bot, "summarize", fake_summarize)
+    monkeypatch.setattr(bot, "translate_titles", translate_for_test)
     sent = []
     monkeypatch.setattr(bot, "send", lambda _to, message, **_k: sent.append(message) or {"message_id": 1})
 
@@ -215,10 +218,6 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     bot.queue_deferred_entries(cs, [(late, {"c"}), (early, {"c"})], local_ts(bot, 23, 20))
     try:
         bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
-    finally:
-        for k in translated:
-            bot._summary_cache.pop(k, None)
-
     text = "\n".join(sent)
     lines = [ln for ln in text.splitlines() if "đăng tin:" in ln]
     assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
