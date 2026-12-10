@@ -48,7 +48,7 @@ def test_cambodia_development_finance_headline_survives_strict_fallback():
 def test_thai_military_rocket_procurement_survives_strict_fallback():
     story = item(
         "Thailand plans to buy US-made rocket systems",
-        "Thai army seeks long-range rocket launchers amid border tension.",
+        "",
     )
     assert bot.fallback_strict_ok(story) is True
 
