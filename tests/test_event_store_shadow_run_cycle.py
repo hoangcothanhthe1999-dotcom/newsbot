@@ -71,7 +71,14 @@ class Run:
         self.deliver_calls: list[tuple[str, list[str]]] = []
         self.sends: list[tuple[Any, str]] = []
 
-        # --- stubs: network, AI (no keys => no provider call), Telegram, sleep, schedule gates
+        # --- stubs: network, AI, Telegram, sleep, schedule gates
+        # These tests isolate the shadow-store contract; AI behavior is covered by dedicated tests.
+        monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _sent: (entries, []))
+        def translate_for_test(entries):
+            for item, _tags in entries:
+                item["title_vi"] = "Campuchia công bố kế hoạch mới"
+            return {item["id"] for item, _tags in entries}
+        monkeypatch.setattr(bot, "translate_titles", translate_for_test)
         monkeypatch.setattr(bot, "fetch_many", lambda urls, prefer_cache=0: {"src:" + FEED: self._feed()})
         monkeypatch.setattr(bot, "should_defer_to_morning", lambda _now: False)
         monkeypatch.setattr(bot, "should_release_morning_queue", lambda _now: False)
