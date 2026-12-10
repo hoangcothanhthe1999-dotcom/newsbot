@@ -27,7 +27,7 @@ def bot(monkeypatch, tmp_path):
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod, "short_ago", lambda _ts: "3p trước")
-    monkeypatch.setattr(mod, "item_info", lambda _it: {})
+    monkeypatch.setattr(mod, "item_info", lambda it: {"title_vi": f"Tiêu đề {it['id']}"})
     yield mod
     sys.path.remove(ROOT)
 
@@ -51,14 +51,14 @@ def test_press_item_has_time_source_title_link(bot, monkeypatch, border):
     monkeypatch.setattr(bot, "is_border_news", lambda _it: border)
     text = bot.fmt_item(_item(1), {"campuchia"}, True)
     mark = "[Biên giới] " if border else ""
-    assert text == f"{mark}5h30 (3p trước) Báo Fresh News đăng tin: Headline 1\nhttps://publisher.example/story/1"
+    assert text == f"{mark}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-1\nhttps://publisher.example/story/1"
 
 
 def test_official_source_keeps_its_name(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 1)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     text = bot.fmt_item(_item(2, "AKP"), {"campuchia"}, True)
-    assert text.startswith("5h30 (3p trước) AKP đăng tin: Headline 2\n")
+    assert text.startswith("5h30 (3p trước) AKP đăng tin: Tiêu đề inv-2\n")
 
 
 def test_missing_time_does_not_crash(bot, monkeypatch):
@@ -66,7 +66,7 @@ def test_missing_time_does_not_crash(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     it = _item(3)
     del it["ts"]
-    assert "đăng tin: Headline 3" in bot.fmt_item(it, set(), True)
+    assert "đăng tin: Tiêu đề inv-3" in bot.fmt_item(it, set(), True)
 
 
 @pytest.mark.parametrize("night", [False, True])
@@ -77,4 +77,4 @@ def test_batch_keeps_time_and_source_day_and_night(bot, monkeypatch, night):
     assert len(chunks) == 1
     moon = "🌙 " if night else ""
     for n, block in enumerate(chunks[0].split("\n\n"), 1):
-        assert block == f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Headline {n}\nhttps://publisher.example/story/{n}"
+        assert block == f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-{n}\nhttps://publisher.example/story/{n}"
