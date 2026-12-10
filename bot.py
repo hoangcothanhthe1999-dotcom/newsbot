@@ -507,6 +507,8 @@ def chat_state(cid):
         c.setdefault("titles", [])
         if not isinstance(c.get("pending"), dict):
             c["pending"] = {}
+        if not isinstance(c.get("translation_pending"), dict):
+            c["translation_pending"] = {}
         if not isinstance(c.get("ai_review"), dict):
             c["ai_review"] = {}
         c.setdefault("scope", {"vn": True, "intl": True})
@@ -3377,6 +3379,105 @@ def summarize(items):
             log.warning("Không đọc được JSON từ Gemini: %s", e)
 
 
+_VI_TITLE_WORDS = {
+    "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ", "khi",
+    "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "bộ",
+    "thủ", "tướng", "quốc", "gia", "campuchia", "thái", "lan", "việt", "nam",
+    "ra", "mắt", "tăng", "giảm", "tham", "dự", "ký", "kết", "hợp", "tác",
+    "phát", "triển", "bảo", "đảm", "an", "ninh", "biên", "giới", "kinh", "tế",
+    "ngoại", "giao", "nền", "tảng", "dịch", "vụ", "y", "tư", "nhân", "quan",
+    "chức", "thương", "mại", "sản", "phẩm", "lực", "lượng", "quân", "đội",
+    "chính", "phủ", "nhà", "nước", "địa", "phương", "công", "bố", "mới",
+}
+_VI_UNIQUE_CHARS = set(
+    "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩị"
+    "óòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ"
+)
+
+
+def _is_vietnamese_title(value):
+    """Kiểm tra thận trọng tiêu đề có dấu hiệu là tiếng Việt; không chấp nhận nguyên văn Khmer/Thái/Anh."""
+    value = str(value or "").strip()
+    if not value:
+        return False
+    for ch in value:
+        cp = ord(ch)
+        if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
+                or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
+                or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
+            return False
+    if any(ch.lower() in _VI_UNIQUE_CHARS for ch in value):
+        return True
+    words = set(re.findall(r"[a-zà-ỹđ]+", value.lower()))
+    return bool(words & _VI_TITLE_WORDS)
+
+
+def translate_titles(items):
+    """Dịch bắt buộc mọi tiêu đề sang tiếng Việt; chỉ trả về ID đã có tiêu đề tiếng Việt hợp lệ."""
+    unique = {}
+    for it in items:
+        item_id = str(it.get("id") or "")
+        if not item_id:
+            continue
+        unique.setdefault(item_id, it)
+
+    todo = []
+    translated = set()
+    for item_id, it in unique.items():
+        cached = _summary_cache.get(item_id, {})
+        stored = STATE.get("items", {}).get(item_id, {})
+        existing = (it.get("title_vi") or cached.get("title_vi")
+                    or (stored.get("title_vi") if isinstance(stored, dict) else ""))
+        if _is_vietnamese_title(existing):
+            it["title_vi"] = str(existing).strip()
+            translated.add(item_id)
+        else:
+            todo.append((item_id, it))
+
+    for offset in range(0, len(todo), 12):
+        chunk = todo[offset:offset + 12]
+        rows = [
+            f"{n}. Nguồn: {_untrusted(it.get('source'), 100)}\n"
+            f"Tiêu đề gốc: {_untrusted(it.get('title'), 500)}"
+            for n, (_item_id, it) in enumerate(chunk, 1)
+        ]
+        prompt = (
+            glossary_for("\n".join(rows))
+            + "Bạn là biên dịch viên tin tức chuyên nghiệp. Hãy chuyển TỪNG tiêu đề dưới đây sang tiếng Việt tự nhiên, "
+            "đúng ngữ cảnh báo chí Campuchia, chính trị, ngoại giao, quân sự và kinh tế. "
+            "Nếu tiêu đề đã là tiếng Việt thì giữ nguyên nội dung, chỉ chỉnh lỗi hiển nhiên nếu có. "
+            "Giữ nguyên tên riêng, tên cơ quan, chữ viết tắt và số liệu; không thêm thông tin, không tóm tắt. "
+            "BẮT BUỘC trả về đủ một kết quả cho mọi số thứ tự; tuyệt đối không để nguyên tiêu đề tiếng Anh/Khmer/Thái. "
+            'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\n\n'
+            + "\n\n".join(rows)
+        )
+        data = ai_json(gemini(prompt))
+        if not isinstance(data, list):
+            log.warning("Không dịch được tiêu đề cho %d tin trong lô: AI không trả danh sách JSON hợp lệ.", len(chunk))
+            continue
+        for row in data:
+            try:
+                n = int(row.get("i", 0))
+                if not 1 <= n <= len(chunk):
+                    continue
+                item_id, it = chunk[n - 1]
+                title_vi = str(row.get("title_vi") or "").strip()
+                if not _is_vietnamese_title(title_vi):
+                    log.warning("Bỏ tiêu đề chưa xác nhận là tiếng Việt: %s", str(it.get("title", ""))[:100])
+                    continue
+                _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
+                it["title_vi"] = title_vi
+                translated.add(item_id)
+            except (AttributeError, TypeError, ValueError):
+                continue
+
+        missing = [it.get("title", "")[:90] for item_id, it in chunk if item_id not in translated]
+        if missing:
+            log.warning("Còn %d/%d tiêu đề chưa dịch được; giữ lại, không gửi nguyên văn.", len(missing), len(chunk))
+
+    return translated
+
+
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
@@ -4714,7 +4815,11 @@ def annotate_events(items):
 
 
 def item_info(it):
-    return _summary_cache.get(it["id"]) or STATE["items"].get(it["id"], {})
+    info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
+    info.update(_summary_cache.get(it["id"], {}) or {})
+    if it.get("title_vi"):
+        info["title_vi"] = it["title_vi"]
+    return info
 
 
 def short_ago(ts):
@@ -4742,7 +4847,9 @@ def fmt_item(it, tags, want_summary):
     """Render publication time, publisher, title, and original link."""
     e = html.escape
     info = item_info(it)
-    title = (info.get("title_vi") or it["title"]).strip()
+    title = str(info.get("title_vi") or "").strip()
+    if not _is_vietnamese_title(title):
+        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt: {it.get('id', '')}")
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
@@ -4820,11 +4927,11 @@ def store_item(it, cid=None, tags=None):
             to.setdefault(str(cid), time.time())
             tg_map[str(cid)] = sorted(set(tg_map.get(str(cid), [])) | set(tags or []))
         STATE["items"][it["id"]] = {
-            "id": it["id"], "title": it["title"], "link": it.get("real_link") or it["link"],
+            "id": it["id"], "title": it["title"], "title_vi": info.get("title_vi") or it.get("title_vi") or old.get("title_vi", ""),
+            "link": it.get("real_link") or it["link"],
             "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
-            "title_vi": info.get("title_vi") or old.get("title_vi", ""),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
 
 
@@ -5464,8 +5571,13 @@ def queue_deferred_entries(cs, entries, now):
         item_id = str(it.get("id") or "")
         if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
             continue
+        queued_item = dict(it)
+        title_vi = (_summary_cache.get(item_id, {}).get("title_vi")
+                    or STATE.get("items", {}).get(item_id, {}).get("title_vi"))
+        if title_vi:
+            queued_item["title_vi"] = title_vi
         pending[item_id] = {
-            "item": dict(it),
+            "item": queued_item,
             "tags": sorted(set(tags or [])),
             "queued_at": float(now),
         }
@@ -5506,6 +5618,29 @@ def pending_entries(cs, now=None):
         entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
+
+def restore_translation_pending_entries(plan, active):
+    """Khôi phục tin chưa gửi do thiếu bản dịch ở vòng quét trước; tránh mất tin khi nguồn ngừng trả lại."""
+    for cid in active:
+        cs = chat_state(cid)
+        pending = cs.setdefault("pending", {})
+        translation_pending = cs.setdefault("translation_pending", {})
+        planned_ids = {str(it.get("id") or "") for it, _tags in plan.get(cid, [])}
+        for item_id, record in list(translation_pending.items()):
+            if item_id in cs.get("sent", {}) or item_id in pending:
+                translation_pending.pop(item_id, None)
+                continue
+            if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+                translation_pending.pop(item_id, None)
+                continue
+            item = record["item"]
+            if str(item.get("id") or "") != str(item_id):
+                translation_pending.pop(item_id, None)
+                continue
+            if item_id not in planned_ids:
+                plan.setdefault(cid, []).append((item, set(record.get("tags") or [])))
+                planned_ids.add(item_id)
+    return plan
 
 def release_pending_queues(active, now):
     """Phát hàng đợi ngay đầu vòng quét đầu tiên từ 06:00; lỗi gửi thì giữ lại để thử ở vòng sau."""
@@ -5577,12 +5712,19 @@ def deliver_deferred(cid, cs, entries, now):
     if not sendable:
         save_state()
         return
-    # Cùng định dạng với đường gửi tin đêm thường (deliver): dịch tiêu đề sang tiếng Việt (title_vi), thêm dòng
-    # thời điểm sự kiện, danh sách tin đêm cũ -> mới và mỗi dòng tin đêm có 🌙. Lỗi AI ở đây không được làm mất tin.
-    try:
-        summarize([it for it, _tags in sendable])
-    except Exception as e:      # chỉ mất bản dịch, tin vẫn gửi
-        log.warning("Dịch tiêu đề hàng đợi buổi sáng lỗi: %s", e)
+    translated_ids = translate_titles([it for it, _tags in sendable])
+    expected_ids = {str(it.get("id") or "") for it, _tags in sendable}
+    if not expected_ids.issubset(translated_ids):
+        log.warning("Hàng đợi sáng chat %s: còn tiêu đề chưa dịch; giữ toàn bộ %d tin để thử lại.", cid, len(sendable))
+        for it, tags in sendable:
+            item_id = str(it.get("id") or "")
+            if item_id:
+                cs.setdefault("pending", {}).setdefault(item_id, {
+                    "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
+                })
+            unclaim_send(cs, it)
+        save_state()
+        return
     annotate_events([it for it, _tags in sendable])
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
     night_part = [e for e in sendable if is_night_item(e[0])]
@@ -5764,6 +5906,7 @@ def run_cycle():
         probe_discovery_publishers(fetched, now)
     save_state()
     include_pending_chats_for_morning_release(plan, active, time.time())
+    restore_translation_pending_entries(plan, active)
     if not plan:
         return
 
