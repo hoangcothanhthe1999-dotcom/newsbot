@@ -3389,7 +3389,7 @@ _VI_TITLE_WORDS = {
     "chính", "phủ", "nhà", "nước", "địa", "phương", "công", "bố", "mới", "tiêu",
     "đề", "tiếng", "thăm", "gặp", "họp", "tiếp", "mở", "đóng", "xây", "dựng",
     "khai", "phê", "duyệt", "thông", "qua", "đạt", "vượt", "giữ", "đưa",
-    "yêu", "cầu", "cảnh", "báo", "đề", "xuất", "tuyên", "điều", "chỉnh",
+    "yêu", "cầu", "cảnh", "báo", "xuất", "tuyên", "điều", "chỉnh",
     "thay", "đổi", "trưởng", "quốc", "phòng", "cơ", "sở", "ngân", "hàng",
 }
 _VI_UNIQUE_CHARS = set(
