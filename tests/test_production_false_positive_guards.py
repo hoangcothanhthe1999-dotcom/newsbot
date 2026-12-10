@@ -594,3 +594,96 @@ def test_product_launch_with_large_manufacturing_investment_remains_eligible():
         official=False,
     )
     assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_foreign_japan_shooting_is_dropped_even_from_cambodian_publisher():
+    story = _story(
+        "Two dead in suspected shooting at Japan dental clinic",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_book_about_khmer_rouge_tribunal_is_not_current_political_news():
+    story = _story(
+        "Book on Khmer Rouge tribunal highlights justice and historical memory",
+        "Khmer Rouge Tribunal",
+        domain="en.kampucheathmey.com",
+        source="Kampucheathmey Daily",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_local_flood_food_distribution_is_out_of_scope():
+    story = _story(
+        "Battambang Governor distributes emergency food aid to thousands of flood victims",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_small_fake_car_listing_fraud_is_out_of_scope_in_khmer():
+    story = _story(
+        "សមត្ថកិច្ចរកឃើញការវេរប្រាក់ជាង ១ពាន់ដុល្លារ ពាក់ព័ន្ធករណីប្រកាសលក់រថយន្ត ១ដុល្លារ លើបណ្តាញសង្គម",
+        domain="kampucheathmey.com",
+        source="Kampuchea Thmey",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_generic_fake_overseas_job_warning_is_dropped():
+    story = _story(
+        "Cambodia Warns Against Fake Overseas Job Offers Amid Trafficking Risks",
+        "Fake Overseas Job",
+        domain="en.kampucheathmey.com",
+        source="Kampucheathmey Daily",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_routine_civil_registration_progress_meeting_is_dropped():
+    story = _story(
+        "ឯកឧត្តម ឧត្តមសេនីយ៍ឯក បណ្ឌិត តុប នេត អញ្ជើញដឹកនាំកិច្ចប្រជុំពិនិត្យវឌ្ឍនភាព នៃប្រព័ន្ធចុះបញ្ជីអត្រានុកូលដ្ឋាន ២.០ (CRS V2.0)",
+        domain="t.me",
+        source="Bộ Nội vụ Campuchia",
+        official=True,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_preparatory_koica_feasibility_meeting_without_project_decision_is_dropped():
+    story = _story(
+        "ឯកឧត្តម នាយឧត្តមសេនីយ៍ អញ្ជើញដឹកនាំកិច្ចប្រជុំត្រៀមទទួលអ្នកជំនាញ KOICA ដើម្បីពិភាក្សាអំពី Feasibility Study",
+        domain="t.me",
+        source="Bộ Nội vụ Campuchia",
+        official=True,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is False
+
+
+def test_nationwide_civil_registration_rollout_is_preserved():
+    story = _story(
+        "Cambodia launches nationwide civil registration system",
+        "The government begins nationwide implementation under a new policy.",
+        domain="khmertimeskh.com",
+        source="Khmer Times",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
+
+
+def test_substantive_cambodia_thailand_border_story_is_preserved_by_noise_gate():
+    story = _story(
+        "Thai army claims wider border control as 20,000 Cambodians remain displaced",
+        domain="phnompenhpost.com",
+        source="The Phnom Penh Post",
+        official=False,
+    )
+    assert bot.pre_decide(bot.CAMBO_TAG, story) is not False
