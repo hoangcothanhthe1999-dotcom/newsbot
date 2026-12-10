@@ -4765,7 +4765,10 @@ def fallback_strict_ok(it):
     ))
     thai_procurement_context = any(w in title for w in (
         "buy", "buys", "purchase", "purchases", "procurement", "acquire", "acquires",
-        "military", "army", "armed forces", "defense", "defence",
+        "receive", "receives", "received", "order", "orders", "ordered", "delivery",
+        "commission", "commissioned", "unveil", "unveils", "deploy", "deploys",
+        "deployment", "exercise", "exercises", "military", "army", "navy", "air force",
+        "armed forces", "defense", "defence",
     ))
     if thai_actor and thai_capability and thai_procurement_context:
         return True
