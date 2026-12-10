@@ -4334,13 +4334,15 @@ LOCAL_RELIEF_MARKERS = (
     "flood victims", "storm victims", "drought victims",
 )
 LOCAL_RELIEF_ACTORS = (
-    "provincial governor", "governor of", "district governor",
+    "provincial governor", "governor of", "district governor", "governor",
     "provincial authorities", "provincial administration",
 )
 LOCAL_RELIEF_NATIONAL_EXCEPTIONS = (
     "national emergency", "nationwide relief program", "national relief programme",
     "national disaster response policy", "international aid package",
     "adb", "world bank", "united nations", "jica", "foreign-funded",
+    "border", "cambodia-thailand", "thai-cambodian", "displaced", "evacuation",
+    "ព្រំដែន", "ជម្លៀស", "ជនភៀសសឹក",
 )
 PETTY_CONSUMER_FRAUD_MARKERS = (
     "car for $1", "vehicle for $1", "selling a car for $1",
