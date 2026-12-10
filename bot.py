@@ -4194,6 +4194,81 @@ FALLBACK_CAMBODIA_MARKERS = (
     "funan techo", "ardb",
     "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 )
+FALLBACK_FINANCE_GEO_MARKERS = (
+    "siem reap", "battambang", "kampong cham", "kampong speu", "sihanoukville", "preah sihanouk",
+    "bavet", "poipet", "svay rieng", "kandal", "takeo", "pursat", "kampot", "kep",
+    "mondulkiri", "ratanakiri", "stung treng", "preah vihear", "oddar meanchey",
+    "banteay meanchey", "kratie", "tbong khmum", "prey veng", "kampong thom", "koh kong", "pailin",
+    "សៀមរាប", "បាត់ដំបង", "កំពង់ចាម", "កំពង់ស្ពឺ", "ព្រះសីហនុ", "បាវិត", "ប៉ោយប៉ែត",
+)
+FALLBACK_DEVELOPMENT_FINANCE_MARKERS = (
+    "loan", "loans", "concessional loan", "soft loan", "financing", "development finance",
+    "project finance", "project funding", "funding", "grant", "grants", "disbursement",
+    "budget support", "credit line", "development assistance", "foreign aid",
+    "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "ជំនួយ", "ថវិកាគាំទ្រ",
+    "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
+    "贷款", "融资", "赠款", "援助", "资金支持",
+)
+FALLBACK_FINANCE_INSTITUTION_MARKERS = (
+    "adb", "asian development bank", "world bank", "international monetary fund",
+    "imf", "aiib", "asian infrastructure investment bank", "jica",
+    "japan international cooperation agency", "afdb", "african development bank",
+    "isdb", "islamic development bank", "usaid", "united nations",
+    "european union", "european investment bank", "eib", "korea eximbank",
+    "kexim", "french development agency", "afd",
+    "ធនាគារពិភពលោក", "ធនាគារអភិវឌ្ឍន៍អាស៊ី",
+)
+FALLBACK_MACROECONOMIC_MARKERS = (
+    "economic growth", "growth forecast", "economic forecast", "economic outlook", "economic update",
+    "productivity", "better jobs", "jobs outlook", "job creation",
+    "gdp", "gross domestic product", "macroeconomic", "inflation", "employment outlook",
+    "កំណើនសេដ្ឋកិច្ច", "ផលិតផលក្នុងស្រុកសរុប", "អតិផរណា", "ទស្សនវិស័យសេដ្ឋកិច្ច",
+    "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ", "经济增长", "经济展望", "国内生产总值", "通货膨胀",
+)
+FALLBACK_FINANCE_AMOUNT_RE = re.compile(
+    r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
+    r"(?:million|billion|mn|bn|triệu|tỷ|លាន|ពាន់លាន|ล้าน|พันล้าน|百万|亿)\b|"
+    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
+    re.IGNORECASE,
+)
+
+
+def _has_fallback_marker(text, markers):
+    """Match Latin markers as whole words/phrases; retain substring matching for non-Latin scripts."""
+    for marker in markers:
+        if marker.isascii():
+            if re.search(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", text):
+                return True
+        elif marker in text:
+            return True
+    return False
+
+
+def _has_qualified_development_finance(text):
+    """Avoid treating small local loans/grants as national development-finance alerts."""
+    if not _has_fallback_marker(text, FALLBACK_DEVELOPMENT_FINANCE_MARKERS):
+        return False
+    return (
+        _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
+        or bool(FALLBACK_FINANCE_AMOUNT_RE.search(text))
+    )
+
+
+def _has_qualified_macro_update(text):
+    """Keep recognized-institution macro updates and strong Cambodia productivity/jobs report headlines."""
+    institutional_update = (
+        _has_fallback_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
+        and _has_fallback_marker(text, FALLBACK_MACROECONOMIC_MARKERS)
+    )
+    # Some World Bank country-report headlines omit the institution name and use editorial wording.
+    # Require BOTH distinctive productivity/jobs phrases; Cambodia relevance is checked separately below.
+    country_jobs_update = (
+        _has_fallback_marker(text, ("productivity",))
+        and _has_fallback_marker(text, ("better jobs",))
+    )
+    return institutional_update or country_jobs_update
+
+
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
@@ -4262,11 +4337,17 @@ def fallback_ok(it):
         " ",
         text,
     )
-    has_cambodia = any(w in cambodia_signal_text for w in FALLBACK_CAMBODIA_MARKERS)
+    has_development_finance = _has_qualified_development_finance(text)
+    has_macro_update = _has_qualified_macro_update(text)
+    has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
+    has_cambodia = (
+        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
+        or (has_development_finance and has_finance_geo)
+    )
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
-    has_topic = has_pow or any(w in text for w in FALLBACK_TOPIC_WORDS)
-    has_priority = has_pow or any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    has_topic = has_pow or has_development_finance or has_macro_update or any(w in text for w in FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or has_development_finance or has_macro_update or any(w in text for w in FALLBACK_PRIORITY_WORDS)
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
