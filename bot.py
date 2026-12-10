@@ -4357,6 +4357,13 @@ SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS = (
     "large-scale", "national campaign", "policy", "law",
     "បណ្តាញជួញដូរមនុស្ស", "ឆ្លងដែនជាបណ្តាញ",
 )
+SMALL_MIGRANT_SMUGGLING_CASE_MARKERS = (
+    "4 workers", "four workers", "4 cambodian workers", "one broker", "a broker",
+    "៤នាក់", "ម្នាក់",
+)
+SMALL_MIGRANT_SMUGGLING_ACTION_MARKERS = (
+    "arrest", "detain", "held", "ឃាត់ខ្លួន", "ចាប់ខ្លួន",
+)
 LOCAL_RELIEF_MARKERS = (
     "distributes emergency food aid", "food aid to flood victims",
     "distributes food aid", "emergency food assistance", "relief supplies",
@@ -4446,6 +4453,8 @@ def is_clear_non_news_noise(it):
         return True
     return (
         any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
+        and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_CASE_MARKERS)
+        and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_ACTION_MARKERS)
         and ("thailand" in text or "ថៃ" in text)
         and not any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS)
     )
