@@ -28,8 +28,9 @@ def ts(bot, day, hh, mm=0):
     return datetime(2026, 12, day, hh, mm, tzinfo=bot.VN_TZ).timestamp()
 
 
-def item(bot, link, day, hh, mm=0):
-    return {"ts": ts(bot, day, hh, mm), "title": "t", "link": link, "official": False}
+def item(bot, link, day, hh, mm=0, timestamp_type=""):
+    return {"ts": ts(bot, day, hh, mm), "title": "t", "link": link,
+            "timestamp_type": timestamp_type, "official": False}
 
 
 def test_akp_item_seen_seven_hours_after_posting_is_fresh(bot):
@@ -65,8 +66,11 @@ def test_feed_lag_matches_subdomain_and_ignores_empty_link(bot):
 def test_world_bank_document_subdomains_get_same_day_discovery_grace(bot):
     now = ts(bot, 1, 15, 54)
     link = "https://documents1.worldbank.org/curated/en/example/report.pdf"
-    assert bot.feed_lag_hours({"link": link}) == 18
-    assert bot.fresh(item(bot, link, 1, 7, 24), now)  # 8h30 after first discovery, within 6h + 18h grace
-    stale = item(bot, link, 1, 0, 0)
+    assert bot.feed_lag_hours({"link": link}) == 0  # precise/unspecified timestamp gets no grace
+    assert bot.feed_lag_hours({"link": link, "timestamp_type": "date_only"}) == 18
+    assert bot.fresh(item(bot, link, 1, 7, 24, "date_only"), now)  # 8h30, within 6h + 18h grace
+    precise = item(bot, link, 1, 7, 24, "")
+    assert not bot.fresh(precise, now)
+    stale = item(bot, link, 1, 0, 0, "date_only")
     stale["ts"] = now - (24 * 3600 + 60)
     assert not bot.fresh(stale, now)  # beyond the 24h combined limit
