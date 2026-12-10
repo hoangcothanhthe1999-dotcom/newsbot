@@ -3565,12 +3565,6 @@ def _untrusted(x, n=250):
 
 def ai_relevant(pairs):
     """Nhờ AI loại bài lạc đề. pairs = [(item, tiêu chí)]. Trả về (tập hợp lệ, tập AI chưa chấm được)."""
-    # Clear per-attempt flags first: direct callers and later review attempts must not inherit stale state.
-    for it, kw in pairs:
-        key = (it["id"], kw)
-        _relevance_pending.discard(key)
-        _relevance_lowconf.discard(key)
-        _relevance_audit.pop(key, None)
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
         for i in range(0, len(todo), 20):
@@ -3641,6 +3635,12 @@ def ai_relevant(pairs):
                         confidence = str(d.get("c", "")).strip().lower()
                         if confidence not in ("hi", "lo"):
                             confidence = "unknown"
+                        key = (it["id"], kw)
+                        # Clear a previous hold only after a valid new AI verdict arrives.
+                        # If the provider is unavailable or omits "ok", retain the existing hold.
+                        _relevance_pending.discard(key)
+                        _relevance_lowconf.discard(key)
+                        _relevance_audit.pop(key, None)
                         try:
                             score = max(1, min(5, int(d.get("s"))))
                         except (TypeError, ValueError):
