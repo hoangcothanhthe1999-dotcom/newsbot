@@ -60,6 +60,24 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertIn("hold-1", chat["translation_pending"])
         self.assertEqual(chat["sent"], {})
 
+    def test_repeated_translation_failures_never_mark_morning_items_sent(self):
+        item = make_item("retry-translation")
+        chat = {
+            "_id": "123", "sent": {}, "titles": [],
+            "pending": {item["id"]: {"item": item, "tags": [], "queued_at": 1796641080}},
+            "ai_review": {},
+        }
+        key = ("123", item["id"])
+        bot._send_fail.pop(key, None)
+        with patch.object(bot, "drop_irrelevant", return_value=([(item, set())], [])), \\
+             patch.object(bot, "translate_titles", return_value=set()), \\
+             patch.object(bot, "save_state"):
+            for _ in range(4):
+                bot.deliver_deferred("123", chat, [(item, set())], 1796641080)
+                self.assertNotIn(item["id"], chat["sent"])
+        self.assertIn(item["id"], chat["pending"])
+        self.assertNotIn(key, bot._send_fail)
+
     def test_morning_delivery_does_not_send_partial_untranslated_batch(self):
         first, second = make_item("ready"), make_item("untranslated")
         chat = {"sent": {}, "pending": {"ready": {"item": first}, "untranslated": {"item": second}}}
