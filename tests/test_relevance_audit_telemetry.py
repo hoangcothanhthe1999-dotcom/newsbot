@@ -36,7 +36,7 @@ def bot(monkeypatch, tmp_path):
          "Cambodia announces nationwide investment policy changes",
          "The new policy revises approval rules for foreign investment across the country.",
          "Công bố thay đổi chính sách đầu tư áp dụng toàn quốc.", 5),
-        (False, "lo", "groq", ["gemini", "groq"], "ai_relevance", "ai_irrelevant_lowconf",
+        (False, "lo", "groq", ["gemini", "groq"], "ai_relevance", "ai_low_confidence_review_hold",
          "Cambodia publishes routine internal office notice",
          "The notice reminds staff to submit monthly administrative forms.",
          "Thông báo nội bộ thường kỳ, không có thay đổi chính sách.", 2),
@@ -89,7 +89,8 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     assert record["audit_version"] == 1
     assert record["review_input"]["title"] == story["title"]
     assert record["review_input"]["description"] == story["desc"]
-    assert review["decision"] == ("keep" if decision else "drop")
+    assert review["decision"] == ("keep" if decision and confidence == "hi" else
+                                  "review" if confidence != "hi" else "drop")
     assert review["score"] == score
     assert review["confidence"] == confidence
     assert review["rationale"] == rationale
