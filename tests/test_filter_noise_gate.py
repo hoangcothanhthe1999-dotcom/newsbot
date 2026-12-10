@@ -90,3 +90,24 @@ def test_ai_positive_without_high_confidence_and_score_is_held_for_review(monkey
     assert dropped == [story]
     assert review == [(story, {bot.CAMBO_TAG})]
     bot._relevance_lowconf.discard(key)
+
+
+
+def test_official_description_only_border_phrase_cannot_bypass_ai():
+    story = item(
+        "Ministry holds routine provincial staff workshop",
+        "Cambodia-Thailand border talks and ceasefire updates.",
+        domain="pressocm.gov.kh",
+        source="Press OCM",
+    )
+    assert bot.hard_official(story) is False
+
+
+def test_official_border_headline_still_uses_hard_bypass():
+    story = item(
+        "MFAIC issues statement on Cambodia-Thailand border ceasefire",
+        "",
+        domain="mfaic.gov.kh",
+        source="MFAIC",
+    )
+    assert bot.hard_official(story) is True
