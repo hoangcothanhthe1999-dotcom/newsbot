@@ -18,7 +18,12 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
-    monkeypatch.setattr(mod, "item_info", lambda _i: {})
+    monkeypatch.setattr(mod, "item_info", lambda item: {"title_vi": item.get("title_vi", "")})
+    def translate_for_test(items):
+        for item in items:
+            item["title_vi"] = "Tiêu đề " + item["id"]
+        return {item["id"] for item in items}
+    monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     monkeypatch.setattr(mod, "is_border_news", lambda _i: False)
     monkeypatch.setattr(mod, "item_tier", lambda _i: 2)
     monkeypatch.setattr(mod, "annotate_events", lambda _l: None)
@@ -62,7 +67,7 @@ def run(bot, monkeypatch, decisions):
 def test_release_refilters_and_blocks_irrelevant_items(bot, monkeypatch):
     cs, sent = run(bot, monkeypatch, {"ok": "keep", "ceremony": "drop"})
     text = "\n".join(sent)
-    assert "t ok" in text and "t ceremony" not in text
+    assert "Tiêu đề ok" in text and "Tiêu đề ceremony" not in text
     assert cs["pending"] == {}
     assert "ceremony" in cs["sent"] and "ok" in cs["sent"]
 
