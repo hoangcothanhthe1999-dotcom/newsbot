@@ -133,7 +133,7 @@ def test_positive_low_confidence_ai_decision_is_held_for_review(bot, monkeypatch
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
     assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
-    assert (story["id"], bot.CAMBO_TAG) not in bot._relevance_pending
+    assert (story["id"], bot.CAMBO_TAG) in bot._relevance_pending
 
 
 def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, monkeypatch):
@@ -165,6 +165,7 @@ def test_positive_ai_decision_without_valid_confidence_is_held_for_review(bot, m
     assert len(review_candidates) == 1
     assert review_candidates[0][0] == story
     assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
+    assert (story["id"], bot.CAMBO_TAG) in bot._relevance_pending
 
 
 def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatch):
