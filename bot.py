@@ -4753,14 +4753,16 @@ def ai_dedupe(entries, sent_titles):
                         raise ValueError("dedupe response has a missing, duplicate, or invalid decision")
                     ref = str(row.get("of", "") or "").strip().upper()
                     if is_duplicate:
-                        match = re.fullmatch(r"([AB])(\\d+)", ref)
+                        match = re.fullmatch(r"([AB])(\d+)", ref)
                         if not match:
                             raise ValueError("duplicate decision has no valid reference")
                         ref_index = int(match.group(2))
                         if not ((match.group(1) == "A" and 1 <= ref_index <= len(a_list))
                                 or (match.group(1) == "B" and 1 <= ref_index < n)):
                             raise ValueError("duplicate reference is outside the available prior items")
-                    candidate[n] = (is_duplicate, ref)
+                    ref_kind = match.group(1) if is_duplicate else ""
+                    ref_index = int(match.group(2)) if is_duplicate else 0
+                    candidate[n] = (is_duplicate, ref_kind, ref_index)
                 if set(candidate) != set(range(1, len(chunk) + 1)):
                     raise ValueError("dedupe response omitted one or more items")
             except (AttributeError, TypeError, ValueError):
@@ -4773,13 +4775,12 @@ def ai_dedupe(entries, sent_titles):
             continue
 
         for n, (it, tags) in enumerate(chunk, 1):
-            is_duplicate, ref = decisions[n]
+            is_duplicate, ref_kind, ref_index = decisions[n]
             if is_duplicate:
-                match = re.fullmatch(r"([AB])(\d+)", ref)
-                if match.group(1) == "A":
-                    dup_of[it["id"]] = a_list[int(match.group(2)) - 1]
+                if ref_kind == "A":
+                    dup_of[it["id"]] = a_list[ref_index - 1]
                 else:
-                    dup_of[it["id"]] = chunk[int(match.group(2)) - 1][0]["title"]
+                    dup_of[it["id"]] = chunk[ref_index - 1][0]["title"]
                 dropped.append(it)
             else:
                 kept.append((it, tags))
