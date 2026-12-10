@@ -25,3 +25,35 @@ def test_filter_new_bo_ban_den_sau(monkeypatch):
     assert bot.filter_new(cs, {}, [(it, {"t"})], __import__("time").time()) == []
     it2 = {**it, "id": "n2", "title": "Cambodia and Japan hold joint military exercise"}
     assert len(bot.filter_new(cs, {}, [(it2, {"t"})], __import__("time").time())) == 1
+
+
+def test_same_monthly_cambodia_international_trade_total_is_duplicate_across_languages():
+    khmer_a = (
+        "ពាណិជ្ជកម្មអន្តរជាតិរបស់កម្ពុជារយៈពេល ១១ខែ កើនដល់ជិត ៧០ ពាន់លានដុល្លារ"
+    )
+    khmer_b = (
+        "រយៈពេល ១១ខែ ឆ្នាំ២០២៦ ទំហំពាណិជ្ជកម្មអន្តរជាតិរបស់កម្ពុជា "
+        "កើនឡើងជាង ២០% ដោយសម្រេចបានជិត ៧០ពាន់លានដុល្លារ"
+    )
+    english = "Cambodia international trade rises to nearly $70 billion in 11 months of 2026"
+    assert bot.same_event_rule(khmer_a, khmer_b)
+    assert bot.same_event_rule(khmer_b, english)
+    assert not bot.same_event_rule(
+        khmer_b,
+        "Cambodia international trade rises to $75 billion in 12 months of 2026",
+    )
+
+
+def test_same_thai_border_control_claim_and_20000_displaced_is_duplicate():
+    khmer = (
+        "កងទ័ពថៃអះអាងពីគ្រប់គ្រងតំបន់ព្រំដែនកាន់តែច្រើន "
+        "ខណៈពលរដ្ឋកម្ពុជា ២ ម៉ឺននាក់នៅតែមិនទាន់អាចត្រឡប់ទៅផ្ទះវិញ"
+    )
+    english = (
+        "Thai army claims wider border control as 20,000 Cambodians remain displaced"
+    )
+    assert bot.same_event_rule(khmer, english)
+    assert not bot.same_event_rule(
+        khmer,
+        "Thai army announces a new deployment near the Cambodia border",
+    )
