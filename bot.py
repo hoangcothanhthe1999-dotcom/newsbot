@@ -4328,15 +4328,6 @@ BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS = (
     "new evidence", "court ruling", "tribunal ruling", "new indictment",
     "new prosecution", "new verdict", "new judgment", "new judgement",
 )
-GENERIC_ECONOMIC_OPINION_MARKERS = (
-    "urged to use overseas missions", "experts urge cambodia to use",
-    "experts call on cambodia to use", "urged cambodia to use its overseas missions",
-)
-GENERIC_ECONOMIC_OPINION_EXCEPTIONS = (
-    "government announced", "minister announced", "policy adopted",
-    "new policy", "agreement signed", "investment project approved",
-    "official plan adopted", "cabinet approved",
-)
 SMALL_MIGRANT_SMUGGLING_MARKERS = (
     "broker", "migrant workers", "workers across the border",
     "មេខ្យល់", "ពលករ", "ឆ្លងដែន",
@@ -4388,15 +4379,6 @@ ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS = (
     "ចាប់ផ្តើមដាក់ឱ្យប្រើប្រាស់", "អនុវត្តទូទាំងប្រទេស", "ច្បាប់ថ្មី",
     "គោលនយោបាយថ្មី", "អនុម័តថវិកា",
 )
-PREPARATORY_FEASIBILITY_MARKERS = (
-    "preparing to receive experts", "preparation to receive experts",
-    "feasibility study", "ត្រៀមទទួលអ្នកជំនាញ", "សមិទ្ធិលទ្ធភាព",
-)
-PREPARATORY_FEASIBILITY_EXCEPTIONS = (
-    "signed grant", "grant agreement", "loan agreement", "financing approved",
-    "project approved", "project launched", "implementation begins",
-    "បានចុះហត្ថលេខា", "អនុម័តគម្រោង", "ចាប់ផ្តើមអនុវត្ត",
-)
 
 
 def is_clear_non_news_noise(it):
@@ -4441,18 +4423,6 @@ def is_clear_non_news_noise(it):
         any(marker in text for marker in ROUTINE_SYSTEM_PROGRESS_MEETING_MARKERS)
         and any(marker in text for marker in ROUTINE_SYSTEM_MARKERS)
         and not any(marker in text for marker in ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS)
-    ):
-        return True
-    if (
-        any(marker in text for marker in PREPARATORY_FEASIBILITY_MARKERS)
-        and ("koica" in text or "korea international cooperation agency" in text)
-        and any(marker in text for marker in ("meeting", "កិច្ចប្រជុំ"))
-        and not any(marker in text for marker in PREPARATORY_FEASIBILITY_EXCEPTIONS)
-    ):
-        return True
-    if (
-        any(marker in title for marker in GENERIC_ECONOMIC_OPINION_MARKERS)
-        and not any(marker in text for marker in GENERIC_ECONOMIC_OPINION_EXCEPTIONS)
     ):
         return True
     return (
@@ -5694,15 +5664,34 @@ _EVENT_NOUNS = {"exercise": "exercise", "exercises": "exercise", "drill": "exerc
 
 
 def event_key(title):
-    """(các nước, loại sự kiện) của một tiêu đề tiếng Anh, hoặc None nếu không đủ chắc (cần ≥2 nước + 1 loại sự kiện).
-    Bắt cặp tin cùng sự kiện mà AI so tiêu đề bỏ sót (vd tập trận Campuchia–Trung Quốc: Khmer Times gọi 'Golden Dragon',
-    Cambodianess chỉ ghi 'Joint Military Exercises'). Cố ý hẹp: chỉ tập trận/diễn tập."""
-    words = re.findall(r"[a-z]+", str(title or "").lower())
+    """Khóa sự kiện chắc chắn: tập trận song phương, số liệu thương mại cùng kỳ hoặc cùng diễn biến biên giới."""
+    text = str(title or "").lower().translate(str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789"))
+    words = re.findall(r"[a-z]+", text)
     actors = {_EVENT_ACTORS[w] for w in words if w in _EVENT_ACTORS}
     kinds = {_EVENT_NOUNS[w] for w in words if w in _EVENT_NOUNS}
-    if len(actors) < 2 or not kinds:
-        return None
-    return frozenset(actors), frozenset(kinds)
+    if len(actors) >= 2 and kinds:
+        return frozenset(actors), frozenset(kinds)
+
+    # Two publishers often rewrite the same monthly trade-total release in Khmer and English.
+    if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text:
+        period = re.search(r"(?<![0-9])(10|11|12)\\s*(?:months?|ខែ)", text)
+        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\\s*(?:billion|bn|ពាន់លាន)", text)
+        year = re.search(r"\\b(20[0-9]{2})\\b", text)
+        if period and amount:
+            value = float(amount.group(1).replace(",", ""))
+            return "cambodia_trade_total", year.group(1) if year else "", int(period.group(1)), value
+
+    # Match the same Thai claim + 20,000 displaced Cambodians across Khmer/English headlines.
+    has_thai_army = "thai army" in text or "កងទ័ពថៃ" in text
+    has_border_control = "border control" in text or "គ្រប់គ្រងតំបន់ព្រំដែន" in text
+    has_displacement = any(marker in text for marker in (
+        "displaced", "remain displaced", "not yet returned home",
+        "ជនភៀសសឹក", "មិនទាន់អាចត្រឡប់ទៅផ្ទះវិញ",
+    ))
+    count_20k = bool(re.search(r"(?<![0-9])20,?000(?![0-9])", text) or re.search(r"(?<![0-9])2\\s*ម៉ឺន", text))
+    if has_thai_army and has_border_control and has_displacement and count_20k:
+        return "thai_border_control_displacement", 20000
+    return None
 
 
 def same_event_rule(t1, t2):
