@@ -1300,8 +1300,16 @@ def fetch_source(home, name=""):
     return items
 
 
-SRC_NAMES = {"src:" + s["url"]: s["name"] for pack in LANG_SOURCES.values() for s in pack}
-SRC_NAMES.update({"src:" + s["url"]: s["name"] for s in OFFICIAL_SITES})
+SRC_NAMES = {
+    "src:" + str(s["url"]).strip(): str(s.get("name") or domain_of(str(s["url"])))
+    for pack in LANG_SOURCES.values() for s in pack
+    if isinstance(s, dict) and str(s.get("url") or "").strip()
+}
+SRC_NAMES.update({
+    "src:" + str(s["url"]).strip(): str(s.get("name") or domain_of(str(s["url"])))
+    for s in OFFICIAL_SITES
+    if isinstance(s, dict) and str(s.get("url") or "").strip()
+})
 SRC_NAMES.update({"src:https://www.khmertimeskh.com/": "Khmer Times", "src:https://www.phnompenhpost.com/": "Phnom Penh Post (Telegram/search)",
                   "src:https://freshnews.com.kh/": "Fresh News", "src:https://cambodianess.com/": "Cambodianess", "src:https://cambojanews.com/": "CamboJA News",
                   "src:https://kiripost.com/": "Kiripost", "src:https://www.cc-times.com/": "柬中时报",
@@ -1390,7 +1398,15 @@ def cambodia_channel_urls():
 
 
 def official_urls():
-    return ["src:" + s["url"] for s in OFFICIAL_SITES]
+    """URL nguồn chính thức hợp lệ; bỏ qua mục cấu hình thiếu hoặc sai kiểu URL."""
+    urls = []
+    for site in OFFICIAL_SITES:
+        if not isinstance(site, dict):
+            continue
+        url = str(site.get("url") or "").strip()
+        if url.startswith(("http://", "https://")):
+            urls.append("src:" + url)
+    return urls
 
 
 def source_health_inventory():
@@ -2606,8 +2622,11 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
 
 
 OFFICIAL_SOURCE_DOMAINS = tuple(sorted({
-    d for d in (domain_of(s["url"]) for s in OFFICIAL_SITES)
-    if d.endswith((".gov.kh", ".org.kh")) or domain_in(d, OFFICIAL_DOMAINS)
+    domain_of(str(site.get("url") or ""))
+    for site in OFFICIAL_SITES
+    if isinstance(site, dict) and str(site.get("url") or "").strip()
+    and (domain_of(str(site.get("url") or "")).endswith((".gov.kh", ".org.kh"))
+         or domain_in(domain_of(str(site.get("url") or "")), OFFICIAL_DOMAINS))
 }))  # miền nguồn chính thức đã cấu hình; không bao gồm nguồn tổng hợp như ODC
 
 

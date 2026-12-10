@@ -207,3 +207,10 @@ def test_world_bank_macro_update_for_another_country_is_not_kept(bot):
     it = item("World Bank lowers Kenya economic growth forecast for 2026")
     assert bot.fallback_ok(it) is False
     assert bot.fallback_decision(it) == "DROP"
+
+
+def test_non_ascii_and_symbol_only_titles_are_safe_to_classify(bot):
+    for title in ("— １２３ — 📰", "កំណត់ហេតុ ព័ត៌មាន", "!!! … 📰"):
+        it = item(title)
+        assert bot.fallback_ok(it) is False
+        assert bot.fallback_decision(it) == "DROP"

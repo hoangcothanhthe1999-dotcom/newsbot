@@ -102,3 +102,12 @@ def test_khmer_fresh_news_world_bank_macro_headline_passes_cambodia_anchor_gate(
                      "https://freshnews.com.kh/business/450445-2026-12-09-16-22-37-436",
                      "Fresh News", "km")])
     assert got == [title]
+
+
+def test_chat_pipeline_skips_missing_cambodia_topic_without_crashing(bot, monkeypatch):
+    monkeypatch.delitem(bot.TOPICS, "campuchia")
+    chat = {"topics": ["campuchia"], "keywords": [], "sources": [], "langs": [],
+            "scope": {"intl": True, "vn": True}}
+    urls = bot.chat_urls(chat)
+    assert isinstance(urls, list)
+    assert bot.chat_subs(chat, {}, 1_000_000.0) == []
