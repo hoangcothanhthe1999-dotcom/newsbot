@@ -3425,9 +3425,9 @@ def _valid_vietnamese_translation(value, original=""):
     original = str(original or "").strip()
     if not _is_vietnamese_title(value):
         return False
-    if original and not _is_vietnamese_title(original):
-        if re.sub(r"\s+", " ", value).casefold() == re.sub(r"\s+", " ", original).casefold():
-            return False
+    if (original and not _is_vietnamese_title(original)
+            and re.sub(r"\s+", " ", value).casefold() == re.sub(r"\s+", " ", original).casefold()):
+        return False
     return True
 
 
