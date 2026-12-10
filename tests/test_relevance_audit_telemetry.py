@@ -187,10 +187,10 @@ def test_negative_low_confidence_ai_decision_is_dropped_not_held(bot, monkeypatc
     }])
     monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
 
-    kept, dropped = bot.drop_irrelevant([(story, {bot.CAMBO_TAG})])
+    ok, unknown = bot.ai_relevant([(story, bot.tag_criterion(bot.CAMBO_TAG))])
 
-    assert kept == []
-    assert dropped == [story]
+    assert ok == set()
+    assert unknown == set()
     assert bot._relevance_cache[(story["id"], bot.tag_criterion(bot.CAMBO_TAG))] is False
     assert (story["id"], bot.tag_criterion(bot.CAMBO_TAG)) not in bot._relevance_pending
 
