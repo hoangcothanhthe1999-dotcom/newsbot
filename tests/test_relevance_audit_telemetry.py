@@ -215,7 +215,7 @@ def test_high_confidence_retry_clears_stale_low_confidence_state(bot, monkeypatc
         lambda _prompt: json.dumps([{"i": 1, "ok": True, "c": "hi", "s": 5, "r": "Agreement is substantive."}]),
     )
 
-    ok, unknown = bot.ai_relevant([(story, bot.CAMBO_TAG)])
+    ok, unknown = bot.ai_relevant([(story, bot.tag_criterion(bot.CAMBO_TAG))])
 
     assert key in ok
     assert key not in unknown
