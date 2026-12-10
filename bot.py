@@ -3406,10 +3406,29 @@ def _is_vietnamese_title(value):
                 or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
                 or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
             return False
-    if any(ch.lower() in _VI_UNIQUE_CHARS for ch in value):
-        return True
     words = set(re.findall(r"[a-zà-ỹđ]+", value.lower()))
-    return bool(words & _VI_TITLE_WORDS)
+    function_words = {
+        "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
+        "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều",
+    }
+    # Một ký tự có dấu có thể chỉ là tên riêng Việt Nam trong tiêu đề tiếng Anh.
+    # Chỉ coi là tiếng Việt khi có từ chức năng Việt hoặc ít nhất hai từ vựng Việt.
+    matches = words & _VI_TITLE_WORDS
+    if words & function_words:
+        return True
+    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
+
+
+def _valid_vietnamese_translation(value, original=""):
+    """Chặn bản dịch rỗng, ngoại ngữ, hoặc tiêu đề nguồn được chép nguyên văn."""
+    value = str(value or "").strip()
+    original = str(original or "").strip()
+    if not _is_vietnamese_title(value):
+        return False
+    if original and not _is_vietnamese_title(original):
+        if re.sub(r"\\s+", " ", value).casefold() == re.sub(r"\\s+", " ", original).casefold():
+            return False
+    return True
 
 
 def translate_titles(items):
@@ -3428,8 +3447,14 @@ def translate_titles(items):
         stored = STATE.get("items", {}).get(item_id, {})
         existing = (it.get("title_vi") or cached.get("title_vi")
                     or (stored.get("title_vi") if isinstance(stored, dict) else ""))
-        if _is_vietnamese_title(existing):
+        original = str(it.get("title") or "").strip()
+        if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
+            translated.add(item_id)
+        elif _is_vietnamese_title(original):
+            # Nguồn đã đăng bằng tiếng Việt: không cần phụ thuộc AI để phát hành.
+            it["title_vi"] = original
+            _summary_cache.setdefault(item_id, {})["title_vi"] = original
             translated.add(item_id)
         else:
             todo.append((item_id, it))
@@ -3462,8 +3487,8 @@ def translate_titles(items):
                     continue
                 item_id, it = chunk[n - 1]
                 title_vi = str(row.get("title_vi") or "").strip()
-                if not _is_vietnamese_title(title_vi):
-                    log.warning("Bỏ tiêu đề chưa xác nhận là tiếng Việt: %s", str(it.get("title", ""))[:100])
+                if not _valid_vietnamese_translation(title_vi, it.get("title", "")):
+                    log.warning("Bỏ tiêu đề chưa xác nhận là bản dịch tiếng Việt: %s", str(it.get("title", ""))[:100])
                     continue
                 _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
                 it["title_vi"] = title_vi
@@ -4859,8 +4884,8 @@ def fmt_item(it, tags, want_summary):
     e = html.escape
     info = item_info(it)
     title = str(info.get("title_vi") or "").strip()
-    if not _is_vietnamese_title(title):
-        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt: {it.get('id', '')}")
+    if not _valid_vietnamese_translation(title, it.get("title", "")):
+        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
