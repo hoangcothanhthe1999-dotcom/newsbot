@@ -5400,14 +5400,15 @@ SEND_MAX_FAILS = 3        # một tin gửi lỗi quá số lần này trong phi
 _send_fail = {}           # (chat, id tin) -> số lần gửi lỗi trong phiên
 
 
-def unclaim_send(cs, it):
-    """Gửi lỗi: gỡ dấu "đã gửi" mà claim_send vừa đặt để vòng sau gửi lại (trước 24/11: tin gửi lỗi bị sót vĩnh viễn).
-    Trả về True nếu đã gỡ, False nếu tin đã lỗi quá SEND_MAX_FAILS lần (giữ dấu, không thử nữa)."""
+def unclaim_send(cs, it, count_failure=True):
+    """Gỡ claim sau khi chưa phát hoặc phát thất bại.
+    Chỉ lỗi gửi Telegram mới tăng bộ đếm; lỗi dịch phải được thử lại mà không tính là lỗi gửi."""
     key = (str(cs.get("_id", "?")), it["id"])
     with state_lock:
-        _send_fail[key] = _send_fail.get(key, 0) + 1
-        if _send_fail[key] >= SEND_MAX_FAILS:
-            return False
+        if count_failure:
+            _send_fail[key] = _send_fail.get(key, 0) + 1
+            if _send_fail[key] >= SEND_MAX_FAILS:
+                return False
         cs["sent"].pop(it["id"], None)
         for i in range(len(cs["titles"]) - 1, -1, -1):
             t = cs["titles"][i]
@@ -5856,7 +5857,7 @@ def deliver_deferred(cid, cs, entries, now):
                 cs.setdefault("pending", {}).setdefault(item_id, {
                     "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
                 })
-            unclaim_send(cs, it)
+            unclaim_send(cs, it, count_failure=False)
         save_state()
         return
     annotate_events([it for it, _tags in sendable])
