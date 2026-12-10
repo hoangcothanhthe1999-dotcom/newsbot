@@ -123,7 +123,7 @@ jobs:
           NEWSBOT_EVENT_STORE_SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}   # rỗng = shadow TẮT
         run: python bot.py
 
-      - name: Lưu sổ quyết định (artifact, giữ 1 ngày)
+      - name: Lưu sổ quyết định (artifact, giữ 7 ngày)
         if: always()
         uses: actions/upload-artifact@v7
         with:
