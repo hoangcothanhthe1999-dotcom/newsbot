@@ -67,7 +67,7 @@ def run(bot, monkeypatch, decisions):
 def test_release_refilters_and_blocks_irrelevant_items(bot, monkeypatch):
     cs, sent = run(bot, monkeypatch, {"ok": "keep", "ceremony": "drop"})
     text = "\n".join(sent)
-    assert "t ok" in text and "t ceremony" not in text
+    assert "Tiêu đề ok" in text and "Tiêu đề ceremony" not in text
     assert cs["pending"] == {}
     assert "ceremony" in cs["sent"] and "ok" in cs["sent"]
 
