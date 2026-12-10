@@ -5676,10 +5676,9 @@ def event_key(title):
     if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text:
         period = re.search(r"(?<![0-9])(10|11|12)\s*(?:months?|ខែ)", text)
         amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\s*(?:billion|bn|ពាន់លាន)", text)
-        year = re.search(r"\b(20[0-9]{2})\b", text)
         if period and amount:
             value = float(amount.group(1).replace(",", ""))
-            return "cambodia_trade_total", year.group(1) if year else "", int(period.group(1)), value
+            return "cambodia_trade_total", int(period.group(1)), value
 
     # Match the same Thai claim + 20,000 displaced Cambodians across Khmer/English headlines.
     has_thai_army = "thai army" in text or "កងទ័ពថៃ" in text
