@@ -4455,13 +4455,11 @@ def is_clear_non_news_noise(it):
         and not any(marker in text for marker in GENERIC_ECONOMIC_OPINION_EXCEPTIONS)
     ):
         return True
-    if (
+    return (
         any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
         and ("thailand" in text or "ថៃ" in text)
         and not any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS)
-    ):
-        return True
-    return False
+    )
 
 
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
