@@ -22,6 +22,7 @@ def bot(monkeypatch, tmp_path):
     mod._trace_seen.clear()
     mod._relevance_cache.clear()
     mod._relevance_lowconf.clear()
+    mod._relevance_pending.clear()
     mod._relevance_audit.clear()
     yield mod
     sys.path.remove(ROOT)
@@ -98,3 +99,37 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     assert record["reason"] == expected_reason
     assert "prompt" not in record
     assert "api_key" not in json.dumps(record).lower()
+
+
+
+def test_positive_low_confidence_ai_decision_is_held_for_review(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "test-gemini-key")
+    story = {
+        "id": "low-confidence-positive",
+        "title": "Cambodia ministry holds an unclear administrative progress meeting",
+        "desc": "The ministry reviewed routine progress without a policy decision.",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "link": "https://khmertimeskh.com/low-confidence-positive",
+    }
+    response = json.dumps([{
+        "i": 1,
+        "ok": True,
+        "c": "lo",
+        "s": 3,
+        "r": "Chưa đủ căn cứ xác định nội dung thực chất.",
+    }])
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: response)
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert len(review_candidates) == 1
+    assert review_candidates[0][0] == story
+    assert bot._relevance_cache.get((story["id"], bot.CAMBO_TAG)) is None
+    assert (story["id"], bot.CAMBO_TAG) not in bot._relevance_pending
