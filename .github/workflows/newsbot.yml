@@ -114,7 +114,8 @@ jobs:
           RUN_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}
           CHECK_INTERVAL: "60"
           END_TIME_VN: ${{ github.event_name == 'workflow_dispatch' && '16:15' || '' }}
-          MAX_AGE_HOURS: "6"
+          MAX_AGE_HOURS: "24"
+          GDELT_MAX_AGE_HOURS: "24"
           FETCH_FULLTEXT: "0"       # Boss chỉ cần tiêu đề + link: không mở nội dung bài báo
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}
           APPS_PROXY_KEY: ${{ secrets.APPS_PROXY_KEY }}
@@ -128,7 +129,7 @@ jobs:
         with:
           name: decisions-${{ github.run_id }}
           path: decisions.jsonl
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: ignore
 
       - name: Lưu trạng thái vào kho riêng tư
