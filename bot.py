@@ -5736,6 +5736,7 @@ def deliver_deferred(cid, cs, entries, now):
                 for pos, (it, tags) in enumerate(group, 1):
                     cs["pending"].pop(str(it.get("id") or ""), None)
                     store_item(it, cid, tags)
+                    cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                     SESSION_STATS["sent"] += 1
                     trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
                           tags=sorted(tags), pos=pos, of=len(group))
@@ -5761,6 +5762,25 @@ def deliver(cid, cs, c, entries, now):
     to = news_target(cid)
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
+    translation_pending = cs.setdefault("translation_pending", {})
+    for it, tags in entries:
+        item_id = str(it.get("id") or "")
+        if item_id and item_id not in cs.get("sent", {}):
+            old = translation_pending.get(item_id, {})
+            queued_at = old.get("queued_at", time.time()) if isinstance(old, dict) else time.time()
+            translation_pending[item_id] = {
+                "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": queued_at
+            }
+    translated_ids = translate_titles([it for it, _tags in entries])
+    for it, _tags in entries:
+        item_id = str(it.get("id") or "")
+        if item_id in translation_pending:
+            translation_pending[item_id]["item"] = dict(it)
+    entries = [(it, tags) for it, tags in entries if str(it.get("id") or "") in translated_ids]
+    if not entries:
+        log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
+        save_state()
+        return
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
@@ -5789,6 +5809,7 @@ def deliver(cid, cs, c, entries, now):
             continue
         SESSION_STATS["sent"] += 1
         store_item(it, cid, tags)
+        translation_pending.pop(str(it.get("id") or ""), None)
         if r and c["summary"] and not _summary_cache.get(it["id"], {}).get("summary"):
             queue_summary(cid, r.get("message_id"), it, tags)
         if n % 10 == 9:
