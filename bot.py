@@ -3547,6 +3547,7 @@ def translate_titles(items):
     return translated
 
 _relevance_cache = {}  # (id, kw) -> True/False
+_relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng độ tin cậy thấp; chờ đánh giá lại
 _relevance_lowconf = set()  # (id, kw) mà AI tự nhận là lưng chừng (c = "lo"); chỉ để ghi sổ và cho Boss duyệt, KHÔNG đổi quyết định
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
 
@@ -3607,6 +3608,7 @@ def ai_relevant(pairs):
                 "- Lừa đảo trực tuyến: GIỮ cuộc đột kích/đóng cửa cơ sở scam thực tế có quy mô đáng kể; bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô, kể cả khi bài chưa chứng minh mạng lưới xuyên quốc gia hoặc bảo kê cấp cao. Cũng giữ mạng lưới xuyên quốc gia có tổ chức và quy mô lớn, chiến dịch phối hợp nhiều nước có quy mô đáng kể, giải cứu số lượng lớn nạn nhân hay bảo kê cấp cao. LOẠI vụ bắt một vài nghi phạm nhỏ lẻ, không xác định cơ sở scam hoặc quy mô; việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ.\n"
                 "- Buôn người: LOẠI vụ giải cứu/bắt giữ đơn lẻ nếu không có dấu hiệu mạng lưới có tổ chức, quy mô lớn, liên quốc gia có tính hệ thống, bảo kê cấp cao hoặc chiến dịch/chính sách lớn. Không tự động áp dụng ngoại lệ của tin triệt phá cơ sở lừa đảo sang mọi vụ buôn người.\n"
                 "- Cảnh báo chung của công an/bộ ngành kêu gọi người dân cảnh giác với tuyển dụng đi làm ở nước ngoài, việc nhẹ lương cao hoặc môi giới giả mạo, nếu chỉ nhắc nguy cơ và khuyến cáo phòng tránh mà không có vụ án, điều tra, bắt giữ, giải cứu nạn nhân, số liệu chính thức hoặc chính sách/quy định mới => KHÔNG. Không nhầm cảnh báo tuyên truyền chung với diễn biến thực chất về buôn người/lừa đảo.\n"
+                "- CHỈ dựa vào tiêu đề và mô tả được cung cấp; tuyệt đối không tự bịa hoặc suy đoán chính sách, cơ quan, nhân vật, dự án hay quan hệ với Campuchia. Nếu căn cứ không xuất hiện trong dữ liệu đầu vào, không được dùng làm lý do giữ tin. Tin giới thiệu sách/lịch sử, vụ án dân sự ở nước ngoài không liên quan Campuchia, cứu trợ địa phương, cảnh báo chung và cuộc họp hành chính chỉ rà tiến độ hệ thống không có quyết định/kết quả mới => KHÔNG.\n"
                 "- Riêng tin bắt giữ / đột kích / thu giữ ma túy theo từng vụ việc (kể cả số lượng lớn, hoặc có lãnh đạo / cấp cao công an trực tiếp chỉ đạo hay công bố thành tích), nếu nội dung chỉ là hoạt động nghiệp vụ xử lý vụ án địa phương => KHÔNG. Chỉ giữ khi trọng tâm thực chất là đường dây tội phạm xuyên quốc gia có liên hệ Campuchia hoặc biên giới, tham nhũng / bảo kê cấp cao, an ninh quốc gia, hoặc chính sách / chiến dịch cấp quốc gia có tác động lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu.\n"
                 "- Dòng có «Nguồn: cơ quan chính thức»: thông báo hành chính / nghiệp vụ nội ngành (thuế, hải quan, đào tạo, tập huấn, "
                 "dịch vụ công, mục menu / trang chủ, lời chúc lễ tết, sinh nhật, chúc mừng cá nhân, sự kiện văn hoá / giao lưu nhỏ) => KHÔNG, trừ khi gắn với an ninh, quốc phòng, biên giới, "
@@ -3637,9 +3639,14 @@ def ai_relevant(pairs):
                             score = max(1, min(5, int(d.get("s"))))
                         except (TypeError, ValueError):
                             score = None
-                        _relevance_cache[(it["id"], kw)] = decision
+                        if confidence == "lo" and decision:
+                            # A positive low-confidence decision must never reach Telegram.
+                            # Leave it uncached so it is retried from the persistent review queue.
+                            _relevance_pending.add((it["id"], kw))
+                        else:
+                            _relevance_cache[(it["id"], kw)] = decision
                         _relevance_audit[(it["id"], kw)] = {
-                            "decision": "keep" if decision else "drop",
+                            "decision": "review" if confidence == "lo" and decision else ("keep" if decision else "drop"),
                             "score": score,
                             "confidence": confidence,
                             "rationale": _untrusted(d.get("r", ""), 240),
@@ -3656,7 +3663,7 @@ def ai_relevant(pairs):
                             _relevance_lowconf.add((it["id"], kw))
             except Exception as e:
                 log.warning("AI lọc liên quan lỗi: %s", e)
-    ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), True)}
+    ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), False)}
     unknown = {(it["id"], kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache}
     if unknown:
         log.warning("AI chưa chấm được %d bài (hết lượt/quá tải) – dùng bộ lọc chặt dự phòng", len(unknown))
@@ -4263,7 +4270,8 @@ def is_routine_red_cross_activity(it):
 
 
 GENERIC_RECRUITMENT_WARNING_MARKERS = (
-    "warns citizens", "warns the public", "urges citizens", "urges the public",
+    "warns citizens", "warns the public", "warns against", "warning against",
+    "warns of fake", "urges citizens", "urges the public",
     "calls on citizens", "calls on the public", "remain vigilant", "stay vigilant",
     "be vigilant", "public warning", "public awareness", "awareness notice",
     "cảnh báo người dân", "khuyến cáo người dân", "kêu gọi người dân cảnh giác",
@@ -4302,6 +4310,126 @@ def is_generic_recruitment_warning(it):
     return not any(marker in text for marker in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+FOREIGN_INCIDENT_COUNTRIES = (
+    "japan", "japanese", "tokyo", "osaka", "sri lanka", "nepal", "kenya",
+    "nigeria", "pakistan", "india", "indian", "united states", "u.s.",
+    "united kingdom", "britain", "france", "germany", "italy", "spain",
+    "australia", "canada", "south korea", "north korea", "taiwan",
+)
+FOREIGN_INCIDENT_CRIME_MARKERS = (
+    "shooting", "shot dead", "gunfire", "murder", "homicide", "robbery",
+    "dental clinic", "school attack", "stabbing", "dead in", "killed in",
+)
+BOOK_HISTORY_PROMOTION_MARKERS = (
+    "book on", "new book", "book highlights", "historical memory",
+    "historical account", "history book", "publication about",
+)
+BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS = (
+    "new evidence", "court ruling", "tribunal ruling", "new indictment",
+    "new prosecution", "new verdict", "new judgment", "new judgement",
+)
+LOCAL_RELIEF_MARKERS = (
+    "distributes emergency food aid", "food aid to flood victims",
+    "distributes food aid", "emergency food assistance", "relief supplies",
+    "flood victims", "storm victims", "drought victims",
+)
+LOCAL_RELIEF_ACTORS = (
+    "provincial governor", "governor of", "district governor",
+    "provincial authorities", "provincial administration",
+)
+LOCAL_RELIEF_NATIONAL_EXCEPTIONS = (
+    "national emergency", "nationwide relief program", "national relief programme",
+    "national disaster response policy", "international aid package",
+    "adb", "world bank", "united nations", "jica", "foreign-funded",
+)
+PETTY_CONSUMER_FRAUD_MARKERS = (
+    "car for $1", "vehicle for $1", "selling a car for $1",
+    "fake car listing", "fraudulent car listing", "online car sale",
+    "រថយន្ត ១ដុល្លារ", "រថយន្តតម្លៃ ១ដុល្លារ",
+)
+PETTY_CONSUMER_FRAUD_SYSTEMIC_EXCEPTIONS = (
+    "organized network", "organised network", "transnational", "cross-border",
+    "large-scale", "national campaign", "national crackdown", "syndicate",
+    "បណ្តាញឆបោក", "ឆ្លងដែន", "ទ្រង់ទ្រាយធំ",
+)
+ROUTINE_SYSTEM_PROGRESS_MEETING_MARKERS = (
+    "meeting to review progress", "reviews progress of", "progress review meeting",
+    "កិច្ចប្រជុំត្រួតពិនិត្យវឌ្ឍនភាព", "កិច្ចប្រជុំពិនិត្យវឌ្ឍនភាព",
+)
+ROUTINE_SYSTEM_MARKERS = (
+    "civil registration system", "registration system", "crs v2.0",
+    "ប្រព័ន្ធចុះបញ្ជីអត្រានុកូលដ្ឋាន",
+)
+ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS = (
+    "launched", "launches", "nationwide rollout", "rolled out nationwide",
+    "implemented nationwide", "new law", "new regulation", "new policy",
+    "signed agreement", "approved budget", "secured funding", "loan approved",
+    "ចាប់ផ្តើមដាក់ឱ្យប្រើប្រាស់", "អនុវត្តទូទាំងប្រទេស", "ច្បាប់ថ្មី",
+    "គោលនយោបាយថ្មី", "អនុម័តថវិកា",
+)
+PREPARATORY_FEASIBILITY_MARKERS = (
+    "preparing to receive experts", "preparation to receive experts",
+    "feasibility study", "ត្រៀមទទួលអ្នកជំនាញ", "សមិទ្ធិលទ្ធភាព",
+)
+PREPARATORY_FEASIBILITY_EXCEPTIONS = (
+    "signed grant", "grant agreement", "loan agreement", "financing approved",
+    "project approved", "project launched", "implementation begins",
+    "បានចុះហត្ថលេខា", "អនុម័តគម្រោង", "ចាប់ផ្តើមអនុវត្ត",
+)
+
+
+def is_clear_non_news_noise(it):
+    """Hard-drop only unmistakable out-of-scope stories; preserve policy, diplomacy and strategic projects."""
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
+    # A foreign crime incident is not Cambodia coverage merely because it appears in a Cambodian outlet.
+    has_cambodia = any(marker in text for marker in (
+        "cambodia", "cambodian", "campuchia", "khmer", "phnom penh",
+        "hun manet", "hun sen", "កម្ពុជា", "កម្ពុជ", "柬埔寨",
+    ))
+    has_border_context = any(marker in text for marker in (
+        "cambodia-thailand", "thai-cambodian border", "border dispute",
+        "border clash", "ceasefire", "ព្រំដែន", "ជម្លោះព្រំដែន",
+    ))
+    if (
+        any(country in text for country in FOREIGN_INCIDENT_COUNTRIES)
+        and any(marker in text for marker in FOREIGN_INCIDENT_CRIME_MARKERS)
+        and not has_cambodia and not has_border_context
+    ):
+        return True
+    if (
+        any(marker in title for marker in BOOK_HISTORY_PROMOTION_MARKERS)
+        and any(marker in title for marker in ("khmer rouge", "tribunal", "historical", "history"))
+        and not any(marker in text for marker in BOOK_HISTORY_SUBSTANTIVE_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in LOCAL_RELIEF_MARKERS)
+        and any(marker in text for marker in LOCAL_RELIEF_ACTORS)
+        and not any(marker in text for marker in LOCAL_RELIEF_NATIONAL_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in PETTY_CONSUMER_FRAUD_MARKERS)
+        and not any(marker in text for marker in PETTY_CONSUMER_FRAUD_SYSTEMIC_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in ROUTINE_SYSTEM_PROGRESS_MEETING_MARKERS)
+        and any(marker in text for marker in ROUTINE_SYSTEM_MARKERS)
+        and not any(marker in text for marker in ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in PREPARATORY_FEASIBILITY_MARKERS)
+        and ("koica" in text or "korea international cooperation agency" in text)
+        and any(marker in text for marker in ("meeting", "កិច្ចប្រជុំ"))
+        and not any(marker in text for marker in PREPARATORY_FEASIBILITY_EXCEPTIONS)
+    ):
+        return True
+    return False
+
+
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
 
@@ -4320,6 +4448,8 @@ def pre_decide(tag, it):
     if tag != CAMBO_TAG:
         return None
     if is_out_of_scope_cambo_content(it):
+        return False
+    if (is_clear_non_news_noise(it)):
         return False
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
@@ -4679,6 +4809,8 @@ def drop_irrelevant(entries, review_candidates=None):
             return True, "strong_keyword_match"
         if hard_official(it):
             return True, "hard_word_official_bypass"
+        if (it["id"], crit) in _relevance_pending:
+            return False, "ai_low_confidence_review_hold"
         if (it["id"], crit) in unknown:
             sk = strict_ok(t, it)
             # Ứng viên REVIEW (tín hiệu biên giới/quân sự khi AI hỏng): KHÔNG tự gửi; giữ lại chờ AI chấm lại.
@@ -4696,6 +4828,8 @@ def drop_irrelevant(entries, review_candidates=None):
         review_rows = []
         for tag, (_, route_reason) in res.items():
             criterion = tag_criterion(tag)
+            if criterion:
+                _relevance_pending.discard((it["id"], criterion))
             audit = _relevance_audit.get((it["id"], criterion)) if criterion else None
             if audit:
                 review_rows.append({
@@ -4721,7 +4855,8 @@ def drop_irrelevant(entries, review_candidates=None):
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
             if review_candidates is not None and any(
-                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold")
+                    reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
+                                "ai_low_confidence_review_hold")
                     for _, reason in res.values()):
                 review_candidates.append((it, set(tags)))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
