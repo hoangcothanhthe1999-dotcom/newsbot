@@ -343,7 +343,8 @@ def test_birthday_greeting_is_dropped_even_when_description_has_border_keyword(m
         "Happy birthday to Hun Manet",
         desc="Cambodia-Thailand border security statement",
     )
-    assert bot.hard_official(story) is True
+    # Description-only border phrases must not grant the official-source bypass.
+    assert bot.hard_official(story) is False
     assert bot.pre_decide(bot.CAMBO_TAG, story) is False
     monkeypatch.setattr(
         bot, "ai_relevant",

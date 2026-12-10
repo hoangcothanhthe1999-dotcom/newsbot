@@ -3765,6 +3765,11 @@ THAI_GOV_SELF_DOMAINS = ["thailand.go.th", "thaigov.go.th", "prd.go.th"]
 
 def hard_official(it):
     """Chỉ miễn AI cho tin chính thức có tín hiệu an ninh/biên giới cụ thể."""
+    # Deterministic exclusions take precedence over an official-source headline signal.
+    if (is_greeting_only(it) or is_pure_courtesy_title(it)
+            or is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it) or is_clear_non_news_noise(it)):
+        return False
     d = it.get("domain", "")
     if not (domain_in(d, OFFICIAL_DOMAINS) and not domain_in(d, ["tvk.gov.kh"])):
         return False
