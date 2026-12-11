@@ -318,3 +318,11 @@ def test_openrouter_unavailable_free_model_cools_down_and_fallback_can_continue(
     assert bot._orr["off_until"] >= now + 3599
     assert bot._openrouter_call("p") is None
     assert calls == [True]
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_cloudflare_dead_model_is_cooled_down_for_a_day(bot, monkeypatch, status):
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(status, text="model is deprecated"))
+    now = bot.time.time()
+    assert bot._cf_call("p") is None
+    assert bot._cf["off_until"] >= now + 86400 - 2
