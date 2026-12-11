@@ -24,7 +24,7 @@ def test_alert_after_45m_once_window():
 
 
 def test_morning_reference_is_6am_not_last_night():
-    assert watchdog.decide(t(8), t(23, 0) - timedelta(days=1)) is None
+    assert watchdog.decide(t(6, 30), t(23, 0) - timedelta(days=1)) is None
     assert watchdog.decide(t(7, 0), t(23, 0) - timedelta(days=1)) is not None
 
 
