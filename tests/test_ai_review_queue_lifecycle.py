@@ -4,6 +4,7 @@ import bot
 
 
 def _filter_new_with_dedupe_outage(monkeypatch):
+    monkeypatch.setattr(bot, "_DEDUPE_UNAVAILABLE_IDS", set())
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, review_candidates: (entries, []))
     monkeypatch.setattr(bot, "recent_titles", lambda _cs: [])
     monkeypatch.setattr(bot, "title_tokens", lambda title: {str(title)})
