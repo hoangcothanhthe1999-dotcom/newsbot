@@ -2,7 +2,7 @@ name: Watchdog
 
 on:
   schedule:
-    - cron: "10 * * * *"      # mỗi giờ; script tự bỏ qua ngoài 06:00-16:15 VN
+    - cron: "*/15 * * * *"    # mỗi 15 phút; script tự bỏ qua ngoài 06:00-16:15 VN
   workflow_dispatch:
 
 permissions:
