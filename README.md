@@ -86,6 +86,8 @@ Cuối màn hình chat có **7 nút**:
 
 **🗣 Gõ bằng ngôn ngữ khác:** tiếng Anh, Khmer, Thái, Trung, Nhật, Hàn, Nga… đều được. AI dịch yêu cầu sang tiếng Việt và tiếng Anh để tìm báo VN và quốc tế, đồng thời tìm bằng chính ngôn ngữ đó (Google News bản Thái, Trung, Nhật, Hàn, Nga…; riêng tiếng Khmer tìm qua báo Campuchia như RFA Khmer). Tin tiếng nước ngoài được dịch tiêu đề và tóm tắt sang tiếng Việt.
 
+**👁 Theo dõi chủ đề tạm thời:** gửi `/theodoi diễn tập Rồng Vàng` (hoặc gõ `Theo dõi diễn tập Rồng Vàng`) để nhận tin về sự kiện đó song song với các tin đang săn bình thường. Khi không cần nữa, gửi `/ngungtheodoi diễn tập Rồng Vàng` (hoặc `Ngừng theo dõi diễn tập Rồng Vàng`). Dùng `/dangtheodoi` để xem danh sách. Mỗi chat theo dõi tối đa 10 chủ đề tạm thời; lệnh này không tắt các chủ đề thường trực.
+
 **🇰🇭 Chế độ Campuchia (1 chạm):** 📋 Chủ đề → bấm "🇰🇭 1 chạm: Chế độ Campuchia". Bot theo dõi chính trị – quân sự – ngoại giao – kinh tế Campuchia từ 10+ báo tiếng Khmer (Fresh News, AKP, DAP News, Kampuchea Thmey, Thmey Thmey, Koh Santepheap, Post Khmer, CNC, VOA Khmer, RFA Khmer), báo Campuchia tiếng Anh (Khmer Times, Phnom Penh Post, Cambodianess, CamboJA, Kiripost), báo Hoa ngữ (柬中时报, 柬华日报) và Google News Anh/Thái/Trung/Việt. Thứ tự ưu tiên: **Khmer > Anh > Thái > Trung > Việt** (đổi ở ⚙️ Cài đặt → 🗣 Ngôn ngữ báo → 🔢).
 
 **🏛 Nguồn chính thức (ưu tiên số 1):** trang của Văn phòng Chính phủ (pressocm.gov.kh), Bộ Ngoại giao (mfaic.gov.kh), Bộ Quốc phòng, Bộ Kinh tế & Tài chính, Ngân hàng Quốc gia, Tổng cục Hải quan, Bộ Nội vụ, Bộ Thông tin, Bộ Thương mại, CDC, Quốc hội, Thượng viện, AKP. Bài của các trang này và bài có chữ សេចក្តីថ្លែងការណ៍ / សេចក្តីប្រកាសព័ត៌មាន / statement… được gắn nhãn **📜 THÔNG CÁO CHÍNH THỨC**, xếp đầu và luôn reo chuông.

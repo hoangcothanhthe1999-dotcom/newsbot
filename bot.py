@@ -254,6 +254,8 @@ HTTP.mount("http://", _adapter)
 
 # -------------------------------------------------------------- trạng thái --
 state_lock = threading.RLock()
+MAX_WATCH_TOPICS = 10
+MAX_WATCH_TOPIC_LENGTH = 160
 
 
 def merge_default_channels(st):
@@ -500,6 +502,14 @@ def chat_state(cid):
         c["_id"] = cid
         c.setdefault("topics", [])
         c.setdefault("keywords", [])
+        if not isinstance(c.get("watch_topics"), list):
+            c["watch_topics"] = []
+        else:
+            c["watch_topics"] = [
+                " ".join(topic.split())[:MAX_WATCH_TOPIC_LENGTH]
+                for topic in c["watch_topics"]
+                if isinstance(topic, str) and topic.strip()
+            ][:MAX_WATCH_TOPICS]
         c.setdefault("paused", False)
         c.setdefault("summary", True)
         c.setdefault("init", {})
@@ -2686,15 +2696,16 @@ def scope_ok(it, scope):
 def chat_urls(c):
     intl = c["scope"].get("intl", True)
     langs = c.get("langs", []) if intl else []
+    keywords = list(dict.fromkeys(c["keywords"] + c.get("watch_topics", [])))
     urls = []
     for t in eff_topics(c):
         if t in TOPICS:
             urls += topic_urls(t, intl)
     if "campuchia" in eff_topics(c):
         urls += cambodia_channel_urls()
-    for kw in c["keywords"]:
+    for kw in keywords:
         urls += keyword_gnews_urls(kw, "1d", intl, langs)
-    if c["keywords"]:
+    if keywords:
         urls += ALL_FEEDS + lang_source_urls(langs) + channel_urls()
         # Chat chỉ theo dõi từ khóa vẫn poll ALL_FEEDS; phải có đường bù cho nguồn chính thức lỗi.
         urls += official_gnews_fallback_urls()
@@ -2707,6 +2718,9 @@ def chat_subs(c, fetched, now, max_age=None):
     subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True)))
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw, collect_keyword(kw, fetched, now, "1d", max_age, langs)) for kw in c["keywords"]]
+    subs += [("w:" + topic, "👁 " + topic,
+              collect_keyword(topic, fetched, now, "1d", max_age, langs))
+             for topic in c.get("watch_topics", [])]
     for src in c.get("sources", []):
         if src.get("disabled"):
             continue
@@ -5371,7 +5385,8 @@ def should_ring(c, it):
 
 
 HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
-        "Gõ /bat để bật, /tat để tắt.")
+        "Gõ /bat để bật, /tat để tắt.\n"
+        "Theo dõi tạm thời: /theodoi <chủ đề> · /ngungtheodoi <chủ đề> · /dangtheodoi")
 
 MAIN_KB = {"remove_keyboard": True}
 BUTTONS = {}
@@ -5551,7 +5566,7 @@ EXPORT_KB = {"inline_keyboard": [[{"text": "📅 Hôm nay", "callback_data": "xl
 
 
 def handle_message(msg):
-    """Bản rút gọn: bot tự gửi tin; Boss chỉ có /tat (tắt) và /bat (bật lại)."""
+    """Nhận lệnh bật/tắt bot và quản lý các chủ đề theo dõi tạm thời."""
     cid = msg["chat"]["id"]
     uid = msg.get("from", {}).get("id")
     text = (msg.get("text") or "").strip()
@@ -5565,10 +5580,72 @@ def handle_message(msg):
     c = chat_state(cid)
     ensure_cambodia_preset(cid)
     cmd = text.partition(" ")[0].split("@")[0].lower()
+    natural_add = re.match(r"^theo\s+dõi(?:\s+|$)", text, re.IGNORECASE)
+    natural_remove = re.match(r"^(?:ngừng|dừng)\s+theo\s+dõi(?:\s+|$)", text, re.IGNORECASE)
     if cmd == "/start":
         send(cid, HELP, MAIN_KB)
         if c["paused"]:
             send(cid, "Bot đang tắt nên chưa gửi tin. Gõ /bat để mở lại.")
+    elif cmd in ("/theodoi", "/ngungtheodoi") or natural_add or natural_remove:
+        adding = cmd == "/theodoi" or bool(natural_add)
+        if cmd in ("/theodoi", "/ngungtheodoi"):
+            topic = " ".join(text.split()[1:]).strip()
+        else:
+            match = natural_add or natural_remove
+            topic = text[match.end():].strip() if match else ""
+        if not topic:
+            send(cid, "Cú pháp: /theodoi <chủ đề> hoặc /ngungtheodoi <chủ đề>.")
+        elif len(topic) > MAX_WATCH_TOPIC_LENGTH:
+            send(cid, f"Chủ đề quá dài; giới hạn là {MAX_WATCH_TOPIC_LENGTH} ký tự.")
+        elif adding:
+            topic = " ".join(topic.split())
+            with state_lock:
+                watched = c["watch_topics"]
+                existing = next((value for value in watched if compact(value) == compact(topic)), None)
+                if existing:
+                    response = f"Đang theo dõi <b>{html.escape(existing)}</b> rồi."
+                elif len(watched) >= MAX_WATCH_TOPICS:
+                    response = f"Mỗi chat theo dõi tối đa {MAX_WATCH_TOPICS} chủ đề tạm thời."
+                else:
+                    watched.append(topic)
+                    save_state()
+                    response = f"Đã bắt đầu theo dõi <b>{html.escape(topic)}</b>. Gõ /ngungtheodoi {html.escape(topic)} để dừng."
+            send(cid, response)
+            WAKE.set()
+        else:
+            with state_lock:
+                watched = c["watch_topics"]
+                existing = next((value for value in watched if compact(value) == compact(topic)), None)
+                if existing is None:
+                    response = f"Không tìm thấy chủ đề <b>{html.escape(topic)}</b> trong danh sách theo dõi."
+                else:
+                    c["watch_topics"] = [value for value in watched if compact(value) != compact(existing)]
+                    c["init"].pop("w:" + existing, None)
+                    tag = "👁 " + existing
+                    for queue_name in ("pending", "translation_pending", "ai_review"):
+                        queue = c.setdefault(queue_name, {})
+                        for item_id, record in list(queue.items()):
+                            if not isinstance(record, dict):
+                                continue
+                            tags = set(record.get("tags") or [])
+                            if tag not in tags:
+                                continue
+                            tags.discard(tag)
+                            if tags:
+                                record["tags"] = sorted(tags)
+                            else:
+                                queue.pop(item_id, None)
+                    save_state()
+                    response = f"Đã ngừng theo dõi <b>{html.escape(existing)}</b>."
+            send(cid, response)
+            WAKE.set()
+    elif cmd == "/dangtheodoi":
+        watched = c["watch_topics"]
+        if watched:
+            send(cid, "🔎 <b>Chủ đề đang theo dõi tạm thời:</b>\n" +
+                 "\n".join(f"• {html.escape(topic)}" for topic in watched))
+        else:
+            send(cid, "Bạn chưa theo dõi chủ đề tạm thời nào. Gõ /theodoi <chủ đề> để bắt đầu.")
     elif cmd in ("/tat", "/bat"):
         with state_lock:
             c["paused"] = cmd == "/tat"
@@ -5576,7 +5653,7 @@ def handle_message(msg):
         send(cid, "Đã tắt bot. Gõ /bat để mở lại." if c["paused"] else "Đã mở bot, có tin mình gửi ngay.")
         WAKE.set()
     else:
-        send(cid, "Mình chỉ có 2 lệnh: /tat để tắt bot, /bat để mở lại.")
+        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi hoặc /dangtheodoi.")
 
 
 
@@ -6291,18 +6368,19 @@ def run_cycle():
     with state_lock:
         chats = {cid: json.loads(json.dumps({k: chat_state(cid)[k] for k in
                                              ("topics", "keywords", "paused", "summary", "scope", "hot_only",
-                                              "langs", "sources", "lang_order")}))
+                                              "langs", "sources", "lang_order", "watch_topics")}))
                  for cid in list(STATE["chats"])}
     active = {cid: c for cid, c in chats.items()
-              if not c["paused"] and (c["topics"] or c["keywords"]) and not STATE["chats"][cid].get("revoked")}
+              if not c["paused"] and (c["topics"] or c["keywords"] or c["watch_topics"])
+              and not STATE["chats"][cid].get("revoked")}
     if not active:
         return
     # Xả hàng đợi trước khi tải nguồn/AI để không bị trễ bởi một vòng quét dài.
     release_pending_queues(active, now)
-    ensure_expansions({kw for c in active.values() for kw in c["keywords"]})
+    ensure_expansions({kw for c in active.values() for kw in c["keywords"] + c["watch_topics"]})
     for c in active.values():
         if c.get("langs") and c["scope"].get("intl", True):
-            ensure_lang_translations(c["keywords"], c["langs"])
+            ensure_lang_translations(c["keywords"] + c["watch_topics"], c["langs"])
     urls = [u for c in active.values() for u in chat_urls(c)]
     t0 = time.time()
     fetched = fetch_many(urls)
@@ -6635,6 +6713,9 @@ def setup_profile():
     tg("setMyCommands", commands=[
         {"command": "tat", "description": "Tắt bot"},
         {"command": "bat", "description": "Mở bot"},
+        {"command": "theodoi", "description": "Theo dõi tạm thời một chủ đề"},
+        {"command": "ngungtheodoi", "description": "Ngừng theo dõi một chủ đề"},
+        {"command": "dangtheodoi", "description": "Xem chủ đề đang theo dõi"},
     ])
     try:
         cur = (tg("getMyName") or {}).get("name", "")
@@ -6649,7 +6730,10 @@ def setup_profile():
             "kinh tế, tài chính, thương mại; lừa đảo trực tuyến và tội phạm xuyên quốc gia; "
             "vay vốn, viện trợ và quan hệ quốc tế.\n\n"
             "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\n\n"
-            "/bat – bật bot\n/tat – tắt bot"
+            "/bat – bật bot\n/tat – tắt bot\n"
+            "/theodoi <chủ đề> – theo dõi tạm thời\n"
+            "/ngungtheodoi <chủ đề> – dừng theo dõi\n"
+            "/dangtheodoi – xem danh sách đang theo dõi"
         )[:512])
     except Exception as e:
         log.warning("Không đặt được tên/mô tả bot: %s", e)

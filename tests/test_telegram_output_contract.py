@@ -194,7 +194,7 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
     ]
 
 
-def test_only_bat_and_tat_change_pause_state(bot, monkeypatch):
+def test_unknown_commands_do_not_change_pause_state(bot, monkeypatch):
     chat_state = {"paused": False}
     sent = []
     monkeypatch.setattr(bot, "allowed", lambda _uid: True)
@@ -218,10 +218,10 @@ def test_only_bat_and_tat_change_pause_state(bot, monkeypatch):
     assert chat_state["paused"] is True
     bot.handle_message(message("/bat"))
     assert chat_state["paused"] is False
-    assert any("chỉ có 2 lệnh" in text for text in sent)
+    assert any("Lệnh chưa được nhận diện" in text for text in sent)
 
 
-def test_profile_exposes_only_bat_and_tat_and_project_description(bot, monkeypatch):
+def test_profile_exposes_bot_commands_and_project_description(bot, monkeypatch):
     calls = []
 
     def fake_tg(method, **kwargs):
@@ -234,7 +234,9 @@ def test_profile_exposes_only_bat_and_tat_and_project_description(bot, monkeypat
     bot.setup_profile()
 
     commands = next(kwargs["commands"] for method, kwargs in calls if method == "setMyCommands")
-    assert [command["command"] for command in commands] == ["tat", "bat"]
+    assert [command["command"] for command in commands] == [
+        "tat", "bat", "theodoi", "ngungtheodoi", "dangtheodoi",
+    ]
 
     short_description = next(
         kwargs["short_description"] for method, kwargs in calls if method == "setMyShortDescription"
@@ -245,3 +247,4 @@ def test_profile_exposes_only_bat_and_tat_and_project_description(bot, monkeypat
     assert "tiêu đề và link gốc" in short_description
     assert "tiêu đề và link gốc" in description
     assert "AI tóm tắt" not in description
+    assert "/theodoi <chủ đề>" in description
