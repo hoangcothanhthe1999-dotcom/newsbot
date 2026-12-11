@@ -5924,6 +5924,19 @@ def shadow_shutdown(timeout=10.0):
         pass
 
 
+AI_REVIEW_MAX_AGE_SECONDS = 24 * 3600
+
+
+def _ai_review_record_expired(record, now):
+    """Hết hạn theo queued_at ban đầu; lỗi provider không được làm mới tuổi hàng đợi."""
+    if not isinstance(record, dict):
+        return True
+    queued_at = record.get("queued_at")
+    if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+        return True
+    return float(now) - float(queued_at) >= AI_REVIEW_MAX_AGE_SECONDS
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
@@ -6020,9 +6033,6 @@ def filter_new(cs, c, entries, now):
                 or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
             ),
         }
-    for item_id in input_ids - review_ids:
-        if item_id:
-            review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
     out, dups = ai_dedupe(out, recent_titles(cs))
@@ -6035,13 +6045,26 @@ def filter_new(cs, c, entries, now):
             if item_id not in review_queue and len(review_queue) >= 200:
                 continue
             old_record = review_queue.get(item_id, {})
-            queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
+            queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
             attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+            if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+                queued_at = now
+            if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
+                attempts = 0
             review_queue[item_id] = {
                 "item": dict(it), "tags": sorted(set(tags or [])),
                 "queued_at": float(queued_at), "last_attempt": float(now),
-                "attempts": int(attempts or 0) + 1,
+                "attempts": attempts + 1,
+                "positive_low_confidence": bool(
+                    isinstance(old_record, dict) and old_record.get("positive_low_confidence")
+                ),
             }
+    # Chỉ xóa bản ghi khi tin không còn bị giữ ở relevance HOẶC dedupe.
+    # Phải chờ ai_dedupe hoàn tất để _DEDUPE_UNAVAILABLE_IDS bảo vệ hàng đợi
+    # và giữ nguyên queued_at/attempts qua các chu kỳ provider lỗi.
+    for item_id in input_ids - review_ids - _DEDUPE_UNAVAILABLE_IDS:
+        if item_id:
+            review_queue.pop(item_id, None)
     with state_lock:
         for it in dropped + dups:
             cs["sent"][it["id"]] = now
@@ -6420,8 +6443,7 @@ def run_cycle():
             for item_id, record in list(review_queue.items()):
                 queued_at = record.get("queued_at") if isinstance(record, dict) else None
                 if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
-                        or not isinstance(queued_at, (int, float))
-                        or now - queued_at >= 24 * 3600):
+                        or _ai_review_record_expired(record, now)):
                     review_queue.pop(item_id, None)
                     continue
                 item = record["item"]
