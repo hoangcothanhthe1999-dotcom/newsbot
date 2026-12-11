@@ -1,0 +1,167 @@
+name: NewsBot staging Telegram E2E (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging_ref:
+        description: "Only the approved NewsBot staging branch"
+        required: true
+        type: choice
+        options:
+          - fix/newsbot-resilience-final-ci-20261211
+        default: fix/newsbot-resilience-final-ci-20261211
+      expected_bot_username:
+        description: "Exact Telegram username of the dedicated staging bot (without @)"
+        required: true
+        type: string
+      expected_test_chat_title:
+        description: "Exact title of the dedicated private staging test group"
+        required: true
+        type: string
+      confirm_staging_only:
+        description: "Confirm that both the bot and group are test-only, never production"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsbot-staging-telegram-e2e
+  cancel-in-progress: false
+
+jobs:
+  telegram-staging-e2e:
+    if: >-
+      inputs.confirm_staging_only == true &&
+      inputs.staging_ref == 'fix/newsbot-resilience-final-ci-20261211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment:
+      name: newsbot-staging
+    steps:
+      - name: Checkout the exact staging branch
+        uses: actions/checkout@v7
+        with:
+          ref: fix/newsbot-resilience-final-ci-20261211
+          persist-credentials: false
+
+      - name: Verify staging identity and send one test message
+        env:
+          STAGING_TELEGRAM_BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          STAGING_TELEGRAM_CHAT_ID: ${{ secrets.STAGING_TELEGRAM_CHAT_ID }}
+          STAGING_EXPECTED_CHAT_ID: ${{ vars.STAGING_EXPECTED_CHAT_ID }}
+          STAGING_EXPECTED_BOT_USERNAME: ${{ vars.STAGING_EXPECTED_BOT_USERNAME }}
+          STAGING_EXPECTED_CHAT_TITLE: ${{ vars.STAGING_EXPECTED_CHAT_TITLE }}
+          INPUT_EXPECTED_BOT_USERNAME: ${{ inputs.expected_bot_username }}
+          INPUT_EXPECTED_TEST_CHAT_TITLE: ${{ inputs.expected_test_chat_title }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("STAGING_TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("STAGING_TELEGRAM_CHAT_ID", "").strip()
+          expected_chat_id = os.environ.get("STAGING_EXPECTED_CHAT_ID", "").strip()
+          expected_username = os.environ.get("STAGING_EXPECTED_BOT_USERNAME", "").strip().lstrip("@")
+          expected_title = os.environ.get("STAGING_EXPECTED_CHAT_TITLE", "").strip()
+          input_username = os.environ.get("INPUT_EXPECTED_BOT_USERNAME", "").strip().lstrip("@")
+          input_title = os.environ.get("INPUT_EXPECTED_TEST_CHAT_TITLE", "").strip()
+
+          required = {
+              "STAGING_TELEGRAM_BOT_TOKEN": token,
+              "STAGING_TELEGRAM_CHAT_ID": chat_id,
+              "STAGING_EXPECTED_CHAT_ID": expected_chat_id,
+              "STAGING_EXPECTED_BOT_USERNAME": expected_username,
+              "STAGING_EXPECTED_CHAT_TITLE": expected_title,
+              "expected_bot_username input": input_username,
+              "expected_test_chat_title input": input_title,
+          }
+          missing = [name for name, value in required.items() if not value]
+          if missing:
+              print("BLOCKED: staging Telegram configuration is incomplete: " + ", ".join(missing))
+              sys.exit(1)
+
+          if chat_id != expected_chat_id:
+              print("BLOCKED: configured Telegram target does not match the approved staging chat ID.")
+              sys.exit(1)
+          if input_username.casefold() != expected_username.casefold():
+              print("BLOCKED: confirmation username does not match the staging environment.")
+              sys.exit(1)
+          if input_title != expected_title:
+              print("BLOCKED: confirmation chat title does not match the staging environment.")
+              sys.exit(1)
+          if not expected_username.casefold().endswith("bot"):
+              print("BLOCKED: expected Telegram bot username does not have the required bot suffix.")
+              sys.exit(1)
+
+          base = "https://api.telegram.org/bot" + token + "/"
+
+          def call(method, payload=None):
+              data = None if payload is None else json.dumps(payload).encode("utf-8")
+              request = urllib.request.Request(
+                  base + method,
+                  data=data,
+                  headers={"Content-Type": "application/json"},
+                  method="GET" if data is None else "POST",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      result = json.loads(response.read().decode("utf-8"))
+              except urllib.error.HTTPError as exc:
+                  print(f"BLOCKED: Telegram {method} returned HTTP {exc.code}; response body suppressed.")
+                  sys.exit(1)
+              except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+                  print(f"BLOCKED: Telegram {method} failed due to network, timeout, or invalid response.")
+                  sys.exit(1)
+              if not isinstance(result, dict) or result.get("ok") is not True:
+                  code = result.get("error_code", "unknown") if isinstance(result, dict) else "unknown"
+                  print(f"BLOCKED: Telegram {method} returned ok=false (error_code={code}).")
+                  sys.exit(1)
+              return result.get("result")
+
+          me = call("getMe")
+          actual_username = str((me or {}).get("username", "")).lstrip("@")
+          if actual_username.casefold() != expected_username.casefold():
+              print("BLOCKED: token identity does not match the approved staging bot username.")
+              sys.exit(1)
+
+          chat = call("getChat", {"chat_id": chat_id})
+          actual_chat_id = str((chat or {}).get("id", ""))
+          actual_title = str((chat or {}).get("title", ""))
+          chat_type = str((chat or {}).get("type", ""))
+          if actual_chat_id != expected_chat_id:
+              print("BLOCKED: Telegram returned a chat ID different from the approved staging target.")
+              sys.exit(1)
+          if actual_title != expected_title or chat_type not in {"group", "supergroup"}:
+              print("BLOCKED: target is not the approved private staging group.")
+              sys.exit(1)
+
+          message = (
+              "[NEWSBOT STAGING TEST] Telegram delivery check. "
+              f"GitHub Actions run: {os.environ.get('WORKFLOW_RUN_ID', 'unknown')}. "
+              "This is one controlled test message; no production chat is used."
+          )
+          sent = call("sendMessage", {
+              "chat_id": chat_id,
+              "text": message,
+              "disable_notification": True,
+              "link_preview_options": {"is_disabled": True},
+          })
+          message_id = (sent or {}).get("message_id")
+          if not message_id:
+              print("BLOCKED: Telegram did not return a message ID.")
+              sys.exit(1)
+
+          print("PASS: token identity verified against the staging bot.")
+          print("PASS: destination verified against the approved staging group.")
+          print(f"PASS: exactly one staging test message sent (message_id={message_id}).")
+          PY
