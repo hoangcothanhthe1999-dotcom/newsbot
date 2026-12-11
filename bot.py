@@ -31,7 +31,12 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import gdce_stats
-from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, bing_news_url, fetch_gdelt_articles, unwrap_bing_news_link
+from global_discovery import (
+    GOOGLE_NEWS_DISCOVERY_QUERIES,
+    bing_news_url,
+    fetch_gdelt_articles,
+    unwrap_bing_news_link,
+)
 from sources import TOPICS
 
 try:
