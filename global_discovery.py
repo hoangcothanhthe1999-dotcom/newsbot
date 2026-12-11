@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
@@ -33,6 +33,42 @@ GDELT_QUERY = (
     'OR "柬埔寨" OR "洪玛奈" OR "柬泰边境" '
     'OR "캄보디아" OR "훈 마넷" OR "カンボジア" OR "Cambodge" OR "Камбоджа")'
 )
+
+BING_NEWS_RSS_URL = "https://www.bing.com/news/search"
+BING_NEWS_MARKETS = {
+    "en": "en-US", "th": "th-TH", "zh": "zh-CN", "zh-tw": "zh-TW",
+    "ko": "ko-KR", "ja": "ja-JP", "fr": "fr-FR", "ru": "ru-RU",
+    "id": "id-ID", "ms": "ms-MY", "ar": "ar-SA",
+}
+
+
+def bing_news_url(query: str, lang: str = "en") -> str:
+    """Build a Bing News RSS search URL; the bot still checks Bing robots.txt before fetching."""
+    params = {
+        "q": query,
+        "format": "rss",
+        "setmkt": BING_NEWS_MARKETS.get(lang, "en-US"),
+    }
+    return BING_NEWS_RSS_URL + "?" + urlencode(params)
+
+
+def unwrap_bing_news_link(raw_url: str) -> str:
+    """Unwrap Bing's RSS click URL to the publisher URL without making a redirect request."""
+    try:
+        parsed = urlparse(str(raw_url or "").strip())
+        host = (parsed.hostname or "").lower()
+        if host not in {"bing.com", "www.bing.com"} or parsed.path.lower() != "/news/apiclick.aspx":
+            return str(raw_url or "")
+        target = parse_qs(parsed.query).get("url", [""])[0]
+        destination = urlparse(target)
+        if destination.scheme not in {"http", "https"} or not destination.hostname:
+            return ""
+        if (destination.hostname or "").lower() in {"bing.com", "www.bing.com"}:
+            return ""
+        return target
+    except (TypeError, ValueError):
+        return ""
+
 
 # Independent Google News editions. Khmer has no dedicated Google News
 # edition in this project's EDITIONS map; Khmer-script searches therefore use
@@ -153,7 +189,7 @@ def fetch_gdelt_articles(session=None):
             "timespan": "24h",
         },
         headers={"User-Agent": "NewsbotGlobalDiscovery/1.0 (+public-news-index)"},
-        timeout=(5, 18),
+        timeout=(5, 30),
     )
     response.raise_for_status()
     return normalize_gdelt_articles(response.json())
