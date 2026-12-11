@@ -18,7 +18,7 @@ def _filter_new_with_dedupe_outage(monkeypatch):
     def unavailable(entries, _sent_titles):
         bot._DEDUPE_UNAVAILABLE_IDS.clear()
         bot._DEDUPE_UNAVAILABLE_IDS.add("overflow")
-        return entries[:-1], []
+        return [entry for entry in entries if entry[0]["id"] != "overflow"], []
 
     monkeypatch.setattr(bot, "ai_dedupe", unavailable)
 
