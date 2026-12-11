@@ -111,7 +111,7 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
-          RUN_MINUTES: ${{ github.event_name == 'schedule' && '20' || '20' }}
+          RUN_MINUTES: "20"
           CHECK_INTERVAL: "60"
           END_TIME_VN: ${{ github.event_name == 'workflow_dispatch' && '16:15' || '' }}
           MAX_AGE_HOURS: "24"
