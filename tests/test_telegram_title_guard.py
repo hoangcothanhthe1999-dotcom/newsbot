@@ -102,11 +102,14 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertEqual(translated, {"native-vi"})
         self.assertEqual(item["title_vi"], item["title"])
 
-    def test_identical_english_title_is_not_accepted_as_translation(self):
+    def test_identical_english_title_uses_marked_fallback_not_false_translation(self):
         item = make_item("english-with-vietnamese-name", "Hun Manet visits Việt Nam")
         with patch.object(bot, "gemini", return_value='[{"i":1,"title_vi":"Hun Manet visits Việt Nam"}]'):
             translated = bot.translate_titles([item])
-        self.assertNotIn(item["id"], translated)
+        self.assertIn(item["id"], translated)
+        self.assertTrue(item["_title_translation_fallback"])
+        self.assertNotIn("title_vi", bot._summary_cache.get(item["id"], {}))
+        self.assertIn("⚠️ [Chưa dịch] Hun Manet visits Việt Nam", bot.fmt_item(item, set(), False))
 
     def test_day_delivery_holds_untranslated_item(self):
         item = make_item("hold-1")
