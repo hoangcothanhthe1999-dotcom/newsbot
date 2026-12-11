@@ -26,6 +26,15 @@ from global_discovery import (
 )
 
 
+def test_discovery_queries_cover_high_impact_thai_national_politics():
+    thai = " ".join(query for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES if lang == "th")
+    english = " ".join(query for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES if lang == "en")
+    chinese = " ".join(query for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES if lang == "zh")
+    assert "อภิปรายไม่ไว้วางใจ" in thai and "ยุบสภา" in thai
+    assert "no-confidence vote" in english and "cabinet reshuffle" in english
+    assert "不信任投票" in chinese and "解散国会" in chinese
+
+
 def test_discovery_queries_cover_multiple_publisher_languages():
     langs = {lang for lang, _query in GOOGLE_NEWS_DISCOVERY_QUERIES}
     assert {"en", "th", "zh", "ko", "ja", "fr", "ru", "id", "ms", "ar"} <= langs
