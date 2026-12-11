@@ -5037,6 +5037,33 @@ def _dedupe_match_plausible(item, target_title, target_desc="", *, is_fallback=F
     return not (repeated_ref or is_fallback or is_priority_economic_item(item) or has_protected_news_signal(item))
 
 
+DEGRADED_DEDUPE_MAX_KEEP = 12
+
+
+def _dedupe_degraded_keep(batch, capacity=DEGRADED_DEDUPE_MAX_KEEP):
+    """Giữ có giới hạn khi AI dedupe hỏng; các lớp dedupe xác định đã chạy trước đó.
+
+    Không tự động mở toàn bộ feed: tối đa 12 tin/lượt được chuyển tiếp, phần còn lại
+    vào ai_review để thử lại khi provider hồi phục. Mọi tin được chuyển tiếp đều có
+    decision trace ai_dedupe_degraded_keep để phân biệt với kết quả AI đã xác minh.
+    """
+    keep_count = max(0, min(len(batch), int(capacity)))
+    kept, held = batch[:keep_count], batch[keep_count:]
+    if kept:
+        SESSION_STATS["ai_dedupe_degraded_keep"] = (
+            SESSION_STATS.get("ai_dedupe_degraded_keep", 0) + len(kept)
+        )
+        for _it, _tags in kept:
+            trace("ai_dedupe", "kept", "ai_dedupe_degraded_keep", _it)
+        log.warning(
+            "ai_dedupe: dùng dedupe dự phòng xác định; chuyển tối đa %d/%d tin, "
+            "các lớp trùng tiêu đề/sự kiện đã chạy trước đó.", len(kept), len(batch)
+        )
+    if held:
+        _note_dedupe_unavailable(held)
+    return kept
+
+
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
@@ -5044,8 +5071,9 @@ def ai_dedupe(entries, sent_titles):
     if not entries or len(entries) + len(sent_titles) < 2:
         return entries, []
     if not ai_available():
-        _note_dedupe_unavailable(entries)
-        return [], []
+        # filter_new đã chạy dedupe tiêu đề và same_event_rule; không để outage AI
+        # chặn toàn bộ tin. Chỉ chuyển tối đa 12 tin, phần dư được giữ trong ai_review.
+        return _dedupe_degraded_keep(entries), []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
     prev = list(sent_titles[-40:])
@@ -5098,7 +5126,12 @@ def ai_dedupe(entries, sent_titles):
             break
 
         if decisions is None:
-            _note_dedupe_unavailable(chunk)
+            # Provider đã được thử đủ hai lượt nhưng không trả verdict hợp lệ.
+            # Giữ phần còn quota fallback; phần dư được đưa vào ai_review.
+            remaining = max(0, DEGRADED_DEDUPE_MAX_KEEP - len(kept))
+            fallback_kept = _dedupe_degraded_keep(chunk, remaining)
+            kept.extend(fallback_kept)
+            prev.extend(it["title"] for it, _tags in fallback_kept)
             continue
 
         ref_counts = {}
