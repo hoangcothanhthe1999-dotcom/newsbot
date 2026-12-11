@@ -153,7 +153,7 @@ jobs:
           CF_AI_MODEL: ${{ (vars.CF_AI_MODEL != '@cf/meta/infire-llama-3.1-8b-instruct' && vars.CF_AI_MODEL) || '@cf/openai/gpt-oss-20b' }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
-          RUN_MINUTES: ${{ github.event_name == 'schedule' && '20' || '20' }}
+          RUN_MINUTES: "20"
           CHECK_INTERVAL: "60"
           END_TIME_VN: ${{ github.event_name == 'schedule' && '16:15' || '' }}
           MAX_AGE_HOURS: "24"
