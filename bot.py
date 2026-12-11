@@ -6477,6 +6477,17 @@ def intelligence_shutdown(timeout=10.0):
 
 
 AI_REVIEW_QUEUE_MAX = 1500  # gần đủ 24h theo tải outage quan sát được (265 ứng viên/6h), có dư địa cho backlog.
+AI_REVIEW_MAX_AGE_SECONDS = 24 * 3600
+
+
+def _ai_review_record_expired(record, now):
+    """Hết hạn theo queued_at ban đầu; lỗi provider không được làm mới tuổi hàng đợi."""
+    if not isinstance(record, dict):
+        return True
+    queued_at = record.get("queued_at")
+    if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+        return True
+    return float(now) - float(queued_at) >= AI_REVIEW_MAX_AGE_SECONDS
 
 
 def filter_new(cs, c, entries, now):
@@ -6605,9 +6616,6 @@ def filter_new(cs, c, entries, now):
                     or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
                 ),
             }
-        for item_id in input_ids - review_ids:
-            if item_id:
-                review_queue.pop(item_id, None)
     for evicted_item in evicted_traces:
         trace("ai_review", "dropped", "ai_review_queue_full_evicted", evicted_item, chat=str(cs.get("_id", "")))
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
@@ -6625,11 +6633,23 @@ def filter_new(cs, c, entries, now):
                 old_record = review_queue.get(item_id, {})
                 queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
                 attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+                if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+                    queued_at = now
+                if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
+                    attempts = 0
                 review_queue[item_id] = {
                     "item": dict(it), "tags": sorted(set(tags or [])),
                     "queued_at": float(queued_at), "last_attempt": float(now),
-                    "attempts": int(attempts or 0) + 1,
+                    "attempts": attempts + 1,
+                    "positive_low_confidence": bool(
+                        isinstance(old_record, dict) and old_record.get("positive_low_confidence")
+                    ),
                 }
+    with state_lock:
+        review_queue = cs.setdefault("ai_review", {})
+        for item_id in input_ids - review_ids - _DEDUPE_UNAVAILABLE_IDS:
+            if item_id:
+                review_queue.pop(item_id, None)
     with state_lock:
         for it in dropped + dups:
             if str(it.get("id") or "") not in evicted_ids:
@@ -7158,8 +7178,7 @@ def run_cycle():
                 queued_at = record.get("queued_at") if isinstance(record, dict) else None
                 expired = isinstance(queued_at, (int, float)) and now - queued_at >= 24 * 3600
                 if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
-                        or not isinstance(queued_at, (int, float))
-                        or expired):
+                        or _ai_review_record_expired(record, now)):
                     review_queue.pop(item_id, None)
                     if expired:
                         stats = STATE.setdefault("ai_review_stats", {})
