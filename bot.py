@@ -3689,9 +3689,15 @@ def _openrouter_call(prompt):
     return None
 
 
+def _cf_model_disabled():
+    """True khi model Cloudflare hiện tại đã bị đánh dấu 404/410 trong state bền."""
+    meta = STATE.get("meta", {})
+    return isinstance(meta, dict) and meta.get("cf_disabled_model") == CF_MODEL
+
+
 def _cf_call(prompt):
     """AI dự phòng thứ tư (Cloudflare Workers AI). Trả về văn bản hoặc None."""
-    if not CF_KEY or time.time() < _cf["off_until"]:
+    if not CF_KEY or _cf_model_disabled() or time.time() < _cf["off_until"]:
         return None
     wait = _cf["last"] + 2.5 - time.time()
     if wait > 0:
@@ -3744,10 +3750,23 @@ def _cf_call(prompt):
                 "của token và CF_ACCOUNT_ID.",
             )
     elif r.status_code in (404, 410):
-        # Model không tồn tại/đã bị gỡ: ngừng thử trong phiên dài để tránh spam lỗi mỗi lô.
+        # Model/route không còn hợp lệ: lưu marker trong state để các phiên Actions
+        # sau không gọi lại cùng model. Đổi CF_MODEL sẽ tự cho phép thử model mới.
         _cf["off_until"] = time.time() + 86400
-        log.error("Cloudflare Workers AI không còn model %s (HTTP %s); tạm ngừng 24 giờ, cập nhật CF_AI_MODEL.",
-                  CF_MODEL, r.status_code)
+        with state_lock:
+            meta = STATE.setdefault("meta", {})
+            meta["cf_disabled_model"] = CF_MODEL
+            meta["cf_disabled_status"] = int(r.status_code)
+            meta["cf_disabled_at"] = int(time.time())
+        try:
+            save_state()
+        except Exception as exc:
+            log.error("Không lưu được marker Cloudflare model lỗi: %s", type(exc).__name__)
+        log.warning(
+            "Workers AI model/route %s không khả dụng (HTTP %s); đã vô hiệu hóa bền vững model này. "
+            "Đổi CF_MODEL sau khi xác minh để thử lại.",
+            CF_MODEL, r.status_code,
+        )
     else:
         log.warning("Workers AI trả lỗi %s: %s", r.status_code, r.text[:150])
         _cf["off_until"] = time.time() + 300
