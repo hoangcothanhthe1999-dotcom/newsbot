@@ -125,6 +125,25 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertIn("hold-1", chat["translation_pending"])
         self.assertEqual(chat["sent"], {})
 
+    def test_day_delivery_sends_marked_original_when_all_translation_attempts_fail(self):
+        item = make_item("fallback-delivery")
+        chat = {"sent": {}, "titles": [], "translation_pending": {}}
+        messages = []
+        with (
+            patch.object(bot, "gemini", return_value=None),
+            patch.object(bot, "news_target", return_value="123"),
+            patch.object(bot, "claim_send", return_value=True),
+            patch.object(bot, "send", side_effect=lambda _to, text, *_a, **_kw: messages.append(text) or {"message_id": 77}),
+            patch.object(bot, "save_state"),
+            patch.object(bot, "store_item"),
+            patch.object(bot, "should_ring", return_value=False),
+        ):
+            bot.deliver("123", chat, {"summary": False}, [(item, {"campuchia"})], 1796641080)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("⚠️ [Chưa dịch] Cambodia launches a digital health platform", messages[0])
+        self.assertIn("https://example.com/fallback-delivery", messages[0])
+        self.assertNotIn("fallback-delivery", chat["translation_pending"])
+
     def test_repeated_translation_failures_never_mark_morning_items_sent(self):
         item = make_item("retry-translation")
         chat = {
