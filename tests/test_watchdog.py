@@ -15,10 +15,10 @@ def test_quiet_overnight_and_after_end():
 
 
 def test_no_alert_when_recent():
-    assert watchdog.decide(t(12), t(10, 30)) is None
+    assert watchdog.decide(t(12), t(11, 0)) is None
 
 
-def test_alert_after_4h_once_window():
+def test_alert_after_90m_once_window():
     assert watchdog.decide(t(14, 10), t(10, 0)) is not None
     assert watchdog.decide(t(15, 40), t(10, 0)) is None  # quá cửa sổ: không báo lặp
 
