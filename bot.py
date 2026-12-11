@@ -85,7 +85,12 @@ from filter_rules import (  # noqa: F401
     _source_country_context,
     _strip_publisher_suffix,
 )
-from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, bing_news_url, fetch_gdelt_articles, unwrap_bing_news_link
+from global_discovery import (
+    GOOGLE_NEWS_DISCOVERY_QUERIES,
+    bing_news_url,
+    fetch_gdelt_articles,
+    unwrap_bing_news_link,
+)
 from sources import TOPICS
 from telegram_delivery import _BORDER_A, _BORDER_B  # noqa: F401
 
