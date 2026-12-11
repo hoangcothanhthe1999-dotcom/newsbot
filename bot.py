@@ -31,7 +31,7 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import gdce_stats
-from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
+from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, bing_news_url, fetch_gdelt_articles, unwrap_bing_news_link
 from sources import TOPICS
 
 try:
@@ -1832,11 +1832,16 @@ def _fetch_feed(url):
         mark_fail(url, "RSS parsing error: malformed feed")
         return cache.get("items", [])
     is_gnews = "news.google.com" in url
+    is_bing = "bing.com/news/search" in url
     feed_title = strip_html(parsed.feed.get("title", "")) if parsed.get("feed") else ""
     items = []
     scan_now = time.time()   # lúc bot thực sự thu thập các bài của lần quét này
     for e in parsed.entries:
         link = e.get("link", "")
+        if is_bing:
+            link = unwrap_bing_news_link(link)
+            if not link or domain_of(link) in {"bing.com", "www.bing.com"}:
+                continue
         title = strip_html(e.get("title", ""))
         if not link or not title:
             continue
@@ -1855,6 +1860,12 @@ def _fetch_feed(url):
                 title = title[: -len(src_title) - 3].strip()
             source = src_title or dom
             desc = ""
+        elif is_bing:
+            dom = domain_of(link)
+            src = e.get("source") or {}
+            src_title = src.get("title", "") if hasattr(src, "get") else ""
+            source = src_title or SOURCE_NAMES.get(dom) or dom
+            desc = strip_html(e.get("summary", ""))[:600]
         else:
             dom = domain_of(link)
             source = SOURCE_NAMES.get(dom) or SOURCE_NAMES.get(domain_of(url)) or feed_title or dom
@@ -1864,6 +1875,8 @@ def _fetch_feed(url):
             "title": title, "link": link, "desc": desc, "source": source,
             "domain": dom, "gnews": is_gnews, "vn": is_vn(dom), "lang": detect_lang(title),
         }
+        if is_bing:
+            item["discovery"] = "bing_news"
         # Giờ đăng chính xác -> dùng. Chỉ có ngày (feedparser tự gán 00:00), thiếu ngày giờ, sai hoặc ở tương lai vô lý
         # -> lấy lúc bot phát hiện (lần đầu, lưu bền). Không đoán múi giờ, không sửa -7h.
         stamp_feed_time(item, url, raw_time, ts, scan_now)
@@ -2049,11 +2062,35 @@ def topic_gnews_queries(t, intl=True):
     return out
 
 
+def google_news_temporarily_blocked():
+    """Dùng Bing RSS khi Google News đang bị robots.txt chặn; tự thử lại sau cooldown."""
+    now = time.time()
+    with state_lock:
+        for url, record in STATE.get("health", {}).items():
+            if "news.google.com" not in str(url).lower():
+                continue
+            error = str(record.get("err") or record.get("first_err") or "").lower()
+            try:
+                retry_at = float(record.get("skip_until") or 0)
+            except (TypeError, ValueError, OverflowError):
+                retry_at = 0
+            if "robots" in error and now < retry_at:
+                return True
+    return False
+
+
+def news_search_url(query, lang="en", when="1d"):
+    """Google News khi được phép; chuyển sang Bing News RSS nếu Google robots đang cấm."""
+    if google_news_temporarily_blocked():
+        return bing_news_url(query, lang)
+    return gnews_url(query, lang, when)
+
+
 def topic_gnews(key, intl=True):
     """Đường thứ 2: Google News. Luôn chạy song song với RSS, và tự thêm truy vấn
     'site:tenbao' cho báo nào đang chặn / lỗi RSS để không bị sót tin của báo đó."""
     t = TOPICS[key]
-    urls = [gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)]
+    urls = [news_search_url(q, lang) for q, lang in topic_gnews_queries(t, intl)]
     hint = t.get("hint", "")
     discovered_only = set() if intl else set(discovered_publisher_urls())
     for u in topic_feeds(key):   # topic_feeds gồm cả OFFICIAL_SITES; publisher discovery được lọc theo scope bên dưới
@@ -2061,12 +2098,12 @@ def topic_gnews(key, intl=True):
             continue
         # báo Khmer/Trung chặn bot đọc trực tiếp -> lấy bài của báo đó qua Google News (bản tiếng Anh)
         if u.startswith("src:") and is_unhealthy(u):
-            urls.append(gnews_url(f"site:{domain_of(u[4:])}", "en"))
+            urls.append(news_search_url(f"site:{domain_of(u[4:])}", "en"))
     for d in sorted({domain_of(u) for u in t.get("feeds", []) + t.get("filtered_feeds", [])
                      if not u.startswith(("src:", "px:")) and is_unhealthy(u)}):
         d = d.replace("feeds.bbci.co.uk", "bbc.com").replace("rss.dw.com", "dw.com")
         lang = "en" if key == "quocte_en" else "vi"
-        urls.append(gnews_url(f"site:{d} {hint}".strip(), lang))
+        urls.append(news_search_url(f"site:{d} {hint}".strip(), lang))
     return urls
 
 
@@ -2077,7 +2114,7 @@ def official_gnews_fallback_urls():
         for url in official_urls()
         if is_unhealthy(url) and domain_in(domain_of(url[4:]), OFFICIAL_SOURCE_DOMAINS)
     })
-    return [gnews_url(f"site:{domain}", "en") for domain in domains]
+    return [news_search_url(f"site:{domain}", "en") for domain in domains]
 
 
 DISCOVERY_PUBLISHER_MAX_ACTIVE = 25
@@ -2249,7 +2286,7 @@ def global_discovery_urls(key):
     """Truy vấn phát hiện rộng đa ngôn ngữ; không dùng danh sách domain làm điều kiện."""
     if key != "campuchia":
         return []
-    return [gnews_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
+    return [news_search_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
 
 
 def topic_urls(key, intl=True):
