@@ -93,6 +93,39 @@ class TelegramTitleGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bot.fmt_item(item, set(), False)
 
+    def test_empty_source_title_is_not_added_to_fallback_allowlist(self):
+        valid = make_item("valid-fallback")
+        empty = make_item("empty-fallback", "")
+        with patch.object(bot, "gemini", return_value=None):
+            translated = bot.translate_titles([valid, empty])
+        self.assertIn("valid-fallback", translated)
+        self.assertTrue(valid["_title_translation_fallback"])
+        self.assertNotIn("empty-fallback", translated)
+        self.assertNotIn("_title_translation_fallback", empty)
+
+    def test_invalid_cached_translation_is_removed_and_not_persisted(self):
+        item = make_item("stale-cache")
+        invalid_title = "Cambodia launches a digital health platform"
+        item["title_vi"] = invalid_title
+        bot._summary_cache[item["id"]] = {
+            "summary": "Tóm tắt vẫn được giữ",
+            "hot": 4,
+            "title_vi": invalid_title,
+        }
+        bot.STATE.setdefault("items", {})[item["id"]] = {
+            "title_vi": invalid_title, "to": {}, "tags": {},
+        }
+        with patch.object(bot, "gemini", return_value=None):
+            translated = bot.translate_titles([item])
+        self.assertIn(item["id"], translated)
+        self.assertTrue(item["_title_translation_fallback"])
+        self.assertNotIn("title_vi", bot._summary_cache[item["id"]])
+        self.assertNotIn("title_vi", item)
+        bot.store_item(item)
+        self.assertEqual(bot.STATE["items"][item["id"]]["title_vi"], "")
+        self.assertEqual(bot._summary_cache[item["id"]]["summary"], "Tóm tắt vẫn được giữ")
+        self.assertEqual(bot._summary_cache[item["id"]]["hot"], 4)
+
     def test_vietnamese_proper_name_in_english_title_is_not_enough(self):
         self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
         self.assertFalse(bot._is_vietnamese_title("Hun Manet visits Việt Nam"))
