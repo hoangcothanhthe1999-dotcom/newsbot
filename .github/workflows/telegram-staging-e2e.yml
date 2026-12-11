@@ -15,7 +15,7 @@ on:
         required: true
         type: string
       expected_test_chat_title:
-        description: "Exact title of the dedicated private staging test group"
+        description: "Exact title of the dedicated staging test group"
         required: true
         type: string
       confirm_staging_only:
@@ -142,7 +142,7 @@ jobs:
               print("BLOCKED: Telegram returned a chat ID different from the approved staging target.")
               sys.exit(1)
           if actual_title != expected_title or chat_type not in {"group", "supergroup"}:
-              print("BLOCKED: target is not the approved private staging group.")
+              print("BLOCKED: target does not match the approved staging group title and group type.")
               sys.exit(1)
 
           message = (
