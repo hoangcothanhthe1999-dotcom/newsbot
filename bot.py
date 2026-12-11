@@ -3095,6 +3095,14 @@ def _cf_call(prompt):
                 "Cloudflare Workers AI từ chối quyền truy cập (HTTP 403); kiểm tra quyền Workers AI "
                 "của token và CF_ACCOUNT_ID.",
             )
+    elif r.status_code in (404, 410):
+        # 404/410 thường là model/route không còn hợp lệ; không lặp request mỗi 5 phút.
+        # Tắt provider một ngày, yêu cầu xác minh CF_MODEL/route trước khi bật lại.
+        _cf["off_until"] = time.time() + 86400
+        log.warning(
+            "Workers AI model/route %s không khả dụng (HTTP %s); tắt 24 giờ, cần xác minh cấu hình.",
+            CF_MODEL, r.status_code,
+        )
     else:
         log.warning("Workers AI trả lỗi %s: %s", r.status_code, r.text[:150])
         _cf["off_until"] = time.time() + 300
@@ -3597,8 +3605,8 @@ def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
-        for i in range(0, len(todo), 20):
-            chunk = todo[i:i + 20]
+        for i in range(0, len(todo), 10):
+            chunk = todo[i:i + 10]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(it['title'], 300)} | Mô tả: {_untrusted(it['desc'])}"
                      + (" | Nguồn: cơ quan chính thức" if item_tier(it) == 1 else "")
                      + (f" | Trang nguồn nước ngoài: {_untrusted(it.get('domain', ''), 60)}" if it.get("domain") and not str(it["domain"]).endswith(".kh") else "")
@@ -5002,6 +5010,33 @@ def _note_dedupe_unavailable(batch):
         trace("ai_dedupe", "skipped", "ai_dedupe_unavailable", _it)
 
 
+DEGRADED_DEDUPE_MAX_KEEP = 12
+
+
+def _dedupe_degraded_keep(batch, capacity=DEGRADED_DEDUPE_MAX_KEEP):
+    """Giữ có giới hạn khi AI dedupe hỏng; các lớp dedupe xác định đã chạy trước đó.
+
+    Không tự động mở toàn bộ feed: tối đa 12 tin/lượt được chuyển tiếp, phần còn lại
+    vào ai_review để thử lại khi provider hồi phục. Mọi tin được chuyển tiếp đều có
+    decision trace ai_dedupe_degraded_keep để phân biệt với kết quả AI đã xác minh.
+    """
+    keep_count = max(0, min(len(batch), int(capacity)))
+    kept, held = batch[:keep_count], batch[keep_count:]
+    if kept:
+        SESSION_STATS["ai_dedupe_degraded_keep"] = (
+            SESSION_STATS.get("ai_dedupe_degraded_keep", 0) + len(kept)
+        )
+        for _it, _tags in kept:
+            trace("ai_dedupe", "kept", "ai_dedupe_degraded_keep", _it)
+        log.warning(
+            "ai_dedupe: dùng dedupe dự phòng xác định; chuyển tối đa %d/%d tin, "
+            "các lớp trùng tiêu đề/sự kiện đã chạy trước đó.", len(kept), len(batch)
+        )
+    if held:
+        _note_dedupe_unavailable(held)
+    return kept
+
+
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
@@ -5009,13 +5044,14 @@ def ai_dedupe(entries, sent_titles):
     if not entries or len(entries) + len(sent_titles) < 2:
         return entries, []
     if not ai_available():
-        _note_dedupe_unavailable(entries)
-        return [], []
+        # filter_new đã chạy dedupe tiêu đề và same_event_rule; không để outage AI
+        # chặn toàn bộ tin. Chỉ chuyển tối đa 12 tin, phần dư được giữ trong ai_review.
+        return _dedupe_degraded_keep(entries), []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
     prev = list(sent_titles[-50:])
-    for i in range(0, len(entries), 30):
-        chunk = entries[i:i + 30]
+    for i in range(0, len(entries), 12):
+        chunk = entries[i:i + 12]
         a_list = prev[-60:]
         a = "\n".join(f"A{n}. {_untrusted(t, 300)}" for n, t in enumerate(a_list, 1)) or "(chưa có)"
         b = "\n".join(f"B{n}. {_untrusted(it['title'], 300)} ({_untrusted(it['source'], 60)})" for n, (it, _) in enumerate(chunk, 1))
@@ -5065,7 +5101,12 @@ def ai_dedupe(entries, sent_titles):
             break
 
         if decisions is None:
-            _note_dedupe_unavailable(chunk)
+            # Provider đã được thử đủ hai lượt nhưng không trả verdict hợp lệ.
+            # Giữ phần còn quota fallback; phần dư được đưa vào ai_review.
+            remaining = max(0, DEGRADED_DEDUPE_MAX_KEEP - len(kept))
+            fallback_kept = _dedupe_degraded_keep(chunk, remaining)
+            kept.extend(fallback_kept)
+            prev.extend(it["title"] for it, _tags in fallback_kept)
             continue
 
         for n, (it, tags) in enumerate(chunk, 1):
