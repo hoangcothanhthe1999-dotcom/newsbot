@@ -66,13 +66,26 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertEqual(translated, {"summary-only-cache"})
         self.assertEqual(item["title_vi"], "Campuchia triển khai nền tảng y tế số mới")
 
-    def test_failed_translation_never_falls_back_to_original_title(self):
+    def test_failed_translation_falls_back_with_explicit_untranslated_label(self):
         item = make_item()
         with patch.object(bot, "gemini", return_value=None):
             translated = bot.translate_titles([item])
-        self.assertNotIn("foreign-1", translated)
-        with self.assertRaises(ValueError):
-            bot.fmt_item(item, set(), False)
+        self.assertIn("foreign-1", translated)
+        self.assertTrue(item["_title_translation_fallback"])
+        rendered = bot.fmt_item(item, set(), False)
+        self.assertIn("⚠️ [Chưa dịch] Cambodia launches a digital health platform", rendered)
+        self.assertIn("https://example.com/foreign-1", rendered)
+        self.assertNotIn("title_vi", bot._summary_cache.get("foreign-1", {}))
+
+    def test_successful_retry_clears_previous_untranslated_marker(self):
+        item = make_item()
+        item["_title_translation_fallback"] = True
+        answer = '[{"i":1,"title_vi":"Campuchia ra mắt nền tảng y tế số"}]'
+        with patch.object(bot, "gemini", return_value=answer):
+            translated = bot.translate_titles([item])
+        self.assertEqual(translated, {"foreign-1"})
+        self.assertNotIn("_title_translation_fallback", item)
+        self.assertIn("Campuchia ra mắt nền tảng y tế số", bot.fmt_item(item, set(), False))
 
     def test_vietnamese_proper_name_in_english_title_is_not_enough(self):
         self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
