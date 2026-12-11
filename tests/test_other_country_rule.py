@@ -30,3 +30,4 @@ def test_thai_confidence_vote_is_reviewed_when_ai_is_unavailable():
         "ไทยลงมติไม่ไว้วางใจนายกรัฐมนตรี",
     ):
         assert bot.fallback_decision({"title": title, "desc": ""}) == "REVIEW"
+    assert bot.fallback_decision({"title": "Malaysia announces general election", "desc": ""}) == "DROP"
