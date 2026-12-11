@@ -298,6 +298,20 @@ def test_google_news_search_resumes_after_robots_cooldown(bot_module):
     assert any("news.google.com" in url for url in bot_module.global_discovery_urls("campuchia"))
 
 
+def test_bing_feed_still_obeys_robots_txt(bot_module, monkeypatch):
+    url = bing_news_url("Cambodia", "en")
+    monkeypatch.setattr(bot_module, "robots_allows", lambda _url: False)
+    monkeypatch.setattr(
+        bot_module, "robots_get",
+        lambda *_args, **_kwargs: pytest.fail("không được tải RSS khi robots cấm"),
+    )
+    bot_module._feed_cache.pop(url, None)
+    bot_module.STATE["health"].pop(url, None)
+    assert bot_module.fetch_feed(url) == []
+    assert bot_module.health(url)["fail"] >= 1
+    assert "robots" in bot_module.health(url)["err"].lower()
+
+
 def test_bing_feed_unwraps_to_publisher_domain(bot_module, monkeypatch):
     url = bing_news_url("Cambodia", "en")
     body = b"""<?xml version="1.0" encoding="UTF-8"?>
