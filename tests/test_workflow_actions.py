@@ -42,7 +42,7 @@ def test_newsbot_uses_short_sessions_without_cron_backlog():
     content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
     assert 'cron: "*/30 * * * *"' in content
     assert "timeout-minutes: 30" in content
-    assert "github.event_name == 'schedule' && '20' || '20'" in content
+    assert 'RUN_MINUTES: "20"' in content
     assert 'CHECK_INTERVAL: "60"' in content
     assert 'MAX_AGE_HOURS: "24"' in content
     assert 'GDELT_MAX_AGE_HOURS: "24"' in content
