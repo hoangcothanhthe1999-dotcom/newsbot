@@ -19,13 +19,13 @@ def test_no_alert_when_recent():
 
 
 def test_alert_after_45m_once_window():
-    assert watchdog.decide(t(14, 10), t(10, 0)) is not None
-    assert watchdog.decide(t(15, 40), t(10, 0)) is None  # quá cửa sổ: không báo lặp
+    assert watchdog.decide(t(10, 50), t(10, 0)) is not None
+    assert watchdog.decide(t(13, 10), t(10, 0)) is None  # quá cửa sổ: không báo lặp
 
 
 def test_morning_reference_is_6am_not_last_night():
     assert watchdog.decide(t(8), t(23, 0) - timedelta(days=1)) is None
-    assert watchdog.decide(t(10, 10), t(23, 0) - timedelta(days=1)) is not None
+    assert watchdog.decide(t(7, 0), t(23, 0) - timedelta(days=1)) is not None
 
 
 def test_runs_parse():
