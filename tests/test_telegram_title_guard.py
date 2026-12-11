@@ -103,6 +103,34 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertNotIn("empty-fallback", translated)
         self.assertNotIn("_title_translation_fallback", empty)
 
+    def test_empty_source_title_invalidates_object_cache_and_state_translations(self):
+        item = make_item("empty-with-stale-translation", "")
+        stale = "Campuchia công bố chính sách kinh tế mới"
+        item["title_vi"] = stale
+        item["_title_translation_fallback"] = True
+        bot._summary_cache[item["id"]] = {
+            "title_vi": stale, "summary": "Tóm tắt được giữ", "hot": 4,
+        }
+        bot.STATE.setdefault("items", {})[item["id"]] = {
+            "id": item["id"], "title": "", "title_vi": stale,
+            "link": item["link"], "source": item["source"], "ts": item["ts"],
+            "desc": "", "to": {}, "tags": {},
+        }
+
+        with patch.object(bot, "gemini", side_effect=AssertionError("Không được gọi AI khi thiếu tiêu đề nguồn")):
+            translated = bot.translate_titles([item])
+
+        self.assertNotIn(item["id"], translated)
+        self.assertNotIn("title_vi", item)
+        self.assertNotIn("_title_translation_fallback", item)
+        self.assertNotIn("title_vi", bot._summary_cache[item["id"]])
+        self.assertEqual(bot._summary_cache[item["id"]]["summary"], "Tóm tắt được giữ")
+        self.assertEqual(bot._summary_cache[item["id"]]["hot"], 4)
+        self.assertNotIn("title_vi", bot.STATE["items"][item["id"]])
+
+        bot.store_item(item)
+        self.assertEqual(bot.STATE["items"][item["id"]]["title_vi"], "")
+
     def test_invalid_cached_translation_is_removed_and_not_persisted(self):
         item = make_item("stale-cache")
         invalid_title = "Cambodia launches a digital health platform"
