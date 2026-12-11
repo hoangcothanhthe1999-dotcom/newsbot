@@ -22,8 +22,8 @@ from global_discovery import (
     GDELT_QUERY,
     GOOGLE_NEWS_DISCOVERY_QUERIES,
     GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES,
-    normalize_gdelt_articles,
     bing_news_url,
+    normalize_gdelt_articles,
     unwrap_bing_news_link,
 )
 
@@ -325,9 +325,11 @@ def test_bing_feed_unwraps_to_publisher_domain(bot_module, monkeypatch):
     </channel></rss>"""
 
     class FakeResponse:
-        status_code = 200
-        content = body
-        headers = {}
+        def __init__(self):
+            self.status_code = 200
+            self.content = body
+            self.headers = {}
+
         def raise_for_status(self):
             return None
 
