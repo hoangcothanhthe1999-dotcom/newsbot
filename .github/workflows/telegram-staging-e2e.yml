@@ -34,6 +34,7 @@ concurrency:
 jobs:
   telegram-staging-e2e:
     if: >-
+      github.ref == 'refs/heads/main' &&
       inputs.confirm_staging_only == true &&
       inputs.staging_ref == 'fix/newsbot-resilience-final-ci-20261211'
     runs-on: ubuntu-latest
@@ -65,7 +66,6 @@ jobs:
           import os
           import sys
           import urllib.error
-          import urllib.parse
           import urllib.request
 
           token = os.environ.get("STAGING_TELEGRAM_BOT_TOKEN", "").strip()
