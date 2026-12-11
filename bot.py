@@ -5331,6 +5331,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason):
             SESSION_STATS["sent"] += 1
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
+            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
