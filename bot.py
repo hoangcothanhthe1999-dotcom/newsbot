@@ -3106,7 +3106,10 @@ def _cf_call(prompt):
         # sau không gọi lại cùng model. Đổi CF_MODEL sẽ tự cho phép thử model mới.
         _cf["off_until"] = time.time() + 86400
         with state_lock:
-            meta = STATE.setdefault("meta", {})
+            meta = STATE.get("meta")
+            if not isinstance(meta, dict):
+                meta = {}
+                STATE["meta"] = meta
             meta["cf_disabled_model"] = CF_MODEL
             meta["cf_disabled_status"] = int(r.status_code)
             meta["cf_disabled_at"] = int(time.time())
