@@ -3449,9 +3449,19 @@ def translate_titles(items):
     for item_id, it in unique.items():
         cached = _summary_cache.get(item_id, {})
         stored = STATE.get("items", {}).get(item_id, {})
+        original = str(it.get("title") or "").strip()
+        if not original:
+            # Không có tiêu đề nguồn thì mọi bản dịch cũ đều mất căn cứ, kể cả bản dịch tiếng Việt hợp lệ.
+            if isinstance(cached, dict):
+                cached.pop("title_vi", None)
+            if isinstance(stored, dict):
+                stored.pop("title_vi", None)
+            it.pop("title_vi", None)
+            it.pop("_title_translation_fallback", None)
+            log.error("Bỏ qua dịch/gửi tin không có tiêu đề nguồn. ID=%s", item_id)
+            continue
         existing = (it.get("title_vi") or cached.get("title_vi")
                     or (stored.get("title_vi") if isinstance(stored, dict) else ""))
-        original = str(it.get("title") or "").strip()
         if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
             it.pop("_title_translation_fallback", None)
@@ -5357,10 +5367,11 @@ def store_item(it, cid=None, tags=None):
         if cid is not None:
             to.setdefault(str(cid), time.time())
             tg_map[str(cid)] = sorted(set(tg_map.get(str(cid), [])) | set(tags or []))
-        title_vi = next((
+        source_title = str(it.get("title") or "").strip()
+        title_vi = "" if not source_title else next((
             str(candidate).strip()
             for candidate in (info.get("title_vi"), it.get("title_vi"), old.get("title_vi"))
-            if _valid_vietnamese_translation(candidate, it.get("title", ""))
+            if _valid_vietnamese_translation(candidate, source_title)
         ), "")
         STATE["items"][it["id"]] = {
             "id": it["id"], "title": it["title"], "title_vi": title_vi,
