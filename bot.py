@@ -4812,6 +4812,7 @@ PROTECTED_SIGNAL_RE = re.compile(
     r"dissolve parliament|dissolves parliament|general election|cabinet reshuffle|prime minister resigns)|"
     r"(?:no-confidence vote|vote of confidence|motion of no confidence|dissolve parliament|dissolves parliament|"
     r"general election|cabinet reshuffle|prime minister resigns).{0,50}(?:thailand|thai|anutin))\b"
+    r"|ព្រំដែន|កងទ័ព|ទាហាន|បទឈប់បាញ់|ชายแดน|หยุดยิง|ทหาร|เชลยศึก|边境|停火|战俘"
     r"|อภิปรายไม่ไว้วางใจ|ลงมติไม่ไว้วางใจ|ญัตติไม่ไว้วางใจ|ลงมติไว้วางใจ|ยุบสภา|เลือกตั้งทั่วไป|ปรับคณะรัฐมนตรี"
     r"|不信任投票|解散国会|大选|内阁改组"
     r"|ហ្វូណន|ប្រឡាយ|ฟูนัน|คลองฟูนัน|扶南|运河"   # Funan Techo / kênh đào (hạ tầng chiến lược): AI hỏng thì REVIEW, không DROP
