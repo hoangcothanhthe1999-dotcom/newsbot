@@ -1,4 +1,4 @@
-"""Canh gác: báo Telegram khi bot im quá 90 phút trong giờ chạy (06:00-16:15 VN).
+"""Canh gác: báo Telegram khi bot im quá 45 phút trong giờ chạy (06:00-16:15 VN).
 
 Chạy bởi .github/workflows/watchdog.yml (mỗi giờ). Không chạm vào bot.py, không đọc/ghi state.
 Chỉ báo MỘT lần cho mỗi đợt im; workflow chạy mỗi 15 phút để phát hiện sớm.
@@ -15,9 +15,9 @@ from datetime import datetime, timedelta, timezone
 
 VN = timezone(timedelta(hours=7))
 START_H, END_MIN = 6, 16 * 60 + 15  # 06:00 - 16:15
-SILENT_AFTER = timedelta(minutes=90)
+SILENT_AFTER = timedelta(minutes=45)
 ALERT_UNTIL = timedelta(hours=3)   # chặn cảnh báo quá cũ; prev_run ngăn gửi lặp
-FAIL_WINDOW = timedelta(minutes=20)  # watchdog chạy mỗi 15 phút: chỉ báo run lỗi mới kết thúc
+FAIL_WINDOW = timedelta(minutes=50)  # watchdog chạy mỗi 15 phút: dung sai qua một lần scheduler trễ
 
 
 def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | None = None) -> str | None:
