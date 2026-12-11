@@ -48,6 +48,10 @@ GOOGLE_NEWS_DISCOVERY_QUERIES = [
     ("id", 'Kamboja OR Hun Manet OR perbatasan Kamboja Thailand OR penipuan daring Kamboja'),
     ("ms", 'Kemboja OR Hun Manet OR sempadan Kemboja Thailand OR penipuan dalam talian'),
     ("ar", 'كمبوديا OR هون مانيت OR الحدود الكمبودية التايلاندية'),
+    # National-level Thai political process can materially change the government and its regional posture.
+    ("th", '"อภิปรายไม่ไว้วางใจ" OR "ลงมติไม่ไว้วางใจ" OR "ญัตติไม่ไว้วางใจ" OR "ลงมติไว้วางใจ" OR "ยุบสภา" OR "เลือกตั้งทั่วไป" OR "ปรับคณะรัฐมนตรี"'),
+    ("en", 'Thailand "no-confidence vote" OR Thailand "vote of confidence" OR Thailand "dissolve parliament" OR Thailand "general election" OR Thailand "cabinet reshuffle" OR Thailand "prime minister resigns"'),
+    ("zh", '泰国 不信任投票 OR 泰国 总理 信任投票 OR 泰国 解散国会 OR 泰国 大选 OR 泰国内阁 改组'),
 ]
 
 # Search Khmer-language reporting as a separate query family. Google News does

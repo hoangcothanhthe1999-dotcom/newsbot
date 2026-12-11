@@ -3588,10 +3588,14 @@ def ai_relevant(pairs):
                 "- Tin biên giới Campuchia – Thái Lan, hoặc tin quân đội Thái Lan mua sắm vũ khí / triển khai quân / tuyên bố "
                 "về an ninh biên giới => CÓ, kể cả khi tiêu đề không nhắc tên Campuchia (bối cảnh căng thẳng song phương); quy tắc này "
                 "ĐƯỢC ƯU TIÊN hơn danh mục LOẠI bên dưới. Ngoài ra, GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách. Chỉ loại hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính hoặc tập huấn nội bộ không phải cuộc tập trận thực chất.\n"
-                "- Tin chính phủ / báo của nước KHÁC (Lào, Thái, Myanmar, Việt Nam, ASEAN chung…) về kinh tế, hiệp định, dự án, "
-                "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
-                "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
-                "(Boss 24/11). Tin có nhắc Campuchia hoặc quân sự / biên giới Thái–Campuchia vẫn theo các quy tắc trên.\n"
+                 "- Tin chính phủ / báo của nước KHÁC (Lào, Thái, Myanmar, Việt Nam, ASEAN chung…) về kinh tế, hiệp định, dự án, "
+                 "chính sách trong nước họ mà KHÔNG nhắc Campuchia, biên giới Thái–Campuchia hay an ninh quân sự khu vực "
+                 "(vd lộ trình xe điện của Lào, Thái gia nhập OECD, hiệp định kinh tế số ASEAN) => KHÔNG, kể cả khi không chắc "
+                 "(Boss 24/11). Tin có nhắc Campuchia hoặc quân sự / biên giới Thái–Campuchia vẫn theo các quy tắc trên. "
+                 "NGOẠI LỆ GIỚI HẠN: tin cấp quốc gia Thái Lan về bỏ phiếu tín nhiệm/bất tín nhiệm Thủ tướng, kết quả bỏ phiếu, "
+                 "giải tán Quốc hội, tổng tuyển cử, từ chức/bổ nhiệm Thủ tướng, thay đổi liên minh cầm quyền hoặc cải tổ nội các cấp cao "
+                 "=> CÓ khi có tiến trình hoặc kết quả được xác nhận, dù bài không nhắc Campuchia; không giữ tin đồn, ý kiến cá nhân, "
+                 "hoạt động nghị viện thường lệ hay chính trị địa phương không có diễn biến cấp quốc gia.\n"
                 "- NGOẠI LỆ: số liệu thống kê TOÀN QUỐC đã công bố của Campuchia về lượng khách quốc tế cả nước theo kỳ (vd tháng/quý/10 tháng, tăng/giảm %) => CÓ (Boss 01/12). Lượt khách một địa điểm hoặc một mùa (vd Angkor Wat), quảng bá điểm đến, lễ hội, roadshow du lịch vẫn KHÔNG.\n"
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
@@ -4802,8 +4806,15 @@ def fallback_strict_ok(it):
 
 PROTECTED_SIGNAL_RE = re.compile(
     r"\b(?:border|borders|ceasefire|cease-fire|troop|troops|soldier|soldiers|military|army|"
-    r"prisoners? of war|pows?|missing soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?)\b"
+    r"prisoners? of war|pows?|missing soldiers?|detained soldiers?|fbi|interpol|europol|frontier|tanks?|artillery|commanders?|maritime|naval|warships?|"
+    r"thai (?:prime minister|government|cabinet|parliament)|"
+    r"(?:thailand|thai|anutin).{0,50}(?:no-confidence vote|vote of confidence|motion of no confidence|"
+    r"dissolve parliament|dissolves parliament|general election|cabinet reshuffle|prime minister resigns)|"
+    r"(?:no-confidence vote|vote of confidence|motion of no confidence|dissolve parliament|dissolves parliament|"
+    r"general election|cabinet reshuffle|prime minister resigns).{0,50}(?:thailand|thai|anutin))\b"
     r"|ព្រំដែន|កងទ័ព|ទាហាន|បទឈប់បាញ់|ชายแดน|หยุดยิง|ทหาร|เชลยศึก|边境|停火|战俘"
+    r"|อภิปรายไม่ไว้วางใจ|ลงมติไม่ไว้วางใจ|ญัตติไม่ไว้วางใจ|ลงมติไว้วางใจ|ยุบสภา|เลือกตั้งทั่วไป|ปรับคณะรัฐมนตรี"
+    r"|不信任投票|解散国会|大选|内阁改组"
     r"|ហ្វូណន|ប្រឡាយ|ฟูนัน|คลองฟูนัน|扶南|运河"   # Funan Techo / kênh đào (hạ tầng chiến lược): AI hỏng thì REVIEW, không DROP
 )
 
