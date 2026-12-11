@@ -68,6 +68,68 @@ def test_owner_still_served(bot):
     assert SENT and bot.STATE["chats"]["111"]["paused"] is True
 
 
+def test_temporary_watch_topic_can_be_added_listed_and_stopped(bot, monkeypatch):
+    monkeypatch.setattr(bot, "ensure_cambodia_preset", lambda *_a, **_kw: None)
+    bot.handle_message(msg(111, "Theo dõi diễn tập Rồng Vàng"))
+    cs = bot.chat_state("111")
+    assert cs["watch_topics"] == ["diễn tập Rồng Vàng"]
+    assert cs["paused"] is False
+
+    cs["pending"]["queued"] = {
+        "item": {"id": "queued"},
+        "tags": ["👁 diễn tập Rồng Vàng"],
+    }
+    cs["init"]["w:diễn tập Rồng Vàng"] = True
+    cs["translation_pending"]["queued"] = {
+        "item": {"id": "queued"},
+        "tags": ["👁 diễn tập Rồng Vàng", "campuchia"],
+    }
+    bot.handle_message(msg(111, "/dangtheodoi"))
+    bot.handle_message(msg(111, "/ngungtheodoi@newsbot Diễn tập Rồng Vàng"))
+
+    assert cs["watch_topics"] == []
+    assert "w:diễn tập Rồng Vàng" not in cs["init"]
+    assert cs["pending"] == {}
+    assert cs["translation_pending"]["queued"]["tags"] == ["campuchia"]
+    assert any("Chủ đề đang theo dõi tạm thời" in text for _, text in SENT)
+    assert any("Đã ngừng theo dõi" in text for _, text in SENT)
+
+
+def test_watch_only_chat_fetches_and_delivers_matching_items(bot, monkeypatch):
+    cs = bot.chat_state("111")
+    cs.update({
+        "topics": [],
+        "keywords": [],
+        "watch_topics": ["diễn tập Rồng Vàng"],
+        "scope": {"vn": True, "intl": False},
+        "summary": False,
+    })
+    now = bot.time.time()
+    item = {
+        "id": "dragon-gold-exercise",
+        "title": "Diễn tập Rồng Vàng bắt đầu tại Campuchia",
+        "desc": "Cuộc diễn tập kéo dài nhiều ngày.",
+        "ts": now,
+        "vn": True,
+        "official": True,
+    }
+    delivered = []
+    monkeypatch.setattr(bot, "fetch_many", lambda _urls: {"rss:test": [item]})
+    monkeypatch.setattr(bot, "filter_new", lambda _cs, _c, entries, _now: entries)
+    monkeypatch.setattr(bot, "shadow_observe", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bot, "should_defer_to_morning", lambda _now: False)
+    monkeypatch.setattr(
+        bot, "deliver",
+        lambda _cid, _cs, _config, entries, _now: delivered.extend(entries),
+    )
+
+    bot.run_cycle()
+
+    assert len(delivered) == 1
+    assert delivered[0][0]["id"] == item["id"]
+    assert delivered[0][1] == {"👁 diễn tập Rồng Vàng"}
+
+
 def test_no_owner_claim_on_actions(bot, monkeypatch):
     bot.STATE["owner"] = None
     monkeypatch.setattr(bot, "IS_ACTIONS", True)
