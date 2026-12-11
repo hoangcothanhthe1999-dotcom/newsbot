@@ -25,12 +25,12 @@ def test_retry_recovers_from_bad_first_reply(monkeypatch):
     assert not any(r == "ai_dedupe_unavailable" for _, _, r, _ in traced)
 
 
-def test_valid_but_incomplete_json_response_is_held(monkeypatch):
+def test_valid_but_incomplete_json_uses_bounded_degraded_keep(monkeypatch):
     traced, calls = _setup(monkeypatch, ["[]", "[]"])
     kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
-    assert len(calls) == 2 and kept == [] and dropped == []
-    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
-    assert [t[3] for t in traced if t[2] == "ai_dedupe_unavailable"] == ["a1", "a2"]
+    assert len(calls) == 2 and [it["id"] for it, _ in kept] == ["a1", "a2"] and dropped == []
+    assert bot._DEDUPE_UNAVAILABLE_IDS == set()
+    assert [t[2] for t in traced if t[1] == "kept"] == ["ai_dedupe_degraded_keep", "ai_dedupe_degraded_keep"]
 
 
 def test_duplicate_decision_without_valid_reference_is_held(monkeypatch):
@@ -41,11 +41,26 @@ def test_duplicate_decision_without_valid_reference_is_held(monkeypatch):
     assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
 
 
-def test_persistent_failure_keeps_all_but_is_traced(monkeypatch):
+def test_persistent_failure_keeps_bounded_batch_and_reviews_overflow(monkeypatch):
     before = bot.SESSION_STATS.get("ai_dedupe_fail", 0)
+    entries = [({"id": f"a{i}", "title": f"Tin {i}", "source": "s"}, ["t"]) for i in range(15)]
     traced, calls = _setup(monkeypatch, [None, None])
-    kept, dropped = bot.ai_dedupe(_entries(), ["Tin A cũ"])
-    assert len(calls) == 2 and dropped == [] and kept == []
-    assert [t for t in traced if t[2] == "ai_dedupe_unavailable"] == [("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a1"), ("ai_dedupe", "skipped", "ai_dedupe_unavailable", "a2")]
-    assert bot.SESSION_STATS["ai_dedupe_fail"] == before + 2
-    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a1", "a2"}
+    kept, dropped = bot.ai_dedupe(entries, ["Tin cũ"])
+    assert len(calls) == 2 and dropped == []
+    assert [it["id"] for it, _ in kept] == [f"a{i}" for i in range(12)]
+    assert bot.SESSION_STATS["ai_dedupe_fail"] == before + 3
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"a12", "a13", "a14"}
+    assert len([t for t in traced if t[1] == "kept" and t[2] == "ai_dedupe_degraded_keep"]) == 12
+    assert len([t for t in traced if t[2] == "ai_dedupe_unavailable"]) == 3
+
+
+def test_no_configured_provider_uses_bounded_degraded_keep(monkeypatch):
+    entries = [({"id": f"n{i}", "title": f"Tin {i}", "source": "s"}, []) for i in range(15)]
+    monkeypatch.setattr(bot, "ai_available", lambda: False)
+    traced = []
+    monkeypatch.setattr(bot, "trace", lambda stage, status, reason, it, **kw: traced.append((status, reason, it["id"])))
+    kept, dropped = bot.ai_dedupe(entries, ["Tin cũ"])
+    assert [it["id"] for it, _ in kept] == [f"n{i}" for i in range(12)]
+    assert dropped == []
+    assert bot._DEDUPE_UNAVAILABLE_IDS == {"n12", "n13", "n14"}
+    assert len([x for x in traced if x[1] == "ai_dedupe_degraded_keep"]) == 12
