@@ -3041,9 +3041,15 @@ def _openrouter_call(prompt):
     return None
 
 
+def _cf_model_disabled():
+    """True khi model Cloudflare hiện tại đã bị đánh dấu 404/410 trong state bền."""
+    meta = STATE.get("meta", {})
+    return isinstance(meta, dict) and meta.get("cf_disabled_model") == CF_MODEL
+
+
 def _cf_call(prompt):
     """AI dự phòng thứ tư (Cloudflare Workers AI). Trả về văn bản hoặc None."""
-    if not CF_KEY or time.time() < _cf["off_until"]:
+    if not CF_KEY or _cf_model_disabled() or time.time() < _cf["off_until"]:
         return None
     wait = _cf["last"] + 2.5 - time.time()
     if wait > 0:
@@ -3095,6 +3101,27 @@ def _cf_call(prompt):
                 "Cloudflare Workers AI từ chối quyền truy cập (HTTP 403); kiểm tra quyền Workers AI "
                 "của token và CF_ACCOUNT_ID.",
             )
+    elif r.status_code in (404, 410):
+        # Model/route không còn hợp lệ: lưu marker trong state để các phiên Actions
+        # sau không gọi lại cùng model. Đổi CF_MODEL sẽ tự cho phép thử model mới.
+        _cf["off_until"] = time.time() + 86400
+        with state_lock:
+            meta = STATE.get("meta")
+            if not isinstance(meta, dict):
+                meta = {}
+                STATE["meta"] = meta
+            meta["cf_disabled_model"] = CF_MODEL
+            meta["cf_disabled_status"] = int(r.status_code)
+            meta["cf_disabled_at"] = int(time.time())
+        try:
+            save_state()
+        except Exception as exc:
+            log.error("Không lưu được marker Cloudflare model lỗi: %s", type(exc).__name__)
+        log.warning(
+            "Workers AI model/route %s không khả dụng (HTTP %s); đã vô hiệu hóa bền vững model này. "
+            "Đổi CF_MODEL sau khi xác minh để thử lại.",
+            CF_MODEL, r.status_code,
+        )
     else:
         log.warning("Workers AI trả lỗi %s: %s", r.status_code, r.text[:150])
         _cf["off_until"] = time.time() + 300
@@ -3449,17 +3476,34 @@ def translate_titles(items):
     for item_id, it in unique.items():
         cached = _summary_cache.get(item_id, {})
         stored = STATE.get("items", {}).get(item_id, {})
+        original = str(it.get("title") or "").strip()
+        if not original:
+            # Không có tiêu đề nguồn thì mọi bản dịch cũ đều mất căn cứ, kể cả bản dịch tiếng Việt hợp lệ.
+            if isinstance(cached, dict):
+                cached.pop("title_vi", None)
+            if isinstance(stored, dict):
+                stored.pop("title_vi", None)
+            it.pop("title_vi", None)
+            it.pop("_title_translation_fallback", None)
+            log.error("Bỏ qua dịch/gửi tin không có tiêu đề nguồn. ID=%s", item_id)
+            continue
         existing = (it.get("title_vi") or cached.get("title_vi")
                     or (stored.get("title_vi") if isinstance(stored, dict) else ""))
-        original = str(it.get("title") or "").strip()
         if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         elif _is_vietnamese_title(original):
             it["title_vi"] = original
+            it.pop("_title_translation_fallback", None)
             _summary_cache.setdefault(item_id, {})["title_vi"] = original
             translated.add(item_id)
         else:
+            # Không giữ bản dịch cũ không hợp lệ trong cache/đối tượng gửi.
+            if isinstance(cached, dict) and cached.get("title_vi") and not _valid_vietnamese_translation(cached.get("title_vi"), original):
+                cached.pop("title_vi", None)
+            if it.get("title_vi") and not _valid_vietnamese_translation(it.get("title_vi"), original):
+                it.pop("title_vi", None)
             todo.append((item_id, it))
 
     def request_chunk(chunk, attempt):
@@ -3517,6 +3561,7 @@ def translate_titles(items):
             item_id = str(it.get("id") or "")
             _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
             it["title_vi"] = title_vi
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         return True
 
@@ -3539,10 +3584,22 @@ def translate_titles(items):
             for item_id, it in remaining:
                 request_chunk([(item_id, it)], 2)
 
-        remaining_ids = [item_id for item_id, _it in chunk if item_id not in translated]
-        if remaining_ids:
-            log.warning("Giữ lại %d tiêu đề chưa dịch sau các lượt thử; IDs=%s",
-                        len(remaining_ids), ",".join(remaining_ids))
+        remaining_items = [(item_id, it) for item_id, it in chunk if item_id not in translated]
+        if remaining_items:
+            remaining_ids = [item_id for item_id, _it in remaining_items]
+            log.warning(
+                "Không dịch được %d tiêu đề sau mọi lượt thử; cho phép gửi nguyên văn có nhãn [Chưa dịch]. IDs=%s",
+                len(remaining_ids), ",".join(remaining_ids),
+            )
+            for item_id, it in remaining_items:
+                # Không cho phép fallback nếu thiếu tiêu đề nguồn; để caller giữ/loại riêng mục lỗi.
+                original = str(it.get("title") or "").strip()
+                if not original:
+                    log.error("Không thể fallback tiêu đề rỗng; giữ lại mục chưa dịch. ID=%s", item_id)
+                    continue
+                # Cờ tạm trên đối tượng gửi; không ghi tiêu đề ngoại ngữ vào cache title_vi.
+                it["_title_translation_fallback"] = True
+                translated.add(item_id)
 
     return translated
 
@@ -3567,8 +3624,8 @@ def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
-        for i in range(0, len(todo), 20):
-            chunk = todo[i:i + 20]
+        for i in range(0, len(todo), 10):
+            chunk = todo[i:i + 10]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(it['title'], 300)} | Mô tả: {_untrusted(it['desc'])}"
                      + (" | Nguồn: cơ quan chính thức" if item_tier(it) == 1 else "")
                      + (f" | Trang nguồn nước ngoài: {_untrusted(it.get('domain', ''), 60)}" if it.get("domain") and not str(it["domain"]).endswith(".kh") else "")
@@ -4972,6 +5029,33 @@ def _note_dedupe_unavailable(batch):
         trace("ai_dedupe", "skipped", "ai_dedupe_unavailable", _it)
 
 
+DEGRADED_DEDUPE_MAX_KEEP = 12
+
+
+def _dedupe_degraded_keep(batch, capacity=DEGRADED_DEDUPE_MAX_KEEP):
+    """Giữ có giới hạn khi AI dedupe hỏng; các lớp dedupe xác định đã chạy trước đó.
+
+    Không tự động mở toàn bộ feed: tối đa 12 tin/lượt được chuyển tiếp, phần còn lại
+    vào ai_review để thử lại khi provider hồi phục. Mọi tin được chuyển tiếp đều có
+    decision trace ai_dedupe_degraded_keep để phân biệt với kết quả AI đã xác minh.
+    """
+    keep_count = max(0, min(len(batch), int(capacity)))
+    kept, held = batch[:keep_count], batch[keep_count:]
+    if kept:
+        SESSION_STATS["ai_dedupe_degraded_keep"] = (
+            SESSION_STATS.get("ai_dedupe_degraded_keep", 0) + len(kept)
+        )
+        for _it, _tags in kept:
+            trace("ai_dedupe", "kept", "ai_dedupe_degraded_keep", _it)
+        log.warning(
+            "ai_dedupe: dùng dedupe dự phòng xác định; chuyển tối đa %d/%d tin, "
+            "các lớp trùng tiêu đề/sự kiện đã chạy trước đó.", len(kept), len(batch)
+        )
+    if held:
+        _note_dedupe_unavailable(held)
+    return kept
+
+
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
@@ -4979,13 +5063,14 @@ def ai_dedupe(entries, sent_titles):
     if not entries or len(entries) + len(sent_titles) < 2:
         return entries, []
     if not ai_available():
-        _note_dedupe_unavailable(entries)
-        return [], []
+        # filter_new đã chạy dedupe tiêu đề và same_event_rule; không để outage AI
+        # chặn toàn bộ tin. Chỉ chuyển tối đa 12 tin, phần dư được giữ trong ai_review.
+        return _dedupe_degraded_keep(entries), []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
     prev = list(sent_titles[-50:])
-    for i in range(0, len(entries), 30):
-        chunk = entries[i:i + 30]
+    for i in range(0, len(entries), 12):
+        chunk = entries[i:i + 12]
         a_list = prev[-60:]
         a = "\n".join(f"A{n}. {_untrusted(t, 300)}" for n, t in enumerate(a_list, 1)) or "(chưa có)"
         b = "\n".join(f"B{n}. {_untrusted(it['title'], 300)} ({_untrusted(it['source'], 60)})" for n, (it, _) in enumerate(chunk, 1))
@@ -5035,7 +5120,12 @@ def ai_dedupe(entries, sent_titles):
             break
 
         if decisions is None:
-            _note_dedupe_unavailable(chunk)
+            # Provider đã được thử đủ hai lượt nhưng không trả verdict hợp lệ.
+            # Giữ phần còn quota fallback; phần dư được đưa vào ai_review.
+            remaining = max(0, DEGRADED_DEDUPE_MAX_KEEP - len(kept))
+            fallback_kept = _dedupe_degraded_keep(chunk, remaining)
+            kept.extend(fallback_kept)
+            prev.extend(it["title"] for it, _tags in fallback_kept)
             continue
 
         for n, (it, tags) in enumerate(chunk, 1):
@@ -5251,8 +5341,15 @@ def fmt_item(it, tags, want_summary):
     e = html.escape
     info = item_info(it)
     title = str(info.get("title_vi") or "").strip()
+    untranslated_fallback = bool(it.get("_title_translation_fallback"))
     if not _valid_vietnamese_translation(title, it.get("title", "")):
-        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+        if untranslated_fallback:
+            title = str(it.get("title") or "").strip()
+            if not title:
+                raise ValueError(f"Chặn gửi tin không có tiêu đề nguồn: {it.get('id', '')}")
+        else:
+            raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+    title_mark = "⚠️ [Chưa dịch] " if untranslated_fallback else ""
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
@@ -5269,7 +5366,7 @@ def fmt_item(it, tags, want_summary):
     pub_date = _item_pub_date(it)
     if pub_date and _event_cache.get(it.get("id")):
         event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
-    return (f"{mark}{published} {e(source)} đăng tin: {e(title)}"
+    return (f"{mark}{published} {e(source)} đăng tin: {title_mark}{e(title)}"
             + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
 
 
@@ -5314,6 +5411,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason):
             SESSION_STATS["sent"] += 1
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
+            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -5329,8 +5427,14 @@ def store_item(it, cid=None, tags=None):
         if cid is not None:
             to.setdefault(str(cid), time.time())
             tg_map[str(cid)] = sorted(set(tg_map.get(str(cid), [])) | set(tags or []))
+        source_title = str(it.get("title") or "").strip()
+        title_vi = "" if not source_title else next((
+            str(candidate).strip()
+            for candidate in (info.get("title_vi"), it.get("title_vi"), old.get("title_vi"))
+            if _valid_vietnamese_translation(candidate, source_title)
+        ), "")
         STATE["items"][it["id"]] = {
-            "id": it["id"], "title": it["title"], "title_vi": info.get("title_vi") or it.get("title_vi") or old.get("title_vi", ""),
+            "id": it["id"], "title": it["title"], "title_vi": title_vi,
             "link": it.get("real_link") or it["link"],
             "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
@@ -5820,6 +5924,19 @@ def shadow_shutdown(timeout=10.0):
         pass
 
 
+AI_REVIEW_MAX_AGE_SECONDS = 24 * 3600
+
+
+def _ai_review_record_expired(record, now):
+    """Hết hạn theo queued_at ban đầu; lỗi provider không được làm mới tuổi hàng đợi."""
+    if not isinstance(record, dict):
+        return True
+    queued_at = record.get("queued_at")
+    if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+        return True
+    return float(now) - float(queued_at) >= AI_REVIEW_MAX_AGE_SECONDS
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
@@ -5916,9 +6033,6 @@ def filter_new(cs, c, entries, now):
                 or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
             ),
         }
-    for item_id in input_ids - review_ids:
-        if item_id:
-            review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
     out, dups = ai_dedupe(out, recent_titles(cs))
@@ -5931,13 +6045,26 @@ def filter_new(cs, c, entries, now):
             if item_id not in review_queue and len(review_queue) >= 200:
                 continue
             old_record = review_queue.get(item_id, {})
-            queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
+            queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
             attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+            if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+                queued_at = now
+            if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0:
+                attempts = 0
             review_queue[item_id] = {
                 "item": dict(it), "tags": sorted(set(tags or [])),
                 "queued_at": float(queued_at), "last_attempt": float(now),
-                "attempts": int(attempts or 0) + 1,
+                "attempts": attempts + 1,
+                "positive_low_confidence": bool(
+                    isinstance(old_record, dict) and old_record.get("positive_low_confidence")
+                ),
             }
+    # Chỉ xóa bản ghi khi tin không còn bị giữ ở relevance HOẶC dedupe.
+    # Phải chờ ai_dedupe hoàn tất để _DEDUPE_UNAVAILABLE_IDS bảo vệ hàng đợi
+    # và giữ nguyên queued_at/attempts qua các chu kỳ provider lỗi.
+    for item_id in input_ids - review_ids - _DEDUPE_UNAVAILABLE_IDS:
+        if item_id:
+            review_queue.pop(item_id, None)
     with state_lock:
         for it in dropped + dups:
             cs["sent"][it["id"]] = now
@@ -6316,8 +6443,7 @@ def run_cycle():
             for item_id, record in list(review_queue.items()):
                 queued_at = record.get("queued_at") if isinstance(record, dict) else None
                 if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
-                        or not isinstance(queued_at, (int, float))
-                        or now - queued_at >= 24 * 3600):
+                        or _ai_review_record_expired(record, now)):
                     review_queue.pop(item_id, None)
                     continue
                 item = record["item"]

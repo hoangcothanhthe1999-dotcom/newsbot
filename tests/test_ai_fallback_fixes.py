@@ -318,3 +318,32 @@ def test_openrouter_unavailable_free_model_cools_down_and_fallback_can_continue(
     assert bot._orr["off_until"] >= now + 3599
     assert bot._openrouter_call("p") is None
     assert calls == [True]
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_cloudflare_dead_model_is_persistently_disabled_until_model_changes(bot, monkeypatch, status):
+    calls = []
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (
+        calls.append(True) or FakeResp(status, text="model is deprecated")
+    ))
+    now = bot.time.time()
+    assert bot._cf_call("p") is None
+    assert bot._cf["off_until"] >= now + 86400 - 2
+    assert bot.STATE["meta"]["cf_disabled_model"] == bot.CF_MODEL
+    assert bot.STATE["meta"]["cf_disabled_status"] == status
+    # Giả lập một process/phiên Actions mới: bộ đếm RAM trở về 0,
+    # nhưng marker state vẫn ngăn gọi lại model lỗi.
+    bot._cf["off_until"] = 0.0
+    assert bot._cf_call("p") is None
+    assert calls == [True]
+
+
+def test_cloudflare_model_change_allows_new_model_attempt(bot, monkeypatch):
+    bot.STATE.setdefault("meta", {})["cf_disabled_model"] = "old/deprecated-model"
+    calls = []
+    monkeypatch.setattr(bot, "CF_MODEL", "new/verified-model")
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (
+        calls.append(True) or FakeResp(200, {"choices": [{"message": {"content": "ok"}}]})
+    ))
+    assert bot._cf_call("p") == "ok"
+    assert calls == [True]

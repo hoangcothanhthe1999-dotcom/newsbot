@@ -55,7 +55,7 @@ def test_watchdog_alerts_only_once_over_consecutive_hourly_runs():
     import watchdog
     vn = watchdog.VN
     last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=vn)      # lần hoạt động cuối
-    runs = [last + watchdog.timedelta(hours=4, minutes=m) for m in (2, 62, 122)]   # 4h02, 5h02, 6h02 sau
+    runs = [last + watchdog.timedelta(minutes=m) for m in (47, 107, 167)]   # 47m, 1h47, 2h47 sau
     prev, alerts = None, 0
     for t in runs:
         if watchdog.decide(t, last, prev):
@@ -68,15 +68,15 @@ def test_watchdog_still_alerts_if_previous_run_was_before_threshold():
     import watchdog
     vn = watchdog.VN
     last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=vn)
-    prev = last + watchdog.timedelta(hours=3, minutes=10)
-    now = last + watchdog.timedelta(hours=4, minutes=10)
+    prev = last + watchdog.timedelta(minutes=30)
+    now = last + watchdog.timedelta(minutes=50)
     assert watchdog.decide(now, last, prev)
 
 
 def test_watchdog_alerts_when_previous_run_unknown():
     import watchdog
     last = watchdog.datetime(2026, 12, 8, 6, 30, tzinfo=watchdog.VN)
-    assert watchdog.decide(last + watchdog.timedelta(hours=4, minutes=10), last, None)
+    assert watchdog.decide(last + watchdog.timedelta(minutes=50), last, None)
 
 
 def test_pending_missing_queued_at_gets_stamped_then_expires(monkeypatch):
