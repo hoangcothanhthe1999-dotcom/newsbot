@@ -1791,7 +1791,7 @@ def _fetch_feed(url):
     h = health(url)
     if time.time() < h["skip_until"]:
         return cache.get("items", [])
-    every = GNEWS_EVERY if "news.google.com" in url else RSS_EVERY
+    every = GNEWS_EVERY if ("news.google.com" in url or "bing.com/news/search" in url) else RSS_EVERY
     if cache and time.time() - cache.get("at", 0) < every - 5:
         return cache.get("items", [])
     headers = {}
