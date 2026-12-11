@@ -5581,7 +5581,7 @@ def handle_message(msg):
             topic = " ".join(text.split()[1:]).strip()
         else:
             match = natural_add or natural_remove
-            topic = text[match.end():].strip()
+            topic = text[match.end():].strip() if match else ""
         if not topic:
             send(cid, "Cú pháp: /theodoi <chủ đề> hoặc /ngungtheodoi <chủ đề>.")
         elif len(topic) > MAX_WATCH_TOPIC_LENGTH:
