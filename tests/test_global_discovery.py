@@ -23,6 +23,8 @@ from global_discovery import (
     GOOGLE_NEWS_DISCOVERY_QUERIES,
     GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES,
     normalize_gdelt_articles,
+    bing_news_url,
+    unwrap_bing_news_link,
 )
 
 
@@ -133,7 +135,7 @@ def test_gdelt_fetch_uses_bounded_recent_query_without_live_network():
     assert session.params["format"] == "json"
     assert session.params["maxrecords"] == 250
     assert session.params["timespan"] == "24h"
-    assert session.timeout == (5, 18)
+    assert session.timeout == (5, 30)
 
 
 def test_gdelt_accepts_iso_timestamp_and_discards_missing_or_malformed_dates():
@@ -241,3 +243,88 @@ def test_collect_topic_excludes_vietnamese_publishers_from_global_discovery(bot_
 
     result = bot_module.collect_topic("campuchia", fetched, now)
     assert [entry["domain"] for entry in result] == ["independent.example"]
+
+def test_bing_news_url_uses_rss_and_language_market():
+    url = bing_news_url('"Cambodia" OR "Hun Manet"', "th")
+    parsed = urlparse(url)
+    params = parse_qs(parsed.query)
+    assert parsed.netloc == "www.bing.com"
+    assert parsed.path == "/news/search"
+    assert params["format"] == ["rss"]
+    assert params["setmkt"] == ["th-TH"]
+    assert params["q"] == ['"Cambodia" OR "Hun Manet"']
+
+
+def test_bing_news_unwraps_publisher_url_without_following_redirect():
+    raw = (
+        "https://www.bing.com/news/apiclick.aspx?ref=ABC"
+        "&url=https%3A%2F%2Fpublisher.example%2Fstory%3Fid%3D7"
+    )
+    assert unwrap_bing_news_link(raw) == "https://publisher.example/story?id=7"
+
+
+def test_bing_news_rejects_non_http_or_bing_destinations():
+    assert unwrap_bing_news_link(
+        "https://www.bing.com/news/apiclick.aspx?url=javascript%3Aalert(1)"
+    ) == ""
+    assert unwrap_bing_news_link(
+        "https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fwww.bing.com%2Fnews"
+    ) == ""
+
+
+def test_google_news_robots_block_switches_topic_and_global_search_to_bing(bot_module):
+    key = (
+        "https://news.google.com/rss/search?q=site%3Aacu.gov.kh"
+        "&hl=en-US&gl=US&ceid=US:en"
+    )
+    bot_module.STATE["health"][key] = {
+        "err": "robots.txt không cho phép theo dõi URL",
+        "skip_until": bot_module.time.time() + 3600,
+    }
+    topic_urls = bot_module.topic_gnews("campuchia")
+    global_urls = bot_module.global_discovery_urls("campuchia")
+    assert topic_urls and all("www.bing.com/news/search" in url for url in topic_urls)
+    assert all("www.bing.com/news/search" in url for url in global_urls if url != "gdelt:cambodia")
+    assert "gdelt:cambodia" in global_urls
+    assert not any("news.google.com" in url for url in topic_urls + global_urls)
+
+
+def test_google_news_search_resumes_after_robots_cooldown(bot_module):
+    key = "https://news.google.com/rss/search?q=old&hl=en-US&gl=US&ceid=US:en"
+    bot_module.STATE["health"][key] = {
+        "err": "robots.txt không cho phép theo dõi URL",
+        "skip_until": bot_module.time.time() - 1,
+    }
+    assert any("news.google.com" in url for url in bot_module.global_discovery_urls("campuchia"))
+
+
+def test_bing_feed_unwraps_to_publisher_domain(bot_module, monkeypatch):
+    url = bing_news_url("Cambodia", "en")
+    body = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Bing News Search</title>
+      <item>
+        <title>Cambodia policy update</title>
+        <link>https://www.bing.com/news/apiclick.aspx?ref=ABC&amp;url=https%3A%2F%2Fpublisher.example%2Fstory</link>
+        <description>Publisher summary</description>
+        <pubDate>Fri, 11 Dec 2026 12:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+
+    class FakeResponse:
+        status_code = 200
+        content = body
+        headers = {}
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(bot_module, "robots_allows", lambda _url: True)
+    monkeypatch.setattr(bot_module, "robots_get", lambda *_args, **_kwargs: FakeResponse())
+    bot_module._feed_cache.pop(url, None)
+    bot_module.STATE["health"].pop(url, None)
+    items = bot_module.fetch_feed(url)
+    assert len(items) == 1
+    assert items[0]["link"] == "https://publisher.example/story"
+    assert items[0]["domain"] == "publisher.example"
+    assert items[0]["gnews"] is False
+    assert items[0]["discovery"] == "bing_news"
+
