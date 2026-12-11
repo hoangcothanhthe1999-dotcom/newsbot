@@ -4171,9 +4171,11 @@ def translate_titles(items):
         original = str(it.get("title") or "").strip()
         if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         elif _is_vietnamese_title(original):
             it["title_vi"] = original
+            it.pop("_title_translation_fallback", None)
             _summary_cache.setdefault(item_id, {})["title_vi"] = original
             translated.add(item_id)
         else:
@@ -4234,6 +4236,7 @@ def translate_titles(items):
             item_id = str(it.get("id") or "")
             _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
             it["title_vi"] = title_vi
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         return True
 
@@ -4256,10 +4259,17 @@ def translate_titles(items):
             for item_id, it in remaining:
                 request_chunk([(item_id, it)], 2)
 
-        remaining_ids = [item_id for item_id, _it in chunk if item_id not in translated]
-        if remaining_ids:
-            log.warning("Giữ lại %d tiêu đề chưa dịch sau các lượt thử; IDs=%s",
-                        len(remaining_ids), ",".join(remaining_ids))
+        remaining_items = [(item_id, it) for item_id, it in chunk if item_id not in translated]
+        if remaining_items:
+            remaining_ids = [item_id for item_id, _it in remaining_items]
+            log.warning(
+                "Không dịch được %d tiêu đề sau mọi lượt thử; cho phép gửi nguyên văn có nhãn [Chưa dịch]. IDs=%s",
+                len(remaining_ids), ",".join(remaining_ids),
+            )
+            for item_id, it in remaining_items:
+                # Cờ tạm trên đối tượng gửi; không ghi tiêu đề ngoại ngữ vào cache title_vi.
+                it["_title_translation_fallback"] = True
+                translated.add(item_id)
 
     return translated
 

@@ -38,8 +38,15 @@ def render_telegram_item(
     e = html.escape
     info = item_info_fn(it)
     title = str(info.get("title_vi") or "").strip()
+    untranslated_fallback = bool(it.get("_title_translation_fallback"))
     if not _valid_vietnamese_translation(title, it.get("title", "")):
-        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+        if untranslated_fallback:
+            title = str(it.get("title") or "").strip()
+            if not title:
+                raise ValueError(f"Chặn gửi tin không có tiêu đề nguồn: {it.get('id', '')}")
+        else:
+            raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+    title_mark = "⚠️ [Chưa dịch] " if untranslated_fallback else ""
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     prefixes = ("Báo ", "Hãng tin ", "News agency ")
@@ -69,7 +76,7 @@ def render_telegram_item(
     category = _resolve_category(it, info)
     if category and category != _CATEGORY_DEFAULT:
         sections.append(e(category))
-    sections.append(f"{mark}{published} {source_display} đăng tin: {e(title)}")
+    sections.append(f"{mark}{published} {source_display} đăng tin: {title_mark}{e(title)}")
     if want_summary:
         summary = str(info.get("summary") or "").strip()
         if summary:
