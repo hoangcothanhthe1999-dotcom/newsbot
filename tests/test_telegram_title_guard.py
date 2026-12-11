@@ -87,6 +87,12 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertNotIn("_title_translation_fallback", item)
         self.assertIn("Campuchia ra mắt nền tảng y tế số", bot.fmt_item(item, set(), False))
 
+    def test_fallback_marker_does_not_allow_an_empty_source_title(self):
+        item = make_item("empty-source", "")
+        item["_title_translation_fallback"] = True
+        with self.assertRaises(ValueError):
+            bot.fmt_item(item, set(), False)
+
     def test_vietnamese_proper_name_in_english_title_is_not_enough(self):
         self.assertFalse(bot._is_vietnamese_title("Hun Manet met Đà Nẵng officials"))
         self.assertFalse(bot._is_vietnamese_title("Hun Manet visits Việt Nam"))
