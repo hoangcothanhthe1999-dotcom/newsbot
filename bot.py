@@ -3449,17 +3449,34 @@ def translate_titles(items):
     for item_id, it in unique.items():
         cached = _summary_cache.get(item_id, {})
         stored = STATE.get("items", {}).get(item_id, {})
+        original = str(it.get("title") or "").strip()
+        if not original:
+            # Không có tiêu đề nguồn thì mọi bản dịch cũ đều mất căn cứ, kể cả bản dịch tiếng Việt hợp lệ.
+            if isinstance(cached, dict):
+                cached.pop("title_vi", None)
+            if isinstance(stored, dict):
+                stored.pop("title_vi", None)
+            it.pop("title_vi", None)
+            it.pop("_title_translation_fallback", None)
+            log.error("Bỏ qua dịch/gửi tin không có tiêu đề nguồn. ID=%s", item_id)
+            continue
         existing = (it.get("title_vi") or cached.get("title_vi")
                     or (stored.get("title_vi") if isinstance(stored, dict) else ""))
-        original = str(it.get("title") or "").strip()
         if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         elif _is_vietnamese_title(original):
             it["title_vi"] = original
+            it.pop("_title_translation_fallback", None)
             _summary_cache.setdefault(item_id, {})["title_vi"] = original
             translated.add(item_id)
         else:
+            # Không giữ bản dịch cũ không hợp lệ trong cache/đối tượng gửi.
+            if isinstance(cached, dict) and cached.get("title_vi") and not _valid_vietnamese_translation(cached.get("title_vi"), original):
+                cached.pop("title_vi", None)
+            if it.get("title_vi") and not _valid_vietnamese_translation(it.get("title_vi"), original):
+                it.pop("title_vi", None)
             todo.append((item_id, it))
 
     def request_chunk(chunk, attempt):
@@ -3517,6 +3534,7 @@ def translate_titles(items):
             item_id = str(it.get("id") or "")
             _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
             it["title_vi"] = title_vi
+            it.pop("_title_translation_fallback", None)
             translated.add(item_id)
         return True
 
@@ -3539,10 +3557,22 @@ def translate_titles(items):
             for item_id, it in remaining:
                 request_chunk([(item_id, it)], 2)
 
-        remaining_ids = [item_id for item_id, _it in chunk if item_id not in translated]
-        if remaining_ids:
-            log.warning("Giữ lại %d tiêu đề chưa dịch sau các lượt thử; IDs=%s",
-                        len(remaining_ids), ",".join(remaining_ids))
+        remaining_items = [(item_id, it) for item_id, it in chunk if item_id not in translated]
+        if remaining_items:
+            remaining_ids = [item_id for item_id, _it in remaining_items]
+            log.warning(
+                "Không dịch được %d tiêu đề sau mọi lượt thử; cho phép gửi nguyên văn có nhãn [Chưa dịch]. IDs=%s",
+                len(remaining_ids), ",".join(remaining_ids),
+            )
+            for item_id, it in remaining_items:
+                # Không cho phép fallback nếu thiếu tiêu đề nguồn; để caller giữ/loại riêng mục lỗi.
+                original = str(it.get("title") or "").strip()
+                if not original:
+                    log.error("Không thể fallback tiêu đề rỗng; giữ lại mục chưa dịch. ID=%s", item_id)
+                    continue
+                # Cờ tạm trên đối tượng gửi; không ghi tiêu đề ngoại ngữ vào cache title_vi.
+                it["_title_translation_fallback"] = True
+                translated.add(item_id)
 
     return translated
 
@@ -5251,8 +5281,15 @@ def fmt_item(it, tags, want_summary):
     e = html.escape
     info = item_info(it)
     title = str(info.get("title_vi") or "").strip()
+    untranslated_fallback = bool(it.get("_title_translation_fallback"))
     if not _valid_vietnamese_translation(title, it.get("title", "")):
-        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+        if untranslated_fallback:
+            title = str(it.get("title") or "").strip()
+            if not title:
+                raise ValueError(f"Chặn gửi tin không có tiêu đề nguồn: {it.get('id', '')}")
+        else:
+            raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+    title_mark = "⚠️ [Chưa dịch] " if untranslated_fallback else ""
     link = it.get("real_link") or it["link"]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     # Keep official institution names; prefix press publishers with "Bao".
@@ -5269,7 +5306,7 @@ def fmt_item(it, tags, want_summary):
     pub_date = _item_pub_date(it)
     if pub_date and _event_cache.get(it.get("id")):
         event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
-    return (f"{mark}{published} {e(source)} đăng tin: {e(title)}"
+    return (f"{mark}{published} {e(source)} đăng tin: {title_mark}{e(title)}"
             + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
 
 
@@ -5314,6 +5351,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason):
             SESSION_STATS["sent"] += 1
             store_item(it, cid, tags)
             remember_sent(cs, it, now)
+            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -5329,8 +5367,14 @@ def store_item(it, cid=None, tags=None):
         if cid is not None:
             to.setdefault(str(cid), time.time())
             tg_map[str(cid)] = sorted(set(tg_map.get(str(cid), [])) | set(tags or []))
+        source_title = str(it.get("title") or "").strip()
+        title_vi = "" if not source_title else next((
+            str(candidate).strip()
+            for candidate in (info.get("title_vi"), it.get("title_vi"), old.get("title_vi"))
+            if _valid_vietnamese_translation(candidate, source_title)
+        ), "")
         STATE["items"][it["id"]] = {
-            "id": it["id"], "title": it["title"], "title_vi": info.get("title_vi") or it.get("title_vi") or old.get("title_vi", ""),
+            "id": it["id"], "title": it["title"], "title_vi": title_vi,
             "link": it.get("real_link") or it["link"],
             "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
