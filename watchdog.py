@@ -1,6 +1,6 @@
 """Canh gác: báo Telegram khi bot im quá 45 phút trong giờ chạy (06:00-16:15 VN).
 
-Chạy bởi .github/workflows/watchdog.yml (mỗi giờ). Không chạm vào bot.py, không đọc/ghi state.
+Chạy bởi .github/workflows/watchdog.yml (mỗi 15 phút). Không chạm vào bot.py, không đọc/ghi state.
 Chỉ báo MỘT lần cho mỗi đợt im; workflow chạy mỗi 15 phút để phát hiện sớm.
 Token/ID không bao giờ in ra log.
 """
