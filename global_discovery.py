@@ -189,7 +189,7 @@ def fetch_gdelt_articles(session=None):
             "timespan": "24h",
         },
         headers={"User-Agent": "NewsbotGlobalDiscovery/1.0 (+public-news-index)"},
-        timeout=(5, 18),
+        timeout=(5, 30),
     )
     response.raise_for_status()
     return normalize_gdelt_articles(response.json())
