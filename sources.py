@@ -238,7 +238,7 @@ TRUSTED_DOMAINS = [
 LANG_SOURCES = {
     "km": [  # 🇰🇭 Báo tiếng Khmer
         {"name": "Fresh News", "url": "https://www.freshnewsasia.com/"},
-        {"name": "AKP (Thông tấn xã Campuchia)", "url": "https://www.akp.gov.kh/kh/rss.xml"},
+        {"name": "AKP (Thông tấn xã Campuchia)", "url": "https://akp.gov.kh/kh"},
         {"name": "DAP News", "url": "https://www.dap-news.com/"},
         {"name": "Kampuchea Thmey", "url": "https://www.kampucheathmey.com/"},
         {"name": "Thmey Thmey", "url": "https://thmeythmey.com/"},
