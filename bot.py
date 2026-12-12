@@ -3483,20 +3483,24 @@ def glossary_for(text):
 
 
 def summarize(items):
-    """Tóm tắt theo lô (8 bài / 1 lần gọi) để tiết kiệm lượt gọi API miễn phí."""
+    """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
     todo = [it for it in items if it["id"] not in _summary_cache]
-    if not todo:
-        return
-    if not ai_available():
+    if not todo or not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
         texts = list(ex.map(fetch_text, todo))
-    for i in range(0, len(todo), 6):
-        chunk = list(zip(todo[i:i + 6], texts[i:i + 6]))
+    eligible = []
+    for it, fetched in zip(todo, texts):
+        content = str(fetched or it.get("desc") or "").strip()
+        if len(re.sub(r"\s+", " ", content)) >= 80:
+            eligible.append((it, content[:6000]))
+    if not eligible:
+        return
+    for i in range(0, len(eligible), 6):
+        chunk = eligible[i:i + 6]
         parts = []
-        for n, (it, txt) in enumerate(chunk, 1):
-            content = txt or it["desc"] or "(không có nội dung, chỉ có tiêu đề)"
-            parts.append(f"### BÀI {n}\nNguồn: {it['source']}\nTiêu đề: {it['title']}\nNội dung: {content}")
+        for n, (it, content) in enumerate(chunk, 1):
+            parts.append(f"### BÀI {n}\nNguồn: {it['source']}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}")
         prompt = (
             glossary_for(" ".join(parts)) +
             "Bạn là biên tập viên tin tức. Với MỖI bài báo dưới đây, hãy:\n"
@@ -3507,7 +3511,8 @@ def summarize(items):
             "ngoại giao, kinh tế Việt Nam hoặc thế giới; 1 = tin vặt).\n"
             "3) Nếu tiêu đề KHÔNG phải tiếng Việt: dịch tiêu đề sang tiếng Việt vào trường title_vi; "
             "nếu đã là tiếng Việt thì để title_vi rỗng.\n"
-            "Nếu bài chỉ có tiêu đề, tóm tắt 1 câu dựa trên tiêu đề. MỌI bài đều phải có summary tiếng Việt.\n"
+            "Chỉ tóm tắt từ phần nội dung nguồn được cung cấp; không suy luận từ tiêu đề hoặc tự điền chi tiết còn thiếu. "
+            "Nếu dữ liệu không đủ, trả summary rỗng.\n"
             "Hiểu đúng ngữ cảnh quân sự / chính trị, chú ý tiếng lóng của báo chí từng nước.\n"
             'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": ""}, ...]\n\n'
             + "\n\n".join(parts)
@@ -5411,6 +5416,7 @@ def annotate_events(items):
 
 def item_info(it):
     info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
+    info.update({k: it[k] for k in ("summary", "hot") if it.get(k) not in (None, "")})
     info.update(_summary_cache.get(it["id"], {}) or {})
     if it.get("title_vi"):
         info["title_vi"] = it["title_vi"]
@@ -5457,19 +5463,47 @@ def fmt_item(it, tags, want_summary):
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    event_line = ""
+    lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
+    # Chỉ dùng timestamp do nguồn cung cấp; ts có thể là lúc bot phát hiện bài.
+    source_time = ""
+    published_at = it.get("published_at")
+    if isinstance(published_at, (int, float)) and not isinstance(published_at, bool):
+        try:
+            dt = datetime.fromtimestamp(float(published_at), VN_TZ)
+            source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
+        except (ValueError, OverflowError, OSError):
+            pass
+    elif it.get("published_raw"):
+        parsed = item_time.classify(it["published_raw"])
+        if parsed.get("kind") == "date_only" and parsed.get("date"):
+            try:
+                day = datetime.fromisoformat(str(parsed["date"])).date()
+                source_time = f"🕒 Thời gian đăng: {day:%d/%m/%Y} (nguồn chỉ ghi ngày)"
+            except ValueError:
+                pass
+        elif parsed.get("kind") == "exact" and parsed.get("ts") is not None:
+            dt = datetime.fromtimestamp(float(parsed["ts"]), VN_TZ)
+            source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
+    if source_time:
+        lines.append(source_time)
+    if want_summary:
+        summary = str(info.get("summary") or "").strip()
+        if summary:
+            lines.append(f"📝 Tóm tắt: {e(summary[:900])}")
     pub_date = _item_pub_date(it)
     if pub_date and _event_cache.get(it.get("id")):
         event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
-    return (f"{mark}{published} {e(source)} đăng tin: {e(title)}"
-            + (f"\n{e(event_line)}" if event_line else "") + f"\n{e(link)}")
+        if event_line:
+            lines.append(e(event_line))
+    lines.append(e(link))
+    return "\n".join(lines)
 
 
-def format_item_batch_groups_marked(entries, limit=3600, night=False):
+def format_item_batch_groups_marked(entries, limit=3600, night=False, want_summary=False):
     """Như format_item_batch nhưng trả [(văn bản lô, [(it, tags)...])] để xác nhận gửi TỪNG lô."""
     groups, current_entries, current = [], [], ""
     for it, tags in entries:
-        item_text = fmt_item(it, tags, False)
+        item_text = fmt_item(it, tags, want_summary)
         if night:
             header, sep, link = item_text.partition("\n")
             item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
@@ -5493,7 +5527,9 @@ def format_item_batch(entries, limit=3600, night=False):
 def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, current_entries=None):
     """Gửi danh sách theo từng lô; chỉ đánh dấu đã gửi các tin của lô Telegram xác nhận. Lô lỗi để phiên sau thử lại
     (không gửi trùng các lô đã thành công)."""
-    for _text, original_group in format_item_batch_groups_marked(entries, night=night):
+    want_summary = bool(cs.get("summary", True))
+    for _text, original_group in format_item_batch_groups_marked(
+            entries, night=night, want_summary=want_summary):
         if STOP.is_set():
             break
         group = current_entries(original_group) if current_entries else original_group
@@ -5506,7 +5542,8 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
             for it, _tags in claimed:
                 if str(it.get("id") or "") not in allowed:
                     release_send_claim(cs, it)
-            chunks = format_item_batch_groups_marked(final_group, night=night)
+            chunks = format_item_batch_groups_marked(
+                final_group, night=night, want_summary=want_summary)
         except Exception:
             log.exception("Không thể xác minh hoặc định dạng nhóm tin cho chat %s", cid)
             for it, _tags in claimed:
@@ -5540,7 +5577,7 @@ def item_kb(it):
 
 def store_item(it, cid=None, tags=None):
     """Lưu tin đã gửi vào kho (dùng cho Lưu tin, Phân tích, Bản tin, Xuất Excel)."""
-    info = _summary_cache.get(it["id"], {})
+    info = item_info(it)
     with state_lock:
         old = STATE["items"].get(it["id"], {})
         to = dict(old.get("to", {}))
@@ -5551,7 +5588,10 @@ def store_item(it, cid=None, tags=None):
         STATE["items"][it["id"]] = {
             "id": it["id"], "title": it["title"], "title_vi": info.get("title_vi") or it.get("title_vi") or old.get("title_vi", ""),
             "link": it.get("real_link") or it["link"],
-            "source": it["source"], "ts": it["ts"], "desc": it["desc"][:400], "vn": it.get("vn", True),
+            "source": it["source"], "ts": it["ts"],
+            "published_at": it.get("published_at"), "published_raw": it.get("published_raw"),
+            "time_basis": it.get("time_basis"),
+            "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
@@ -6370,10 +6410,16 @@ def queue_deferred_entries(cs, entries, now):
         if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
             continue
         queued_item = dict(it)
-        title_vi = (_summary_cache.get(item_id, {}).get("title_vi")
-                    or STATE.get("items", {}).get(item_id, {}).get("title_vi"))
+        cached = _summary_cache.get(item_id, {}) or {}
+        stored = STATE.get("items", {}).get(item_id, {}) or {}
+        title_vi = cached.get("title_vi") or stored.get("title_vi")
         if title_vi:
             queued_item["title_vi"] = title_vi
+        summary = cached.get("summary") or stored.get("summary")
+        if summary:
+            queued_item["summary"] = str(summary)[:900]
+        if cached.get("hot") or stored.get("hot"):
+            queued_item["hot"] = cached.get("hot") or stored.get("hot")
         pending[item_id] = {
             "item": queued_item,
             "tags": sorted(set(tags or [])),
@@ -6552,11 +6598,15 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
     night_part = [e for e in sendable if is_night_item(e[0])]
     day_part = [e for e in sendable if not is_night_item(e[0])]
-    for part, is_night in ((night_part, True), (day_part, False)):
-        for _message, original_group in format_item_batch_groups_marked(part, night=is_night):
+    want_summary = bool(cs.get("summary", True))
+    for part, _is_night in ((night_part, True), (day_part, False)):
+        # Mọi tin xả từ hàng đợi trong đợt 06:00 đều phải có ký hiệu 🌙.
+        for _message, original_group in format_item_batch_groups_marked(
+                part, night=True, want_summary=want_summary):
             try:
                 group = current_entries(original_group)
-                messages = format_item_batch_groups_marked(group, night=is_night)
+                messages = format_item_batch_groups_marked(
+                    group, night=True, want_summary=want_summary)
             except Exception:
                 log.exception("Không thể xác minh cấu hình live cho hàng đợi chat %s", cid)
                 for it, _tags in original_group:
