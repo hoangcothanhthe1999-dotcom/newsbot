@@ -104,7 +104,7 @@ def make_item(bot, iid, title, desc):
 def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
     a = make_item(bot, "a", "Cambodian PM visits Vietnam", "The visit took place on Monday, officials said.")
     b = make_item(bot, "b", "Cambodia exports rise", "Exports rose 12 percent this year.")
-    monkeypatch.setattr(bot, "fetch_text", lambda it: it["desc"])
+    monkeypatch.setattr(bot, "fetch_event_text", lambda it: it["desc"])
     monkeypatch.setattr(bot, "gemini", lambda prompt: json.dumps(
         [{"i": 1, "d": "2026-11-30", "p": "day", "c": "hi", "q": "took place on Monday"}, {"i": 2, "d": None}]))
     monkeypatch.setattr(bot, "_item_pub_date", lambda it: date(2026, 12, 4))
@@ -119,7 +119,7 @@ def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
 
 def test_ai_failure_or_off_switch_keeps_items_unchanged(bot, monkeypatch):
     a = make_item(bot, "a", "T", "d")
-    monkeypatch.setattr(bot, "fetch_text", lambda it: "")
+    monkeypatch.setattr(bot, "fetch_event_text", lambda it: "")
     monkeypatch.setattr(bot, "gemini", lambda prompt: (_ for _ in ()).throw(RuntimeError("hết lượt")))
     bot.annotate_events([a])
     assert bot._event_cache.get("a") is None and "📅" not in bot.fmt_item(a, [], False)
@@ -132,7 +132,7 @@ def test_ai_failure_or_off_switch_keeps_items_unchanged(bot, monkeypatch):
 def test_unopened_article_gets_no_line_and_no_ai_call(bot, monkeypatch):
     a = make_item(bot, "a", "Thủ tướng thăm Hà Nội hôm thứ Hai", "The visit took place on Monday.")
     calls = []
-    monkeypatch.setattr(bot, "fetch_text", lambda it: "")          # không mở được bài
+    monkeypatch.setattr(bot, "fetch_event_text", lambda it: "")          # không mở được bài
     monkeypatch.setattr(bot, "gemini", lambda prompt: calls.append(prompt) or "[]")
     bot.annotate_events([a])
     assert calls == [] and bot._event_cache["a"] is None and "📅" not in bot.fmt_item(a, [], False)
