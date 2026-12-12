@@ -30,9 +30,15 @@ def test_watch_topic_strict_fallback_requires_explicit_phrase():
     tag = "👁 triển lãm quân sự Việt Nam"
     unrelated = {"title": "Cambodia weather forecast", "desc": "Daily forecast"}
     matching = {"title": "Triển lãm quân sự Việt Nam khai mạc", "desc": ""}
+    missing_text = {}
+    none_text = {"title": None, "desc": None}
+    numeric_text = {"title": 123, "desc": ["unexpected"]}
 
     assert bot.strict_ok(tag, unrelated) is False
     assert bot.strict_ok(tag, matching) is True
+    assert bot.strict_ok(tag, missing_text) is False
+    assert bot.strict_ok(tag, none_text) is False
+    assert bot.strict_ok(tag, numeric_text) is False
 
 
 def test_relevant_cambodia_economic_watch_topic_is_kept(monkeypatch):
@@ -56,5 +62,30 @@ def test_relevant_cambodia_economic_watch_topic_is_kept(monkeypatch):
     kept, dropped = bot.drop_irrelevant([(item, {"👁 ADB cho Campuchia vay vốn"})])
 
     assert seen["pairs"] == [(item, criterion)]
-    assert kept == [item]
+    assert kept == [(item, {"👁 ADB cho Campuchia vay vốn"})]
     assert dropped == []
+
+
+def test_ai_watch_topic_review_handles_missing_or_none_text(monkeypatch):
+    item = {"id": "missing-text-1", "title": None, "desc": None}
+    criterion = "chủ đề theo dõi triển lãm quân sự Việt Nam"
+    captured = {}
+
+    monkeypatch.setattr(bot, "_relevance_cache", {})
+    monkeypatch.setattr(bot, "_relevance_pending", set())
+    monkeypatch.setattr(bot, "_relevance_lowconf", set())
+    monkeypatch.setattr(bot, "_relevance_audit", {})
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+
+    def fake_gemini(prompt):
+        captured["prompt"] = prompt
+        return '[{"i": 1, "ok": false, "c": "hi", "s": 5, "r": "Không có nội dung"}]'
+
+    monkeypatch.setattr(bot, "gemini", fake_gemini)
+
+    ok, unknown = bot.ai_relevant([(item, criterion)])
+
+    assert ok == set()
+    assert unknown == set()
+    assert "Tiêu đề:" in captured["prompt"]
+    assert "Mô tả:" in captured["prompt"]

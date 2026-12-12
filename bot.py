@@ -596,6 +596,14 @@ def norm(s):
     return unicodedata.normalize("NFC", s or "").replace("\u200b", "").replace("\u200c", "").casefold()
 
 
+def _item_text(it, key):
+    """Return a stable string for optional/incorrectly typed item text fields."""
+    value = it.get(key, "")
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else str(value)
+
+
 # ---- đa ngôn ngữ
 _SCRIPTS = [("km", 0x1780, 0x17FF), ("th", 0x0E00, 0x0E7F), ("lo", 0x0E80, 0x0EFF), ("my", 0x1000, 0x109F),
             ("ko", 0xAC00, 0xD7AF), ("ja", 0x3040, 0x30FF), ("zh", 0x4E00, 0x9FFF), ("ru", 0x0400, 0x04FF),
@@ -3583,7 +3591,7 @@ def ai_relevant(pairs):
     if ai_available():
         for i in range(0, len(todo), 20):
             chunk = todo[i:i + 20]
-            lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(it['title'], 300)} | Mô tả: {_untrusted(it['desc'])}"
+            lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(_item_text(it, 'title'), 300)} | Mô tả: {_untrusted(_item_text(it, 'desc'))}"
                      + (" | Nguồn: cơ quan chính thức" if item_tier(it) == 1 else "")
                      + (f" | Trang nguồn nước ngoài: {_untrusted(it.get('domain', ''), 60)}" if it.get("domain") and not str(it["domain"]).endswith(".kh") else "")
                      for n, (it, kw) in enumerate(chunk, 1)]
@@ -3738,7 +3746,7 @@ def strict_ok(tag, it):
         # Watch topic có thể được thu thập rộng từ nguồn chính thức; khi AI lỗi,
         # chỉ giữ nếu cụm theo dõi xuất hiện trực tiếp trong tiêu đề/mô tả.
         topic = tag[2:].strip()
-        text = it["title"] + " " + it.get("desc", "")
+        text = _item_text(it, "title") + " " + _item_text(it, "desc")
         return bool(topic) and keyword_match(topic, text)
     if tag in REGION_TAGS:      # nhóm khu vực: AI không chấm được thì bỏ, thà sót còn hơn tràn tin rác
         return False
@@ -3747,7 +3755,7 @@ def strict_ok(tag, it):
     x = kw_expansion(tag[2:])
     if not x.get("smart"):
         return True
-    text = it["title"] + " " + it.get("desc", "")
+    text = _item_text(it, "title") + " " + _item_text(it, "desc")
     exprs = [e for e in x["vi"] if len(parse_keyword(e)[0]) >= 2] + list(x.get("native", []))
     return any(keyword_match(e, text) for e in exprs)
 
@@ -3760,7 +3768,7 @@ def strong_match(tag, it):
     x = kw_expansion(kw)
     if x.get("smart"):
         return False
-    text = it["title"] + " " + it.get("desc", "")
+    text = _item_text(it, "title") + " " + _item_text(it, "desc")
     terms = [kw] + x["vi"] + list(x.get("en", [])) + [t for ts in STATE["kt"].get(kw, {}).values() for t in ts]
     return any(keyword_match(t, text) for t in terms if t)
 
@@ -3868,7 +3876,7 @@ STRONG_CORE_WORDS = [
 
 
 def _cambo_text(it):
-    return (it["title"] + " " + it.get("desc", "")[:300]).lower()
+    return (_item_text(it, "title") + " " + _item_text(it, "desc")[:300]).lower()
 
 
 GREETING_TITLE_WORDS = ["happy birthday", "birthday", "sinh nhật", "ខួបកំណើត"]
@@ -3878,7 +3886,7 @@ GREETING_SAFE_WORDS = ["border", "military", "army", "troop", "war ", "attack", 
 
 def is_greeting_only(it):
     """Tiêu đề chúc mừng sinh nhật mà không gắn an ninh/biên giới: Boss đã dặn loại (kể cả lãnh đạo cấp cao)."""
-    t = it["title"].lower()
+    t = _item_text(it, "title").lower()
     return any(w in t for w in GREETING_TITLE_WORDS) and not any(w in t for w in GREETING_SAFE_WORDS)
 
 
@@ -4528,7 +4536,7 @@ def pre_decide(tag, it):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
-    if (not has_core and any(w in it["title"].lower() for w in JUNK_TITLE_WORDS)
+    if (not has_core and any(w in _item_text(it, "title").lower() for w in JUNK_TITLE_WORDS)
             and not has_cambo_scope_override(it)
             and not has_protected_red_cross_context(it)):
         return False
