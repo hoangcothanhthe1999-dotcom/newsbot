@@ -45,6 +45,29 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
+def test_deprecated_cloudflare_model_uses_supported_default(bot):
+    assert bot.normalize_cf_model("@cf/meta/infire-llama-3.1-8b-instruct") == "@cf/openai/gpt-oss-20b"
+
+
+def test_custom_cloudflare_model_is_preserved(bot):
+    assert bot.normalize_cf_model("@cf/custom/model") == "@cf/custom/model"
+
+
+def test_ai_fallback_batches_shrink_when_gemini_is_unavailable(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
+    monkeypatch.setattr(bot, "GROQ_KEY", "fake-groq")
+    bot._gem_cool[0] = bot.time.time() + 3600
+    assert bot.ai_fallback_batch_size(20) == 8
+    assert bot.ai_fallback_batch_size(30) == 8
+
+    bot._gem_cool[0] = 0.0
+    bot.AI["disabled_until"] = bot.time.time() + 3600
+    assert bot.ai_fallback_batch_size(20) == 8
+
+    bot.AI["disabled_until"] = 0.0
+    assert bot.ai_fallback_batch_size(20) == 20
+
+
 def test_cf_sends_max_tokens(bot, monkeypatch):
     sent = {}
 
