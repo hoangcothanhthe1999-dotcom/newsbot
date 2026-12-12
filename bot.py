@@ -123,6 +123,7 @@ GNEWS_EVERY = env_int("GNEWS_EVERY", 240)            # Google News: mỗi 4 phú
 BOT_NAME = os.environ.get("BOT_NAME", "").strip() or "Hoang"
 GDELT_MAX_AGE_HOURS = env_int("GDELT_MAX_AGE_HOURS", 6)   # tuổi tối đa của tin GDELT (ts = lúc chỉ mục thấy bài)
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
+ECONOMIC_PRIORITY_MAX_AGE_HOURS = env_int("ECONOMIC_PRIORITY_MAX_AGE_HOURS", 168)  # tin kinh tế trọng điểm (ADB/WB/GDCE): tối đa 7 ngày
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
 # Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
 # (kiểm 01/12/2026 trên log 11 phiên: giờ VN của bài = giờ UTC lúc bài hiện trong feed), nên mọi bài AKP vừa được bot thấy
@@ -2021,6 +2022,45 @@ def effective_ts(item):
     return item["ts"]
 
 
+def is_priority_economic_item(item):
+    """Tin kinh tế Campuchia có giá trị kéo dài: vốn vay/viện trợ, dự báo vĩ mô, số liệu thương mại."""
+    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
+    has_cambodia = (
+        re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text)
+        or "កម្ពុជា" in text
+    )
+    if not has_cambodia:
+        return False
+    has_institution = bool(re.search(
+        r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|international monetary fund|"
+        r"aiib|asian infrastructure investment bank|jica|gdce|general department of customs and excise)(?![a-z0-9])",
+        text,
+    ))
+    has_financing = bool(re.search(
+        r"(?<![a-z0-9])(?:loan|loans|concessional|financing|funding|grant|grants|disbursement)(?![a-z0-9])",
+        text,
+    ))
+    has_macro_update = bool(re.search(
+        r"(?<![a-z0-9])(?:economic growth|growth forecast|economic forecast|economic outlook|"
+        r"economic update|gdp|inflation|productivity|poverty report|jobs report)(?![a-z0-9])",
+        text,
+    ))
+    if has_institution and (has_financing or has_macro_update):
+        return True
+    domain = str(item.get("domain") or "").casefold().removeprefix("www.")
+    is_official_trade_source = (
+        domain.endswith("akp.gov.kh")
+        or domain.endswith("customs.gov.kh")
+        or "gdce" in str(item.get("source") or "").casefold()
+    )
+    has_trade_update = bool(re.search(
+        r"(?<![a-z0-9])(?:trade statistics|international trade|trade volume|trade turnover|"
+        r"total trade|exports?|imports?|customs statistics)(?![a-z0-9])",
+        text,
+    ))
+    return is_official_trade_source and has_trade_update
+
+
 def fresh(item, now, max_age=None):
     ts = effective_ts(item)
     if ts is None:
@@ -2028,11 +2068,17 @@ def fresh(item, now, max_age=None):
     if ts > now + 600:
         return False
     age = now - ts
+    base_limit = max_age or MAX_AGE_HOURS
+    priority_economic = is_priority_economic_item(item)
+    if priority_economic:
+        base_limit = max(base_limit, ECONOMIC_PRIORITY_MAX_AGE_HOURS)
     if item.get("timestamp_type") == "gdelt_seen":
-        # GDELT: ts là lúc chỉ mục thấy bài lần đầu, không phải giờ xuất bản -> giới hạn tuổi chặt hơn, không nới theo
-        # độ trễ feed / tin đêm / bắt bù (bài cũ mới được chỉ mục không bị coi là tin mới).
-        return age <= min(max_age or MAX_AGE_HOURS, GDELT_MAX_AGE_HOURS) * 3600
-    if age <= ((max_age or MAX_AGE_HOURS) + feed_lag_hours(item)) * 3600:
+        # GDELT: tin thường giữ giới hạn chặt để tránh bài cũ mới được lập chỉ mục;
+        # riêng tin kinh tế Campuchia trọng điểm được phép bắt bù tối đa 7 ngày.
+        limit_hours = base_limit if priority_economic else min(base_limit, GDELT_MAX_AGE_HOURS)
+    else:
+        limit_hours = base_limit + feed_lag_hours(item)
+    if age <= limit_hours * 3600:
         return True
     # Tin đêm (Boss 24/11): phiên buổi sáng (trước 08h VN) nhận MỌI nguồn đăng trong lúc bot nghỉ (16h hôm trước – 06h), tối đa
     # NIGHT_MAX_HOURS giờ, để danh sách 🌙 phủ đủ cả đêm thay vì chỉ ~6 giờ cuối; các phiên ban ngày giữ nguyên giới hạn tuổi.
@@ -2044,7 +2090,7 @@ def fresh(item, now, max_age=None):
               and age <= CATCHUP_MAX_HOURS * 3600)
     if not ok:
         STALE_DROPPED["n"] += 1
-        trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=MAX_AGE_HOURS,
+        trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=round(limit_hours, 1),
               basis=item.get("time_basis"), tflags=item.get("time_flags"))
         if item.get("official") and STALE_DROPPED["n"] <= 30:   # bài chính thức bị bỏ vì quá tuổi: ghi lại để truy vết (không ghi nguồn thường cho đỡ ồn)
             log.info("BỊ BỎ | quá tuổi %.1fh | %s | %s", age / 3600, item.get("source", "?"), _sk(str(item.get("title", "")))[:100])
