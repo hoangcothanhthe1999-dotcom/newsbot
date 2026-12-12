@@ -3704,8 +3704,9 @@ def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
-        for i in range(0, len(todo), ai_fallback_batch_size(20)):
-            chunk = todo[i:i + 20]
+        batch_size = ai_fallback_batch_size(20)
+        for i in range(0, len(todo), batch_size):
+            chunk = todo[i:i + batch_size]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(_item_text(it, 'title'), 300)} | Mô tả: {_untrusted(_item_text(it, 'desc'))}"
                      + (" | Nguồn: cơ quan chính thức" if item_tier(it) == 1 else "")
                      + (f" | Trang nguồn nước ngoài: {_untrusted(it.get('domain', ''), 60)}" if it.get("domain") and not str(it["domain"]).endswith(".kh") else "")
