@@ -47,6 +47,7 @@ def bot(monkeypatch, tmp_path):
 
 def test_deprecated_cloudflare_model_uses_supported_default(bot):
     assert bot.normalize_cf_model("@cf/meta/infire-llama-3.1-8b-instruct") == "@cf/openai/gpt-oss-20b"
+    assert bot.normalize_cf_model(None) == "@cf/openai/gpt-oss-20b"
 
 
 def test_custom_cloudflare_model_is_preserved(bot):
@@ -66,6 +67,9 @@ def test_ai_fallback_batches_shrink_when_gemini_is_unavailable(bot, monkeypatch)
 
     bot.AI["disabled_until"] = 0.0
     assert bot.ai_fallback_batch_size(20) == 20
+
+    monkeypatch.setattr(bot, "GEMINI_KEY", "")
+    assert bot.ai_fallback_batch_size(20) == 8
 
 
 def test_cf_sends_max_tokens(bot, monkeypatch):
