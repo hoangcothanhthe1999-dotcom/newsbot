@@ -221,7 +221,7 @@ def test_ai_unavailable_cambodia_candidate_is_held_for_review_not_strict_dropped
 
 
 def test_review_queue_capacity_covers_a_large_provider_outage(bot):
-    assert bot.AI_REVIEW_QUEUE_MAX >= 500
+    assert bot.AI_REVIEW_QUEUE_MAX >= 1500
 
 
 def test_filter_new_persists_review_candidate_without_evicting_200_existing_items(bot, monkeypatch):
