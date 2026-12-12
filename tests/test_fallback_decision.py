@@ -222,3 +222,39 @@ def test_ai_unavailable_cambodia_candidate_is_held_for_review_not_strict_dropped
 
 def test_review_queue_capacity_covers_a_large_provider_outage(bot):
     assert bot.AI_REVIEW_QUEUE_MAX >= 500
+
+
+def test_filter_new_persists_review_candidate_without_evicting_200_existing_items(bot, monkeypatch):
+    story = {
+        "id": "new-ai-review-candidate",
+        "title": "柬埔寨与重庆深化合作关系",
+        "desc": "",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "official": False,
+        "link": "https://example.org/story",
+        "ts": 1_800_000_000,
+    }
+    existing = {
+        f"old-{index}": {"item": {"id": f"old-{index}"}, "tags": [bot.CAMBO_TAG],
+                         "queued_at": float(index), "last_attempt": float(index), "attempts": 1}
+        for index in range(200)
+    }
+    cs = {"_id": "test-chat", "titles": [], "sent": {}, "ai_review": existing}
+
+    def hold_candidate(entries, review_candidates):
+        candidate, tags = entries[0]
+        review_candidates.append((candidate, set(tags), False))
+        return [], [candidate]
+
+    monkeypatch.setattr(bot, "drop_irrelevant", hold_candidate)
+    monkeypatch.setattr(bot, "recent_titles", lambda _cs: [])
+    monkeypatch.setattr(bot, "log_dropped", lambda *_a, **_k: None)
+
+    result = bot.filter_new(cs, {}, [(story, {bot.CAMBO_TAG})], now=1_800_000_100)
+
+    assert result == []
+    assert len(cs["ai_review"]) == 201
+    assert "old-0" in cs["ai_review"]
+    assert story["id"] in cs["ai_review"]
+    assert cs["ai_review"][story["id"]]["item"]["title"] == story["title"]
