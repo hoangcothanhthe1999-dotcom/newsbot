@@ -2961,22 +2961,12 @@ def robots_get(url, hops=4, **kwargs):
 
 
 def _fetch_article_text(item, *, require_fulltext_setting=True):
-    """Đọc toàn văn bài báo. Chỉ áp dụng FETCH_FULLTEXT cho luồng tóm tắt thông thường."""
+    """Đọc toàn văn; FETCH_FULLTEXT chỉ khóa luồng tóm tắt thông thường."""
     if item.get("real_link") is None:
         item["real_link"] = resolve_link(item)
     if require_fulltext_setting and not FETCH_FULLTEXT:
         return ""
     url = item["real_link"]
-
-
-def fetch_text(item):
-    """Đọc toàn văn cho luồng tóm tắt; tôn trọng FETCH_FULLTEXT."""
-    return _fetch_article_text(item, require_fulltext_setting=True)
-
-
-def fetch_event_text(item):
-    """Đọc toàn văn riêng cho chú thích thời điểm sự kiện; không bật tóm tắt toàn văn toàn bot."""
-    return _fetch_article_text(item, require_fulltext_setting=False)
     dom = domain_of(url)
     if "news.google.com" in url or time.time() < _article_block.get(dom, 0):
         return ""
@@ -3003,6 +2993,16 @@ def fetch_event_text(item):
         log.debug("Không đọc được bài %s: %s", url, e)
         return ""
 
+
+
+def fetch_text(item):
+    """Đọc toàn văn cho luồng tóm tắt; tôn trọng FETCH_FULLTEXT."""
+    return _fetch_article_text(item, require_fulltext_setting=True)
+
+
+def fetch_event_text(item):
+    """Đọc toàn văn riêng cho chú thích thời điểm sự kiện."""
+    return _fetch_article_text(item, require_fulltext_setting=False)
 
 AI = {"status": "chưa dùng lần nào", "ok": None, "disabled_until": 0, "notified": False}
 
@@ -3490,7 +3490,7 @@ def summarize(items):
     if not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
-        texts = list(ex.map(fetch_event_text, todo))
+        texts = list(ex.map(fetch_text, todo))
     for i in range(0, len(todo), 6):
         chunk = list(zip(todo[i:i + 6], texts[i:i + 6]))
         parts = []
@@ -5370,7 +5370,7 @@ def annotate_events(items):
         return
     try:
         with ThreadPoolExecutor(max_workers=6) as ex:
-            texts = list(ex.map(fetch_text, todo))
+            texts = list(ex.map(fetch_event_text, todo))
     except Exception as e:
         log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
         return
