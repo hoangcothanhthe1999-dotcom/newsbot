@@ -95,6 +95,19 @@ def bot(monkeypatch, tmp_path):
     sys.path.remove(ROOT)
 
 
+def test_event_time_fetch_is_independent_of_summary_fulltext_setting(bot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bot, "FETCH_FULLTEXT", 0)
+    monkeypatch.setattr(
+        bot, "_fetch_article_text",
+        lambda item, *, require_fulltext_setting=True: calls.append(require_fulltext_setting) or "article body",
+    )
+    item = make_item(bot, "independent", "Headline", "Description")
+    assert bot.fetch_text(item) == "article body"
+    assert bot.fetch_event_text(item) == "article body"
+    assert calls == [True, False]
+
+
 def make_item(bot, iid, title, desc):
     ts = datetime(2026, 12, 4, 9, 0, tzinfo=bot.VN_TZ).timestamp()
     return {"id": iid, "title": title, "desc": desc, "source": "freshnews", "link": f"https://x.test/{iid}",
