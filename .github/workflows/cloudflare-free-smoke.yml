@@ -27,6 +27,7 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
+          CF_AI_MODEL: ${{ vars.CF_AI_MODEL }}
         shell: python
         run: |
           import json
@@ -46,8 +47,9 @@ jobs:
               print("BLOCKED: Cloudflare credentials missing or account ID invalid.")
               sys.exit(1)
 
+          model = os.environ.get("CF_AI_MODEL", "").strip() or "@cf/openai/gpt-oss-20b"
           payload = {
-              "model": "@cf/openai/gpt-oss-120b",
+              "model": model,
               "messages": [
                   {"role": "system", "content": "Reply with exactly CLOUD_OK and nothing else."},
                   {"role": "user", "content": "Return the required smoke-test token."}
@@ -102,7 +104,7 @@ jobs:
               sys.exit(1)
 
           print("PASS: Workers AI inference succeeded on the configured Free-plan model.")
-          print("Model: @cf/openai/gpt-oss-120b; output tokens capped at 256; no retries.")
+          print(f"Model: {model}; output tokens capped at 256; no retries.")
 
 
 
