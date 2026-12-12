@@ -65,7 +65,7 @@ def test_official_temporary_error_cooldown_capped_at_1h_blocks_stay_6h(bot):
 
 def test_critical_source_realerted_after_24h_with_first_error(bot, monkeypatch):
     sent = []
-    monkeypatch.setattr(bot, "send", lambda _t, m, *a, **k: sent.append(m))
+    monkeypatch.setattr(bot, "send", lambda _t, m, *a, **k: sent.append(m) or {"message_id": 1})
     monkeypatch.setitem(bot.STATE, "owner", 1)
     bot.mark_fail(MEF, "HTTP 403 (bị từ chối)")
     h = bot.health(MEF)
@@ -81,7 +81,7 @@ def test_critical_source_realerted_after_24h_with_first_error(bot, monkeypatch):
 
 def test_normal_source_alerted_once_only(bot, monkeypatch):
     sent = []
-    monkeypatch.setattr(bot, "send", lambda _t, m, *a, **k: sent.append(m))
+    monkeypatch.setattr(bot, "send", lambda _t, m, *a, **k: sent.append(m) or {"message_id": 1})
     monkeypatch.setitem(bot.STATE, "owner", 1)
     u = "src:https://example.org/"
     bot.mark_fail(u, "HTTP 403 (bị từ chối)")

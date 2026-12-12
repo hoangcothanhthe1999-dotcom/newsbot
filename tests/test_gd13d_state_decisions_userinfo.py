@@ -307,7 +307,8 @@ def test_14_filter_and_send_behaviour_unchanged(bot, monkeypatch):
     it = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": "Tin riêng biệt số một", "link": link, "source": "s"}
     cs = {"_id": "1", "sent": {}, "titles": []}
     assert bot.claim_send(cs, it) is True
-    assert bot.claim_send(cs, it) is False                # đã gửi → không gửi lại
+    assert bot.claim_send(cs, it) is False                # đang gửi → không gửi trùng
+    bot.complete_send_claim(cs, it)
     bot.STATE["chats"]["1"] = cs
     raw, data = _saved(bot)
     _clean(raw)

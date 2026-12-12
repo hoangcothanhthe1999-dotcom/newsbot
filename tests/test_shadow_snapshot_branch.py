@@ -130,7 +130,7 @@ def _push_tree(origin: Path, tmp_path: Path, files: dict[str, bytes]) -> str:
 
 def test_corrupt_current_falls_back_to_previous_generation(origin, tmp_path, monkeypatch):
     first = first_run(origin, tmp_path, monkeypatch)
-    good = {p: subprocess.run(["git", "-C", str(origin), "cat-file", "blob", f"{first}:{branch.CURRENT}{s}"],
+    good = {p: subprocess.run(["git", "-c", "safe.bareRepository=all", "-C", str(origin), "cat-file", "blob", f"{first}:{branch.CURRENT}{s}"],
                               check=True, capture_output=True).stdout for p, s in (("gz", ""), ("m", branch.MANIFEST_SUFFIX))}
     sha = _push_tree(origin, tmp_path, {branch.CURRENT: b"garbage", branch.CURRENT + branch.MANIFEST_SUFFIX: good["m"],
                                         branch.PREV: good["gz"], branch.PREV + branch.MANIFEST_SUFFIX: good["m"]})

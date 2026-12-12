@@ -183,7 +183,7 @@ def test_pending_queue_is_released_at_start_of_day_window(bot, monkeypatch):
     monkeypatch.setattr(bot, "chat_state", lambda cid: cs)
     monkeypatch.setattr(
         bot, "deliver_deferred",
-        lambda cid, state, entries, now: delivered.append((cid, len(entries), now)),
+        lambda cid, state, entries, now, **_kwargs: delivered.append((cid, len(entries), now)),
     )
 
     bot.release_pending_queues({"123": {"summary": False}}, local_ts(bot, 5, 59))

@@ -97,9 +97,9 @@ class Run:
             self.filter_calls.append((cs["_id"], sorted(it["id"] for it, _ in entries), [it["id"] for it, _ in out]))
             return out
 
-        def deliver(cid: str, cs: Any, c: Any, entries: list[Any], now: float) -> Any:
+        def deliver(cid: str, cs: Any, c: Any, entries: list[Any], now: float, **kwargs: Any) -> Any:
             self.deliver_calls.append((str(cid), [it["id"] for it, _ in entries]))
-            return real_deliver(cid, cs, c, entries, now)
+            return real_deliver(cid, cs, c, entries, now, **kwargs)
 
         monkeypatch.setattr(bot, "shadow_observe", observe)
         monkeypatch.setattr(bot, "filter_new", filter_new)

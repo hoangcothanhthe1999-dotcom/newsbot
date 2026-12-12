@@ -97,4 +97,7 @@ def test_claim_send_refusals_are_traced(bot):
     it = {"id": "x1", "title": "Cambodia border clash news today", "link": "https://z.example/1", "source": "Z"}
     assert bot.claim_send(cs, it) is True
     assert bot.claim_send(cs, it) is False
+    assert any("claim_send|dropped|already_in_flight" in d for d in bot.DEC_BUF)
+    bot.complete_send_claim(cs, it)
+    assert bot.claim_send(cs, it) is False
     assert any("claim_send|dropped|already_sent" in d for d in bot.DEC_BUF)

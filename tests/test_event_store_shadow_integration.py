@@ -179,6 +179,7 @@ def test_legacy_orphan_article_from_the_old_two_batch_path_is_still_repaired(bot
     assert orphan_articles(store.connection) == [] and store.count("article") == 3
 
 
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="SIGKILL is unavailable on this platform")
 def test_sigkill_in_the_middle_of_a_run_then_resume_equals_an_uninterrupted_run(bot, tmp_path):  # noqa: F811
     synthetic = 150
     items = golden_items(bot) + synthetic_items(bot, synthetic)

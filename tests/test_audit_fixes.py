@@ -120,7 +120,7 @@ def test_watch_only_chat_fetches_and_delivers_matching_items(bot, monkeypatch):
     monkeypatch.setattr(bot, "should_defer_to_morning", lambda _now: False)
     monkeypatch.setattr(
         bot, "deliver",
-        lambda _cid, _cs, _config, entries, _now: delivered.extend(entries),
+        lambda _cid, _cs, _config, entries, _now, **_kwargs: delivered.extend(entries),
     )
 
     bot.run_cycle()

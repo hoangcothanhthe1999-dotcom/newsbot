@@ -361,6 +361,8 @@ def test_e2_invariant_claim_send_unchanged(bot):
     cs = {"_id": "1", "sent": {"id_sent": 1.0}, "titles": []}
     assert bot.claim_send(cs, {"id": "id_sent", "title": "Tin đã gửi"}) is False
     assert bot.claim_send(cs, {"id": "id_new", "title": "Một bản tin hoàn toàn khác biệt về nội dung"}) is True
+    assert "id_new" not in cs["sent"]       # claim chưa gửi, chưa ghi nhận sent
+    bot.complete_send_claim(cs, {"id": "id_new", "title": "Một bản tin hoàn toàn khác biệt về nội dung"})
     assert "id_new" in cs["sent"]
     assert bot.claim_send(cs, {"id": "id_new", "title": "Một bản tin hoàn toàn khác biệt về nội dung"}) is False
 

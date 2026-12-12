@@ -119,7 +119,7 @@ def test_pending_summary_queue_retries_with_fallback_provider(bot, monkeypatch):
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
     monkeypatch.setattr(bot, "fmt_item", lambda *_args: "formatted")
     monkeypatch.setattr(bot, "item_kb", lambda *_args: None)
-    monkeypatch.setattr(bot, "edit", lambda *_args: None)
+    monkeypatch.setattr(bot, "edit", lambda *_args: {"message_id": 42})
 
     bot.process_pending_summaries()
 

@@ -46,7 +46,9 @@ def count(db: Path) -> int:
 def test_roundtrip_preserves_content_and_continues_without_duplicates(live, tmp_path, monkeypatch):
     out = tmp_path / "s.gz"
     m = snap.snapshot(live, out)
-    assert m["articles"] == 5 and stat.S_IMODE(out.stat().st_mode) & 0o077 == 0
+    assert m["articles"] == 5
+    if sys.platform != "win32":
+        assert stat.S_IMODE(out.stat().st_mode) & 0o077 == 0
     fresh = tmp_path / "next-run" / "shadow.db"
     fresh.parent.mkdir()
     snap.restore(out, fresh)
@@ -99,7 +101,12 @@ def test_restore_refuses_to_overwrite_existing_db_and_symlink(live, tmp_path):
         snap.restore(out, existing)
     assert existing.read_bytes() == b"keep me"
     link = tmp_path / "l.db"
-    link.symlink_to(existing)
+    try:
+        link.symlink_to(existing)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("symlink creation requires Windows Developer Mode or elevated privileges")
+        raise
     with pytest.raises(snap.SnapshotError, match="overwrite"):
         snap.restore(out, link)
 
@@ -134,7 +141,12 @@ def test_missing_source_and_symlinked_source(tmp_path, live):
     with pytest.raises(snap.SnapshotError):
         snap.snapshot(tmp_path / "nope.db", tmp_path / "o.gz")
     link = tmp_path / "ln.db"
-    link.symlink_to(live)
+    try:
+        link.symlink_to(live)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("symlink creation requires Windows Developer Mode or elevated privileges")
+        raise
     with pytest.raises(snap.SnapshotError):
         snap.snapshot(link, tmp_path / "o.gz")
 

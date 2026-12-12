@@ -1,6 +1,8 @@
 """Fail-closed and secret-safety tests for the OpenRouter free reviewer."""
 from pathlib import Path
 
+import pytest
+
 from scripts.openrouter_review import (
     API_URL,
     DEFAULT_MODEL,
@@ -127,7 +129,12 @@ def test_collect_changed_context_rejects_symlinked_changed_file(tmp_path):
     repo.mkdir()
     outside = tmp_path / "outside.py"
     outside.write_text("safe = True\n", encoding="utf-8")
-    (repo / "linked.py").symlink_to(outside)
+    try:
+        (repo / "linked.py").symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Creating symlinks requires Windows Developer Mode or elevated privileges")
+        raise
     diff = (
         "diff --git a/linked.py b/linked.py\n"
         "--- a/linked.py\n"
