@@ -6162,7 +6162,7 @@ def shadow_shutdown(timeout=10.0):
         pass
 
 
-AI_REVIEW_QUEUE_MAX = 500  # đủ chứa một phiên outage lớn; các tin chưa AI chấm không bị đánh dấu đã xem.
+AI_REVIEW_QUEUE_MAX = 1500  # gần đủ 24h theo tải outage quan sát được (265 ứng viên/6h), có dư địa cho backlog.
 
 
 def filter_new(cs, c, entries, now):
