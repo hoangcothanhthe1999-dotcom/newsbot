@@ -2960,12 +2960,11 @@ def robots_get(url, hops=4, **kwargs):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-def fetch_text(item):
-    """Đọc toàn văn để AI tóm tắt chính xác. Báo nào chặn / không cho phép thì
-    bỏ qua lặng lẽ và tóm tắt từ phần mô tả trong RSS – tin vẫn được gửi đầy đủ."""
+def _fetch_article_text(item, *, require_fulltext_setting=True):
+    """Đọc toàn văn; FETCH_FULLTEXT chỉ khóa luồng tóm tắt thông thường."""
     if item.get("real_link") is None:
         item["real_link"] = resolve_link(item)
-    if not FETCH_FULLTEXT:
+    if require_fulltext_setting and not FETCH_FULLTEXT:
         return ""
     url = item["real_link"]
     dom = domain_of(url)
@@ -2994,6 +2993,16 @@ def fetch_text(item):
         log.debug("Không đọc được bài %s: %s", url, e)
         return ""
 
+
+
+def fetch_text(item):
+    """Đọc toàn văn cho luồng tóm tắt; tôn trọng FETCH_FULLTEXT."""
+    return _fetch_article_text(item, require_fulltext_setting=True)
+
+
+def fetch_event_text(item):
+    """Đọc toàn văn riêng cho chú thích thời điểm sự kiện."""
+    return _fetch_article_text(item, require_fulltext_setting=False)
 
 AI = {"status": "chưa dùng lần nào", "ok": None, "disabled_until": 0, "notified": False}
 
@@ -5361,7 +5370,7 @@ def annotate_events(items):
         return
     try:
         with ThreadPoolExecutor(max_workers=6) as ex:
-            texts = list(ex.map(fetch_text, todo))
+            texts = list(ex.map(fetch_event_text, todo))
     except Exception as e:
         log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
         return
