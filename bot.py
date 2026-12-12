@@ -2047,8 +2047,7 @@ def is_priority_economic_item(item):
         return True
     domain = str(item.get("domain") or "").casefold().removeprefix("www.")
     is_official_trade_source = (
-        domain.endswith("akp.gov.kh")
-        or domain.endswith("customs.gov.kh")
+        domain.endswith(("akp.gov.kh", "customs.gov.kh"))
         or "gdce" in str(item.get("source") or "").casefold()
     )
     has_trade_update = bool(re.search(
