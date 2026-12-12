@@ -5014,10 +5014,7 @@ def fallback_decision(it):
 
     # Chỉ dùng dấu hiệu Campuchia xuất hiện trong TIÊU ĐỀ để tránh boilerplate của nhà xuất bản
     # trong mô tả kéo một tin nước ngoài không liên quan vào hàng chờ.
-    title_has_cambodia = (
-        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
-        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
-    )
+    title_has_cambodia = _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
     if title_has_cambodia or PROTECTED_SIGNAL_RE.search(text):
         return "REVIEW"
     return "DROP"
