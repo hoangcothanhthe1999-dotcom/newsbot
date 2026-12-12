@@ -19,7 +19,7 @@ def test_watch_topic_is_sent_to_ai_even_for_official_sources(monkeypatch):
     monkeypatch.setattr(bot, "ai_relevant", fake_ai)
     monkeypatch.setattr(bot, "_relevance_pending", set())
     monkeypatch.setattr(bot, "_relevance_audit", {})
-    kept, dropped, _ = bot.drop_irrelevant([(item, {"👁 triển lãm quân sự Việt Nam"})])
+    kept, dropped = bot.drop_irrelevant([(item, {"👁 triển lãm quân sự Việt Nam"})])
 
     assert seen["pairs"] == [(item, "chủ đề theo dõi triển lãm quân sự Việt Nam")]
     assert kept == []
