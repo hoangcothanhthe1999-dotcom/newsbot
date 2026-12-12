@@ -222,3 +222,25 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
     assert "Tiêu đề tiếng Việt early" in lines[0] and "Tiêu đề tiếng Việt late" in lines[1]   # cũ -> mới
     assert "Late title" not in text and "Early title" not in text
+
+
+
+def test_morning_release_marks_every_queued_item_with_moon_even_if_source_time_is_daytime(bot, monkeypatch):
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
+    monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
+    monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
+    monkeypatch.setattr(bot, "translate_titles", lambda items: ({it.update(title_vi="Tiêu đề tiếng Việt") or it["id"] for it in items}))
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda _to, message, **_k: sent.append(message) or {"message_id": 9})
+    cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}, "summary": False}
+    item = sample_item(bot, "published-daytime")
+    item["ts"] = local_ts(bot, 14, 30)
+    item["title"], item["link"], item["real_link"] = "Daytime source item", "https://example.com/daytime", "https://example.com/daytime"
+    bot.queue_deferred_entries(cs, [(item, {"c"})], local_ts(bot, 23, 20))
+    bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
+    headers = [line for msg in sent for line in msg.splitlines() if "đăng tin:" in line]
+    assert len(headers) == 1
+    assert headers[0].startswith("🌙 ")
