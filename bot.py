@@ -303,7 +303,7 @@ def load_state():
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"State JSON is corrupt; refusing to start with defaults: {STATE_FILE}") from exc
     if not isinstance(st, dict):
-        raise TypeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")
+        raise RuntimeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")  # noqa: TRY004
     for key, expected in (("chats", dict), ("health", dict), ("items", dict), ("meta", dict),
                           ("channels", list), ("pending_summaries", list)):
         if key in st and not isinstance(st[key], expected):
