@@ -4977,22 +4977,50 @@ LARGE_RESCUE_RE = re.compile(
 
 
 def fallback_decision(it):
-    """Quyết định dự phòng 3 trạng thái khi AI không khả dụng: 'KEEP' | 'REVIEW' | 'DROP'.
-    fallback_ok (bool) giữ nguyên để không phá lời gọi và test hiện có. Tín hiệu biên giới/quân sự/ngừng bắn
-    bị fallback_ok loại chỉ vì thiếu tên Campuchia hoặc thiếu mô tả thì chuyển REVIEW, không DROP (P0/P1)."""
+    """Fail-safe 3 trạng thái: chỉ DROP khi có bằng chứng xác định là rác/thường kỳ.
+    Tin ứng viên có dấu hiệu Campuchia hoặc tín hiệu an ninh khu vực nhưng fallback chưa đủ
+    chắc chắn phải REVIEW để AI đánh giá lại, tuyệt đối không tự loại khi toàn bộ provider lỗi."""
     if fallback_ok(it):
         return "KEEP"
-    if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
-            or is_routine_scam_enforcement(it) or is_greeting_only(it)):
+
+    # Các trường hợp rác/thường kỳ đã được xác định bằng luật cứng vẫn DROP.
+    if (
+        is_clear_non_news_noise(it)
+        or is_pure_courtesy_title(it)
+        or is_routine_red_cross_activity(it)
+        or is_generic_recruitment_warning(it)
+        or is_calendar_only_title(it)
+        or is_routine_drug_enforcement(it)
+        or is_routine_trafficking_rescue(it)
+        or is_routine_scam_enforcement(it)
+        or is_greeting_only(it)
+    ):
         return "DROP"
+
     text = _cambo_text(it)
-    # Quy mô lớn (từ 20 người) trong vụ buôn người/giải cứu: có tín hiệu hệ thống, không phải vụ lẻ.
+    title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    # Quy mô lớn (từ 20 người) trong vụ buôn người/giải cứu: có tín hiệu hệ thống.
     if LARGE_RESCUE_RE.search(text) and re.search(r"traffick|scam|fraud|buôn người|lừa đảo", text):
         return "REVIEW"
-    # Từ thường kỳ (festival, tourism, red cross...) chặn tín hiệu yếu, nhưng không chặn tín hiệu mạnh (POW, ngừng bắn, quân áp sát).
-    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS) and not STRONG_SIGNAL_RE.search(text):
+
+    # Các thông báo thường kỳ vẫn bị loại, trừ khi có tín hiệu mạnh hoặc nội dung ưu tiên
+    # như chính sách, đầu tư, ngoại giao, thương mại, an ninh.
+    if (
+        any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
+        and not STRONG_SIGNAL_RE.search(text)
+        and not any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    ):
         return "DROP"
-    return "REVIEW" if PROTECTED_SIGNAL_RE.search(text) else "DROP"
+
+    # Chỉ dùng dấu hiệu Campuchia xuất hiện trong TIÊU ĐỀ để tránh boilerplate của nhà xuất bản
+    # trong mô tả kéo một tin nước ngoài không liên quan vào hàng chờ.
+    title_has_cambodia = (
+        _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
+        or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+    )
+    if title_has_cambodia or PROTECTED_SIGNAL_RE.search(text):
+        return "REVIEW"
+    return "DROP"
 
 
 def note_dropped(reason, it):
@@ -6141,6 +6169,9 @@ def shadow_shutdown(timeout=10.0):
         pass
 
 
+AI_REVIEW_QUEUE_MAX = 500  # đủ chứa một phiên outage lớn; các tin chưa AI chấm không bị đánh dấu đã xem.
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
@@ -6208,7 +6239,7 @@ def filter_new(cs, c, entries, now):
         if not item_id:
             continue
         review_ids.add(item_id)
-        if item_id not in review_queue and len(review_queue) >= 200:
+        if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
             oldest = min(
                 review_queue,
                 key=lambda key: (
@@ -6249,7 +6280,7 @@ def filter_new(cs, c, entries, now):
             item_id = str(it.get("id") or "")
             if item_id not in _DEDUPE_UNAVAILABLE_IDS:
                 continue
-            if item_id not in review_queue and len(review_queue) >= 200:
+            if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
                 continue
             old_record = review_queue.get(item_id, {})
             queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
@@ -6457,7 +6488,7 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
         item_id = str(it.get("id") or "")
         cs.setdefault("pending", {}).pop(item_id, None)
         if item_id in held_ids:
-            if item_id and (item_id in review_queue or len(review_queue) < 200):
+            if item_id and (item_id in review_queue or len(review_queue) < AI_REVIEW_QUEUE_MAX):
                 tags = next((t for h, t, _positive_low_confidence in normalized_held
                              if str(h.get("id") or "") == item_id), set())
                 positive_low_confidence = next(
