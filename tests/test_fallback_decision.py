@@ -166,3 +166,95 @@ def test_world_bank_macro_update_for_another_country_is_not_kept(bot):
         assert bot.fallback_ok(it) is False
         assert bot.fallback_decision(it) == "DROP"
 
+
+
+@pytest.mark.parametrize("title", [
+    "柬埔寨和韩国加强合作 打击跨境网络诈骗",
+    "Hun Manet meets Australian ambassador and Rio Tinto leaders to discuss mineral investment",
+    "柬埔寨与重庆深化合作关系",
+    "ADB and Cambodia discuss strategic infrastructure financing",
+])
+def test_non_english_or_non_keyword_cambodia_candidates_are_reviewed_during_ai_outage(bot, title):
+    # The deterministic fallback cannot confidently classify these multilingual /
+    # strategic stories, but must not discard them merely because English markers are absent.
+    assert bot.fallback_decision(item(title)) in ("KEEP", "REVIEW")
+
+
+@pytest.mark.parametrize("title", [
+    "Powerful storm damages homes in Kampong Speu",
+    "Powell remarks lift dollar",
+    "Empowered women entrepreneurs showcase products",
+    "Army band performs at tourism festival in Battambang",
+    "Hun Manet sends congratulatory letter on National Day",
+])
+def test_clear_noise_and_pure_courtesy_remain_dropped_during_ai_outage(bot, title):
+    assert bot.fallback_decision(item(title)) == "DROP"
+
+
+def test_ai_unavailable_cambodia_candidate_is_held_for_review_not_strict_dropped(bot, monkeypatch):
+    story = {
+        "id": "multilingual-review-case",
+        "title": "柬埔寨与重庆深化合作关系",
+        "desc": "",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "official": False,
+        "link": "https://example.org/story",
+    }
+    criterion = bot.tag_criterion(bot.CAMBO_TAG)
+    monkeypatch.setattr(bot, "ai_relevant", lambda _pairs: (set(), {(story["id"], criterion)}))
+    monkeypatch.setattr(bot, "note_dropped", lambda *_a, **_k: None)
+    traces = []
+    monkeypatch.setattr(bot, "trace", lambda stage, status, reason, it, **_kw: traces.append((stage, status, reason, it["id"])))
+    review_candidates = []
+
+    kept, dropped = bot.drop_irrelevant(
+        [(story, {bot.CAMBO_TAG})],
+        review_candidates=review_candidates,
+    )
+
+    assert kept == []
+    assert dropped == [story]
+    assert review_candidates == [(story, {bot.CAMBO_TAG}, False)]
+    assert ("relevance", "passed", "ai_unavailable_review_hold", story["id"]) not in traces
+    assert any(reason == "ai_unavailable_review_hold" for _stage, _status, reason, _id in traces)
+
+
+def test_review_queue_capacity_covers_a_large_provider_outage(bot):
+    assert bot.AI_REVIEW_QUEUE_MAX >= 1500
+
+
+def test_filter_new_persists_review_candidate_without_evicting_200_existing_items(bot, monkeypatch):
+    story = {
+        "id": "new-ai-review-candidate",
+        "title": "柬埔寨与重庆深化合作关系",
+        "desc": "",
+        "domain": "khmertimeskh.com",
+        "source": "Khmer Times",
+        "official": False,
+        "link": "https://example.org/story",
+        "ts": 1_800_000_000,
+    }
+    existing = {
+        f"old-{index}": {"item": {"id": f"old-{index}"}, "tags": [bot.CAMBO_TAG],
+                         "queued_at": float(index), "last_attempt": float(index), "attempts": 1}
+        for index in range(200)
+    }
+    cs = {"_id": "test-chat", "titles": [], "sent": {}, "ai_review": existing}
+
+    def hold_candidate(entries, review_candidates):
+        candidate, tags = entries[0]
+        review_candidates.append((candidate, set(tags), False))
+        return [], [candidate]
+
+    monkeypatch.setattr(bot, "drop_irrelevant", hold_candidate)
+    monkeypatch.setattr(bot, "recent_titles", lambda _cs: [])
+    monkeypatch.setattr(bot, "log_dropped", lambda *_a, **_k: None)
+
+    result = bot.filter_new(cs, {}, [(story, {bot.CAMBO_TAG})], now=1_800_000_100)
+
+    assert result == []
+    assert len(cs["ai_review"]) == 201
+    assert "old-0" in cs["ai_review"]
+    assert story["id"] in cs["ai_review"]
+    assert cs["ai_review"][story["id"]]["item"]["title"] == story["title"]
