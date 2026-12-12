@@ -248,3 +248,20 @@ def test_profile_exposes_bot_commands_and_project_description(bot, monkeypatch):
     assert "tiêu đề và link gốc" in description
     assert "AI tóm tắt" not in description
     assert "/theodoi <chủ đề>" in description
+
+
+
+def test_source_publication_time_and_summary_are_rendered(bot, monkeypatch):
+    from datetime import datetime
+    published = datetime(2026, 11, 23, 13, 5, tzinfo=bot.VN_TZ).timestamp()
+    item = {"id": "rich-1", "title": "Tiêu đề tiếng Việt", "link": "https://example.com/rich",
+            "source": "AKP", "published_at": published, "ts": published, "desc": ""}
+    monkeypatch.setattr(bot, "item_info", lambda _item: {
+        "title_vi": "Tiêu đề tiếng Việt",
+        "summary": "Chính phủ công bố số liệu mới. Cơ quan chức năng nêu kế hoạch triển khai.",
+    })
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+    rendered = bot.fmt_item(item, set(), True)
+    assert "🕒 Thời gian đăng: 23/11/2026 13h05 (giờ VN)" in rendered
+    assert "📝 Tóm tắt: Chính phủ công bố số liệu mới." in rendered

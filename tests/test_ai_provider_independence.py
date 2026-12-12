@@ -76,7 +76,7 @@ def test_keyword_translation_uses_fallback_provider_without_gemini(bot, monkeypa
 
 def test_summarize_uses_fallback_provider_without_gemini(bot, monkeypatch):
     monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
-    monkeypatch.setattr(bot, "fetch_text", lambda _item: "Nội dung bài báo")
+    monkeypatch.setattr(bot, "fetch_text", lambda _item: "Nội dung bài báo về tình hình Campuchia. " * 5)
     monkeypatch.setattr(
         bot, "gemini",
         lambda _prompt: '[{"i":1,"summary":"Tóm tắt thử nghiệm","hot":4,"title_vi":"Tiêu đề Việt"}]',
@@ -290,3 +290,15 @@ def test_cloudflare_http_200_missing_result_is_diagnosed(bot, monkeypatch, caplo
 
     assert bot._cf_call("test prompt") is None
     assert "không đúng cấu trúc chat-completions" in caplog.text
+
+
+
+def test_summarize_does_not_create_summary_from_title_only(bot, monkeypatch):
+    monkeypatch.setattr(bot, "GROQ_KEY", "fallback-key")
+    monkeypatch.setattr(bot, "fetch_text", lambda _item: "")
+    monkeypatch.setattr(bot, "ai_json", lambda _raw: pytest.fail("AI must not be called without source content"))
+    item = {"id": "title-only", "source": "Nguồn thử nghiệm", "title": "Headline only", "desc": ""}
+
+    bot.summarize([item])
+
+    assert "title-only" not in bot._summary_cache
