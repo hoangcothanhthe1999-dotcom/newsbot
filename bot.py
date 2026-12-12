@@ -303,7 +303,7 @@ def load_state():
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"State JSON is corrupt; refusing to start with defaults: {STATE_FILE}") from exc
     if not isinstance(st, dict):
-        raise RuntimeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")
+        raise TypeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")
     for key, expected in (("chats", dict), ("health", dict), ("items", dict), ("meta", dict),
                           ("channels", list), ("pending_summaries", list)):
         if key in st and not isinstance(st[key], expected):
@@ -5781,14 +5781,14 @@ def check_alerts():
                       and now - h.get("alerted_at", 0) >= 24 * 3600)   # nguồn chính thức còn lỗi: nhắc lại mỗi 24h
             if not h.get("alerted") or repeat:
                 newly.append(u)
-    if AI["ok"] is False and "API key" in AI["status"] and not AI["notified"] \
-            and STATE.get("ai_alerted_status") != AI["status"]:
-        if send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
-             "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey"):
-            AI["notified"] = True
-            with state_lock:
-                STATE["ai_alerted_status"] = AI["status"]
-                save_state()
+    if (AI["ok"] is False and "API key" in AI["status"] and not AI["notified"]
+            and STATE.get("ai_alerted_status") != AI["status"]
+            and send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
+                     "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey")):
+        AI["notified"] = True
+        with state_lock:
+            STATE["ai_alerted_status"] = AI["status"]
+            save_state()
     if newly and send(target, source_health_alert_message(newly)):
         with state_lock:
             for u in newly:
