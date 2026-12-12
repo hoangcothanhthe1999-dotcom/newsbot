@@ -115,3 +115,71 @@ def test_adb_and_akp_sources_use_working_news_endpoints():
     assert urls["ADB – thông cáo và tin tức (RSS)"] == "https://feeds.feedburner.com/adb_news"
     assert urls["AKP – Thông tấn xã Campuchia"] == "https://akp.gov.kh/"
     assert urls["AKP – Business News"] == "https://akp.gov.kh/post/category/9"
+
+
+def test_chinese_world_bank_forecast_is_priority_economic_news(bot):
+    now = time.time()
+    item = _item(
+        now,
+        "财经 世行：柬埔寨今年经济增长3.5% 明年有望回升至4%",
+        "cc-times.com",
+        "柬中时报",
+        age_hours=48,
+    )
+    assert bot.is_priority_economic_item(item) is True
+    assert bot.fresh(item, now) is True
+
+
+def test_thai_world_bank_forecast_is_priority_economic_news(bot):
+    now = time.time()
+    item = _item(
+        now,
+        "ธนาคารโลกคาดการณ์การเติบโตทางเศรษฐกิจของกัมพูชา",
+        "example.co.th",
+        "ข่าวเศรษฐกิจ",
+        age_hours=48,
+    )
+    assert bot.is_priority_economic_item(item) is True
+    assert bot.fresh(item, now) is True
+
+
+def test_khmer_adb_financing_is_priority_economic_news(bot):
+    now = time.time()
+    item = _item(
+        now,
+        "ធនាគារអភិវឌ្ឍន៍អាស៊ីអនុម័តប្រាក់កម្ចីសម្រាប់កម្ពុជា",
+        "example.kh",
+        "ព័ត៌មានសេដ្ឋកិច្ច",
+        age_hours=48,
+    )
+    assert bot.is_priority_economic_item(item) is True
+    assert bot.fresh(item, now) is True
+
+
+def test_chinese_world_bank_story_bypasses_keyword_mismatch(bot, monkeypatch):
+    now = time.time()
+    item = _item(
+        now,
+        "财经 世行：柬埔寨今年经济增长3.5% 明年有望回升至4%",
+        "cc-times.com",
+        "柬中时报",
+        age_hours=48,
+    )
+    item["vn"] = False
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+    monkeypatch.setattr(
+        bot,
+        "kw_expansion",
+        lambda _kw: {"en": [], "vi": [], "native": [], "smart": False},
+    )
+    monkeypatch.setattr(bot, "kw_translations", lambda _kw, _langs: {})
+    monkeypatch.setattr(bot, "keyword_gnews_urls", lambda *_args: set())
+    monkeypatch.setattr(bot, "keyword_match", lambda *_args: False)
+    result = bot.collect_keyword(
+        "unrelated keyword",
+        {"src:fixture": [item]},
+        now,
+        when="1d",
+        langs=("zh",),
+    )
+    assert result == [item]
