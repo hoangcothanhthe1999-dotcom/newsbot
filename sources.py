@@ -19,7 +19,7 @@ TOPICS = {
     "campuchia": {
         "name": "🇰🇭 Campuchia: chính trị – quân sự – ngoại giao – kinh tế",
         # Nguồn chuyên về Campuchia: lấy HẾT, để AI lọc đúng 4 mảng (không lọc bằng chữ -> không sót)
-        "feeds": ["px:docho", "src:https://www.freshnewsasia.com/", "src:https://freshnews.com.kh/", "src:https://www.akp.gov.kh/rss.xml",
+        "feeds": ["px:docho", "src:https://www.freshnewsasia.com/", "src:https://freshnews.com.kh/",
                   "src:https://www.dap-news.com/", "src:https://www.kampucheathmey.com/", "src:https://en.kampucheathmey.com/",
                   "src:https://thmeythmey.com/", "src:https://kohsantepheapdaily.com.kh/",
                   "src:https://www.postkhmer.com/", "src:https://www.cnc.com.kh/",
@@ -238,7 +238,7 @@ TRUSTED_DOMAINS = [
 LANG_SOURCES = {
     "km": [  # 🇰🇭 Báo tiếng Khmer
         {"name": "Fresh News", "url": "https://www.freshnewsasia.com/"},
-        {"name": "AKP (Thông tấn xã Campuchia)", "url": "https://www.akp.gov.kh/kh/rss.xml"},
+        {"name": "AKP (Thông tấn xã Campuchia)", "url": "https://akp.gov.kh/kh"},
         {"name": "DAP News", "url": "https://www.dap-news.com/"},
         {"name": "Kampuchea Thmey", "url": "https://www.kampucheathmey.com/"},
         {"name": "Thmey Thmey", "url": "https://thmeythmey.com/"},
@@ -298,9 +298,9 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Quốc hội Campuchia", "url": "https://en.nac.org.kh/"},
     {"name": "Thượng viện Campuchia", "url": "https://www.senate.gov.kh/"},
     {"name": "ODC – tổng hợp thông cáo các bộ (thay cho MEF bị chặn)", "url": "https://opendevelopmentcambodia.net/en/public_announcement_source/government"},
-    # v2.akp.gov.kh trả 404 từ 27/11/2026; trang chủ dựng bằng JS (0 link). Dùng RSS chính thức AKP công bố
-    # trong <link rel="alternate"> (kiểm 30/11/2026: 50 tin, cập nhật trong ngày).
-    {"name": "AKP – Thông tấn xã Campuchia", "url": "https://www.akp.gov.kh/rss.xml"},
+    # 12/12/2026: endpoint rss.xml trả 0 bài trên runner; theo dõi trang chủ và danh mục Business News của AKP.
+    {"name": "AKP – Thông tấn xã Campuchia", "url": "https://akp.gov.kh/"},
+    {"name": "AKP – Business News", "url": "https://akp.gov.kh/post/category/9"},
     {"name": "Truyền hình quốc gia TVK", "url": "https://www.tvk.gov.kh/"},
     {"name": "Tổng cục Xuất nhập cảnh", "url": "https://immigration.gov.kh/"},
     {"name": "Tổng cục Thuế", "url": "https://www.tax.gov.kh/"},
@@ -355,7 +355,8 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Đại sứ quán Mỹ tại Campuchia", "url": "https://kh.usembassy.gov/"},
     # RSS tin chính thức; trang chủ không qua được bộ phân tích, còn feed được robots cho phép.
     {"name": "ASEAN – News (RSS)", "url": "https://asean.org/category/news/feed/"},
-    {"name": "ADB – tin Campuchia", "url": "https://www.adb.org/where-we-work/cambodia"},
+    # ADB Cambodia page trả HTTP 403 trên runner; dùng RSS News Releases chính thức của ADB (feedburner).
+    {"name": "ADB – thông cáo và tin tức (RSS)", "url": "https://feeds.feedburner.com/adb_news"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
     # Các đầu mối quốc tế có giá trị đã xuất hiện trong bộ sự kiện đối chứng; fetcher vẫn phải tự kiểm tra robots.
     {"name": "GDCE – Cổng thống kê thương mại quốc tế", "url": "https://stats.customs.gov.kh/en"},
