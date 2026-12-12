@@ -5005,11 +5005,7 @@ def fallback_decision(it):
 
     # Các thông báo thường kỳ vẫn bị loại, trừ khi có tín hiệu mạnh hoặc nội dung ưu tiên
     # như chính sách, đầu tư, ngoại giao, thương mại, an ninh.
-    if (
-        any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
-        and not STRONG_SIGNAL_RE.search(text)
-        and not any(w in text for w in FALLBACK_PRIORITY_WORDS)
-    ):
+    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS) and not STRONG_SIGNAL_RE.search(text):
         return "DROP"
 
     # Chỉ dùng dấu hiệu Campuchia xuất hiện trong TIÊU ĐỀ để tránh boilerplate của nhà xuất bản
