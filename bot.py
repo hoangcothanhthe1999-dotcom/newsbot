@@ -125,10 +125,8 @@ GDELT_MAX_AGE_HOURS = env_int("GDELT_MAX_AGE_HOURS", 6)   # tuổi tối đa c�
 MAX_AGE_HOURS = env_int("MAX_AGE_HOURS", 12)         # chỉ gửi bài đăng trong N giờ gần nhất
 ECONOMIC_PRIORITY_MAX_AGE_HOURS = env_int("ECONOMIC_PRIORITY_MAX_AGE_HOURS", 168)  # tin kinh tế trọng điểm (ADB/WB/GDCE): tối đa 7 ngày
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
-# Nguồn có RSS chỉ HIỆN bài trễ so với giờ đăng thật. AKP (rss.xml): bài chỉ xuất hiện trong feed đúng ~7 giờ sau giờ đăng
-# (kiểm 01/12/2026 trên log 11 phiên: giờ VN của bài = giờ UTC lúc bài hiện trong feed), nên mọi bài AKP vừa được bot thấy
-# đã quá MAX_AGE_HOURS và bị loại too_old. Cộng số giờ trễ vào giới hạn tuổi CHỈ của miền đó; bài đã gửi vẫn bị chặn bởi sổ đã gửi.
-FEED_LAG_HOURS = {"akp.gov.kh": 8}
+# Chỉ cộng độ trễ cho các feed đã được đo thực tế; AKP hiện theo dõi bằng trang chủ/danh mục thay vì RSS cũ.
+FEED_LAG_HOURS = {}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 
