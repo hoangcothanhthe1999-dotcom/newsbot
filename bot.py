@@ -2024,25 +2024,45 @@ def is_priority_economic_item(item):
     """Tin kinh tế Campuchia có giá trị kéo dài: vốn vay/viện trợ, dự báo vĩ mô, số liệu thương mại."""
     text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
     has_cambodia = (
-        re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text)
-        or "កម្ពុជា" in text
+        bool(re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text))
+        or any(marker in text for marker in ("កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨"))
     )
     if not has_cambodia:
         return False
-    has_institution = bool(re.search(
-        r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|international monetary fund|"
-        r"aiib|asian infrastructure investment bank|jica|gdce|general department of customs and excise)(?![a-z0-9])",
-        text,
-    ))
-    has_financing = bool(re.search(
-        r"(?<![a-z0-9])(?:loan|loans|concessional|financing|funding|grant|grants|disbursement)(?![a-z0-9])",
-        text,
-    ))
-    has_macro_update = bool(re.search(
-        r"(?<![a-z0-9])(?:economic growth|growth forecast|economic forecast|economic outlook|"
-        r"economic update|gdp|inflation|productivity|poverty report|jobs report)(?![a-z0-9])",
-        text,
-    ))
+    has_institution = (
+        bool(re.search(
+            r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|international monetary fund|"
+            r"aiib|asian infrastructure investment bank|jica|gdce|general department of customs and excise)(?![a-z0-9])",
+            text,
+        ))
+        or any(marker in text for marker in (
+            "世行", "世界银行", "亚行", "亚洲开发银行", "亚投行", "亚洲基础设施投资银行",
+            "ธนาคารโลก", "ธนาคารพัฒนาเอเชีย", "ធនាគារពិភពលោក", "ធនាគារអភិវឌ្ឍន៍អាស៊ី",
+        ))
+    )
+    has_financing = (
+        bool(re.search(
+            r"(?<![a-z0-9])(?:loan|loans|concessional|financing|funding|grant|grants|disbursement)(?![a-z0-9])",
+            text,
+        ))
+        or any(marker in text for marker in (
+            "贷款", "融资", "赠款", "援助", "资金支持",
+            "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
+            "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង",
+        ))
+    )
+    has_macro_update = (
+        bool(re.search(
+            r"(?<![a-z0-9])(?:economic growth|growth forecast|economic forecast|economic outlook|"
+            r"economic update|gdp|inflation|productivity|poverty report|jobs report)(?![a-z0-9])",
+            text,
+        ))
+        or any(marker in text for marker in (
+            "经济增长", "经济展望", "经济预测", "国内生产总值", "通货膨胀",
+            "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ",
+            "កំណើនសេដ្ឋកិច្ច", "ផលិតផលក្នុងស្រុកសរុប", "អតិផរណា", "ទស្សនវិស័យសេដ្ឋកិច្ច",
+        ))
+    )
     if has_institution and (has_financing or has_macro_update):
         return True
     domain = str(item.get("domain") or "").casefold().removeprefix("www.")
@@ -2050,11 +2070,18 @@ def is_priority_economic_item(item):
         domain.endswith(("akp.gov.kh", "customs.gov.kh"))
         or "gdce" in str(item.get("source") or "").casefold()
     )
-    has_trade_update = bool(re.search(
-        r"(?<![a-z0-9])(?:trade statistics|international trade|trade volume|trade turnover|"
-        r"total trade|exports?|imports?|customs statistics)(?![a-z0-9])",
-        text,
-    ))
+    has_trade_update = (
+        bool(re.search(
+            r"(?<![a-z0-9])(?:trade statistics|international trade|trade volume|trade turnover|"
+            r"total trade|exports?|imports?|customs statistics)(?![a-z0-9])",
+            text,
+        ))
+        or any(marker in text for marker in (
+            "贸易统计", "国际贸易", "贸易额", "出口", "进口", "海关统计",
+            "การค้าระหว่างประเทศ", "การส่งออก", "การนำเข้า", "มูลค่าการค้า",
+            "ពាណិជ្ជកម្ម", "ការនាំចេញ", "ការនាំចូល",
+        ))
+    )
     return is_official_trade_source and has_trade_update
 
 
@@ -2730,7 +2757,8 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
                     or any(keyword_match(v, text) for v in vi_all)
                     or (not it["vn"] and en and keyword_match(en, text))
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))
-                    or (not it["vn"] and any(keyword_match(t, text) for t in foreign))):
+                    or (not it["vn"] and any(keyword_match(t, text) for t in foreign))
+                    or is_priority_economic_item(it)):
                 res.append(it)
             else:
                 trace("keyword", "dropped", "keyword_mismatch", it)
