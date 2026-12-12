@@ -109,7 +109,17 @@ OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "").strip() or "nvidia/nem
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "").strip()      # AI dự phòng thứ tư: Cloudflare Workers AI (gói miễn phí theo ngày)
 CF_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
 CF_KEY = CF_TOKEN if (CF_ACCOUNT and CF_TOKEN) else ""
-CF_MODEL = os.environ.get("CF_AI_MODEL", "").strip() or "@cf/openai/gpt-oss-20b"
+CF_DEFAULT_MODEL = "@cf/openai/gpt-oss-20b"
+DEPRECATED_CF_MODELS = frozenset({"@cf/meta/infire-llama-3.1-8b-instruct"})
+
+
+def normalize_cf_model(value):
+    """Never call a Workers AI model that Cloudflare has explicitly deprecated."""
+    configured = str(value or "").strip() or CF_DEFAULT_MODEL
+    return CF_DEFAULT_MODEL if configured in DEPRECATED_CF_MODELS else configured
+
+
+CF_MODEL = normalize_cf_model(os.environ.get("CF_AI_MODEL"))
 try:
     CF_MAX_TOKENS = max(256, min(int(os.environ.get("CF_AI_MAX_TOKENS", "") or 2048), 8192))
 except ValueError:
@@ -3026,6 +3036,23 @@ _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
+def ai_fallback_batch_size(default):
+    """Use smaller AI batches while Gemini is unavailable and Groq is the next fallback.
+
+    Groq returns HTTP 413 for oversized prompts. Shrinking relevance/dedupe batches
+    during a Gemini outage keeps the free fallback usable without increasing normal
+    Gemini traffic.
+    """
+    gemini_unavailable = (
+        not GEMINI_KEY
+        or time.time() < _gem_cool[0]
+        or time.time() < AI["disabled_until"]
+    )
+    if GROQ_KEY and gemini_unavailable:
+        return min(int(default), 8)
+    return int(default)
+
+
 def _is_daily_quota_error(body):
     """Recognize provider messages that explicitly describe a daily quota."""
     if isinstance(body, bytes):
@@ -3677,7 +3704,7 @@ def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
     if ai_available():
-        for i in range(0, len(todo), 20):
+        for i in range(0, len(todo), ai_fallback_batch_size(20)):
             chunk = todo[i:i + 20]
             lines = [f"{n}. Theo dõi: «{kw}» | Tiêu đề: {_untrusted(_item_text(it, 'title'), 300)} | Mô tả: {_untrusted(_item_text(it, 'desc'))}"
                      + (" | Nguồn: cơ quan chính thức" if item_tier(it) == 1 else "")
@@ -5116,9 +5143,11 @@ def ai_dedupe(entries, sent_titles):
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
     prev = list(sent_titles[-50:])
-    for i in range(0, len(entries), 30):
-        chunk = entries[i:i + 30]
-        a_list = prev[-60:]
+    batch_size = ai_fallback_batch_size(30)
+    history_limit = 24 if batch_size < 30 else 60
+    for i in range(0, len(entries), batch_size):
+        chunk = entries[i:i + batch_size]
+        a_list = prev[-history_limit:]
         a = "\n".join(f"A{n}. {_untrusted(t, 300)}" for n, t in enumerate(a_list, 1)) or "(chưa có)"
         b = "\n".join(f"B{n}. {_untrusted(it['title'], 300)} ({_untrusted(it['source'], 60)})" for n, (it, _) in enumerate(chunk, 1))
         prompt = ("Bạn lọc tin trùng cho một bot tin tức.\nA. Các tin ĐÃ GỬI:\n" + a + "\n\nB. Các tin MỚI:\n" + b +
