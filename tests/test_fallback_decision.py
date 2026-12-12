@@ -185,7 +185,7 @@ def test_non_english_or_non_keyword_cambodia_candidates_are_reviewed_during_ai_o
     "Powell remarks lift dollar",
     "Empowered women entrepreneurs showcase products",
     "Army band performs at tourism festival in Battambang",
-    "Prime Minister Hun Manet receives Japanese ambassador on courtesy call",
+    "Hun Manet sends congratulatory letter on National Day",
 ])
 def test_clear_noise_and_pure_courtesy_remain_dropped_during_ai_outage(bot, title):
     assert bot.fallback_decision(item(title)) == "DROP"
@@ -194,7 +194,7 @@ def test_clear_noise_and_pure_courtesy_remain_dropped_during_ai_outage(bot, titl
 def test_ai_unavailable_cambodia_candidate_is_held_for_review_not_strict_dropped(bot, monkeypatch):
     story = {
         "id": "multilingual-review-case",
-        "title": "柬埔寨和韩国加强合作 打击跨境网络诈骗",
+        "title": "柬埔寨与重庆深化合作关系",
         "desc": "",
         "domain": "khmertimeskh.com",
         "source": "Khmer Times",
