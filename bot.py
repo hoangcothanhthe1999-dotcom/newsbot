@@ -3700,7 +3700,10 @@ FILTER_TOPICS = {t["name"]: (t.get("ai_desc") or t["name"].split(" ", 1)[-1])
 
 
 def tag_criterion(tag):
-    """Tag nào cần AI kiểm tra độ liên quan: từ khoá, và chủ đề lọc theo chữ (Chiến sự, Ngoại giao)."""
+    """Tag nào cần AI kiểm tra độ liên quan: từ khoá, chủ đề lọc và chủ đề theo dõi."""
+    if tag.startswith("👁 "):
+        topic = tag[2:].strip()
+        return "chủ đề theo dõi " + topic if topic else None
     if tag.startswith("🔎 "):
         x = STATE["kx"].get(tag[2:]) or {}
         return x.get("desc") if x.get("smart") and x.get("desc") else tag[2:]
@@ -3731,6 +3734,12 @@ def strict_ok(tag, it):
     có ≥ 2 cụm (vd campuchia + thái lan + xung đột) hoặc cụm ngôn ngữ gốc; từ khoá thường thì giữ."""
     if tag == CAMBO_TAG:
         return fallback_strict_ok(it)
+    if tag.startswith("👁 "):
+        # Watch topic có thể được thu thập rộng từ nguồn chính thức; khi AI lỗi,
+        # chỉ giữ nếu cụm theo dõi xuất hiện trực tiếp trong tiêu đề/mô tả.
+        topic = tag[2:].strip()
+        text = it["title"] + " " + it.get("desc", "")
+        return bool(topic) and keyword_match(topic, text)
     if tag in REGION_TAGS:      # nhóm khu vực: AI không chấm được thì bỏ, thà sót còn hơn tràn tin rác
         return False
     if not tag.startswith("🔎 "):
@@ -4895,7 +4904,8 @@ def drop_irrelevant(entries, review_candidates=None):
     review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
-             and not strong_match(t, it) and not hard_official(it)
+             and not strong_match(t, it)
+             and (t.startswith("👁 ") or not hard_official(it))
              and pre_decide(t, it) is None]
     if pairs:
         ok, unknown = ai_relevant(pairs)
@@ -4916,7 +4926,7 @@ def drop_irrelevant(entries, review_candidates=None):
             return pd, "pre_decide_keep" if pd else "pre_decide_drop"
         if strong_match(t, it):
             return True, "strong_keyword_match"
-        if hard_official(it):
+        if not t.startswith("👁 ") and hard_official(it):
             return True, "hard_word_official_bypass"
         if (it["id"], crit) in _relevance_pending:
             return False, "ai_low_confidence_review_hold"
