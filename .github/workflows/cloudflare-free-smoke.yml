@@ -27,7 +27,7 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
-          CF_AI_MODEL: ${{ vars.CF_AI_MODEL }}
+          CF_AI_MODEL: ${{ (vars.CF_AI_MODEL != '@cf/meta/infire-llama-3.1-8b-instruct' && vars.CF_AI_MODEL) || '@cf/openai/gpt-oss-20b' }}
         shell: python
         run: |
           import json
