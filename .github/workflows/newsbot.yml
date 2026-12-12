@@ -109,6 +109,9 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          CF_AI_MODEL: ${{ vars.CF_AI_MODEL }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
           RUN_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}

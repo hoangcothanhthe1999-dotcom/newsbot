@@ -1,6 +1,5 @@
 """Focused regressions for state safety, dispatch, and worker lifecycle."""
 import importlib
-import json
 import os
 import sys
 import threading
@@ -240,7 +239,7 @@ def test_delivery_counts_only_successes_and_sends_split_groups_independently(bot
     monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
     responses = iter([{"message_id": 1}, None, {"message_id": 3}])
     monkeypatch.setattr(bot, "send", lambda *_a, **_k: next(responses))
-    items = [(dict(id=f"i{n}", title=f"Story {n}", link=f"https://x/{n}", source="X", ts=10), {"tag"})
+    items = [({"id": f"i{n}", "title": f"Story {n}", "link": f"https://x/{n}", "source": "X", "ts": 10}, {"tag"})
              for n in range(3)]
 
     with caplog.at_level("INFO"):

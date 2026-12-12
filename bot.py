@@ -109,7 +109,7 @@ OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "").strip() or "nvidia/nem
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "").strip()      # AI dự phòng thứ tư: Cloudflare Workers AI (gói miễn phí theo ngày)
 CF_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
 CF_KEY = CF_TOKEN if (CF_ACCOUNT and CF_TOKEN) else ""
-CF_MODEL = os.environ.get("CF_AI_MODEL", "").strip() or "@cf/meta/llama-3.1-8b-instruct"
+CF_MODEL = os.environ.get("CF_AI_MODEL", "").strip() or "@cf/openai/gpt-oss-20b"
 try:
     CF_MAX_TOKENS = max(256, min(int(os.environ.get("CF_AI_MAX_TOKENS", "") or 2048), 8192))
 except ValueError:
@@ -303,7 +303,7 @@ def load_state():
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"State JSON is corrupt; refusing to start with defaults: {STATE_FILE}") from exc
     if not isinstance(st, dict):
-        raise RuntimeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")
+        raise RuntimeError(f"State JSON root must be an object; refusing to start: {STATE_FILE}")  # noqa: TRY004
     for key, expected in (("chats", dict), ("health", dict), ("items", dict), ("meta", dict),
                           ("channels", list), ("pending_summaries", list)):
         if key in st and not isinstance(st[key], expected):
@@ -3058,7 +3058,7 @@ def _openrouter_call(prompt):
         ai_set(True, f"hoạt động tốt (OpenRouter dự phòng, {OPENROUTER_MODEL})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
+        cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text)
         _orr["off_until"] = time.time() + cooldown
         log.warning("OpenRouter rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 402, 403):
@@ -3117,7 +3117,7 @@ def _cf_call(prompt):
         ai_set(True, f"hoạt động tốt (Cloudflare Workers AI dự phòng, {CF_MODEL})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=120.0, body=r.text)
+        cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text)
         _cf["off_until"] = time.time() + cooldown
         log.warning("Cloudflare Workers AI rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
@@ -3129,6 +3129,11 @@ def _cf_call(prompt):
                 "Cloudflare Workers AI từ chối quyền truy cập (HTTP 403); kiểm tra quyền Workers AI "
                 "của token và CF_ACCOUNT_ID.",
             )
+    elif r.status_code in (404, 410):
+        # Model không tồn tại/đã bị gỡ: ngừng thử trong phiên dài để tránh spam lỗi mỗi lô.
+        _cf["off_until"] = time.time() + 86400
+        log.error("Cloudflare Workers AI không còn model %s (HTTP %s); tạm ngừng 24 giờ, cập nhật CF_AI_MODEL.",
+                  CF_MODEL, r.status_code)
     else:
         log.warning("Workers AI trả lỗi %s: %s", r.status_code, r.text[:150])
         _cf["off_until"] = time.time() + 300
@@ -3162,7 +3167,7 @@ def _groq_call(prompt):
         ai_set(True, f"hoạt động tốt (Groq dự phòng, {GROQ_MODEL})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=60.0, body=r.text)
+        cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text)
         _groq["off_until"] = time.time() + cooldown
         log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
     elif r.status_code in (401, 403):
@@ -3177,7 +3182,7 @@ def _groq_call(prompt):
                 GROQ_MODEL,
             )
     elif r.status_code == 413 or r.status_code >= 500:
-        _groq["off_until"] = time.time() + (600 if r.status_code == 413 else 120)   # không gọi lại mỗi lô khi chắc chắn lỗi tiếp
+        _groq["off_until"] = time.time() + (3600 if r.status_code == 413 else 300)   # payload/lỗi máy chủ lặp lại không được retry dày
         log.warning("Groq trả lỗi %s, tạm ngừng: %s", r.status_code, r.text[:150])
     else:
         log.warning("Groq trả lỗi %s: %s", r.status_code, r.text[:150])
@@ -5776,14 +5781,14 @@ def check_alerts():
                       and now - h.get("alerted_at", 0) >= 24 * 3600)   # nguồn chính thức còn lỗi: nhắc lại mỗi 24h
             if not h.get("alerted") or repeat:
                 newly.append(u)
-    if AI["ok"] is False and "API key" in AI["status"] and not AI["notified"] \
-            and STATE.get("ai_alerted_status") != AI["status"]:
-        if send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
-             "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey"):
-            AI["notified"] = True
-            with state_lock:
-                STATE["ai_alerted_status"] = AI["status"]
-                save_state()
+    if (AI["ok"] is False and "API key" in AI["status"] and not AI["notified"]
+            and STATE.get("ai_alerted_status") != AI["status"]
+            and send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
+                     "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey")):
+        AI["notified"] = True
+        with state_lock:
+            STATE["ai_alerted_status"] = AI["status"]
+            save_state()
     if newly and send(target, source_health_alert_message(newly)):
         with state_lock:
             for u in newly:
