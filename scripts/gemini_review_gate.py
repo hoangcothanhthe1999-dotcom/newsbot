@@ -155,8 +155,11 @@ def should_run_openrouter_fallback(
     first_summary: str | None = None,
     second_summary: str | None = None,
     expected_sha: str = "",
+    prefer_free: bool = False,
 ) -> bool:
-    """Groq runs when Gemini has no definitive verdict (error, quota, or INCONCLUSIVE)."""
+    """Groq runs when Gemini has no definitive verdict (or when CI_REVIEW_PREFER_FREE skips Gemini)."""
+    if prefer_free and first_outcome == "skipped" and second_outcome == "skipped":
+        return True
     if first_outcome == "success":
         return not gemini_is_definitive(first_summary, expected_sha)
     if first_outcome != "failure":
@@ -177,10 +180,12 @@ def openrouter_should_run(
     expected_sha: str = "",
     first_summary: str | None = None,
     second_summary: str | None = None,
+    prefer_free: bool = False,
 ) -> bool:
     if not should_run_openrouter_fallback(
         first_outcome, second_outcome, quota_exhausted,
         first_summary, second_summary, expected_sha,
+        prefer_free=prefer_free,
     ):
         return False
     if groq_outcome == "failure":
@@ -203,6 +208,7 @@ def openrouter_routing_is_valid(
     expected_sha: str = "",
     first_summary: str | None = None,
     second_summary: str | None = None,
+    prefer_free: bool = False,
 ) -> bool:
     expected = openrouter_should_run(
         first_outcome,
@@ -213,6 +219,7 @@ def openrouter_routing_is_valid(
         expected_sha,
         first_summary,
         second_summary,
+        prefer_free=prefer_free,
     )
     actual = openrouter_outcome not in {"", "skipped"}
     return expected == actual
@@ -247,10 +254,12 @@ def fallback_routing_is_valid(
     first_summary: str | None = None,
     second_summary: str | None = None,
     expected_sha: str = "",
+    prefer_free: bool = False,
 ) -> bool:
     expected = should_run_openrouter_fallback(
         first_outcome, second_outcome, quota_exhausted,
         first_summary, second_summary, expected_sha,
+        prefer_free=prefer_free,
     )
     actual = fallback_outcome not in {"", "skipped"}
     return expected == actual
@@ -273,12 +282,16 @@ def main() -> None:
     quota_exhausted = (
         os.environ.get("GEMINI_QUOTA_EXHAUSTED", "").lower() == "true"
     )
+    prefer_free = (
+        os.environ.get("CI_REVIEW_PREFER_FREE", "").strip().lower() == "true"
+    )
     expected_sha = os.environ.get("EXPECTED_SHA", "").strip().lower()
     first_summary = os.environ.get("GEMINI1_SUMMARY", "")
     second_summary = os.environ.get("GEMINI2_SUMMARY", "")
     groq_routing_valid = fallback_routing_is_valid(
         first_outcome, second_outcome, quota_exhausted, third_outcome,
         first_summary, second_summary, expected_sha,
+        prefer_free=prefer_free,
     )
     groq_summary = os.environ.get("FALLBACK_SUMMARY", "")
     openrouter_routing_valid = openrouter_routing_is_valid(
@@ -291,6 +304,7 @@ def main() -> None:
         expected_sha,
         first_summary,
         second_summary,
+        prefer_free=prefer_free,
     )
     openrouter_expected = openrouter_should_run(
         first_outcome,
@@ -301,6 +315,7 @@ def main() -> None:
         expected_sha,
         first_summary,
         second_summary,
+        prefer_free=prefer_free,
     )
     cloudflare_expected = cloudflare_should_run(
         os.environ.get("CF_REVIEW_ENABLED", "").strip().lower() == "true",
@@ -405,6 +420,7 @@ def write_groq_route() -> None:
         os.environ.get("GEMINI1_SUMMARY", ""),
         os.environ.get("GEMINI2_SUMMARY", ""),
         os.environ.get("EXPECTED_SHA", "").strip().lower(),
+        prefer_free=os.environ.get("CI_REVIEW_PREFER_FREE", "").strip().lower() == "true",
     )
     output_path = os.environ.get("GITHUB_OUTPUT")
     if not output_path:
