@@ -53,14 +53,15 @@ def render_telegram_item(
         if name and name.casefold() != source.casefold() and name not in merged_names:
             merged_names.append(name)
     source_display = f"{e(source)} (+ {', '.join(e(n) for n in merged_names[:4])})" if merged_names else e(source)
-    if it.get("published_at") is None and it.get("time_basis") in ("discovered", "state_first_seen"):
-        published = "chưa xác định giờ đăng"
-    else:
-        try:
-            _dt = datetime.fromtimestamp(float(it["ts"]), tz)
-            published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago_fn(float(it['ts']))})"
-        except (KeyError, TypeError, ValueError, OverflowError, OSError):
-            published = "không rõ giờ"
+    ts_val = it.get("ts")
+    if ts_val is None and it.get("published_at") is None:
+        ts_val = it.get("first_discovered_at") or it.get("discovered_at")
+    try:
+        ts_num = float(ts_val)
+        _dt = datetime.fromtimestamp(ts_num, tz)
+        published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago_fn(ts_num)})"
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_fn(it) else ""
     sections = []
     category = _resolve_category(it, info)

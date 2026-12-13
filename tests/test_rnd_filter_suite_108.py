@@ -321,7 +321,8 @@ def test_deduplication_distinguishes_separate_econ_events_and_updates(bot_mod, m
 
 
 def test_telegram_rules_vietnamese_title_morning_moon_and_unknown_time(bot_mod, monkeypatch):
-    # 1. Undetermined publish time renders explicit label
+    # 1. Undetermined publish time falls back to bot discovery time (ts / discovered_at)
+    disc_ts = datetime(2026, 12, 13, 6, 30, tzinfo=bot_mod.VN_TZ).timestamp()
     undated = {
         "id": "undated-1",
         "title": "Original Khmer headline",
@@ -329,14 +330,16 @@ def test_telegram_rules_vietnamese_title_morning_moon_and_unknown_time(bot_mod, 
         "source": "MEF",
         "published_at": None,
         "time_basis": "discovered",
-        "ts": time.time(),
+        "discovered_at": disc_ts,
+        "ts": disc_ts,
         "desc": "",
     }
     monkeypatch.setattr(bot_mod, "item_info", lambda _it: {"title_vi": "Báo cáo nợ công Campuchia quý III/2026"})
     monkeypatch.setattr(bot_mod, "item_tier", lambda _it: 1)
     monkeypatch.setattr(bot_mod, "is_border_news", lambda _it: False)
     rendered = bot_mod.fmt_item(undated, set(), False)
-    assert "chưa xác định giờ đăng" in rendered
+    assert "chưa xác định giờ đăng" not in rendered
+    assert "6h30 (" in rendered
 
     # 2. Foreign title cannot pass Vietnamese guard
     assert bot_mod._is_vietnamese_title("សេចក្តីជូនដំណឹង") is False
