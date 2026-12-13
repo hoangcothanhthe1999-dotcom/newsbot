@@ -3520,6 +3520,62 @@ def glossary_for(text):
     return "BẢNG THUẬT NGỮ / TIẾNG LÓNG BẮT BUỘC dùng khi dịch:\n" + "\n".join(hits[:30]) + "\n\n"
 
 
+def _strip_category_accents(value):
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    stripped = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return stripped.replace("đ", "d").replace("Đ", "D")
+
+
+_NEWS_CATEGORIES = (
+    "NGOẠI GIAO",
+    "CHÍNH TRỊ",
+    "QUỐC PHÒNG",
+    "AN NINH",
+    "KINH TẾ - THƯƠNG MẠI",
+    "XÃ HỘI",
+    "PHÁP LUẬT",
+    "HẠ TẦNG - GIAO THÔNG",
+    "CHƯA PHÂN LOẠI",
+)
+_CATEGORY_DEFAULT = "CHƯA PHÂN LOẠI"
+_CATEGORY_ALIASES = {}
+for _cat in _NEWS_CATEGORIES:
+    _norm = re.sub(r"\s+", " ", _cat.strip()).upper()
+    _CATEGORY_ALIASES[_norm] = _cat
+    _CATEGORY_ALIASES[_norm.replace(" - ", "-")] = _cat
+    _plain = _strip_category_accents(_norm).upper()
+    _CATEGORY_ALIASES[_plain] = _cat
+    _CATEGORY_ALIASES[_plain.replace(" - ", "-")] = _cat
+
+
+def _normalize_category(value):
+    """Chuẩn hóa nhãn lĩnh vực về 1 trong 9 giá trị hợp lệ; không hợp lệ trả rỗng."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[\[\]]+", "", value)
+    cleaned = re.sub(r"[–—]", "-", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
+    if not cleaned:
+        return ""
+    if cleaned in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[cleaned]
+    plain = _strip_category_accents(cleaned).upper()
+    return _CATEGORY_ALIASES.get(plain, "")
+
+
+def _resolve_category(it, info=None):
+    """Lấy lĩnh vực do AI phân loại (nếu hợp lệ); thiếu căn cứ hoặc dữ liệu cũ trả CHƯA PHÂN LOẠI."""
+    try:
+        info = info or {}
+        for candidate in (info.get("category"), (it or {}).get("category")):
+            normalized = _normalize_category(candidate)
+            if normalized:
+                return normalized
+        return _CATEGORY_DEFAULT
+    except Exception:
+        return _CATEGORY_DEFAULT
+
+
 def summarize(items):
     """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
     todo = [it for it in items if it["id"] not in _summary_cache]
@@ -3549,10 +3605,13 @@ def summarize(items):
             "ngoại giao, kinh tế Việt Nam hoặc thế giới; 1 = tin vặt).\n"
             "3) Nếu tiêu đề KHÔNG phải tiếng Việt: dịch tiêu đề sang tiếng Việt vào trường title_vi; "
             "nếu đã là tiếng Việt thì để title_vi rỗng.\n"
+            "4) Phân loại lĩnh vực chính vào trường category, CHỈ chọn đúng 1 nhãn trong danh sách: "
+            "NGOẠI GIAO, CHÍNH TRỊ, QUỐC PHÒNG, AN NINH, KINH TẾ - THƯƠNG MẠI, XÃ HỘI, PHÁP LUẬT, "
+            "HẠ TẦNG - GIAO THÔNG, CHƯA PHÂN LOẠI. Nếu không đủ căn cứ thì chọn CHƯA PHÂN LOẠI, không suy đoán.\n"
             "Chỉ tóm tắt từ phần nội dung nguồn được cung cấp; không suy luận từ tiêu đề hoặc tự điền chi tiết còn thiếu. "
             "Nếu dữ liệu không đủ, trả summary rỗng.\n"
             "Hiểu đúng ngữ cảnh quân sự / chính trị, chú ý tiếng lóng của báo chí từng nước.\n"
-            'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": ""}, ...]\n\n'
+            'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI"}, ...]\n\n'
             + "\n\n".join(parts)
         )
         data = ai_json(gemini(prompt))
@@ -3560,10 +3619,15 @@ def summarize(items):
             for d in data or []:
                 n = int(d.get("i", 0))
                 if 1 <= n <= len(chunk):
-                    _summary_cache[chunk[n - 1][0]["id"]] = {
+                    entry = {
                         "summary": str(d.get("summary", "")).strip(),
                         "hot": int(d.get("hot", 0) or 0),
-                        "title_vi": str(d.get("title_vi", "") or "").strip()}
+                        "title_vi": str(d.get("title_vi", "") or "").strip(),
+                    }
+                    category = _normalize_category(d.get("category"))
+                    if category:
+                        entry["category"] = category
+                    _summary_cache[chunk[n - 1][0]["id"]] = entry
         except Exception as e:
             log.warning("Không đọc được JSON từ Gemini: %s", e)
 
@@ -3786,6 +3850,9 @@ def ai_relevant(pairs):
                  "giải tán Quốc hội, tổng tuyển cử, từ chức/bổ nhiệm Thủ tướng, thay đổi liên minh cầm quyền hoặc cải tổ nội các cấp cao "
                  "=> CÓ khi có tiến trình hoặc kết quả được xác nhận, dù bài không nhắc Campuchia; không giữ tin đồn, ý kiến cá nhân, "
                  "hoạt động nghị viện thường lệ hay chính trị địa phương không có diễn biến cấp quốc gia.\n"
+                 "- Tin quốc tế thuần túy (kể cả do báo Campuchia .kh đăng lại) về các nước ngoài khu vực như Mỹ, Cuba, Nga, Ukraine, "
+                 "Trung Đông, châu Âu… mà KHÔNG nhắc Campuchia, Thái Lan hay tác động trực tiếp tới Đông Nam Á => KHÔNG, kể cả khi có từ "
+                 "'quân sự', 'tổng thống' hay 'trừng phạt'.\n"
                 "- NGOẠI LỆ: số liệu thống kê TOÀN QUỐC đã công bố của Campuchia về lượng khách quốc tế cả nước theo kỳ (vd tháng/quý/10 tháng, tăng/giảm %) => CÓ (Boss 01/12). Lượt khách một địa điểm hoặc một mùa (vd Angkor Wat), quảng bá điểm đến, lễ hội, roadshow du lịch vẫn KHÔNG.\n"
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
@@ -4681,6 +4748,21 @@ def is_clear_non_news_noise(it):
 
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
+_INTL_NEWS_PATH_RE = re.compile(
+    r"/(?:internationalnews|international-news|world-news|worldnews|world|global-news)/",
+    re.IGNORECASE,
+)
+_REGIONAL_RELEVANCE_MARKERS = tuple(_KH_WORDS) + (
+    "cambodian", "funan techo", "ream", "preah vihear", "siem reap", "sihanoukville",
+    "ភ្នំពេញ", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "ខ្មែរ",
+    "thailand", "thái lan", "ថៃ", "ไทย", "泰国", "bangkok", "បាងកក",
+    "asean", "អាស៊ាន", "อาเซียน", "东盟",
+    "mekong", "មេគង្គ", "แม่น้ำโขง", "湄公河",
+    "vietnam", "vietnamese", "việt nam", "វៀតណាម", "เวียดนาม", "越南",
+    "laos", "លាវ", "ឡាវ", "ลาว", "老挝",
+    "south china sea", "biển đông", "សមុទ្រចិនខាងត្បូង", "南海",
+    "myanmar", "មីយ៉ាន់ម៉ា", "เมียนมา", "缅甸",
+)
 
 
 def is_image_only_item(it):
@@ -4694,11 +4776,27 @@ def _strip_publisher_suffix(title):
     return re.sub(r"\s+(?:-|\|)\s+[^-|]{2,60}$", "", str(title or "")).strip()
 
 
+def is_pure_international_news(it):
+    """Tin nằm ở chuyên mục quốc tế (/internationalnews/, /world/...) và không nhắc Campuchia hay khu vực."""
+    link = str(it.get("real_link") or it.get("link") or "").strip()
+    if not link:
+        return False
+    path = urlparse(link).path or link
+    if not _INTL_NEWS_PATH_RE.search(path):
+        return False
+    text = _cambo_text(it)
+    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS):
+        return False
+    return re.search(r"\bthai(?:s)?\b", text) is None
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
+    if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
+        return False        # 13/12: Fresh News /internationalnews/ (Trump-Cuba) không nhắc Campuchia/khu vực
     if tag != CAMBO_TAG:
         return None
     if is_out_of_scope_cambo_content(it):
@@ -5504,7 +5602,7 @@ def annotate_events(items):
 
 def item_info(it):
     info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
-    info.update({k: it[k] for k in ("summary", "hot") if it.get(k) not in (None, "")})
+    info.update({k: it[k] for k in ("summary", "hot", "category") if it.get(k) not in (None, "")})
     info.update(_summary_cache.get(it["id"], {}) or {})
     if it.get("title_vi"):
         info["title_vi"] = it["title_vi"]
@@ -5533,7 +5631,7 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Render publication time, publisher, title, and original link."""
+    """Render category, publication time, publisher, title, optional summary, and original link."""
     e = html.escape
     info = item_info(it)
     title = str(info.get("title_vi") or "").strip()
@@ -5551,7 +5649,7 @@ def fmt_item(it, tags, want_summary):
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
+    header_lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
     # Chỉ dùng timestamp do nguồn cung cấp; ts có thể là lúc bot phát hiện bài.
     source_time = ""
     published_at = it.get("published_at")
@@ -5573,18 +5671,21 @@ def fmt_item(it, tags, want_summary):
             dt = datetime.fromtimestamp(float(parsed["ts"]), VN_TZ)
             source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
     if source_time:
-        lines.append(source_time)
-    if want_summary:
-        summary = str(info.get("summary") or "").strip()
-        if summary:
-            lines.append(f"📝 Tóm tắt: {e(summary[:900])}")
+        header_lines.append(source_time)
     pub_date = _item_pub_date(it)
     if pub_date and _event_cache.get(it.get("id")):
         event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
         if event_line:
-            lines.append(e(event_line))
-    lines.append(e(link))
-    return "\n".join(lines)
+            header_lines.append(e(event_line))
+    sections = [e(_resolve_category(it, info)), "\n".join(header_lines)]
+    if want_summary:
+        summary = str(info.get("summary") or "").strip()
+        if summary:
+            sections.append(f"Tóm tắt: {e(summary[:900])}")
+        else:
+            sections.append("Tóm tắt: Chưa đủ thông tin để tóm tắt.")
+    sections.append(e(link))
+    return "\n\n".join(sections)
 
 
 def format_item_batch_groups_marked(entries, limit=3600, night=False, want_summary=False):
@@ -5682,6 +5783,7 @@ def store_item(it, cid=None, tags=None):
             "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
+            "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
 
 
@@ -6188,8 +6290,12 @@ def process_pending_summaries():
     completed = set()
     for p in batch:
         if _summary_cache.get(p["it"]["id"], {}).get("summary"):
+            to = news_target(p["cid"])
+            if not to:
+                _alert_missing_news_group()
+                continue
             try:
-                edited = edit(news_target(p["cid"]), p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
+                edited = edit(to, p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
             except Exception:
                 log.exception("Summary edit failed")
                 edited = None
@@ -6535,6 +6641,9 @@ def queue_deferred_entries(cs, entries, now):
             queued_item["summary"] = str(summary)[:900]
         if cached.get("hot") or stored.get("hot"):
             queued_item["hot"] = cached.get("hot") or stored.get("hot")
+        category = _normalize_category(cached.get("category") or stored.get("category"))
+        if category:
+            queued_item["category"] = category
         pending[item_id] = {
             "item": queued_item,
             "tags": sorted(set(tags or [])),
@@ -6675,6 +6784,10 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
         save_state()
         return
     to = news_target(cid)
+    if not to:
+        log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi hàng đợi buổi sáng vào chat cá nhân.", cid)
+        _alert_missing_news_group()
+        return
     sendable = []
     for it, tags in entries:
         if claim_send(cs, it):
@@ -6756,16 +6869,38 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
     save_state()
 
 
+_missing_news_group_alerted = False
+
+
+def _alert_missing_news_group():
+    """Cảnh báo riêng cho chủ bot (tối đa 1 lần/phiên) khi thiếu NEWS_CHAT_ID trên Actions."""
+    global _missing_news_group_alerted
+    if _missing_news_group_alerted:
+        return
+    _missing_news_group_alerted = True
+    target = _owner_target()
+    if target:
+        send(target, "⚠️ Thiếu cấu hình NEWS_CHAT_ID: tạm dừng gửi tin tức để tránh gửi nhầm vào chat cá nhân.", silent=False)
+
+
 def news_target(cid):
     """Nơi gửi TIN của chat cid. Chỉ tin của chủ bot được chuyển vào NEWS_CHAT_ID; lệnh và cảnh báo vẫn ở chat riêng,
-    sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ."""
-    if NEWS_CHAT_ID and str(cid) == str(_owner_target()):
-        return NEWS_CHAT_ID
+    sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ.
+    Trên GitHub Actions (IS_ACTIONS), nếu thiếu NEWS_CHAT_ID cho chủ bot thì trả về None thay vì âm thầm gửi vào chat riêng."""
+    if str(cid) == str(_owner_target()):
+        if NEWS_CHAT_ID:
+            return NEWS_CHAT_ID
+        if IS_ACTIONS:
+            return None
     return cid
 
 
 def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     to = news_target(cid)
+    if not to:
+        log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi tin vào chat cá nhân.", cid)
+        _alert_missing_news_group()
+        return
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
     translation_pending = cs.setdefault("translation_pending", {})
