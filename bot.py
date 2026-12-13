@@ -32,6 +32,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import economic_audit
 import gdce_stats
+import wb_news
 from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from sources import TOPICS
 
@@ -841,7 +842,7 @@ def health(url):
                                                 "alerted_at": 0})
 
 
-def mark_ok(url, item_count=None):
+def mark_ok(url, item_count=None, last_published_item=None):
     with state_lock:
         h = health(url)
         now = time.time()
@@ -849,6 +850,8 @@ def mark_ok(url, item_count=None):
                  last_status="ok", last_note="", first_err="", first_err_at=0, alerted_at=0)
         if item_count is not None:
             h["last_items"] = max(0, int(item_count))
+        if last_published_item is not None:
+            h["last_published_item"] = last_published_item
         h["ok"] = h.get("ok", 0) + 1
 
 
@@ -880,8 +883,8 @@ def mark_fail(url, err, retry_after=None):
             h["first_err_at"] = h["since"]
         # lùi dần: 5, 10, 20, 40 phút … tối đa 6 giờ – không gõ cửa liên tục khi bị từ chối
         cap = 6 * 3600
-        if _is_critical_source(url) and not _is_deliberate_block(h["err"]):
-            cap = 3600   # nguồn chính thức lỗi tạm (timeout/5xx): thử lại ít nhất mỗi giờ
+        if (_is_critical_source(url) or _sk(url) == "gdelt:cambodia") and not _is_deliberate_block(h["err"]):
+            cap = 3600   # nguồn chính thức / discovery lỗi tạm (timeout/5xx): thử lại ít nhất mỗi giờ
         wait = min(cap, 300 * 2 ** (h["fail"] - 1))
         if retry_after:
             wait = max(wait, retry_after)
@@ -1366,6 +1369,20 @@ def fetch_source(home, name=""):
             items = cache.get("items", [])
         _feed_cache[key] = {"items": items, "at": time.time()}
         return items
+    if wb_news.is_wb_api(home):
+        # API JSON công khai của World Bank cho Campuchia: có timestamp UTC chính xác (lnchdt)
+        try:
+            items = wb_news.fetch_items(robots_get, url=home, source_name=name or "Ngân hàng Thế giới – Campuchia (API)")
+            latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
+            mark_ok(key, item_count=len(items), last_published_item=latest_pub)
+            stat_src(key, items=items)
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
     res = resolve_source(home)
     try:
         if res["type"] == "rss":
@@ -1610,6 +1627,14 @@ def source_health_snapshot():
         if child_issues and proxy_parent["status"] in ("healthy", "no_new_items"):
             proxy_parent["status"] = "degraded"
     return sorted(rows, key=lambda row: (row["kind"], row["key"]))
+
+
+def source_intelligence_report():
+    """Báo cáo sức khỏe & truy nguyên nguồn theo chuẩn R&D-02 (16 trường, 6 trạng thái)."""
+    import source_intelligence
+    with state_lock:
+        health_copy = {k: dict(v) for k, v in STATE.get("health", {}).items()}
+    return source_intelligence.build_health_report(health_copy)
 
 
 APPS_PROXY_URL = os.environ.get("APPS_PROXY_URL", "").strip()   # web app Apps Script "đọc hộ" (IP của Google) cho các trang chặn IP máy chủ Actions
@@ -1943,9 +1968,13 @@ def fetch_many(urls, prefer_cache=0):
         c = _feed_cache.get(u)
         if prefer_cache and c and time.time() - c.get("at", 0) < prefer_cache:
             return c.get("items", [])
-        if u == "gdelt:cambodia":
-            return fetch_global_discovery(u)
-        return fetch_feed(u)
+        try:
+            if u == "gdelt:cambodia":
+                return fetch_global_discovery(u)
+            return fetch_feed(u)
+        except Exception as exc:
+            log.warning("Lỗi không mong muốn khi thu thập %s: %s", _sk(u), _redact(exc))
+            return []
     with ThreadPoolExecutor(max_workers=24) as ex:
         for url, items in zip(urls, ex.map(get, urls)):
             out[url] = items
@@ -5303,6 +5332,8 @@ def drop_irrelevant(entries, review_candidates=None):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         if is_calendar_only_title(it):
             return False, "calendar_only_title"
+        if is_clear_non_news_noise(it):
+            return False, "clear_non_news_noise"
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
@@ -5360,13 +5391,21 @@ def drop_irrelevant(entries, review_candidates=None):
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
-            if review_candidates is not None and any(
+            if review_candidates is not None and (
+                any(
                     reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
-                                "ai_low_confidence_review_hold")
-                    for _, reason in res.values()):
+                               "ai_low_confidence_review_hold")
+                    for _, reason in res.values()
+                )
+                or (
+                    why[it["id"]] == "ai_irrelevant_lowconf"
+                    and is_priority_economic_item(it)
+                    and (it.get("official") or domain_in(it.get("domain") or domain_of(it.get("link", "")), OFFICIAL_SOURCE_DOMAINS))
+                )
+            ):
                 positive_low_confidence = any(
                     reason == "ai_low_confidence_review_hold" for _, reason in res.values()
-                )
+                ) or why[it["id"]] == "ai_irrelevant_lowconf"
                 review_candidates.append((it, set(tags), positive_low_confidence))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:

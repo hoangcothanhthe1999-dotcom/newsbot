@@ -368,6 +368,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     # ADB Cambodia page trả HTTP 403 trên runner; dùng RSS News Releases chính thức của ADB (feedburner).
     {"name": "ADB – thông cáo và tin tức (RSS)", "url": "https://feeds.feedburner.com/adb_news"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
+    {"name": "Ngân hàng Thế giới – Campuchia (API)", "url": "https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10", "no_rss_redirect": True},
     # Các đầu mối quốc tế có giá trị đã xuất hiện trong bộ sự kiện đối chứng; fetcher vẫn phải tự kiểm tra robots.
     {"name": "GDCE – Cổng thống kê thương mại quốc tế", "url": "https://stats.customs.gov.kh/en"},
     {"name": "IMF – Campuchia", "url": "https://www.imf.org/en/Countries/KHM", "no_rss_redirect": True},
@@ -375,7 +376,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Tổ chức Quốc tế Pháp ngữ (OIF)", "url": "https://www.francophonie.org/"},
     {"name": "Thủ tướng Canada – RSS tin tức", "url": "https://pm.gc.ca/en/news.rss"},
 ]
-OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "aiib.org", "data.mef.gov.kh", "stats.customs.gov.kh", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org", "elysee.fr", "francophonie.org", "pm.gc.ca"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
+OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "aiib.org", "data.mef.gov.kh", "stats.customs.gov.kh", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org", "search.worldbank.org", "elysee.fr", "francophonie.org", "pm.gc.ca"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
 MAINSTREAM_KH = ["freshnewsasia.com", "freshnews.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com",
                  "kohsantepheapdaily.com.kh", "postkhmer.com", "cnc.com.kh", "khmertimeskh.com",
                  "phnompenhpost.com", "cambodianess.com", "cambojanews.com", "kiripost.com", "tvk.gov.kh",
