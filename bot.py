@@ -3622,10 +3622,12 @@ def summarize(items):
             "phải nêu rõ ngày cụ thể trong phần tóm tắt (ví dụ: 'Vào ngày 11/12/2026, ...'). "
             "Nếu nội dung nguồn KHÔNG nói về thời gian diễn ra sự kiện thì KHÔNG viết thời gian vào phần tóm tắt; "
             "tuyệt đối không dùng các cụm mơ hồ như 'Vào thời điểm hiện tại', 'hiện tại', 'mới đây'. "
-            "Chỉ dùng thông tin có trong bài, không suy đoán. Bài tiếng nước ngoài (Anh, Khmer, Thái, "
+            "TUYỆT ĐỐI KHÔNG SUY DIỄN: chỉ dùng thông tin có trực tiếp trong bài, không tự thêm bối cảnh, "
+            "không tự ghép hay đoán ngày tháng/số liệu; nếu bài không ghi rõ tên quốc gia thì KHÔNG tự thêm tên nước "
+            "(ví dụ chỉ ghi 'Tổng cục Thuế', không tự thêm 'Việt Nam' hay quốc gia khác). Bài tiếng nước ngoài (Anh, Khmer, Thái, "
             "Trung…) thì dịch sang tiếng Việt.\n"
             "2) Chấm điểm 'hot' từ 1 đến 5 (5 = sự kiện lớn, nóng, ảnh hưởng rộng tới chính trị, "
-            "ngoại giao, kinh tế Việt Nam hoặc thế giới; 1 = tin vặt).\n"
+            "ngoại giao, kinh tế tầm quốc gia hoặc khu vực; 1 = tin vặt).\n"
             "3) Nếu tiêu đề KHÔNG phải tiếng Việt: dịch tiêu đề sang tiếng Việt vào trường title_vi; "
             "nếu đã là tiếng Việt thì để title_vi rỗng.\n"
             "4) Phân loại lĩnh vực chính vào trường category, CHỈ chọn đúng 1 nhãn trong danh sách: "
@@ -3851,9 +3853,12 @@ def ai_relevant(pairs):
                      + (f" | Trang nguồn nước ngoài: {_untrusted(it.get('domain', ''), 60)}" if it.get("domain") and not str(it["domain"]).endswith(".kh") else "")
                      for n, (it, kw) in enumerate(chunk, 1)]
             prompt = (
-                "Người dùng đang theo dõi tin tức theo từ khoá hoặc chủ đề. Với mỗi bài dưới đây, cho biết bài "
-                "có THỰC SỰ liên quan tới chủ đề / nhân vật / sự việc đang theo dõi không. Người dùng KHÔNG muốn bị sót tin, "
-                "nên chỉ trả KHÔNG khi bài RÕ RÀNG nói chuyện khác:\n"
+                "Người dùng đang theo dõi tin tức theo từ khoá hoặc chủ đề. LỌC TIN THẬT KỸ: trên MỌI chủ đề, chỉ giữ các tin "
+                "THỰC SỰ QUAN TRỌNG, có tác động vĩ mô / tầm quốc gia (chính sách, luật, sắc lệnh, kinh tế vĩ mô, tài chính – "
+                "thương mại quốc gia, đối ngoại cấp cao, an ninh – quốc phòng, hạ tầng trọng điểm) HOẶC các dự án quy mô lớn "
+                "ở địa phương, đặc biệt là dự án có vốn đầu tư nước ngoài (FDI) lớn. "
+                "Tuyệt đối không suy diễn ngoài văn bản. Trả KHÔNG khi bài thuộc tin nhỏ lẻ, thủ tục hành chính định kỳ "
+                "(nhắc hạn nộp thuế/hồ sơ hàng tháng, hướng dẫn nghiệp vụ), sự vụ địa phương nhỏ hoặc nói chuyện khác:\n"
                 "- Chỉ nhắc qua tên nước / địa danh / người nhưng nội dung chính hoàn toàn là chuyện khác (vd đang theo "
                 "dõi xung đột biên giới mà bài là showbiz, tội phạm vặt, du lịch) => KHÔNG.\n"
                 "- Trùng chữ khác nghĩa (vd 'Vịnh Thái Lan' khi theo dõi nước Thái Lan; tên người trùng nước Đức) => KHÔNG.\n"
@@ -3879,7 +3884,8 @@ def ai_relevant(pairs):
                 "- NGOẠI LỆ: số liệu thống kê TOÀN QUỐC đã công bố của Campuchia về lượng khách quốc tế cả nước theo kỳ (vd tháng/quý/10 tháng, tăng/giảm %) => CÓ (Boss 01/12). Lượt khách một địa điểm hoặc một mùa (vd Angkor Wat), quảng bá điểm đến, lễ hội, roadshow du lịch vẫn KHÔNG.\n"
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
-                "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN => KHÔNG, "
+                "tội phạm địa phương / thể thao / từ thiện / tôn giáo, không phải tin cấp quốc gia thuộc các mảng CẦN "
+                "(trừ các dự án quy mô lớn ở địa phương, đặc biệt là dự án có vốn đầu tư nước ngoài / FDI lớn) => KHÔNG, "
                 "kể cả khi không chắc. Tin dịch vụ y tế tư nhân, nền tảng số y tế, quảng bá dịch vụ/bệnh viện/phòng khám cũng là tin y tế và phải loại. "
                 "Tin dự lễ ra mắt sản phẩm hoặc quảng bá thương hiệu của doanh nghiệp chỉ vì quan chức tham dự/phát biểu xã giao => KHÔNG; "
                 "chỉ giữ nếu có kết quả thực chất như thỏa thuận thương mại/xuất khẩu/đầu tư, dự án sản xuất quy mô lớn hoặc chính sách cấp quốc gia. "
@@ -4380,9 +4386,15 @@ PROVINCIAL_EVENT_SUBSTANCE_MARKERS = (
 )
 ROUTINE_TAX_COMPLIANCE_MARKERS = (
     "monthly tax return", "monthly tax filing", "monthly tax payment",
+    "monthly tax declaration", "filing of monthly tax", "payment of monthly tax",
+    "declaration and payment of monthly tax", "tax filing and payment",
     "tax return deadline", "deadline for monthly tax",
+    "khai thuế và thanh toán thuế hàng tháng", "nộp hồ sơ khai thuế và thanh toán thuế",
+    "kê khai thuế hàng tháng", "nộp thuế hàng tháng",
     "បង់ពន្ធប្រចាំខែ", "ដាក់លិខិតប្រកាសពន្ធប្រចាំខែ",
-    "ការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែ",
+    "ការដាក់លិខិតប្រកាសនិងបង់ពន្ធប្រចាំខែ", "ប្រកាសពន្ធប្រចាំខែ",
+    "ប្រកាសនិងបង់ពន្ធប្រចាំខែ", "ប្រកាស និងបង់ពន្ធប្រចាំខែ",
+    "ការបង់ពន្ធប្រចាំខែ", "លិខិតប្រកាសពន្ធប្រចាំខែ", "ពន្ធប្រចាំខែ",
 )
 TAX_POLICY_EXCEPTIONS = (
     "new tax rate", "tax reform", "new tax law", "tax policy",
@@ -4814,13 +4826,19 @@ def is_pure_international_news(it):
 
 
 def pre_decide(tag, it):
-    """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
+    """Chủ đề Campuchia & nhóm khu vực: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
         return False        # 13/12: Fresh News /internationalnews/ (Trump-Cuba) không nhắc Campuchia/khu vực
     if tag != CAMBO_TAG:
+        if tag in REGION_TAGS and (
+            is_out_of_scope_cambo_content(it) or is_greeting_only(it)
+            or is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
+            or is_routine_scam_enforcement(it)
+        ):
+            return False
         return None
     if is_out_of_scope_cambo_content(it):
         return False
