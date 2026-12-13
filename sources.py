@@ -28,9 +28,7 @@ TOPICS = {
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
         # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
-                           "https://www.straitstimes.com/news/asia/rss.xml",
-                           # MBC Gangwon Yeongdong – kênh tin chính thức, RSS YouTube theo channel ID xác minh.
-                           "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"],
+                           "https://www.straitstimes.com/news/asia/rss.xml"],
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
                    "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",

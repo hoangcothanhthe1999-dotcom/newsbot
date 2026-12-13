@@ -62,8 +62,9 @@ def test_global_domain_denylist_is_removed_and_reputation_metadata_is_non_blocki
 
 def test_mbc_youtube_feed_passes_topic_filter_and_event_dedupe_still_works(bot, monkeypatch):
     now = 1_800_000_000
-    feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"
-    assert feed in sources.TOPICS["campuchia"]["filtered_feeds"]
+    yt_feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCvB3ZkjUpbYsHXYr6z0WSQA"
+    assert yt_feed not in sources.TOPICS["campuchia"]["filtered_feeds"]
+    feed = sources.TOPICS["campuchia"]["filtered_feeds"][0]
     assert "캄보디아" in sources.TOPICS["campuchia"]["filter"]
 
     story = {
