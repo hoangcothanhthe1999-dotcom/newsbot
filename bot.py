@@ -3814,11 +3814,16 @@ def _comment_history_context(chunk_items, max_items=12, days=45):
                 query_tokens |= title_tokens(field)
     if not query_tokens:
         return ""
-    cutoff = time.time() - days * 86400
+    now_ts = time.time()
+    cutoff = now_ts - days * 86400
+    cutoff_48h = now_ts - 48 * 3600
+    cutoff_72h = now_ts - 72 * 3600
     with state_lock:
         stored_items = list((STATE.get("items") or {}).values())
     min_overlap = 1 if len(query_tokens) <= 3 else 2
     scored = []
+    count_48h = 0
+    count_72h = 0
     for past in stored_items:
         if not isinstance(past, dict):
             continue
@@ -3839,10 +3844,19 @@ def _comment_history_context(chunk_items, max_items=12, days=45):
         overlap = len(query_tokens & past_tokens)
         if overlap >= min_overlap:
             scored.append((overlap, ts_num, past))
+            if ts_num >= cutoff_48h:
+                count_48h += 1
+            if ts_num >= cutoff_72h:
+                count_72h += 1
     if not scored:
         return ""
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     lines = []
+    if count_48h >= 2 or count_72h >= 3:
+        lines.append(
+            f"TÍN HIỆU TẦN SUẤT: Đã có {count_48h} tin liên quan trong 48h qua "
+            f"({count_72h} tin trong 72h qua) — nếu mật độ tăng dày bất thường, hãy nhấn mạnh mức độ leo thang trong 'comment'."
+        )
     for _, ts_num, past in scored[:max_items]:
         date_str = ""
         if ts_num:
@@ -3887,8 +3901,21 @@ def summarize(items):
             dom = str(it.get("domain") or domain_of(str(it.get("real_link") or it.get("link") or ""))).strip()
             country_ctx = _source_country_context(it)
             dom_line = f" | Domain: {dom}" if dom else ""
+            merged_block = ""
+            merged_sources = it.get("_merged_sources") or []
+            if merged_sources:
+                m_lines = []
+                for ms in merged_sources[:4]:
+                    if not isinstance(ms, dict):
+                        continue
+                    ms_src = _untrusted(ms.get("source") or "?", 60)
+                    ms_title = _untrusted(ms.get("title") or "", 160)
+                    ms_desc = _untrusted(ms.get("desc") or "", 160)
+                    m_lines.append(f"- {ms_src}: {ms_title}" + (f" — {ms_desc}" if ms_desc else ""))
+                if m_lines:
+                    merged_block = "\nĐA NGUỒN CÙNG ĐƯA TIN:\n" + "\n".join(m_lines)
             parts.append(
-                f"### BÀI {n}\nNguồn: {it['source']}{dom_line} | Quốc gia/tổ chức nguồn: {country_ctx}{pub_line}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}"
+                f"### BÀI {n}\nNguồn: {it['source']}{dom_line} | Quốc gia/tổ chức nguồn: {country_ctx}{pub_line}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}{merged_block}"
             )
         history_ctx = _comment_history_context([it for it, _ in chunk])
         prompt = ai_pipeline.build_summarize_prompt(glossary_for(" ".join(parts)), parts, history_context=history_ctx)
@@ -4701,7 +4728,17 @@ def ai_dedupe(entries, sent_titles):
                 if ref_kind == "A":
                     dup_of[it["id"]] = a_list[ref_index - 1]
                 else:
-                    dup_of[it["id"]] = chunk[ref_index - 1][0]["title"]
+                    keeper_item = chunk[ref_index - 1][0]
+                    dup_of[it["id"]] = keeper_item["title"]
+                    merged = keeper_item.setdefault("_merged_sources", [])
+                    src_name = str(it.get("source") or "").strip()
+                    if src_name and src_name.casefold() != str(keeper_item.get("source") or "").strip().casefold():
+                        if not any(str(m.get("source") or "").casefold() == src_name.casefold() for m in merged):
+                            merged.append({
+                                "source": src_name,
+                                "title": str(it.get("title") or "")[:200],
+                                "desc": str(it.get("desc") or "")[:200],
+                            })
                 dropped.append(it)
             else:
                 kept.append((it, tags))
@@ -4877,6 +4914,11 @@ def annotate_events(items):
 def item_info(it):
     info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
     info.update({k: it[k] for k in ("summary", "comment", "hot", "category") if it.get(k) not in (None, "")})
+    if it.get("_merged_sources"):
+        info["merged_sources"] = [
+            m.get("source") for m in it["_merged_sources"]
+            if isinstance(m, dict) and m.get("source")
+        ]
     info.update(_summary_cache.get(it["id"], {}) or {})
     if it.get("title_vi"):
         info["title_vi"] = it["title_vi"]
@@ -5003,6 +5045,7 @@ def store_item(it, cid=None, tags=None):
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""),
             "comment": info.get("comment") or old.get("comment", ""),
+            "merged_sources": info.get("merged_sources") or old.get("merged_sources") or [],
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
@@ -5210,6 +5253,90 @@ EXPORT_KB = {"inline_keyboard": [[{"text": "📅 Hôm nay", "callback_data": "xl
                                   {"text": "⭐ Tin đã lưu", "callback_data": "xl:saved"}]]}
 
 
+def _query_state_items(query: str, days: int = 45, limit: int = 10) -> list[dict]:
+    """Tìm các tin liên quan trong STATE['items'] theo token và chuỗi con để dùng cho /hoi, /sukien."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    q_tokens = title_tokens(q)
+    q_lower = q.casefold()
+    cutoff = time.time() - days * 86400
+    with state_lock:
+        stored = list((STATE.get("items") or {}).values())
+    scored = []
+    for it in stored:
+        if not isinstance(it, dict):
+            continue
+        ts_val = it.get("ts") or it.get("stored") or 0
+        try:
+            ts_num = float(ts_val)
+        except (TypeError, ValueError):
+            ts_num = 0.0
+        if ts_num and ts_num < cutoff:
+            continue
+        title = str(it.get("title_vi") or it.get("title") or "")
+        summary = str(it.get("summary") or "")
+        blob = f"{title} {summary}".casefold()
+        substr_hit = 1 if q_lower in blob else 0
+        it_tokens = title_tokens(title) | title_tokens(summary[:200])
+        overlap = len(q_tokens & it_tokens) if q_tokens else 0
+        if substr_hit or overlap >= (1 if len(q_tokens) <= 2 else 2):
+            scored.append((substr_hit, overlap, ts_num, it))
+    scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    return [row[3] for row in scored[:limit]]
+
+
+def _answer_from_state_items(cmd: str, arg: str) -> str:
+    """Fallback trả lời /hoi và /sukien trực tiếp từ STATE['items'] khi chưa bật NEWSBOT_INTELLIGENCE_DB."""
+    if not arg:
+        return "Cú pháp: /sukien &lt;từ khóa&gt;" if cmd == "/sukien" else "Cú pháp: /hoi &lt;câu hỏi&gt;"
+    days = 60 if cmd == "/sukien" else 45
+    hits = _query_state_items(arg, days=days, limit=8 if cmd == "/sukien" else 12)
+    if not hits:
+        return f"Chưa tìm thấy tin nào trong {days} ngày gần đây liên quan tới «{html.escape(arg)}»."
+    if cmd == "/sukien":
+        ordered = sorted(hits, key=lambda x: float(x.get("ts") or x.get("stored") or 0))
+        lines = [f"<b>Dòng thời gian sự kiện: {html.escape(arg)}</b>"]
+        for it in ordered:
+            ts_num = float(it.get("ts") or it.get("stored") or 0)
+            date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
+            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
+            summary = html.escape(str(it.get("summary") or "")[:140])
+            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
+            line = f"• <b>[{date_str}]</b> {title}"
+            if summary:
+                line += f" — {summary}"
+            if link:
+                line += f"\n  {link}"
+            lines.append(line)
+        return "\n".join(lines)[:3800]
+    if ai_available():
+        ctx_lines = []
+        for idx, it in enumerate(hits, 1):
+            ts_num = float(it.get("ts") or it.get("stored") or 0)
+            date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
+            title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
+            summary = _untrusted(it.get("summary") or "", 220)
+            src = _untrusted(it.get("source") or "", 60)
+            ctx_lines.append(f"{idx}. [{date_str}] ({src}) {title}" + (f" — {summary}" if summary else ""))
+        prompt = (
+            "Bạn là trợ lý phân tích tin tức. Dựa CHỈ vào danh sách tin đã lưu dưới đây để trả lời câu hỏi ngắn gọn bằng tiếng Việt "
+            "(nêu rõ ngày, nguồn nếu có; không tự bịa dữ kiện ngoài danh sách):\n\n"
+            + f"CÂU HỎI: {_untrusted(arg, 300)}\n\nKHO TIN ĐÃ LƯU:\n"
+            + "\n".join(ctx_lines)
+        )
+        ans = str(gemini(prompt) or "").strip()
+        if ans:
+            return html.escape(ans)[:3800]
+    lines = [f"<b>Các tin liên quan tới «{html.escape(arg)}»:</b>"]
+    for it in hits[:6]:
+        ts_num = float(it.get("ts") or it.get("stored") or 0)
+        date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
+        title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
+        lines.append(f"• [{date_str}] {title}")
+    return "\n".join(lines)[:3800]
+
+
 def handle_message(msg):
     """Nhận lệnh bật/tắt bot và quản lý các chủ đề theo dõi tạm thời."""
     cid = msg["chat"]["id"]
@@ -5299,10 +5426,13 @@ def handle_message(msg):
         WAKE.set()
     elif cmd in ("/hoi", "/chuthe", "/canhbao", "/sukien", "/baocao"):
         db_path = os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip()
-        if not db_path:
-            send(cid, "Kho tri thức OSINT (NEWSBOT_INTELLIGENCE_DB) chưa được bật trên phiên này.")
-            return
         arg = " ".join(text.split()[1:]).strip()
+        if not db_path:
+            if cmd in ("/hoi", "/sukien"):
+                send(cid, _answer_from_state_items(cmd, arg))
+            else:
+                send(cid, "Kho tri thức OSINT (NEWSBOT_INTELLIGENCE_DB) chưa được bật trên phiên này.")
+            return
         try:
             import early_warning
             import entity_graph
@@ -6725,12 +6855,88 @@ def error_alert():
                  "Boss kiểm tra tab Actions của kho newsbot giúp.")
 
 
+def daily_briefing(now=None):
+    """Tự động gửi bản tin tổng hợp nổi bật trong ngày lúc 16:00 giờ VN (mỗi ngày 1 lần)."""
+    now = now or datetime.now(VN_TZ)
+    tag = now.strftime("%Y-%m-%d")
+    if not (16 <= now.hour < 20) or STATE.get("briefing_day") == tag:
+        return False
+    active_chats = []
+    for cid in list(STATE.get("chats") or {}):
+        cs = chat_state(cid)
+        if not cs.get("paused") and not cs.get("revoked"):
+            active_chats.append(cid)
+    if not active_chats:
+        return False
+    now_ts = now.timestamp()
+    cutoff = now_ts - 86400
+    with state_lock:
+        stored = list((STATE.get("items") or {}).values())
+    recent = []
+    for it in stored:
+        if not isinstance(it, dict):
+            continue
+        ts_val = it.get("ts") or it.get("stored") or 0
+        try:
+            ts_num = float(ts_val)
+        except (TypeError, ValueError):
+            ts_num = 0.0
+        if ts_num < cutoff or ts_num > now_ts + 300:
+            continue
+        hot = int(it.get("hot") or 0)
+        recent.append((hot, ts_num, it))
+    if not recent:
+        return False
+    recent.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    top_items = [row[2] for row in recent[:18]]
+    body = ""
+    if ai_available():
+        lines_in = []
+        for idx, it in enumerate(top_items, 1):
+            cat = str(it.get("category") or "").strip()
+            cat_str = f"[{cat}] " if cat and cat != _CATEGORY_DEFAULT else ""
+            title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
+            summary = _untrusted(it.get("summary") or "", 180)
+            src = _untrusted(it.get("source") or "", 50)
+            lines_in.append(f"{idx}. {cat_str}({src}) {title}" + (f" — {summary}" if summary else ""))
+        prompt = (
+            "Bạn là biên tập viên tổng hợp bản tin cuối ngày lúc 16:00. "
+            "Từ danh sách tin nổi bật trong 24h qua dưới đây, hãy viết bản tổng hợp ngắn gọn bằng tiếng Việt "
+            "(3–5 gạch đầu dòng súc tích theo các nhóm chủ đề/xu hướng chính, chỉ dùng dữ kiện có trong danh sách, không tự bịa):\n\n"
+            + "\n".join(lines_in)
+        )
+        ans = str(gemini(prompt) or "").strip()
+        if ans:
+            body = html.escape(ans)
+    if not body:
+        fallback_lines = []
+        for it in top_items[:5]:
+            cat = str(it.get("category") or "").strip()
+            cat_str = f"[{html.escape(cat)}] " if cat and cat != _CATEGORY_DEFAULT else ""
+            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
+            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
+            line = f"• {cat_str}{title}" + (f"\n  {link}" if link else "")
+            fallback_lines.append(line)
+        body = "\n".join(fallback_lines)
+    msg_text = f"📋 <b>TỔNG HỢP TIN NỔI BẬT TRONG NGÀY ({now:%d/%m/%Y} – 16:00)</b>\n\n{body}"[:3800]
+    sent_any = False
+    for cid in active_chats:
+        if send(cid, msg_text) is not None:
+            sent_any = True
+    if sent_any:
+        with state_lock:
+            STATE["briefing_day"] = tag
+            save_state()
+    return sent_any
+
+
 def worker():
     fails = 0
     while not STOP.is_set():
         try:
             heartbeat()
             health_report()
+            daily_briefing()
             run_cycle()
             process_pending_summaries()
             check_alerts()

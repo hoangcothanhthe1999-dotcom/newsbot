@@ -45,6 +45,14 @@ def render_telegram_item(
     prefixes = ("Báo ", "Hãng tin ", "News agency ")
     if item_tier_fn(it) != 1 and not source.casefold().startswith(tuple(p.casefold() for p in prefixes)):
         source = "Báo " + source
+    merged = info.get("merged_sources") or it.get("_merged_sources") or []
+    merged_names = []
+    for m in merged:
+        name = m.get("source") if isinstance(m, dict) else m
+        name = str(name or "").strip()
+        if name and name.casefold() != source.casefold() and name not in merged_names:
+            merged_names.append(name)
+    source_display = f"{e(source)} (+ {', '.join(e(n) for n in merged_names[:4])})" if merged_names else e(source)
     if it.get("published_at") is None and it.get("time_basis") in ("discovered", "state_first_seen"):
         published = "chưa xác định giờ đăng"
     else:
@@ -58,7 +66,7 @@ def render_telegram_item(
     category = _resolve_category(it, info)
     if category and category != _CATEGORY_DEFAULT:
         sections.append(e(category))
-    sections.append(f"{mark}{published} {e(source)} đăng tin: {e(title)}")
+    sections.append(f"{mark}{published} {source_display} đăng tin: {e(title)}")
     if want_summary:
         summary = str(info.get("summary") or "").strip()
         if summary:
