@@ -948,6 +948,8 @@ def resolve_source(url, force=False):
                 base = resp.url if resp.url.endswith("/") else resp.url.rsplit("/", 1)[0] + "/"
                 tries += [urljoin(base, p) for p in FEED_PATHS]
                 for t in list(dict.fromkeys(tries))[:14]:
+                    if "/comments/feed" in t.lower():
+                        continue
                     try:
                         if not robots_allows(t):
                             continue
@@ -973,7 +975,10 @@ def resolve_source(url, force=False):
 READER_FALLBACK = os.environ.get("READER_FALLBACK", "1") != "0"   # trang chặn / dùng JavaScript -> đọc qua dịch vụ trung gian
 
 
-_MENU_ONLY_DOMAINS = {"tax.gov.kh": r"/article\?key="}   # trang chủ Tổng cục Thuế: menu (e-service, hướng dẫn…) bị lấy nhầm làm tin
+_MENU_ONLY_DOMAINS = {
+    "tax.gov.kh": r"/article\?key=",
+    "nbc.gov.kh": r"/news/articles/",
+}   # trang chủ cơ quan: menu (e-service, thống kê tĩnh…) bị lấy nhầm làm tin
 
 
 def _dom_labels(dom):
@@ -1991,8 +1996,8 @@ def trace(stage, status, reason, it, **extra):
         tid = trace_id(it)
         key = (tid, stage, reason)
         reason_s = _sk(str(reason))
-        title_s = _sk(str(it.get("title", "")))   # che TRƯỚC khi cắt ngắn: cắt giữa "user:pa|ss@" sẽ làm lọt một phần
-        src_s = _sk(str(it.get("source") or it.get("domain") or "?"))
+        title_s = re.sub(r"[\u2028\u2029\u0085\r\n]+", " ", _sk(str(it.get("title", ""))))   # che TRƯỚC khi cắt ngắn: cắt giữa "user:pa|ss@" sẽ làm lọt một phần
+        src_s = re.sub(r"[\u2028\u2029\u0085\r\n]+", " ", _sk(str(it.get("source") or it.get("domain") or "?")))
         with _trace_lock:
             if key in _trace_seen:
                 return
@@ -2043,9 +2048,11 @@ def effective_ts(item):
 def is_priority_economic_item(item):
     """Tin kinh tế Campuchia có giá trị kéo dài: 5 nhóm (tài chính QT, XNK, thương mại, vĩ mô, đầu tư)."""
     text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
+    domain = str(item.get("domain") or "").casefold().removeprefix("www.")
     has_cambodia = (
         bool(re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text))
         or any(marker in text for marker in ("កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨"))
+        or domain.endswith((".gov.kh", ".org.kh"))
     )
     if not has_cambodia:
         return False
@@ -5338,7 +5345,6 @@ def drop_irrelevant(entries, review_candidates=None):
             log.info("BỊ LOẠI | lạc đề | %s | %s", _it.get("source", "?"), _sk(str(_it.get("title", "")))[:110])
         for _it in dropped:
             note_dropped("lạc đề", _it)
-            trace("ai_relevance", "dropped", why.get(_it["id"], "ai_irrelevant"), _it)
         SESSION_STATS["ai_offtopic"] += len(dropped)
     return kept, dropped
 
@@ -5790,7 +5796,7 @@ def should_ring(c, it):
 
 HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
         "Gõ /bat để bật, /tat để tắt.\n"
-        "Theo dõi tạm thời: /theodoi <chủ đề> · /ngungtheodoi <chủ đề> · /dangtheodoi")
+        "Theo dõi tạm thời: /theodoi &lt;chủ đề&gt; · /ngungtheodoi &lt;chủ đề&gt; · /dangtheodoi")
 
 MAIN_KB = {"remove_keyboard": True}
 BUTTONS = {}
@@ -5998,7 +6004,7 @@ def handle_message(msg):
             match = natural_add or natural_remove
             topic = text[match.end():].strip() if match else ""
         if not topic:
-            send(cid, "Cú pháp: /theodoi <chủ đề> hoặc /ngungtheodoi <chủ đề>.")
+            send(cid, "Cú pháp: /theodoi &lt;chủ đề&gt; hoặc /ngungtheodoi &lt;chủ đề&gt;.")
         elif len(topic) > MAX_WATCH_TOPIC_LENGTH:
             send(cid, f"Chủ đề quá dài; giới hạn là {MAX_WATCH_TOPIC_LENGTH} ký tự.")
         elif adding:
@@ -6049,7 +6055,7 @@ def handle_message(msg):
             send(cid, "🔎 <b>Chủ đề đang theo dõi tạm thời:</b>\n" +
                  "\n".join(f"• {html.escape(topic)}" for topic in watched))
         else:
-            send(cid, "Bạn chưa theo dõi chủ đề tạm thời nào. Gõ /theodoi <chủ đề> để bắt đầu.")
+            send(cid, "Bạn chưa theo dõi chủ đề tạm thời nào. Gõ /theodoi &lt;chủ đề&gt; để bắt đầu.")
     elif cmd in ("/tat", "/bat"):
         with state_lock:
             c["paused"] = cmd == "/tat"
@@ -6437,7 +6443,10 @@ def filter_new(cs, c, entries, now):
                         cs["sent"][it["id"]] = now
                 continue
         hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
-        if hit is not None:
+        if hit is not None and not (
+            economic_audit.classify_economic_category(it) != "none"
+            and economic_audit.has_material_update_delta(it, event_titles[hit])
+        ):
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
             if hit >= n_hist_ev:

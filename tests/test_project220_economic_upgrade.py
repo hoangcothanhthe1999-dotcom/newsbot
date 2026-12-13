@@ -57,7 +57,7 @@ def test_sources_and_no_rss_redirect_configured():
 
 def test_is_priority_economic_item_covers_all_five_categories():
     now = time.time()
-    cases = [
+    cases: list[dict[str, object]] = [
         {"title": "Cambodia CDC approves $80 million FDI solar investment project", "domain": "cdc.gov.kh"},
         {"title": "National Bank of Cambodia reports 2.5% inflation and stable riel exchange rate", "domain": "nbc.gov.kh"},
         {"title": "Cambodia Ministry of Commerce signs new trade agreement on tariffs", "domain": "moc.gov.kh"},

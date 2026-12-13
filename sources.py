@@ -42,7 +42,10 @@ TOPICS = {
                    "Sihanoukville", "Bavet", "Poipet", "Bakong", "Cambodian Riel", "SEZ", "SEZs",
                    "Qualified Investment Project", "Qualified Investment Projects", "Kampot Special Economic Zone",
                    "ក្រុមប្រឹក្សាអភិវឌ្ឍន៍កម្ពុជា", "ធនាគារជាតិនៃកម្ពុជា", "គយ និងរដ្ឋាករកម្ពុជា",
-                   "ក្រសួងសេដ្ឋកិច្ច និងហិរញ្ញវត្ថុ", "វិទ្យាស្ថានជាតិស្ថិតិ", "តំបន់សេដ្ឋកិច្ចពិសេស"],
+                   "ក្រសួងសេដ្ឋកិច្ច និងហិរញ្ញវត្ថុ", "វិទ្យាស្ថានជាតិស្ថិតិ", "តំបន់សេដ្ឋកិច្ចពិសេស",
+                   # Bổ sung R&D-01: địa danh và định chế kinh tế tiếng Khmer để không lọc nhầm kênh báo chí Khmer
+                   "ភ្នំពេញ", "ព្រះសីហនុ", "បាវិត", "ប៉ោយប៉ែត", "រៀល", "បាគង",
+                   "ធនាគារអភិវឌ្ឍន៍អាស៊ី", "ធនាគារពិភពលោក"],
         "gnews": [],
         "gnews_en": ["site:mfaic.gov.kh", "site:thaigov.go.th Cambodia", "site:khmertimeskh.com", "site:kiripost.com", "site:misti.gov.kh", "site:phnompenhpost.com", "site:freshnewsasia.com", "site:freshnews.com.kh", "Cambodia site:asean.org", "Cambodia site:nationthailand.com", "Cambodia site:en.thairath.co.th", "site:en.kampucheathmey.com", "Cambodia site:thestar.com.my", "Cambodia site:scmp.com", "Cambodia site:en.yna.co.kr", "Cambodia site:english.news.cn", "Cambodia site:adb.org", "Cambodia politics", "Cambodia military", "Cambodia royal decree", "Cambodia sub-decree", "Cambodia appoints minister", "Cambodia military appointment general", "Cambodia cabinet reshuffle", "Thailand army chief reshuffle", "Thai military reshuffle", "Cambodia Thailand border", "Hun Manet", "site:afp.com Cambodia", "Cambodia site:eng.mod.gov.cn", "Cambodia site:mea.gov.in", "Cambodia site:mid.ru", "Cambodia site:consilium.europa.eu", "Cambodia site:mofa.gov.sg",
                      "Hun Sen", "Cambodia economy", "Cambodia foreign minister", "Cambodia China", "Ream naval base",
