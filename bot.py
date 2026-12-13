@@ -3802,6 +3802,63 @@ def glossary_for(text):
     return "BẢNG THUẬT NGỮ / TIẾNG LÓNG BẮT BUỘC dùng khi dịch:\n" + "\n".join(hits[:30]) + "\n\n"
 
 
+def _comment_history_context(chunk_items, max_items=12, days=45):
+    """Truy xuất tối đa `max_items` tin đã lưu có liên quan gần đây để làm ngữ cảnh nhận xét."""
+    if not chunk_items:
+        return ""
+    chunk_ids = {str(it.get("id") or "") for it in chunk_items}
+    query_tokens = set()
+    for it in chunk_items:
+        for field in (it.get("title_vi"), it.get("title"), str(it.get("desc") or "")[:200]):
+            if field:
+                query_tokens |= title_tokens(field)
+    if not query_tokens:
+        return ""
+    cutoff = time.time() - days * 86400
+    with state_lock:
+        stored_items = list((STATE.get("items") or {}).values())
+    min_overlap = 1 if len(query_tokens) <= 3 else 2
+    scored = []
+    for past in stored_items:
+        if not isinstance(past, dict):
+            continue
+        pid = str(past.get("id") or "")
+        if not pid or pid in chunk_ids:
+            continue
+        ts_val = past.get("ts") or past.get("stored") or 0
+        try:
+            ts_num = float(ts_val)
+        except (TypeError, ValueError):
+            ts_num = 0.0
+        if ts_num and ts_num < cutoff:
+            continue
+        past_tokens = set()
+        for field in (past.get("title_vi"), past.get("title"), str(past.get("summary") or "")[:200]):
+            if field:
+                past_tokens |= title_tokens(field)
+        overlap = len(query_tokens & past_tokens)
+        if overlap >= min_overlap:
+            scored.append((overlap, ts_num, past))
+    if not scored:
+        return ""
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    lines = []
+    for _, ts_num, past in scored[:max_items]:
+        date_str = ""
+        if ts_num:
+            try:
+                date_str = f"[{datetime.fromtimestamp(ts_num, VN_TZ):%d/%m/%Y}] "
+            except (ValueError, OverflowError, OSError):
+                date_str = ""
+        cat = str(past.get("category") or "").strip()
+        cat_str = f"{cat} | " if cat and cat != _CATEGORY_DEFAULT else ""
+        head = _untrusted(past.get("title_vi") or past.get("title") or "", 180)
+        summary = _untrusted(past.get("summary") or "", 160)
+        line = f"- {date_str}{cat_str}{head}" + (f" — {summary}" if summary else "")
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def summarize(items):
     """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
     todo = [it for it in items if it["id"] not in _summary_cache]
@@ -3833,7 +3890,8 @@ def summarize(items):
             parts.append(
                 f"### BÀI {n}\nNguồn: {it['source']}{dom_line} | Quốc gia/tổ chức nguồn: {country_ctx}{pub_line}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}"
             )
-        prompt = ai_pipeline.build_summarize_prompt(glossary_for(" ".join(parts)), parts)
+        history_ctx = _comment_history_context([it for it, _ in chunk])
+        prompt = ai_pipeline.build_summarize_prompt(glossary_for(" ".join(parts)), parts, history_context=history_ctx)
         data = ai_json(gemini(prompt))
         try:
             for d in data or []:
@@ -3844,6 +3902,9 @@ def summarize(items):
                         "hot": int(d.get("hot", 0) or 0),
                         "title_vi": str(d.get("title_vi", "") or "").strip(),
                     }
+                    comment = str(d.get("comment", "") or "").strip()
+                    if comment:
+                        entry["comment"] = comment
                     category = _normalize_category(d.get("category"))
                     if category:
                         entry["category"] = category
@@ -4815,7 +4876,7 @@ def annotate_events(items):
 
 def item_info(it):
     info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
-    info.update({k: it[k] for k in ("summary", "hot", "category") if it.get(k) not in (None, "")})
+    info.update({k: it[k] for k in ("summary", "comment", "hot", "category") if it.get(k) not in (None, "")})
     info.update(_summary_cache.get(it["id"], {}) or {})
     if it.get("title_vi"):
         info["title_vi"] = it["title_vi"]
@@ -4940,7 +5001,9 @@ def store_item(it, cid=None, tags=None):
             "time_basis": it.get("time_basis"),
             "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
-            "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
+            "summary": info.get("summary") or old.get("summary", ""),
+            "comment": info.get("comment") or old.get("comment", ""),
+            "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
 

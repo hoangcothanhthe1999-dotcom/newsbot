@@ -62,7 +62,10 @@ def render_telegram_item(
     if want_summary:
         summary = str(info.get("summary") or "").strip()
         if summary:
-            sections.append(f"Tóm tắt: {e(summary[:900])}")
+            sections.append(f"📰 Tóm tắt: {e(summary[:900])}")
+        comment = str(info.get("comment") or "").strip()
+        if comment:
+            sections.append(f"💡 Nhận xét: {e(comment[:600])}")
     sections.append(e(link))
     return "\n\n".join(sections)
 

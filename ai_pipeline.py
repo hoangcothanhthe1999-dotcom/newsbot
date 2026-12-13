@@ -156,7 +156,15 @@ def _valid_vietnamese_translation(value: object, original: object = "") -> bool:
     )
 
 
-def build_summarize_prompt(glossary_prefix: str, parts: list[str]) -> str:
+def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_context: str = "") -> str:
+    history_block = (
+        "LỊCH SỬ TIN LIÊN QUAN ĐÃ GỬI GẦN ĐÂY (chỉ dùng để đối chiếu tần suất, chuỗi sự kiện, xu hướng; "
+        "tuyệt đối không tự bịa số lần hoặc dữ kiện nếu không có trong danh sách này):\n"
+        + history_context.strip()
+        + "\n\n"
+        if str(history_context or "").strip()
+        else ""
+    )
     return (
         glossary_prefix +
         "Bạn là biên tập viên tin tức. Với MỖI bài báo dưới đây, hãy:\n"
@@ -179,10 +187,15 @@ def build_summarize_prompt(glossary_prefix: str, parts: list[str]) -> str:
         "4) Phân loại lĩnh vực chính vào trường category, CHỈ chọn đúng 1 nhãn trong danh sách: "
         "NGOẠI GIAO, CHÍNH TRỊ, QUỐC PHÒNG, AN NINH, KINH TẾ - THƯƠNG MẠI, XÃ HỘI, PHÁP LUẬT, "
         "HẠ TẦNG - GIAO THÔNG, KHOA HỌC - CÔNG NGHỆ, QUỐC TẾ - KHU VỰC, CHƯA PHÂN LOẠI. Nếu không đủ căn cứ thì chọn CHƯA PHÂN LOẠI, không suy đoán.\n"
+        "5) Viết trường 'comment' (Nhận xét ngắn gọn 1-3 câu bằng TIẾNG VIỆT) dựa trên LỊCH SỬ TIN LIÊN QUAN ĐÃ GỬI GẦN ĐÂY (nếu có) "
+        "và kiến thức nền của bạn: nêu bật chuỗi sự kiện, tần suất đáng chú ý (chỉ đếm từ lịch sử được cung cấp, không bịa), "
+        "sự nhất quán/đảo chiều, hoặc ý nghĩa/tác động thực chất. Nếu tin quá bình thường, đơn lẻ và không có góc nhìn nổi bật, "
+        "hãy để 'comment' rỗng (\"\") — tuyệt đối không viết nhận xét sáo rỗng cho có.\n"
         "Chỉ tóm tắt từ phần nội dung nguồn được cung cấp; không suy luận từ tiêu đề hoặc tự điền chi tiết còn thiếu. "
         "Nếu dữ liệu không đủ, trả summary rỗng.\n"
         "Hiểu đúng ngữ cảnh quân sự / chính trị, chú ý tiếng lóng của báo chí từng nước.\n"
-        'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI"}, ...]\n\n'
+        'Trả về JSON dạng: [{"i": 1, "summary": "...", "comment": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI"}, ...]\n\n'
+        + history_block
         + "\n\n".join(parts)
     )
 
@@ -244,7 +257,7 @@ def hydrate_ai_cache_from_state(st: dict, rel_cache: dict, sum_cache: dict, now:
             continue
         ts = row.get("ts")
         if isinstance(ts, (int, float)) and ts_now - ts < AI_CACHE_TTL_SEC:
-            entry = {kk: row[kk] for kk in ("summary", "hot", "title_vi", "category") if kk in row}
+            entry = {kk: row[kk] for kk in ("summary", "comment", "hot", "title_vi", "category") if kk in row}
             if entry:
                 sum_cache.setdefault(str(k), entry)
 
@@ -273,7 +286,7 @@ def lookup_persisted_rel(st: dict, item_id: str, criterion: str, now: float | No
 
 def record_sum_cache(st: dict, item_id: str, entry: dict, now: float | None = None) -> None:
     cache = ensure_ai_cache_state(st)
-    stored = {k: entry[k] for k in ("summary", "hot", "title_vi", "category") if k in entry}
+    stored = {k: entry[k] for k in ("summary", "comment", "hot", "title_vi", "category") if k in entry}
     stored["ts"] = int(now or time.time())
     cache["sum"][str(item_id)] = stored
 

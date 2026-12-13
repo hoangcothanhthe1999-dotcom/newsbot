@@ -265,7 +265,7 @@ def test_source_publication_time_and_summary_are_rendered(bot, monkeypatch):
     rendered = bot.fmt_item(item, set(), True)
     assert rendered == (
         "13h05 (3p trước) AKP đăng tin: Tiêu đề tiếng Việt\n\n"
-        "Tóm tắt: Chính phủ công bố số liệu mới. Cơ quan chức năng nêu kế hoạch triển khai.\n\n"
+        "📰 Tóm tắt: Chính phủ công bố số liệu mới. Cơ quan chức năng nêu kế hoạch triển khai.\n\n"
         "https://example.com/rich"
     )
     assert "Thời gian đăng:" not in rendered
@@ -306,7 +306,7 @@ def test_new_format_renders_ai_category_summary_and_link(bot, monkeypatch, categ
     assert rendered == (
         f"{category}\n\n"
         "10h50 (3p trước) AKP đăng tin: Thủ tướng Campuchia hội đàm song phương\n\n"
-        "Tóm tắt: Ngày 13/12/2026, hai bên trao đổi về hợp tác song phương với 3 thỏa thuận được ký kết.\n\n"
+        "📰 Tóm tắt: Ngày 13/12/2026, hai bên trao đổi về hợp tác song phương với 3 thỏa thuận được ký kết.\n\n"
         "https://example.com/news-1"
     )
 
@@ -414,7 +414,7 @@ def test_legacy_pending_summary_edit_without_category_still_updates(bot, monkeyp
     assert edited[0][0] == "-100123"
     assert edited[0][2].startswith("9h15 (3p trước) Báo AKP đăng tin: Tiêu đề tiếng Việt")
     assert "CHƯA PHÂN LOẠI" not in edited[0][2]
-    assert "Tóm tắt: Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới." in edited[0][2]
+    assert "📰 Tóm tắt: Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới." in edited[0][2]
 
 
 def test_single_paragraph_telegram_post_populates_desc_for_summarize(bot, monkeypatch):
@@ -455,3 +455,107 @@ def test_single_paragraph_telegram_post_populates_desc_for_summarize(bot, monkey
     bot.summarize(items)
     assert bot._summary_cache[items[0]["id"]]["category"] == "AN NINH"
     assert "12/12/2026" in bot._summary_cache[items[0]["id"]]["summary"]
+
+
+def test_render_includes_comment_when_present_and_omits_when_empty(bot, monkeypatch):
+    from datetime import datetime
+
+    published = datetime(2026, 12, 13, 14, 20, tzinfo=bot.VN_TZ).timestamp()
+    item = {
+        "id": "comment-render-1",
+        "title": "ADB duyệt khoản vay 30 triệu USD cho Campuchia",
+        "link": "https://example.com/adb-loan",
+        "source": "AKP",
+        "ts": published,
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+
+    monkeypatch.setattr(bot, "item_info", lambda _item: {
+        "title_vi": "ADB duyệt khoản vay 30 triệu USD cho Campuchia",
+        "summary": "Ngày 13/12/2026, ADB phê duyệt khoản vay 30 triệu USD nâng cấp lưới điện.",
+        "comment": "Đây là khoản tài trợ thứ 4 của ADB cho Campuchia trong tháng.",
+        "category": "KINH TẾ - THƯƠNG MẠI",
+    })
+    with_comment = bot.fmt_item(item, set(), True)
+    assert with_comment == (
+        "KINH TẾ - THƯƠNG MẠI\n\n"
+        "14h20 (3p trước) AKP đăng tin: ADB duyệt khoản vay 30 triệu USD cho Campuchia\n\n"
+        "📰 Tóm tắt: Ngày 13/12/2026, ADB phê duyệt khoản vay 30 triệu USD nâng cấp lưới điện.\n\n"
+        "💡 Nhận xét: Đây là khoản tài trợ thứ 4 của ADB cho Campuchia trong tháng.\n\n"
+        "https://example.com/adb-loan"
+    )
+
+    monkeypatch.setattr(bot, "item_info", lambda _item: {
+        "title_vi": "ADB duyệt khoản vay 30 triệu USD cho Campuchia",
+        "summary": "Ngày 13/12/2026, ADB phê duyệt khoản vay 30 triệu USD nâng cấp lưới điện.",
+        "comment": "",
+        "category": "KINH TẾ - THƯƠNG MẠI",
+    })
+    without_comment = bot.fmt_item(item, set(), True)
+    assert "📰 Tóm tắt:" in without_comment
+    assert "💡 Nhận xét:" not in without_comment
+
+
+def test_summarize_uses_stored_history_and_caches_comment(bot, monkeypatch):
+    import json
+    import time
+
+    bot._summary_cache.clear()
+    now = time.time()
+    bot.STATE["items"] = {
+        "old-adb-1": {
+            "id": "old-adb-1",
+            "title": "ADB lends Cambodia 50M USD for roads",
+            "title_vi": "ADB cho Campuchia vay 50 triệu USD làm đường",
+            "summary": "ADB phê duyệt khoản vay 50 triệu USD nâng cấp quốc lộ tại Campuchia.",
+            "category": "KINH TẾ - THƯƠNG MẠI",
+            "ts": now - 5 * 86400,
+        },
+        "unrelated-1": {
+            "id": "unrelated-1",
+            "title": "Giải bóng đá khu vực khai mạc",
+            "title_vi": "Giải bóng đá khu vực khai mạc",
+            "summary": "Đội tuyển trẻ thi đấu trận mở màn.",
+            "category": "XÃ HỘI",
+            "ts": now - 2 * 86400,
+        },
+    }
+    prompts = []
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(
+        bot,
+        "fetch_text",
+        lambda _it: "Ngày 13/12/2026, ADB tiếp tục công bố khoản vay ưu đãi 30 triệu USD cho Campuchia để phát triển lưới điện nông thôn.",
+    )
+
+    def fake_gemini(prompt):
+        prompts.append(prompt)
+        return json.dumps([{
+            "i": 1,
+            "summary": "Ngày 13/12/2026, ADB công bố khoản vay 30 triệu USD cho Campuchia phát triển lưới điện.",
+            "comment": "Khoản vay này nối tiếp gói 50 triệu USD làm đường cách đây vài ngày, cho thấy ADB đang đẩy mạnh giải ngân hạ tầng tại Campuchia.",
+            "hot": 4,
+            "title_vi": "",
+            "category": "KINH TẾ - THƯƠNG MẠI",
+        }])
+
+    monkeypatch.setattr(bot, "gemini", fake_gemini)
+    item = {
+        "id": "new-adb-2",
+        "source": "AKP",
+        "title": "ADB cho Campuchia vay 30 triệu USD phát triển lưới điện",
+        "link": "https://example.com/adb-2",
+        "ts": now,
+        "desc": "",
+    }
+    bot.summarize([item])
+
+    assert len(prompts) == 1
+    assert "ADB cho Campuchia vay 50 triệu USD làm đường" in prompts[0]
+    assert "Giải bóng đá khu vực khai mạc" not in prompts[0]
+    cached = bot._summary_cache["new-adb-2"]
+    assert "nối tiếp gói 50 triệu USD" in cached["comment"]
+    bot.store_item(item)
+    assert bot.STATE["items"]["new-adb-2"]["comment"] == cached["comment"]
