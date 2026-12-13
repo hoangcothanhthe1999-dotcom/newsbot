@@ -28,7 +28,7 @@ def validate_group_destination(token: str, chat_id: str, opener=urlopen) -> tupl
 
     result = payload.get("result")
     if not isinstance(result, dict):
-        raise RuntimeError("Telegram getChat returned no chat object.")
+        raise TypeError("Telegram getChat returned no chat object.")
     chat_type = str(result.get("type") or "")
     if chat_type not in {"group", "supergroup"}:
         raise ValueError(f"NEWS_CHAT_ID resolves to Telegram type '{chat_type}', not a group/supergroup.")
