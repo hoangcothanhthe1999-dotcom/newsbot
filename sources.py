@@ -39,7 +39,8 @@ TOPICS = {
                    "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្តេចតេជោ", "សម្ដេចតេជោ", "ហ្វូណនតេជោ", "ហ្វូណន តេជោ", "ព្រះវិហារ",
                    "ฟูนัน เตโช", "泰柬", "柬泰", "扶南",
                    # Bổ sung Project 220: thực thể kinh tế/tài chính/đầu tư đặc thù Campuchia
-                   "Sihanoukville", "Bavet", "Poipet", "Bakong", "Cambodian Riel",
+                   "Sihanoukville", "Bavet", "Poipet", "Bakong", "Cambodian Riel", "SEZ", "SEZs",
+                   "Qualified Investment Project", "Qualified Investment Projects", "Kampot Special Economic Zone",
                    "ក្រុមប្រឹក្សាអភិវឌ្ឍន៍កម្ពុជា", "ធនាគារជាតិនៃកម្ពុជា", "គយ និងរដ្ឋាករកម្ពុជា",
                    "ក្រសួងសេដ្ឋកិច្ច និងហិរញ្ញវត្ថុ", "វិទ្យាស្ថានជាតិស្ថិតិ", "តំបន់សេដ្ឋកិច្ចពិសេស"],
         "gnews": [],

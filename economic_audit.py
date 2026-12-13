@@ -180,7 +180,11 @@ def has_material_update_delta(item: dict | str, existing_title: str) -> bool:
 
     ms_new = _extract_milestones(t_new)
     ms_old = _extract_milestones(t_old)
-    return bool(ms_new and ms_new != ms_old)
+    if ms_new and ms_new != ms_old:
+        return True
+
+    # Distinct Khmer survey/statistical subjects (e.g., agriculture vs labor force survey)
+    return bool("អង្កេត" in t_new and "អង្កេត" in t_old and t_new != t_old)
 
 
 def extract_pdf_summary(pdf_bytes: bytes, max_pages: int = 2, max_chars: int = 800) -> str:

@@ -129,3 +129,52 @@ def test_trace_and_summarize_decisions_jsonl(tmp_path, monkeypatch):
     assert summary["by_econ_cat"]["investment"] == 1
     row = json.loads(dec_file.read_text(encoding="utf-8").strip())
     assert row["econ_cat"] == "investment"
+
+
+def test_round2_pre_decide_and_fallback_and_dedupe_fixes():
+    # Fix 1: Publisher suffix Fibre2Fashion and ADB health loan must not be dropped by pre_decide
+    adb_health = {
+        "id": "r2_1",
+        "title": "ADB Approves $52.2 Million Loan to Expand Quality Health Care in Cambodia",
+        "desc": "",
+        "domain": "adb.org",
+        "source": "ADB",
+    }
+    f2f_gdp = {
+        "id": "r2_2",
+        "title": "Cambodia's GDP growth to slow to 3.5% in 2026: World Bank - Fibre2Fashion",
+        "desc": "",
+        "domain": "news.google.com",
+        "source": "Fibre2Fashion",
+    }
+    imf_scam = {
+        "id": "r2_3",
+        "title": "IMF Assessment of Cambodia's 2026 Growth Forecast Flags Scam Activities",
+        "desc": "",
+        "domain": "news.google.com",
+        "source": "US-ASEAN Business Council",
+    }
+    assert bot.pre_decide(bot.CAMBO_TAG, adb_health) is not False
+    assert bot.pre_decide(bot.CAMBO_TAG, f2f_gdp) is not False
+    assert bot.pre_decide(bot.CAMBO_TAG, imf_scam) is not False
+
+    # Fix 2 & 3: Offline fallback_strict_ok + CAMBODIA_EN_OUTLETS
+    budget_item = {
+        "id": "r2_4",
+        "title": "Draft 2027 Budget Proposes $9.8 Billion National Spending, Up 3.2% - CamboJA News",
+        "desc": "",
+        "domain": "news.google.com",
+        "source": "CamboJA News",
+        "lang": "en",
+    }
+    assert bot.cambodia_en_outlet(budget_item) is True
+    assert bot.fallback_strict_ok(budget_item) is True
+
+    # Fix 4: event_key matches duplicate ADB $30M loans & preserves $50B 8-month trade update
+    k1 = bot.event_key("ADB Approves $30 Million Financing to Build Road Links in Cambodia")
+    k2 = bot.event_key("ADB approves $30M loan for Siem Reap ring road")
+    assert k1 is not None and k1 == k2
+    kt7 = bot.event_key("Cambodia's trade turnover reaches $44B in 7 months")
+    kt8 = bot.event_key("Cambodia trade tops $50B in 8 months")
+    assert kt7 is not None and kt8 is not None and kt7 != kt8
+

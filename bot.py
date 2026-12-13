@@ -2063,7 +2063,7 @@ def is_priority_economic_item(item):
     )
     has_financing = (
         bool(re.search(
-            r"(?<![a-z0-9])(?:loan|loans|concessional|financing|funding|grant|grants|disbursement)(?![a-z0-9])",
+            r"(?<![a-z0-9])(?:loan|loans|concessional|financing|funding|grant|grants|disbursement|deploy|deploys|lends?)(?![a-z0-9])",
             text,
         ))
         or any(marker in text for marker in (
@@ -2074,16 +2074,16 @@ def is_priority_economic_item(item):
     )
     has_macro_update = (
         bool(re.search(
-            r"(?<![a-z0-9])(?:economic growth|growth forecast|economic forecast|economic outlook|"
-            r"economic update|gdp|inflation|public debt|national budget|exchange rate|"
-            r"productivity|poverty report|jobs report)(?![a-z0-9])",
+            r"(?<![a-z0-9])(?:economic growth|growth forecast|growth slowing|growth slows|economic forecasts?|"
+            r"economic outlook|economic update|economic reforms?|gdp|inflation|public debt|national budget|"
+            r"exchange rate|banking|banks|monetary|fiscal|productivity|poverty report|jobs report|អង្កេត)(?![a-z0-9])",
             text,
         ))
         or any(marker in text for marker in (
             "经济增长", "经济展望", "经济预测", "国内生产总值", "通货膨胀",
             "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ",
             "កំណើនសេដ្ឋកិច្ច", "ផលិតផលក្នុងស្រុកសរុប", "អតិផរណា", "ទស្សនវិស័យសេដ្ឋកិច្ច",
-            "អត្រាប្តូរប្រាក់", "បំណុលសាធារណៈ",
+            "អត្រាប្តូរប្រាក់", "បំណុលសាធារណៈ", "អង្កេត",
         ))
     )
     has_investment_or_trade = (
@@ -2734,7 +2734,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     base = {gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)}
     for u in topic_gnews(key, intl):
         for it in fetched.get(u, []):
-            if flt and u not in base and not any_match_ml(flt, it["title"]):
+            if flt and u not in base and not (key == "campuchia" and cambodia_en_outlet(it)) and not any_match_ml(flt, it["title"]):
                 continue
             res.append(it)
     # Lớp phát hiện toàn cầu độc lập: không yêu cầu publisher/domain có trong sources.py.
@@ -2774,6 +2774,9 @@ def cambodia_en_outlet(it):
     if it.get("vn") or it.get("lang") != "en":
         return False
     if domain_in(it.get("domain", ""), CAMBODIA_EN_OUTLETS):
+        return True
+    src = str(it.get("source") or "").casefold()
+    if any(name in src for name in ("cambodianess", "camboja news", "kiripost", "khmer times", "phnom penh post")):
         return True
     m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
     return bool(m and m.group(1).lower() in CAMBODIA_EN_CHANNELS)
@@ -4685,6 +4688,11 @@ def is_image_only_item(it):
     return bool(_IMAGE_URL_RE.search(link) or _IMAGE_TITLE_RE.match(str(it.get("title", ""))))
 
 
+def _strip_publisher_suffix(title):
+    """Remove trailing ' - Publisher' or ' | Publisher' so publisher names like Fibre2Fashion don't trigger JUNK_TITLE_WORDS."""
+    return re.sub(r"\s+(?:-|\|)\s+[^-|]{2,60}$", "", str(title or "")).strip()
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
@@ -4699,12 +4707,14 @@ def pre_decide(tag, it):
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
         return False
+    is_econ_priority = is_priority_economic_item(it)
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
-            or is_routine_scam_enforcement(it)):
+            or (not is_econ_priority and is_routine_scam_enforcement(it))):
         return False
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
-    if (not has_core and any(w in _item_text(it, "title").lower() for w in JUNK_TITLE_WORDS)
+    clean_title = _strip_publisher_suffix(_item_text(it, "title")).lower()
+    if (not has_core and not is_econ_priority and any(w in clean_title for w in JUNK_TITLE_WORDS)
             and not has_cambo_scope_override(it)
             and not has_protected_red_cross_context(it)):
         return False
@@ -4748,7 +4758,7 @@ FALLBACK_FINANCE_GEO_MARKERS = (
 FALLBACK_DEVELOPMENT_FINANCE_MARKERS = (
     "loan", "loans", "concessional loan", "soft loan", "financing", "development finance",
     "project finance", "project funding", "funding", "grant", "grants", "disbursement",
-    "budget support", "credit line", "development assistance", "foreign aid",
+    "budget support", "credit line", "development assistance", "foreign aid", "deploy", "deploys",
     "ប្រាក់កម្ចី", "ឥណទាន", "ហិរញ្ញប្បទាន", "ជំនួយឥតសំណង", "ជំនួយ", "ថវិកាគាំទ្រ",
     "เงินกู้", "สินเชื่อ", "เงินทุน", "เงินสนับสนุน", "เงินช่วยเหลือ",
     "贷款", "融资", "赠款", "援助", "资金支持",
@@ -4771,7 +4781,7 @@ FALLBACK_MACROECONOMIC_MARKERS = (
 )
 FALLBACK_FINANCE_AMOUNT_RE = re.compile(
     r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
-    r"(?:million|billion|mn|bn|triệu|tỷ|លាន|ពាន់លាន|ล้าน|พันล้าน|百万|亿)\b|"
+    r"(?:million|billion|mn|bn|m|b|triệu|tỷ|លាន|ពាន់លាន|ล้าน|พันล้าน|百万|亿)\b|"
     r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
     re.IGNORECASE,
 )
@@ -4821,17 +4831,23 @@ def _has_qualified_investment_or_trade(text):
     """Keep Cambodia CDC/FDI investment approvals and qualified trade-balance/tariff updates during AI outage."""
     has_inv_marker = _has_fallback_marker(text, (
         "cdc", "council for the development of cambodia", "fdi", "foreign direct investment",
-        "investment project", "investment approval", "qualified investment project", "special economic zone",
+        "investment project", "investment projects", "investment approval", "investment agreements",
+        "qualified investment project", "qualified investment projects",
+        "special economic zone", "sez", "sezs", "projects",
         "វិនិយោគ", "ក្រុមប្រឹក្សាអភិវឌ្ឍន៍កម្ពុជា", "外资", "投资项目",
     ))
     has_trade_marker = _has_fallback_marker(text, (
         "total trade", "trade balance", "trade volume", "merchandise trade", "customs statistics",
-        "garment exports", "rice exports", "free trade agreement", "eba", "tariff",
+        "garment exports", "rice exports", "free trade agreement", "eba", "tariff", "tariffs",
         "ពាណិជ្ជកម្ម", "ការនាំចេញ", "ការនាំចូល",
     ))
     return (has_inv_marker or has_trade_marker) and (
         bool(FALLBACK_FINANCE_AMOUNT_RE.search(text))
-        or _has_fallback_marker(text, ("cdc", "gdce", "moc", "customs.gov.kh", "cdc.gov.kh", "moc.gov.kh"))
+        or _has_fallback_marker(text, (
+            "cdc", "gdce", "moc", "customs.gov.kh", "cdc.gov.kh", "moc.gov.kh",
+            "qualified investment project", "qualified investment projects",
+            "special economic zone", "investment agreements",
+        ))
     )
 
 
@@ -4839,7 +4855,9 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "policy", "law", "legislation", "regulation", "prakas", "sub-decree",
     "royal decree", "national strategy", "national plan", "foreign affairs",
     "international relations", "sovereignty", "territorial integrity",
-    "export", "exports", "import", "imports", "trade balance", "reserve requirement",
+    "export", "exports", "import", "imports", "imported", "tariffs", "trade balance", "reserve requirement",
+    "growth slowing", "growth slows", "duty-free", "textile quota", "apparel", "diversification",
+    "cptpp", "cpttp", "certificate of origin", "banking system", "liquidity", "bakong", "អង្កេត",
     "canal", "hydropower", "waterway", "strategic infrastructure",
     "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
@@ -4888,12 +4906,13 @@ def fallback_ok(it):
     if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
             or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
+    is_econ_priority = is_priority_economic_item(it)
     if (is_routine_drug_enforcement(it) or is_routine_trafficking_rescue(it)
-            or is_routine_scam_enforcement(it)):
+            or (not is_econ_priority and is_routine_scam_enforcement(it))):
         return False
 
     text = _cambo_text(it)
-    title = str(it.get("title", "")).lower()
+    title = _strip_publisher_suffix(str(it.get("title", ""))).lower()
     domain = str(it.get("domain", "")).lower()
     source = str(it.get("source", "")).lower()
     if "ផលិតផលទេសចរណ៍" in title:   # quảng bá sản phẩm du lịch (Boss 08/12: loại), kể cả khi có chức danh Bộ trưởng
@@ -4908,14 +4927,18 @@ def fallback_ok(it):
     has_macro_update = _has_qualified_macro_update(text)
     has_investment_or_trade = _has_qualified_investment_or_trade(text)
     has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
-    has_cambodia = (
-        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
-        or (has_development_finance and has_finance_geo)
-    )
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
     has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or any(w in text for w in FALLBACK_TOPIC_WORDS)
     has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or any(w in text for w in FALLBACK_PRIORITY_WORDS)
+    has_cambodia = (
+        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
+        or (has_development_finance and has_finance_geo)
+        or (has_investment_or_trade and (has_finance_geo or cambodia_en_outlet(it) or _has_fallback_marker(text, ("qualified investment project", "qualified investment projects"))))
+        or (cambodia_en_outlet(it) and has_topic and not any(w in text for w in (
+            "thailand", "thai ", "laos", "vietnam", "myanmar", "burma", "malaysia", "indonesia", "singapore", "philippines",
+        )))
+    )
     routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
@@ -5016,6 +5039,8 @@ def fallback_strict_ok(it):
     direct_cambodia = (
         _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
         or _has_fallback_marker(title, FALLBACK_FINANCE_GEO_MARKERS)
+        or (cambodia_en_outlet(it) and (_has_qualified_investment_or_trade(title) or _has_fallback_marker(title, ("national spending", "budget", "exports", "gdp"))))
+        or _has_fallback_marker(title, ("qualified investment project", "qualified investment projects"))
     )
     if not direct_cambodia:
         return False
@@ -5023,6 +5048,8 @@ def fallback_strict_ok(it):
         _has_fallback_marker(title, FALLBACK_TOPIC_WORDS)
         or _has_qualified_development_finance(title)
         or _has_qualified_macro_update(title)
+        or _has_qualified_investment_or_trade(title)
+        or is_priority_economic_item(it)
     )
 
 
@@ -6209,12 +6236,22 @@ def event_key(title):
         return frozenset(actors), frozenset(kinds)
 
     # Two publishers often rewrite the same monthly trade-total release in Khmer and English.
-    if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text:
-        period = re.search(r"(?<![0-9])(10|11|12)\s*(?:months?|ខែ)", text)
-        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\s*(?:billion|bn|ពាន់លាន)", text)
+    if "international trade" in text or "ពាណិជ្ជកម្មអន្តរជាតិ" in text or ("trade" in text and "months" in text):
+        period = re.search(r"(?<![0-9])([1-9]|1[0-2])\s*(?:months?|ខែ)", text)
+        amount = re.search(r"(?<![0-9])([0-9]{1,3}(?:[.,][0-9]+)?)\s*(?:billion|bn|b\b|ពាន់លាន)", text)
         if period and amount:
             value = float(amount.group(1).replace(",", ""))
             return "cambodia_trade_total", int(period.group(1)), value
+
+    # Match multilateral financing/loan/grant stories about the same institution + USD amount in Cambodia.
+    if any(m in text for m in ("cambodia", "cambodian", "siem reap", "phnom penh", "កម្ពុជា")):
+        inst = next((k for k in ("adb", "asian development bank", "world bank", "imf", "aiib", "jica") if k in text), None)
+        if inst:
+            inst = "adb" if inst == "asian development bank" else inst
+            amt = re.search(r"(?:us\$|\$)\s*([0-9]+(?:\.[0-9]+)?)\s*(million|mn|m|billion|bn|b)\b", text)
+            if amt and any(w in text for w in ("loan", "loans", "lends", "financing", "funding", "grant", "grants", "approves")):
+                val_m = float(amt.group(1)) * (1000.0 if amt.group(2) in ("billion", "bn", "b") else 1.0)
+                return "econ_financing", inst, round(val_m, 1)
 
     # Match the same Thai claim + 20,000 displaced Cambodians across Khmer/English headlines.
     has_thai_army = "thai army" in text or "កងទ័ពថៃ" in text
