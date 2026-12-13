@@ -30,6 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
+import comtrade_stats
 import economic_audit
 import gdce_stats
 import wb_news
@@ -1427,6 +1428,21 @@ def fetch_source(home, name="", allow_fallback=True):
             items = wb_news.fetch_items(robots_get, url=home, source_name=name or "Ngân hàng Thế giới – Campuchia (API)")
             latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
+            stat_src(key, items=items)
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
+    if comtrade_stats.is_comtrade_api(home):
+        # API JSON công khai UN Comtrade (tổng kim ngạch cmdCode=TOTAL của Campuchia)
+        try:
+            items = comtrade_stats.fetch_items(robots_get, url=home, source_name=name or "UN Comtrade (Campuchia)")
+            for it in items:
+                stamp_feed_time(it, key, it.get("published_raw"), None, time.time())
+            mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
             stat_src(key, items=items)
         except Exception as e:
             mark_fail(key, e)
