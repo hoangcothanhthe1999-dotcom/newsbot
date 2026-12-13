@@ -90,6 +90,12 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Xác minh đích nhận tin Telegram là nhóm
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
+        run: python scripts/validate_telegram_group.py
+
       - name: Khôi phục shadow DB (PR219, không chặn bot)
         id: shadow_restore
         if: env.NEWSBOT_SHADOW_ENABLED == '1'
