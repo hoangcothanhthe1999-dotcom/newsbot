@@ -346,6 +346,7 @@ def test_fetch_source_accepts_valid_empty_rss_feed(bot, monkeypatch):
     bot._feed_cache.clear()
     bot.SESSION_STATS["src"].clear()
     bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "robots_allows", lambda *_a, **_kw: True)
     monkeypatch.setattr(bot, "resolve_source", lambda *a, **k: {"type": "rss", "url": endpoint})
 
     def valid_empty_feed(url):

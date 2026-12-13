@@ -13,9 +13,18 @@ timedatectl set-timezone Asia/Ho_Chi_Minh 2>/dev/null || true
 echo "==> Chép mã nguồn vào $APP ..."
 mkdir -p "$APP"
 systemctl stop 3x-bot 2>/dev/null || true
-for f in bot.py sources.py tg_reader.py requirements.txt README.md .env 3x_reader.session; do
+for f in "$SRC"/*.py; do
+  [ -f "$f" ] || continue
+  base="$(basename "$f")"
+  case "$base" in
+    test_*.py) continue ;;
+  esac
+  cp -f "$f" "$APP/$base"
+done
+for f in requirements.txt README.md .env 3x_reader.session; do
   [ -f "$SRC/$f" ] && cp -f "$SRC/$f" "$APP/$f"
 done
+mkdir -p "$APP/scripts" && cp -rf "$SRC/scripts/." "$APP/scripts/" 2>/dev/null || true
 mkdir -p "$APP/assets" && cp -rf "$SRC/assets/." "$APP/assets/" 2>/dev/null || true
 # Dữ liệu theo dõi (chủ đề, từ khoá, tin đã gửi): chỉ chép lần đầu, KHÔNG ghi đè dữ liệu đang chạy trên máy chủ
 if [ ! -f "$APP/state.json" ] && [ -f "$SRC/state.json" ]; then cp "$SRC/state.json" "$APP/state.json"; fi
@@ -40,10 +49,12 @@ Restart=always
 RestartSec=10
 Environment=PYTHONUTF8=1
 Environment=PYTHONUNBUFFERED=1
+Environment=NEWSBOT_INTELLIGENCE_DB=$APP/intelligence.db
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+"$APP/.venv/bin/python" -m py_compile "$APP"/*.py
 systemctl daemon-reload
 systemctl enable --now 3x-bot
 sleep 6
