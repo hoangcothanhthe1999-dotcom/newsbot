@@ -24,9 +24,51 @@ ACCESS_STATES = (
 SOURCE_TYPES = (
     "official",
     "press",
+    "research",
+    "opinionated",
     "aggregator",
     "intermediary",
     "unverified",
+)
+
+RESEARCH_DOMAINS: tuple[str, ...] = (
+    "cdri.org.kh",
+    "asianvision.org",
+    "iseas.edu.sg",
+    "fulcrum.sg",
+    "lowyinstitute.org",
+    "eastasiaforum.org",
+    "csis.org",
+    "stimson.org",
+    "usip.org",
+    "brookings.edu",
+    "chathamhouse.org",
+)
+
+OPINIONATED_DOMAINS: tuple[str, ...] = (
+    "rfa.org",
+    "voacambodia.com",
+    "voakhmer.com",
+)
+
+_INDEPENDENCE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("kh_state_akp", ("akp.gov.kh", "theakp")),
+    ("kh_freshnews", ("freshnewsasia.com", "freshnews.com.kh", "freshnewsinternational")),
+    ("kh_khmertimes", ("khmertimeskh.com", "khmertimesbreakingnews")),
+    ("kh_phnompenhpost", ("phnompenhpost.com", "thephnompenhpost", "postkhmer")),
+    ("kh_kiripost", ("kiripost.com", "kiripostmedia", "kiripostkhmer")),
+    ("kh_mef", ("mef.gov.kh", "data.mef.gov.kh", "mefcambodia")),
+    ("kh_mod", ("mod.gov.kh", "modgovkhm")),
+    ("kh_mfaic", ("mfaic.gov.kh", "mfaicnews")),
+    ("kh_interior", ("interior.gov.kh", "moi_news", "gcnp_news")),
+    ("kh_gdce", ("customs.gov.kh", "stats.customs.gov.kh")),
+    ("kh_cdc", ("cdc.gov.kh",)),
+    ("kh_nbc", ("nbc.gov.kh",)),
+    ("kh_ocm", ("pressocm.gov.kh",)),
+    ("intl_adb", ("adb.org", "feeds.feedburner.com")),
+    ("intl_wb", ("worldbank.org", "search.worldbank.org")),
+    ("intl_imf", ("imf.org",)),
+    ("intl_un_comtrade", ("comtradeapi.un.org", "comtradeplus.un.org")),
 )
 
 _BLOCKED_RE = re.compile(
@@ -173,6 +215,11 @@ TOPIC_DEFINITIONS: dict[str, dict[str, Any]] = {
         "expected_domains": ["pressocm.gov.kh", "senate.gov.kh", "nac.org.kh", "akp.gov.kh", "info.gov.kh"],
         "data_types": ["legal_doc", "press_release"],
     },
+    "research_analysis": {
+        "label": "Think Tanks, Policy Research & Strategic Briefs",
+        "expected_domains": ["cdri.org.kh", "asianvision.org", "iseas.edu.sg", "fulcrum.sg", "opendevelopmentcambodia.net"],
+        "data_types": ["report", "analysis"],
+    },
 }
 
 
@@ -247,7 +294,37 @@ def _infer_topics(domain: str, name: str) -> list[str]:
         topics.append("scam_trafficking")
     if any(k in text for k in ("pressocm", "senate", "nac.", "akp", "info.gov", "information.gov", "moj.")):
         topics.append("legislation_personnel")
+    if any(d == domain or domain.endswith("." + d) for d in RESEARCH_DOMAINS):
+        topics.append("research_analysis")
     return topics or ["general_politics"]
+
+
+def infer_independence_group(domain: str, source_id: str = "") -> str:
+    """Map mirrored/syndicated endpoints (e.g. web + Telegram + RSS) to one origin group."""
+    target = f"{domain} {source_id}".lower()
+    for group, markers in _INDEPENDENCE_GROUPS:
+        if any(m in target for m in markers):
+            return group
+    clean_dom = _domain_of(domain) or domain.lower().removeprefix("www.")
+    return f"dom:{clean_dom}" if clean_dom else "unknown"
+
+
+def base_trust_score(source_type: str, tier: str) -> int:
+    """Deterministic baseline source reliability score (0..100)."""
+    base = {
+        "official": 90,
+        "research": 82,
+        "press": 72,
+        "opinionated": 55,
+        "aggregator": 62,
+        "intermediary": 50,
+        "unverified": 35,
+    }.get(source_type, 50)
+    if tier == "P1":
+        base += 5
+    elif tier == "P4":
+        base -= 5
+    return max(0, min(100, base))
 
 
 def _infer_collection_method(source_id: str, url: str) -> str:
@@ -283,6 +360,11 @@ def build_source_registry() -> list[dict[str, Any]]:
             return
         dom = _domain_of(official_url)
         ctry = country or _infer_country(dom, name)
+        if source_type == "press":
+            if any(dom == d or dom.endswith("." + d) for d in RESEARCH_DOMAINS):
+                source_type = "research"
+            elif any(dom == d or dom.endswith("." + d) for d in OPINIONATED_DOMAINS):
+                source_type = "opinionated"
         tier = _infer_priority_tier(dom, source_type, ctry)
         fallbacks = [f["source_id"] for f in FALLBACK_CHAINS.get(source_id, [])]
         registry[source_id] = {
@@ -297,6 +379,8 @@ def build_source_registry() -> list[dict[str, Any]]:
             "topics": _infer_topics(dom, name),
             "update_frequency": update_frequency,
             "fallback_sources": fallbacks,
+            "independence_group": infer_independence_group(dom, source_id),
+            "trust_score": base_trust_score(source_type, tier),
         }
 
     for site in sources.OFFICIAL_SITES:
@@ -332,6 +416,9 @@ def build_source_registry() -> list[dict[str, Any]]:
     register("gdelt:cambodia", "GDELT DOC 2.0 (Cambodia)", "https://api.gdeltproject.org/api/v2/doc/doc", "aggregator", method="json_api", country="INTL", update_frequency="hourly")
     register("api:worldbank_cambodia", "World Bank Cambodia News API", "https://search.worldbank.org/api/v2/news", "official", method="json_api", country="INTL")
     register("api:un_comtrade_cambodia", "UN Comtrade Public Preview API", "https://comtradeapi.un.org/public/v1/preview/C/A/HS", "aggregator", method="json_api", country="INTL", update_frequency="monthly")
+    register("src:https://cdri.org.kh/", "CDRI – Cambodia Development Resource Institute", "https://cdri.org.kh/", "research", country="KH", update_frequency="weekly")
+    register("src:https://www.asianvision.org/", "AVI – Asian Vision Institute", "https://www.asianvision.org/", "research", country="KH", update_frequency="weekly")
+    register("src:https://fulcrum.sg/", "ISEAS Fulcrum (Southeast Asia Analysis)", "https://fulcrum.sg/", "research", country="INTL", update_frequency="daily")
 
     return sorted(registry.values(), key=lambda r: (r["priority_tier"], r["source_id"]))
 
@@ -563,3 +650,101 @@ def build_coverage_matrix() -> list[dict[str, Any]]:
             "coverage_risk": "HIGH" if official_count == 0 else ("MEDIUM" if missing_domains else "LOW"),
         })
     return matrix
+
+
+def detect_dead_sources(
+    health_state: dict[str, dict[str, Any]],
+    *,
+    now: float | None = None,
+    min_consecutive_failures: int = 5,
+    max_stale_hours: float = 72.0,
+) -> list[dict[str, Any]]:
+    """Identify chronically failing/stale endpoints and propose cross-check alternatives."""
+    ts_now = float(now if now is not None else time.time())
+    registry = build_source_registry()
+    dead: list[dict[str, Any]] = []
+    for entry in registry:
+        row = evaluate_source_health(entry, health_state, now=ts_now, stale_seconds=max_stale_hours * 3600.0)
+        status = row["access_status"]
+        fails = row["consecutive_failures"]
+        last_ok = row["last_successful_fetch"]
+        stale_hours = round((ts_now - last_ok) / 3600.0, 1) if last_ok > 0 else None
+        is_dead = (
+            (status in ("FAILED", "BLOCKED") and fails >= min_consecutive_failures)
+            or (status == "STALE" and (stale_hours is None or stale_hours >= max_stale_hours))
+        )
+        if not is_dead:
+            continue
+        dead.append({
+            "source_id": entry["source_id"],
+            "source_name": entry["source_name"],
+            "source_type": entry["source_type"],
+            "access_status": status,
+            "consecutive_failures": fails,
+            "stale_hours": stale_hours,
+            "crosscheck_candidates": suggest_crosscheck_sources(entry["source_id"], registry=registry),
+        })
+    return dead
+
+
+def suggest_crosscheck_sources(
+    source_id: str,
+    *,
+    registry: list[dict[str, Any]] | None = None,
+    limit: int = 5,
+) -> list[dict[str, str]]:
+    """Recommend independent sources covering the same topics from different origin groups."""
+    reg = registry or build_source_registry()
+    target = next((r for r in reg if r["source_id"] == source_id), None)
+    if target is None:
+        return []
+    target_topics = set(target.get("topics") or [])
+    target_group = target.get("independence_group")
+    scored: list[tuple[int, dict[str, str]]] = []
+    for cand in reg:
+        if cand["source_id"] == source_id:
+            continue
+        if cand.get("independence_group") == target_group:
+            continue
+        overlap = len(target_topics & set(cand.get("topics") or []))
+        if overlap <= 0:
+            continue
+        priority_bonus = 2 if cand.get("source_type") == "official" else (1 if cand.get("source_type") == "research" else 0)
+        scored.append((overlap * 10 + priority_bonus, {
+            "source_id": cand["source_id"],
+            "source_name": cand["source_name"],
+            "source_type": cand["source_type"],
+            "independence_group": str(cand.get("independence_group") or ""),
+        }))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["source_id"]))
+    return [item for _, item in scored[:limit]]
+
+
+_FEED_LINK_RE = re.compile(
+    r"<link\b[^>]*rel=[\"'][^\"']*alternate[^\"']*[\"'][^>]*>",
+    re.IGNORECASE,
+)
+_HREF_RE = re.compile(r"href=[\"']([^\"']+)[\"']", re.IGNORECASE)
+_TYPE_RE = re.compile(r"type=[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+
+def discover_candidate_endpoints(html_text: str, base_url: str) -> list[dict[str, str]]:
+    """Extract RSS/Atom/JSON feed endpoints advertised in an HTML page (offline-safe)."""
+    from urllib.parse import urljoin
+
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for tag in _FEED_LINK_RE.findall(str(html_text or "")):
+        m_type = _TYPE_RE.search(tag)
+        m_href = _HREF_RE.search(tag)
+        if not m_type or not m_href:
+            continue
+        ctype = m_type.group(1).lower()
+        if not any(k in ctype for k in ("rss", "atom", "xml", "feed+json", "application/json")):
+            continue
+        url = urljoin(base_url, m_href.group(1).strip())
+        if url in seen or not url.startswith(("http://", "https://")):
+            continue
+        seen.add(url)
+        found.append({"url": url, "content_type": ctype})
+    return found
