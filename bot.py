@@ -6463,7 +6463,10 @@ def filter_new(cs, c, entries, now):
                         cs["sent"][it["id"]] = now
                 continue
         hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
-        if hit is not None and not economic_audit.has_material_update_delta(it, event_titles[hit]):
+        if hit is not None and not (
+            economic_audit.classify_economic_category(it) != "none"
+            and economic_audit.has_material_update_delta(it, event_titles[hit])
+        ):
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
             if hit >= n_hist_ev:
