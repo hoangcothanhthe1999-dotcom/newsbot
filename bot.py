@@ -3748,6 +3748,9 @@ def ai_relevant(pairs):
                  "giải tán Quốc hội, tổng tuyển cử, từ chức/bổ nhiệm Thủ tướng, thay đổi liên minh cầm quyền hoặc cải tổ nội các cấp cao "
                  "=> CÓ khi có tiến trình hoặc kết quả được xác nhận, dù bài không nhắc Campuchia; không giữ tin đồn, ý kiến cá nhân, "
                  "hoạt động nghị viện thường lệ hay chính trị địa phương không có diễn biến cấp quốc gia.\n"
+                 "- Tin quốc tế thuần túy (kể cả do báo Campuchia .kh đăng lại) về các nước ngoài khu vực như Mỹ, Cuba, Nga, Ukraine, "
+                 "Trung Đông, châu Âu… mà KHÔNG nhắc Campuchia, Thái Lan hay tác động trực tiếp tới Đông Nam Á => KHÔNG, kể cả khi có từ "
+                 "'quân sự', 'tổng thống' hay 'trừng phạt'.\n"
                 "- NGOẠI LỆ: số liệu thống kê TOÀN QUỐC đã công bố của Campuchia về lượng khách quốc tế cả nước theo kỳ (vd tháng/quý/10 tháng, tăng/giảm %) => CÓ (Boss 01/12). Lượt khách một địa điểm hoặc một mùa (vd Angkor Wat), quảng bá điểm đến, lễ hội, roadshow du lịch vẫn KHÔNG.\n"
                 "- RIÊNG với dòng có «chủ đề»: chủ đề đó có danh mục LOẠI. Bài thuộc danh mục LOẠI, hoặc chỉ là tin xã hội / "
                 "y tế / giáo dục / văn hoá / du lịch / môi trường / quảng bá doanh nghiệp / hội thảo nhỏ / bình luận chung chung / "
@@ -4640,6 +4643,21 @@ def is_clear_non_news_noise(it):
 
 _IMAGE_URL_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg)(?:[?#].*)?$", re.IGNORECASE)
 _IMAGE_TITLE_RE = re.compile(r"^\s*image\s*\d+\s*:", re.IGNORECASE)
+_INTL_NEWS_PATH_RE = re.compile(
+    r"/(?:internationalnews|international-news|world-news|worldnews|world|global-news)/",
+    re.IGNORECASE,
+)
+_REGIONAL_RELEVANCE_MARKERS = tuple(_KH_WORDS) + (
+    "cambodian", "funan techo", "ream", "preah vihear", "siem reap", "sihanoukville",
+    "ភ្នំពេញ", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "ខ្មែរ",
+    "thailand", "thái lan", "ថៃ", "ไทย", "泰国", "bangkok", "បាងកក",
+    "asean", "អាស៊ាន", "อาเซียน", "东盟",
+    "mekong", "មេគង្គ", "แม่น้ำโขง", "湄公河",
+    "vietnam", "vietnamese", "việt nam", "វៀតណាម", "เวียดนาม", "越南",
+    "laos", "លាវ", "ឡាវ", "ลาว", "老挝",
+    "south china sea", "biển đông", "សមុទ្រចិនខាងត្បូង", "南海",
+    "myanmar", "មីយ៉ាន់ម៉ា", "เมียนมา", "缅甸",
+)
 
 
 def is_image_only_item(it):
@@ -4648,11 +4666,27 @@ def is_image_only_item(it):
     return bool(_IMAGE_URL_RE.search(link) or _IMAGE_TITLE_RE.match(str(it.get("title", ""))))
 
 
+def is_pure_international_news(it):
+    """Tin nằm ở chuyên mục quốc tế (/internationalnews/, /world/...) và không nhắc Campuchia hay khu vực."""
+    link = str(it.get("real_link") or it.get("link") or "").strip()
+    if not link:
+        return False
+    path = urlparse(link).path or link
+    if not _INTL_NEWS_PATH_RE.search(path):
+        return False
+    text = _cambo_text(it)
+    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS):
+        return False
+    return re.search(r"\bthai(?:s)?\b", text) is None
+
+
 def pre_decide(tag, it):
     """Chủ đề Campuchia: True = chắc chắn giữ, False = chắc chắn bỏ tin ngoài phạm vi, None = hỏi AI.
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
+    if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
+        return False        # 13/12: Fresh News /internationalnews/ (Trump-Cuba) không nhắc Campuchia/khu vực
     if tag != CAMBO_TAG:
         return None
     if is_out_of_scope_cambo_content(it):
