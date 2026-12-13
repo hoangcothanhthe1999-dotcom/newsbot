@@ -123,7 +123,9 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     item = sample_item(bot)
     bot.queue_deferred_entries(cs, [(item, {"campuchia"})], local_ts(bot, 18, 0))
-    expected_message = bot.format_item_batch([(item, {"campuchia"})], night=True)[0]
+    expected_message = bot.format_item_batch_groups_marked(
+        [(item, {"campuchia"})], night=True, want_summary=True
+    )[0][0]
     assert expected_message.startswith("\U0001f319 ")
     old_sent_count = bot.SESSION_STATS["sent"]
     try:
@@ -219,7 +221,8 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
     text = "\n".join(sent)
     lines = [ln for ln in text.splitlines() if "đăng tin:" in ln]
-    assert len(lines) == 2 and all(ln.startswith("\U0001f319 ") for ln in lines)
+    moon_lines = [ln for ln in text.splitlines() if ln.startswith("\U0001f319 ")]
+    assert len(lines) == 2 and len(moon_lines) == 2
     assert "Tiêu đề tiếng Việt early" in lines[0] and "Tiêu đề tiếng Việt late" in lines[1]   # cũ -> mới
     assert "Late title" not in text and "Early title" not in text
 
@@ -242,5 +245,6 @@ def test_morning_release_marks_every_queued_item_with_moon_even_if_source_time_i
     bot.queue_deferred_entries(cs, [(item, {"c"})], local_ts(bot, 23, 20))
     bot.deliver_deferred("123", cs, bot.pending_entries(cs), local_ts(bot, 6, 5))
     headers = [line for msg in sent for line in msg.splitlines() if "đăng tin:" in line]
+    moon_lines = [line for msg in sent for line in msg.splitlines() if line.startswith("🌙 ")]
     assert len(headers) == 1
-    assert headers[0].startswith("🌙 ")
+    assert len(moon_lines) == 1

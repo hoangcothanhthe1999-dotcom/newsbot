@@ -3482,6 +3482,62 @@ def glossary_for(text):
     return "BẢNG THUẬT NGỮ / TIẾNG LÓNG BẮT BUỘC dùng khi dịch:\n" + "\n".join(hits[:30]) + "\n\n"
 
 
+def _strip_category_accents(value):
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    stripped = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return stripped.replace("đ", "d").replace("Đ", "D")
+
+
+_NEWS_CATEGORIES = (
+    "NGOẠI GIAO",
+    "CHÍNH TRỊ",
+    "QUỐC PHÒNG",
+    "AN NINH",
+    "KINH TẾ - THƯƠNG MẠI",
+    "XÃ HỘI",
+    "PHÁP LUẬT",
+    "HẠ TẦNG - GIAO THÔNG",
+    "CHƯA PHÂN LOẠI",
+)
+_CATEGORY_DEFAULT = "CHƯA PHÂN LOẠI"
+_CATEGORY_ALIASES = {}
+for _cat in _NEWS_CATEGORIES:
+    _norm = re.sub(r"\s+", " ", _cat.strip()).upper()
+    _CATEGORY_ALIASES[_norm] = _cat
+    _CATEGORY_ALIASES[_norm.replace(" - ", "-")] = _cat
+    _plain = _strip_category_accents(_norm).upper()
+    _CATEGORY_ALIASES[_plain] = _cat
+    _CATEGORY_ALIASES[_plain.replace(" - ", "-")] = _cat
+
+
+def _normalize_category(value):
+    """Chuẩn hóa nhãn lĩnh vực về 1 trong 9 giá trị hợp lệ; không hợp lệ trả rỗng."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[\[\]]+", "", value)
+    cleaned = re.sub(r"[–—]", "-", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
+    if not cleaned:
+        return ""
+    if cleaned in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[cleaned]
+    plain = _strip_category_accents(cleaned).upper()
+    return _CATEGORY_ALIASES.get(plain, "")
+
+
+def _resolve_category(it, info=None):
+    """Lấy lĩnh vực do AI phân loại (nếu hợp lệ); thiếu căn cứ hoặc dữ liệu cũ trả CHƯA PHÂN LOẠI."""
+    try:
+        info = info or {}
+        for candidate in (info.get("category"), (it or {}).get("category")):
+            normalized = _normalize_category(candidate)
+            if normalized:
+                return normalized
+        return _CATEGORY_DEFAULT
+    except Exception:
+        return _CATEGORY_DEFAULT
+
+
 def summarize(items):
     """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
     todo = [it for it in items if it["id"] not in _summary_cache]
@@ -3511,10 +3567,13 @@ def summarize(items):
             "ngoại giao, kinh tế Việt Nam hoặc thế giới; 1 = tin vặt).\n"
             "3) Nếu tiêu đề KHÔNG phải tiếng Việt: dịch tiêu đề sang tiếng Việt vào trường title_vi; "
             "nếu đã là tiếng Việt thì để title_vi rỗng.\n"
+            "4) Phân loại lĩnh vực chính vào trường category, CHỈ chọn đúng 1 nhãn trong danh sách: "
+            "NGOẠI GIAO, CHÍNH TRỊ, QUỐC PHÒNG, AN NINH, KINH TẾ - THƯƠNG MẠI, XÃ HỘI, PHÁP LUẬT, "
+            "HẠ TẦNG - GIAO THÔNG, CHƯA PHÂN LOẠI. Nếu không đủ căn cứ thì chọn CHƯA PHÂN LOẠI, không suy đoán.\n"
             "Chỉ tóm tắt từ phần nội dung nguồn được cung cấp; không suy luận từ tiêu đề hoặc tự điền chi tiết còn thiếu. "
             "Nếu dữ liệu không đủ, trả summary rỗng.\n"
             "Hiểu đúng ngữ cảnh quân sự / chính trị, chú ý tiếng lóng của báo chí từng nước.\n"
-            'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": ""}, ...]\n\n'
+            'Trả về JSON dạng: [{"i": 1, "summary": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI"}, ...]\n\n'
             + "\n\n".join(parts)
         )
         data = ai_json(gemini(prompt))
@@ -3522,10 +3581,15 @@ def summarize(items):
             for d in data or []:
                 n = int(d.get("i", 0))
                 if 1 <= n <= len(chunk):
-                    _summary_cache[chunk[n - 1][0]["id"]] = {
+                    entry = {
                         "summary": str(d.get("summary", "")).strip(),
                         "hot": int(d.get("hot", 0) or 0),
-                        "title_vi": str(d.get("title_vi", "") or "").strip()}
+                        "title_vi": str(d.get("title_vi", "") or "").strip(),
+                    }
+                    category = _normalize_category(d.get("category"))
+                    if category:
+                        entry["category"] = category
+                    _summary_cache[chunk[n - 1][0]["id"]] = entry
         except Exception as e:
             log.warning("Không đọc được JSON từ Gemini: %s", e)
 
@@ -5416,7 +5480,7 @@ def annotate_events(items):
 
 def item_info(it):
     info = dict(STATE.get("items", {}).get(it["id"], {}) or {})
-    info.update({k: it[k] for k in ("summary", "hot") if it.get(k) not in (None, "")})
+    info.update({k: it[k] for k in ("summary", "hot", "category") if it.get(k) not in (None, "")})
     info.update(_summary_cache.get(it["id"], {}) or {})
     if it.get("title_vi"):
         info["title_vi"] = it["title_vi"]
@@ -5445,7 +5509,7 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Render publication time, publisher, title, and original link."""
+    """Render category, publication time, publisher, title, optional summary, and original link."""
     e = html.escape
     info = item_info(it)
     title = str(info.get("title_vi") or "").strip()
@@ -5463,7 +5527,7 @@ def fmt_item(it, tags, want_summary):
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
+    header_lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
     # Chỉ dùng timestamp do nguồn cung cấp; ts có thể là lúc bot phát hiện bài.
     source_time = ""
     published_at = it.get("published_at")
@@ -5485,18 +5549,21 @@ def fmt_item(it, tags, want_summary):
             dt = datetime.fromtimestamp(float(parsed["ts"]), VN_TZ)
             source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
     if source_time:
-        lines.append(source_time)
-    if want_summary:
-        summary = str(info.get("summary") or "").strip()
-        if summary:
-            lines.append(f"📝 Tóm tắt: {e(summary[:900])}")
+        header_lines.append(source_time)
     pub_date = _item_pub_date(it)
     if pub_date and _event_cache.get(it.get("id")):
         event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
         if event_line:
-            lines.append(e(event_line))
-    lines.append(e(link))
-    return "\n".join(lines)
+            header_lines.append(e(event_line))
+    sections = [e(_resolve_category(it, info)), "\n".join(header_lines)]
+    if want_summary:
+        summary = str(info.get("summary") or "").strip()
+        if summary:
+            sections.append(f"Tóm tắt: {e(summary[:900])}")
+        else:
+            sections.append("Tóm tắt: Chưa đủ thông tin để tóm tắt.")
+    sections.append(e(link))
+    return "\n\n".join(sections)
 
 
 def format_item_batch_groups_marked(entries, limit=3600, night=False, want_summary=False):
@@ -5594,6 +5661,7 @@ def store_item(it, cid=None, tags=None):
             "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""), "hot": info.get("hot") or old.get("hot", 0),
+            "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
 
 
@@ -6424,6 +6492,9 @@ def queue_deferred_entries(cs, entries, now):
             queued_item["summary"] = str(summary)[:900]
         if cached.get("hot") or stored.get("hot"):
             queued_item["hot"] = cached.get("hot") or stored.get("hot")
+        category = _normalize_category(cached.get("category") or stored.get("category"))
+        if category:
+            queued_item["category"] = category
         pending[item_id] = {
             "item": queued_item,
             "tags": sorted(set(tags or [])),

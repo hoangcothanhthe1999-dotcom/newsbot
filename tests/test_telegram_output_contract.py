@@ -41,8 +41,10 @@ def test_single_item_includes_time_source_title_and_original_link(bot, monkeypat
     rendered = bot.fmt_item(item, {"campuchia"}, True)
 
     assert rendered == (
-        "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
-        "Ti\u00eau \u0111\u1ec1 ti\u1ebfng Vi\u1ec7t\n"
+        "CHƯA PHÂN LOẠI\n\n"
+        "[Biên giới] 13h00 (3p trước) Báo Fresh News đăng tin: "
+        "Tiêu đề tiếng Việt\n\n"
+        "Tóm tắt: Chưa đủ thông tin để tóm tắt.\n\n"
         "https://example.com/story?a=1&amp;b=2"
     )
 
@@ -63,7 +65,8 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "13h05 (3p trước) B\u1ed9 Ngo\u1ea1i giao \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
+        "CHƯA PHÂN LOẠI\n\n"
+        "13h05 (3p trước) Bộ Ngoại giao đăng tin: Tiêu đề tiếng Việt\n\n"
         "https://example.gov.kh/story"
     )
 
@@ -85,7 +88,7 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "13h10 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: "
+        "CHƯA PHÂN LOẠI\n\n13h10 (3p trước) Báo Fresh News đăng tin: "
     )
 
 
@@ -106,7 +109,7 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        f"13h20 (3p trước) {source} \u0111\u0103ng tin: "
+        f"CHƯA PHÂN LOẠI\n\n13h20 (3p trước) {source} đăng tin: "
     )
 
 
@@ -125,7 +128,7 @@ def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, time
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
+        "CHƯA PHÂN LOẠI\n\nkhông rõ giờ Báo Fresh News đăng tin: "
     )
 
 
@@ -142,7 +145,7 @@ def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "kh\u00f4ng r\u00f5 gi\u1edd B\u00e1o Fresh News \u0111\u0103ng tin: "
+        "CHƯA PHÂN LOẠI\n\nkhông rõ giờ Báo Fresh News đăng tin: "
     )
 
 
@@ -164,7 +167,8 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "\U0001f319 23h15 (3p trước) B\u00e1o Fresh News \u0111\u0103ng tin: Tiêu đề tiếng Việt\n"
+        "\U0001f319 CHƯA PHÂN LOẠI\n\n"
+        "23h15 (3p trước) Báo Fresh News đăng tin: Tiêu đề tiếng Việt\n\n"
         "https://example.com/night"
     )
 
@@ -188,8 +192,8 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
 
     assert chunks == [
         (
-            "[Bi\u00ean gi\u1edbi] 13h00 (3p trước) B\u00e1o Source A \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://a.example/1\n\n"
-            "13h00 (3p trước) B\u00e1o Source B \u0111\u0103ng tin: Tiêu đề tiếng Việt\nhttps://b.example/2"
+            "CHƯA PHÂN LOẠI\n\n[Biên giới] 13h00 (3p trước) Báo Source A đăng tin: Tiêu đề tiếng Việt\n\nhttps://a.example/1\n\n"
+            "CHƯA PHÂN LOẠI\n\n13h00 (3p trước) Báo Source B đăng tin: Tiêu đề tiếng Việt\n\nhttps://b.example/2"
         )
     ]
 
@@ -263,5 +267,153 @@ def test_source_publication_time_and_summary_are_rendered(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     rendered = bot.fmt_item(item, set(), True)
-    assert "🕒 Thời gian đăng: 23/11/2026 13h05 (giờ VN)" in rendered
-    assert "📝 Tóm tắt: Chính phủ công bố số liệu mới." in rendered
+    assert rendered == (
+        "CHƯA PHÂN LOẠI\n\n"
+        "13h05 (3p trước) AKP đăng tin: Tiêu đề tiếng Việt\n"
+        "🕒 Thời gian đăng: 23/11/2026 13h05 (giờ VN)\n\n"
+        "Tóm tắt: Chính phủ công bố số liệu mới. Cơ quan chức năng nêu kế hoạch triển khai.\n\n"
+        "https://example.com/rich"
+    )
+
+
+@pytest.mark.parametrize("category", [
+    "NGOẠI GIAO",
+    "CHÍNH TRỊ",
+    "QUỐC PHÒNG",
+    "AN NINH",
+    "KINH TẾ - THƯƠNG MẠI",
+    "XÃ HỘI",
+    "PHÁP LUẬT",
+    "HẠ TẦNG - GIAO THÔNG",
+    "CHƯA PHÂN LOẠI",
+])
+def test_new_format_renders_ai_category_summary_and_link(bot, monkeypatch, category):
+    from datetime import datetime
+
+    published = datetime(2026, 12, 13, 10, 50, tzinfo=bot.VN_TZ).timestamp()
+    item = {
+        "id": f"cat-{category}",
+        "title": "Original headline",
+        "link": "https://example.com/news-1",
+        "source": "AKP",
+        "ts": published,
+        "desc": "",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {
+        "title_vi": "Thủ tướng Campuchia hội đàm song phương",
+        "summary": "Ngày 13/12/2026, hai bên trao đổi về hợp tác song phương với 3 thỏa thuận được ký kết.",
+        "category": category,
+    })
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+
+    rendered = bot.fmt_item(item, set(), True)
+    assert rendered == (
+        f"{category}\n\n"
+        "10h50 (3p trước) AKP đăng tin: Thủ tướng Campuchia hội đàm song phương\n\n"
+        "Tóm tắt: Ngày 13/12/2026, hai bên trao đổi về hợp tác song phương với 3 thỏa thuận được ký kết.\n\n"
+        "https://example.com/news-1"
+    )
+
+
+def test_missing_or_ambiguous_category_never_guesses_by_keywords(bot, monkeypatch):
+    from datetime import datetime
+
+    published = datetime(2026, 12, 13, 8, 30, tzinfo=bot.VN_TZ).timestamp()
+    item = {
+        "id": "no-guess-1",
+        "title": "Quân đội tập trận và ký kết ngoại giao",
+        "link": "https://example.com/no-guess",
+        "source": "Fresh News",
+        "ts": published,
+        "desc": "Quốc phòng quân đội tập trận hải quân",
+    }
+    monkeypatch.setattr(bot, "item_info", lambda _item: {
+        "title_vi": "Quân đội tập trận và ký kết ngoại giao",
+        "summary": "Nội dung bài viết nhắc tới nhiều mảng.",
+        "category": "Lĩnh vực không xác định",
+    })
+    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
+    monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
+
+    rendered = bot.fmt_item(item, set(), True)
+    assert rendered.startswith("CHƯA PHÂN LOẠI\n\n8h30 (3p trước) Báo Fresh News đăng tin: ")
+
+
+def test_summarize_extracts_category_without_extra_ai_calls(bot, monkeypatch):
+    import json
+
+    calls = []
+    bot._summary_cache.clear()
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(bot, "fetch_text", lambda _it: "Nội dung chi tiết đủ dài để tóm tắt chính xác về kim ngạch xuất khẩu đạt 12,5 tỷ USD trong tháng 11/2026.")
+
+    def fake_gemini(prompt):
+        calls.append(prompt)
+        return json.dumps([{
+            "i": 1,
+            "summary": "Trong tháng 11/2026, kim ngạch xuất khẩu đạt 12,5 tỷ USD.",
+            "hot": 4,
+            "title_vi": "",
+            "category": "KINH TẾ - THƯƠNG MẠI",
+        }])
+
+    monkeypatch.setattr(bot, "gemini", fake_gemini)
+    item = {
+        "id": "sum-cat-1",
+        "source": "Khmer Times",
+        "title": "Xuất khẩu Campuchia đạt 12,5 tỷ USD",
+        "link": "https://example.com/econ",
+        "ts": 1765600000.0,
+        "desc": "",
+    }
+    bot.summarize([item])
+
+    assert len(calls) == 1
+    assert bot._summary_cache["sum-cat-1"]["category"] == "KINH TẾ - THƯƠNG MẠI"
+    assert "12,5 tỷ USD" in bot._summary_cache["sum-cat-1"]["summary"]
+
+
+def test_legacy_pending_summary_edit_without_category_still_updates(bot, monkeypatch):
+    from datetime import datetime
+    import json
+
+    bot._summary_cache.clear()
+    bot._pending_sum.clear()
+    item = {
+        "id": "legacy-edit-1",
+        "source": "AKP",
+        "title": "Tiêu đề tiếng Việt",
+        "title_vi": "Tiêu đề tiếng Việt",
+        "link": "https://example.com/legacy",
+        "ts": datetime(2026, 12, 13, 9, 15, tzinfo=bot.VN_TZ).timestamp(),
+        "desc": "",
+    }
+    bot._pending_sum.append({
+        "cid": "123",
+        "mid": 55,
+        "it": item,
+        "tags": ["campuchia"],
+        "tries": 0,
+        "at": 9999999999.0,
+    })
+    edited = []
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(bot, "fetch_text", lambda _it: "Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới với đầy đủ nội dung chi tiết.")
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: json.dumps([{
+        "i": 1,
+        "summary": "Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới.",
+        "hot": 3,
+        "title_vi": "",
+    }]))
+    monkeypatch.setattr(bot, "news_target", lambda _cid: "-100123")
+    monkeypatch.setattr(bot, "edit", lambda to, mid, text, kb=None: edited.append((to, mid, text)) or True)
+    monkeypatch.setattr(bot, "item_kb", lambda _it: None)
+    monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
+
+    bot.process_pending_summaries()
+
+    assert len(edited) == 1
+    assert edited[0][0] == "-100123"
+    assert edited[0][2].startswith("CHƯA PHÂN LOẠI\n\n9h15 (3p trước) Báo AKP đăng tin: Tiêu đề tiếng Việt")
+    assert "Tóm tắt: Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới." in edited[0][2]

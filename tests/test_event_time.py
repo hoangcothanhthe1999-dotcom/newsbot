@@ -127,7 +127,7 @@ def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
     text_a, text_b = bot.fmt_item(a, [], False), bot.fmt_item(b, [], False)
     assert "📅 Diễn ra: Thứ Hai 30/11 (đã qua, báo đăng trễ ~4 ngày)" in text_a
     assert text_a.endswith("https://x.test/a")
-    assert "📅" not in text_b and text_b.count("\n") == 1      # tin không rõ thời điểm: giữ nguyên như cũ
+    assert "📅" not in text_b and "Thời gian đăng:" not in text_b  # tin không rõ thời điểm: không thêm dòng sự kiện
 
 
 def test_ai_failure_or_off_switch_keeps_items_unchanged(bot, monkeypatch):
