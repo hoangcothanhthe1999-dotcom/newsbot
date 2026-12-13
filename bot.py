@@ -32,6 +32,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import economic_audit
 import gdce_stats
+import wb_news
 from global_discovery import GOOGLE_NEWS_DISCOVERY_QUERIES, fetch_gdelt_articles
 from sources import TOPICS
 
@@ -1360,6 +1361,20 @@ def fetch_source(home, name=""):
                 for it in items:
                     it["source"] = name
             mark_ok(key, item_count=len(items))
+            stat_src(key, items=items)
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
+    if wb_news.is_wb_api(home):
+        # API JSON công khai của World Bank cho Campuchia: có timestamp UTC chính xác (lnchdt)
+        try:
+            items = wb_news.fetch_items(robots_get, url=home, source_name=name or "Ngân hàng Thế giới – Campuchia (API)")
+            latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
+            mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
         except Exception as e:
             mark_fail(key, e)
@@ -5283,6 +5298,8 @@ def drop_irrelevant(entries, review_candidates=None):
         """(giữ?, lý do) cho một cặp (bài, tag) – lý do được ghi vào sổ quyết định."""
         if is_calendar_only_title(it):
             return False, "calendar_only_title"
+        if is_clear_non_news_noise(it):
+            return False, "clear_non_news_noise"
         crit = tag_criterion(t)
         if not crit:
             return True, "no_criterion"
@@ -5340,13 +5357,21 @@ def drop_irrelevant(entries, review_candidates=None):
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
-            if review_candidates is not None and any(
+            if review_candidates is not None and (
+                any(
                     reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
-                                "ai_low_confidence_review_hold")
-                    for _, reason in res.values()):
+                               "ai_low_confidence_review_hold")
+                    for _, reason in res.values()
+                )
+                or (
+                    why[it["id"]] == "ai_irrelevant_lowconf"
+                    and is_priority_economic_item(it)
+                    and (it.get("official") or domain_in(it.get("domain") or domain_of(it.get("link", "")), OFFICIAL_SOURCE_DOMAINS))
+                )
+            ):
                 positive_low_confidence = any(
                     reason == "ai_low_confidence_review_hold" for _, reason in res.values()
-                )
+                ) or why[it["id"]] == "ai_irrelevant_lowconf"
                 review_candidates.append((it, set(tags), positive_low_confidence))
             trace("ai_relevance", "dropped", why[it["id"]], it, tags=sorted(tags), **audit_extra)
     if dropped:
