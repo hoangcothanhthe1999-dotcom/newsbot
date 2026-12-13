@@ -73,7 +73,8 @@ TOPICS = {
                    "LOẠI: tin xã hội / địa phương (dọn vệ sinh phường xã, lễ hội, triển lãm du học, giáo dục, y tế "
                    "thường ngày, vắc-xin, bệnh viện, sức khỏe), tai nạn giao thông, cháy nổ, trọng án dân sự, thời tiết, thể thao, giải trí, "
                    "văn hoá, nghệ thuật, lịch sử, du lịch, ẩm thực, môi trường, từ thiện, tôn giáo, quảng bá doanh nghiệp, hội thảo hoặc "
-                   "ký kết hợp tác nhỏ của công ty, bài bình luận chung chung, ma túy và tội phạm cấp tỉnh, quyết định hành chính hoặc nhân sự cấp thấp (xã, huyện, trường học, bệnh viện, doanh nghiệp), mọi tin về Việt Nam không liên quan Campuchia (KHÔNG loại mọi tin Việt Nam–Campuchia do báo Campuchia hoặc nước ngoài đưa: biên giới, an ninh, kinh tế, thương mại, đầu tư, ngoại giao – chính trị; Boss chỉ loại báo tiếng Việt)",
+                   "ký kết hợp tác nhỏ của công ty, bài bình luận chung chung, ma túy và tội phạm cấp tỉnh, quyết định hành chính hoặc nhân sự cấp thấp (xã, huyện, trường học, bệnh viện, doanh nghiệp), thông báo nộp thuế / khai thuế hàng tháng định kỳ, mọi tin về Việt Nam không liên quan Campuchia (KHÔNG loại mọi tin Việt Nam–Campuchia do báo Campuchia hoặc nước ngoài đưa: biên giới, an ninh, kinh tế, thương mại, đầu tư, ngoại giao – chính trị; Boss chỉ loại báo tiếng Việt). "
+                   "NGOẠI LỆ ĐỊA PHƯƠNG: GIỮ các dự án quy mô lớn ở địa phương, đặc biệt là dự án có vốn đầu tư nước ngoài (FDI) lớn",
         "hint": "Campuchia",
     },
     # Nhóm ĐỘC LẬP (Boss 22.11.26): mua bán vũ khí, viện trợ quân sự, hợp tác quốc phòng của các nước lớn với nước
@@ -161,7 +162,8 @@ TOPICS = {
                      "Phnom Penh Sihanoukville expressway progress", "Cambodia Siem Reap Angkor airport progress", "Cambodia Bavet expressway", "Funan Techo canal construction progress"],
         "gnews_zh": ["柬埔寨 扶南 运河", "柬埔寨 云壤 海军基地", "柬埔寨 基础设施 项目 中国"],
         "ai_desc": "dự án hạ tầng, năng lượng, cảng, sân bay, kênh đào, đập thủy điện, căn cứ ở quy mô quốc gia hoặc có ý nghĩa chiến lược của Campuchia "
-                   "(Funan Techo, Ream, Mekong, nguồn nước, điện, cao tốc, đường sắt, cảng Sihanoukville), cùng tác động tới Việt Nam, Thái Lan, Trung Quốc, "
+                   "(Funan Techo, Ream, Mekong, nguồn nước, điện, cao tốc, đường sắt, cảng Sihanoukville), cùng các dự án quy mô lớn ở địa phương "
+                   "(đặc biệt là dự án có vốn đầu tư nước ngoài / FDI lớn), và tác động tới Việt Nam, Thái Lan, Trung Quốc, "
                    "Mỹ; khoản vốn, hợp đồng, tiến độ, tranh cãi quốc tế về các dự án này. "
                    "LOẠI: khởi công hoặc khánh thành công trình nhỏ ở địa phương, quảng bá doanh nghiệp xây dựng, bất động sản dân dụng, tin giao thông thường ngày",
         "hint": "Cambodia infrastructure",
@@ -177,12 +179,12 @@ TOPICS = {
                      "Cambodia economic cooperation agreement", "Cambodia free trade agreement", "Cambodia Pentagonal Strategy",
                      "Cambodia industrial development policy", "Cambodia Vision 2050 economy", "Cambodia economic diversification policy"],
         "gnews_zh": ["柬埔寨 经济 增长", "柬埔寨 外资 投资", "柬埔寨 出口 关税", "柬埔寨 国家预算", "中柬 经济合作", "柬埔寨 五角战略 经济发展"],
-        "ai_desc": "kinh tế vĩ mô và tài chính cấp quốc gia của Campuchia: Ngân hàng Quốc gia (NBC), tỷ giá và đô la hóa, nợ công, ngân sách, thuế, "
+        "ai_desc": "kinh tế vĩ mô và tài chính cấp quốc gia của Campuchia: Ngân hàng Quốc gia (NBC), tỷ giá và đô la hóa, nợ công, ngân sách, chính sách thuế mới, "
                    "tăng trưởng GDP và dự báo, thương mại và xuất nhập khẩu, thuế quan của Mỹ, ưu đãi thương mại EBA của EU, "
-                   "đầu tư nước ngoài lớn (FDI, nhà đầu tư Trung Quốc, Nhật, Hàn, Mỹ, EU, ASEAN), xếp hạng tín nhiệm, vốn vay và viện trợ, hệ thống thanh toán quốc gia; "
+                   "đầu tư nước ngoài lớn (FDI, nhà đầu tư Trung Quốc, Nhật, Hàn, Mỹ, EU, ASEAN — kể cả dự án FDI lớn ở địa phương), xếp hạng tín nhiệm, vốn vay và viện trợ, hệ thống thanh toán quốc gia; "
                    "hợp tác kinh tế, thương mại, hiệp định kinh tế giữa Campuchia với bất kỳ nước nào; chiến lược và chính sách phát triển kinh tế cấp quốc gia "
                    "(Chiến lược Ngũ giác, chính sách phát triển công nghiệp, Tầm nhìn 2050, đa dạng hóa kinh tế, luật ngân sách). "
-                   "LOẠI: giá hàng hóa hoặc nông sản nhỏ lẻ, bất động sản dân dụng, khuyến mãi, quảng bá ngân hàng hoặc doanh nghiệp thương mại, "
+                   "LOẠI: thông báo nộp hồ sơ khai thuế / thanh toán thuế hàng tháng định kỳ, hướng dẫn thủ tục hành chính thường ngày, giá hàng hóa hoặc nông sản nhỏ lẻ, bất động sản dân dụng, khuyến mãi, quảng bá ngân hàng hoặc doanh nghiệp thương mại, "
                    "bình luận chung chung",
         "hint": "Cambodia economy",
     },
