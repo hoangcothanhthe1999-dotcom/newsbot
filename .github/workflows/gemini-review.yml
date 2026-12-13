@@ -31,13 +31,13 @@ permissions:
 
 jobs:
   review:
-    # PR từ fork không có Secrets; không chạy. PR nháp chỉ soát khi có nhãn can-soat;
-    # sự kiện "labeled" chỉ tính khi nhãn vừa gắn là can-soat.
+    # Tiết kiệm 100% quota AI miễn phí cho runtime: chỉ tự động soát khi bật AI_REVIEW_AUTO == 'true'
+    # hoặc khi PR được gắn nhãn 'can-soat' (hoặc kích hoạt tay).
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
       && (github.event.action != 'labeled' || github.event.label.name == 'can-soat')
       && (
-        !github.event.pull_request.draft
+        (!github.event.pull_request.draft && vars.AI_REVIEW_AUTO == 'true')
         || (github.event.action == 'labeled' && github.event.label.name == 'can-soat')
         || contains(github.event.pull_request.labels.*.name, 'can-soat')
       )
