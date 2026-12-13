@@ -150,7 +150,9 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi Gemini hết lượt miễn phí
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
-OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng thứ ba (chỉ dùng khi Gemini và Groq đều hết lượt)
+CEREBRAS_KEY = os.environ.get("CEREBRAS_API_KEY", "").strip()   # AI dự phòng miễn phí không cần thẻ (1M token/ngày)
+CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "").strip() or "gpt-oss-120b"
+OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng kế tiếp (chỉ dùng khi các tầng trước hết lượt)
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "").strip() or "nvidia/nemotron-3.5-super-vl:free"
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "").strip()      # AI dự phòng thứ tư: Cloudflare Workers AI (gói miễn phí theo ngày)
 CF_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
@@ -1211,6 +1213,7 @@ def ai_track(name, fn, prompt):
         model = {
             "gemini": (_models.get("good") if "_models" in globals() else None) or GEMINI_MODEL,
             "groq": GROQ_MODEL,
+            "cerebras": CEREBRAS_MODEL,
             "openrouter": OPENROUTER_MODEL,
             "cloudflare": CF_MODEL,
         }.get(name, "")
@@ -2561,6 +2564,7 @@ def configured_ai_providers():
     return tuple(name for name, key in (
         ("gemini", GEMINI_KEY),
         ("groq", GROQ_KEY),
+        ("cerebras", CEREBRAS_KEY),
         ("openrouter", OPENROUTER_KEY),
         ("cloudflare", CF_KEY),
     ) if key)
@@ -3144,23 +3148,23 @@ class urgent_ai:
 
 _gem_cool = [0.0]    # Gemini nghỉ đến lúc này (chỉ dùng khi có AI dự phòng)
 _groq = {"off_until": 0.0, "last": 0.0}
+_cerebras = {"off_until": 0.0, "last": 0.0}
 _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
 def ai_fallback_batch_size(default):
-    """Use smaller AI batches while Gemini is unavailable and Groq is the next fallback.
+    """Use smaller AI batches while Gemini is unavailable and Groq/Cerebras is the next fallback.
 
-    Groq returns HTTP 413 for oversized prompts. Shrinking relevance/dedupe batches
-    during a Gemini outage keeps the free fallback usable without increasing normal
-    Gemini traffic.
+    Free chat-completion fallbacks enforce tighter payload/TPM caps. Shrinking batches
+    during a Gemini outage keeps free fallbacks usable without increasing normal Gemini traffic.
     """
     gemini_unavailable = (
         not GEMINI_KEY
         or time.time() < _gem_cool[0]
         or time.time() < AI["disabled_until"]
     )
-    if GROQ_KEY and gemini_unavailable:
+    if (GROQ_KEY or CEREBRAS_KEY) and gemini_unavailable:
         return min(int(default), 8)
     return int(default)
 
@@ -3350,22 +3354,28 @@ def _cf_call(prompt):
     return None
 
 
-def _groq_call(prompt):
-    """AI dự phòng (Groq, tương thích OpenAI). Trả về văn bản hoặc None."""
-    if not GROQ_KEY or time.time() < _groq["off_until"]:
+def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, prompt, *, gap=2.5, timeout=40):
+    """Gọi OpenAI-compatible chat/completions API dùng chung cho Groq và Cerebras."""
+    if not api_key or time.time() < state["off_until"]:
         return None
-    wait = _groq["last"] + 2.5 - time.time()
+    wait = state["last"] + gap - time.time()
     if wait > 0:
         time.sleep(wait)
-    _groq["last"] = time.time()
-    body = {"model": GROQ_MODEL, "temperature": 0.2,
-            "messages": [{"role": "user", "content": prompt + "\n\nChỉ trả lời bằng JSON hợp lệ, không thêm chữ nào khác."}]}
+    state["last"] = time.time()
+    body = {
+        "model": model,
+        "temperature": 0.2,
+        "messages": [{"role": "user", "content": prompt + "\n\nChỉ trả lời bằng JSON hợp lệ, không thêm chữ nào khác."}],
+    }
     try:
-        r = requests.post("https://api.groq.com/openai/v1/chat/completions",
-                          headers={"Authorization": "Bearer " + GROQ_KEY, "User-Agent": UA},
-                          json=body, timeout=40)
+        r = requests.post(
+            endpoint_url,
+            headers={"Authorization": "Bearer " + api_key, "User-Agent": UA},
+            json=body,
+            timeout=timeout,
+        )
     except Exception as e:
-        log.warning("Groq lỗi mạng: %s", e)
+        log.warning("%s lỗi mạng: %s", provider_label, e)
         return None
     if r.status_code == 200:
         try:
@@ -3374,34 +3384,65 @@ def _groq_call(prompt):
             return None
         if not isinstance(out, str) or not out.strip():
             return None   # model suy luận có thể trả content rỗng → không báo "hoạt động tốt"
-        ai_set(True, f"hoạt động tốt (Groq dự phòng, {GROQ_MODEL})")
+        ai_set(True, f"hoạt động tốt ({provider_label} dự phòng, {model})")
         return out
     if r.status_code == 429:
         cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text)
-        _groq["off_until"] = time.time() + cooldown
-        log.warning("Groq rate limit (HTTP 429), cooldown %.0f seconds", cooldown)
+        state["off_until"] = time.time() + cooldown
+        log.warning("%s rate limit (HTTP 429), cooldown %.0f seconds", provider_label, cooldown)
     elif r.status_code in (401, 403):
-        _groq["off_until"] = time.time() + 3600
+        state["off_until"] = time.time() + 3600
         if r.status_code == 401:
-            log.warning("Groq xác thực thất bại (HTTP 401); kiểm tra GROQ_API_KEY và trạng thái khóa.")
+            log.warning("%s xác thực thất bại (HTTP 401); kiểm tra API key.", provider_label)
         else:
-            # HTTP 403 is an authorization/access denial, not proof that the API key is malformed.
             log.warning(
-                "Groq từ chối quyền truy cập (HTTP 403); chưa thể kết luận API key sai. "
-                "Kiểm tra quyền API của project/tổ chức, trạng thái tài khoản và quyền dùng model %s.",
-                GROQ_MODEL,
+                "%s từ chối quyền truy cập (HTTP 403); chưa thể kết luận API key sai. "
+                "Kiểm tra quyền API và quyền dùng model %s.",
+                provider_label,
+                model,
             )
+    elif r.status_code in (404, 410):
+        state["off_until"] = time.time() + 86400
+        log.error("%s không còn model %s (HTTP %s); tạm ngừng 24 giờ.", provider_label, model, r.status_code)
     elif r.status_code == 413 or r.status_code >= 500:
-        _groq["off_until"] = time.time() + (3600 if r.status_code == 413 else 300)   # payload/lỗi máy chủ lặp lại không được retry dày
-        log.warning("Groq trả lỗi %s, tạm ngừng: %s", r.status_code, r.text[:150])
+        state["off_until"] = time.time() + (3600 if r.status_code == 413 else 300)
+        log.warning("%s trả lỗi %s, tạm ngừng: %s", provider_label, r.status_code, r.text[:150])
     else:
-        log.warning("Groq trả lỗi %s: %s", r.status_code, r.text[:150])
+        log.warning("%s trả lỗi %s: %s", provider_label, r.status_code, r.text[:150])
     return None
 
 
+def _groq_call(prompt):
+    """AI dự phòng (Groq, tương thích OpenAI). Trả về văn bản hoặc None."""
+    return _openai_compat_call(
+        "Groq",
+        "https://api.groq.com/openai/v1/chat/completions",
+        GROQ_KEY,
+        GROQ_MODEL,
+        _groq,
+        prompt,
+        gap=2.5,
+        timeout=40,
+    )
+
+
+def _cerebras_call(prompt):
+    """AI dự phòng miễn phí (Cerebras Cloud, tương thích OpenAI). Trả về văn bản hoặc None."""
+    return _openai_compat_call(
+        "Cerebras",
+        "https://api.cerebras.ai/v1/chat/completions",
+        CEREBRAS_KEY,
+        CEREBRAS_MODEL,
+        _cerebras,
+        prompt,
+        gap=2.5,
+        timeout=40,
+    )
+
+
 def gemini(prompt):
-    """Gọi AI: Gemini trước, hết lượt thì chuyển sang Groq (nếu có khóa). Tên hàm giữ nguyên cho các chỗ gọi cũ."""
-    if not GEMINI_KEY and not GROQ_KEY and not OPENROUTER_KEY and not CF_KEY:
+    """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare."""
+    if not GEMINI_KEY and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
         return None
     if not getattr(_tls, "urgent", False):
         t0 = time.time()
@@ -3415,11 +3456,13 @@ def gemini(prompt):
                 time.sleep(wait)
             _ai_last[0] = time.time()
             out = ai_track("gemini", _gemini_call, prompt)
-            if not out and (GROQ_KEY or OPENROUTER_KEY or CF_KEY):
+            if not out and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY):
                 _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
         # Rỗng cũng coi là thất bại (trước 24/11: chuỗi rỗng chặn các tầng sau)
         if not out and GROQ_KEY:
             out = ai_track("groq", _groq_call, prompt)
+        if not out and CEREBRAS_KEY:
+            out = ai_track("cerebras", _cerebras_call, prompt)
         if not out and OPENROUTER_KEY:
             out = ai_track("openrouter", _openrouter_call, prompt)
         if not out and CF_KEY:

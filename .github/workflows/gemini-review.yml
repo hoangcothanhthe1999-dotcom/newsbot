@@ -118,6 +118,7 @@ jobs:
 
       - name: Gemini kiểm định
         id: gemini
+        if: vars.CI_REVIEW_PREFER_FREE != 'true'
         continue-on-error: true
         uses: google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51 # v0.1.21 (preserve custom review prompt)
         env:
@@ -149,7 +150,7 @@ jobs:
       # 429/quota daily không thể tự hồi phục trong cùng ngày: bỏ retry để tiết kiệm lượt miễn phí.
       - name: Nhận diện Gemini hết quota miễn phí
         id: gemini_quota
-        if: steps.gemini.outcome == 'failure'
+        if: vars.CI_REVIEW_PREFER_FREE != 'true' && steps.gemini.outcome == 'failure'
         env:
           GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
         run: |
@@ -166,7 +167,7 @@ jobs:
 
       - name: Gemini kiểm định (thử lại)
         id: gemini2
-        if: steps.gemini.outcome == 'failure' && steps.gemini_quota.outputs.exhausted != 'true'
+        if: vars.CI_REVIEW_PREFER_FREE != 'true' && steps.gemini.outcome == 'failure' && steps.gemini_quota.outputs.exhausted != 'true'
         continue-on-error: true
         uses: google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51 # v0.1.21 (preserve custom review prompt)
         env:
@@ -203,6 +204,7 @@ jobs:
           GEMINI2_OUTCOME: ${{ steps.gemini2.outcome }}
           GEMINI2_SUMMARY: ${{ steps.gemini2.outputs.summary }}
           GEMINI_QUOTA_EXHAUSTED: ${{ steps.gemini_quota.outputs.exhausted }}
+          CI_REVIEW_PREFER_FREE: ${{ vars.CI_REVIEW_PREFER_FREE }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/gemini_review_gate.py --check-groq
 
@@ -278,6 +280,7 @@ jobs:
           CLOUDFLARE_SUMMARY: ${{ steps.cloudflare.outputs.summary }}
           CLOUDFLARE_ERRORS: ${{ steps.cloudflare.outputs.error }}
           CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
+          CI_REVIEW_PREFER_FREE: ${{ vars.CI_REVIEW_PREFER_FREE }}
           GEMINI_ERRORS: ${{ steps.gemini2.outputs.error || steps.gemini.outputs.error }}
           FALLBACK_ERRORS: ${{ steps.groq.outputs.error }}
           OPENROUTER_ERRORS: ${{ steps.openrouter.outputs.error }}
