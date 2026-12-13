@@ -1469,7 +1469,7 @@ def fetch_source(home, name="", allow_fallback=True):
         log.warning("Lỗi nguồn %s: %s", home, e)
         items = cache.get("items", [])
         if allow_fallback:
-            fb_items = _fetch_fallback_items(key, reason=e, seen_links={it.get("link") or it.get("id") for it in items})
+            fb_items = _fetch_fallback_items(key, reason=str(e), seen_links={it.get("link") or it.get("id") for it in items})
             if fb_items:
                 items = list(items) + fb_items
     _feed_cache[key] = {"items": items, "at": time.time()}
