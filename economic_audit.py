@@ -262,6 +262,37 @@ def _extract_milestones(text: str) -> set[str]:
     return {m for m in _MILESTONE_TOKENS if _has_marker(text, m)}
 
 
+_STAGE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("proposal", ("propose", "proposes", "proposed", "plan", "plans", "planned", "draft", "talks", "discuss", "discusses")),
+    ("start", ("launch", "launches", "launched", "begin", "begins", "began", "start", "starts", "started", "open", "opens", "opened")),
+    ("agreement", ("agree", "agrees", "agreed", "approve", "approves", "approved", "sign", "signs", "signed", "ratify", "ratified")),
+    ("execution", ("disburse", "disburses", "disbursed", "disbursement", "implement", "implemented", "deploy", "deployed")),
+    ("completion", ("conclude", "concludes", "concluded", "complete", "completes", "completed", "end", "ends", "ended", "close", "closed")),
+    ("disruption", ("collapse", "collapses", "collapsed", "violate", "violates", "violated", "suspend", "suspends", "suspended", "halt", "halted", "break", "broken")),
+    ("extension", ("extend", "extends", "extended", "resume", "resumes", "resumed", "revise", "revises", "revised")),
+)
+
+
+def _stage_tags(text: str) -> set[str]:
+    return {
+        stage
+        for stage, markers in _STAGE_GROUPS
+        if any(_has_marker(text, m) for m in markers)
+    }
+
+
+def has_substantive_stage_transition(item: dict | str, existing_title: str) -> bool:
+    """Return True when `item` reflects a distinct outcome/stage vs `existing_title` (e.g. agreed -> collapsed/concluded)."""
+    new_title = item.get("title", "") if isinstance(item, dict) else str(item or "")
+    t_new = _norm_text(new_title)
+    t_old = _norm_text(existing_title)
+    if not t_new or not t_old:
+        return False
+    stages_new = _stage_tags(t_new)
+    stages_old = _stage_tags(t_old)
+    return bool(stages_new and stages_old and not stages_new.issubset(stages_old))
+
+
 def has_material_update_delta(item: dict | str, existing_title: str) -> bool:
     """Return True if a candidate item carries a new figure, period, or milestone vs `existing_title`.
 

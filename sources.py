@@ -72,9 +72,9 @@ TOPICS = {
                    "(Tổng tư lệnh, tư lệnh lục quân, bộ trưởng quốc phòng, tư lệnh vùng, danh sách thuyên chuyển tướng lĩnh). "
                    "LOẠI: tin xã hội / địa phương (dọn vệ sinh phường xã, lễ hội, triển lãm du học, giáo dục, y tế "
                    "thường ngày, vắc-xin, bệnh viện, sức khỏe), tai nạn giao thông, cháy nổ, trọng án dân sự, thời tiết, thể thao, giải trí, "
-                   "văn hoá, nghệ thuật, lịch sử, du lịch, ẩm thực, môi trường, từ thiện, tôn giáo, quảng bá doanh nghiệp, hội thảo hoặc "
+                   "văn hoá, nghệ thuật, sách/kỷ niệm lịch sử thông thường, quảng bá du lịch, ẩm thực, tin môi trường đời sống nhỏ lẻ, từ thiện cá nhân/địa phương, nghi lễ tôn giáo thông thường, quảng bá doanh nghiệp, hội thảo hoặc "
                    "ký kết hợp tác nhỏ của công ty, bài bình luận chung chung, ma túy và tội phạm cấp tỉnh, quyết định hành chính hoặc nhân sự cấp thấp (xã, huyện, trường học, bệnh viện, doanh nghiệp), thông báo nộp thuế / khai thuế hàng tháng định kỳ, mọi tin về Việt Nam không liên quan Campuchia (KHÔNG loại mọi tin Việt Nam–Campuchia do báo Campuchia hoặc nước ngoài đưa: biên giới, an ninh, kinh tế, thương mại, đầu tư, ngoại giao – chính trị; Boss chỉ loại báo tiếng Việt). "
-                   "NGOẠI LỆ ĐỊA PHƯƠNG: GIỮ các dự án quy mô lớn ở địa phương, đặc biệt là dự án có vốn đầu tư nước ngoài (FDI) lớn",
+                   "NGOẠI LỆ ĐỊA PHƯƠNG & CHIẾN LƯỢC: GIỮ các dự án quy mô lớn ở địa phương (đặc biệt là FDI lớn), chính sách tài nguyên/nguồn nước Mekong, dự án năng lượng/khí hậu, viện trợ quốc tế và các vấn đề môi trường có tác động chiến lược",
         "hint": "Campuchia",
     },
     # Nhóm ĐỘC LẬP (Boss 22.11.26): mua bán vũ khí, viện trợ quân sự, hợp tác quốc phòng của các nước lớn với nước
