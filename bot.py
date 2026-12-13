@@ -1337,13 +1337,65 @@ def log_session_summary():
         pass
 
 
-def fetch_source(home, name=""):
+def _latest_published_ts(items):
+    latest = 0
+    for it in items or []:
+        ts = it.get("published_at") or it.get("effective_published_at") or 0
+        if isinstance(ts, (int, float)) and ts > latest:
+            latest = ts
+    return latest or None
+
+
+def _fetch_fallback_items(primary_key, reason="", seen_links=None):
+    """Tự động chuyển sang nguồn dự phòng khi nguồn chính lỗi/bị chặn; không gọi lặp đệ quy."""
+    import source_intelligence
+    with state_lock:
+        health_copy = {k: dict(v) for k, v in STATE.get("health", {}).items()}
+    plan = source_intelligence.resolve_fallback_plan(primary_key, health_copy)
+    if not plan:
+        return []
+    seen = set(seen_links or ())
+    collected = []
+    for cand in plan:
+        cid = cand["source_id"]
+        method = cand.get("method", "")
+        if method == "search_fallback" or cand.get("current_status") in ("BLOCKED", "FAILED"):
+            continue
+        try:
+            sub_items = []
+            if cid.startswith("tgch:"):
+                sub_items = fetch_channel(cid[5:])
+            elif cid.startswith("rss:"):
+                sub_items = fetch_feed(cid[4:])
+            elif cid == "api:worldbank_cambodia":
+                sub_items = fetch_source(wb_news.API_URL, allow_fallback=False)
+            elif cid.startswith("src:"):
+                sub_items = fetch_source(cid[4:], allow_fallback=False)
+            if sub_items:
+                log.info("[FALLBACK] %s -> %s (%s, items=%d)",
+                         _sk(primary_key), cid, _redact(reason)[:80] or "primary_unavailable", len(sub_items))
+                for it in sub_items:
+                    lk = it.get("link") or it.get("id")
+                    if lk and lk in seen:
+                        continue
+                    if lk:
+                        seen.add(lk)
+                    collected.append(it)
+                break
+        except Exception as exc:
+            log.warning("[FALLBACK] Thử dự phòng %s cho %s lỗi: %s", cid, _sk(primary_key), _redact(exc))
+    return collected
+
+
+def fetch_source(home, name="", allow_fallback=True):
     """Nguồn dạng 'src:<trang chủ>' (gói báo theo ngôn ngữ, nguồn người dùng thêm)."""
     key = "src:" + home
     h = health(key)
     if time.time() < h["skip_until"]:
         cached_items = _feed_cache.get(key, {}).get("items", [])
         stat_src_skip(key, "cooldown_skip")
+        if not cached_items and allow_fallback:
+            return _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
         return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
@@ -1360,7 +1412,7 @@ def fetch_source(home, name=""):
             if name:
                 for it in items:
                     it["source"] = name
-            mark_ok(key, item_count=len(items))
+            mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
             stat_src(key, items=items)
         except Exception as e:
             mark_fail(key, e)
@@ -1409,13 +1461,17 @@ def fetch_source(home, name=""):
         if name:
             for it in items:
                 it["source"] = name
-        mark_ok(key, item_count=len(items))
+        mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
         stat_src(key, items=items)
     except Exception as e:
         mark_fail(key, e)
         stat_src(key, err=e)
         log.warning("Lỗi nguồn %s: %s", home, e)
         items = cache.get("items", [])
+        if allow_fallback:
+            fb_items = _fetch_fallback_items(key, reason=str(e), seen_links={it.get("link") or it.get("id") for it in items})
+            if fb_items:
+                items = list(items) + fb_items
     _feed_cache[key] = {"items": items, "at": time.time()}
     return items
 
@@ -1494,7 +1550,7 @@ def fetch_channel(username):
         stamp_feed_time(item, key, m.get("published_raw"), m.get("ts"), tg_now, precise=True)
         items.append(item)
     _feed_cache[key] = {"items": items, "at": time.time()}
-    mark_ok(key, item_count=len(items))
+    mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
     stat_src(key, items=items)
     return items
 
@@ -1933,7 +1989,7 @@ def _fetch_feed(url):
         # -> lấy lúc bot phát hiện (lần đầu, lưu bền). Không đoán múi giờ, không sửa -7h.
         stamp_feed_time(item, url, raw_time, ts, scan_now)
         items.append(item)
-    mark_ok(url, item_count=len(items))
+    mark_ok(url, item_count=len(items), last_published_item=_latest_published_ts(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
                         "items": items, "at": time.time()}
     return items
@@ -7370,6 +7426,17 @@ def health_report():
                 if len(selected) > 5:
                     shown += f" (+{len(selected) - 5} nữa)"
                 lines.append(f"{status}: {shown}.")
+    si_rep = source_intelligence_report()
+    si_c = si_rep["counts"]
+    lines.append(
+        f"Source Intelligence ({si_rep['total_sources']} nguồn): "
+        f"HEALTHY={si_c['HEALTHY']}, DEGRADED={si_c['DEGRADED']}, FAILED={si_c['FAILED']}, "
+        f"STALE={si_c['STALE']}, BLOCKED={si_c['BLOCKED']}, NOT_VERIFIED={si_c['NOT_VERIFIED']}."
+    )
+    with state_lock:
+        hist = STATE.setdefault("si_history", [])
+        hist.append({"at": int(time.time()), "total": si_rep["total_sources"], "counts": dict(si_c)})
+        del hist[:-30]
     result = send(target, "\n".join(lines), silent=True)
     if result is not None:
         with state_lock:
