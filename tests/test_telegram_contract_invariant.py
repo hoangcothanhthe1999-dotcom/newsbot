@@ -53,7 +53,6 @@ def test_press_item_has_time_source_title_link(bot, monkeypatch, border):
     mark = "[Biên giới] " if border else ""
     assert text == (
         f"{mark}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-1\n\n"
-        "Tóm tắt: Chưa đủ thông tin để tóm tắt.\n\n"
         "https://publisher.example/story/1"
     )
 

@@ -43,7 +43,6 @@ def test_single_item_includes_time_source_title_and_original_link(bot, monkeypat
     assert rendered == (
         "[Biên giới] 13h00 (3p trước) Báo Fresh News đăng tin: "
         "Tiêu đề tiếng Việt\n\n"
-        "Tóm tắt: Chưa đủ thông tin để tóm tắt.\n\n"
         "https://example.com/story?a=1&amp;b=2"
     )
 
@@ -367,6 +366,7 @@ def test_summarize_extracts_category_without_extra_ai_calls(bot, monkeypatch):
     bot.summarize([item])
 
     assert len(calls) == 1
+    assert "Ngày đăng bài:" in calls[0]
     assert bot._summary_cache["sum-cat-1"]["category"] == "KINH TẾ - THƯƠNG MẠI"
     assert "12,5 tỷ USD" in bot._summary_cache["sum-cat-1"]["summary"]
 

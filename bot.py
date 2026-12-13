@@ -3603,13 +3603,25 @@ def summarize(items):
         chunk = eligible[i:i + 6]
         parts = []
         for n, (it, content) in enumerate(chunk, 1):
-            parts.append(f"### BÀI {n}\nNguồn: {it['source']}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}")
+            pub_date = _item_pub_date(it)
+            if not pub_date and isinstance(it.get("ts"), (int, float)) and not isinstance(it.get("ts"), bool):
+                try:
+                    pub_date = datetime.fromtimestamp(float(it["ts"]), VN_TZ).date()
+                except (ValueError, OverflowError, OSError):
+                    pub_date = None
+            pub_line = f"\nNgày đăng bài: {pub_date:%d/%m/%Y}" if pub_date else ""
+            parts.append(
+                f"### BÀI {n}\nNguồn: {it['source']}{pub_line}\nTiêu đề: {it['title']}\nNội dung nguồn: {content}"
+            )
         prompt = (
             glossary_for(" ".join(parts)) +
             "Bạn là biên tập viên tin tức. Với MỖI bài báo dưới đây, hãy:\n"
             "1) Tóm tắt bằng TIẾNG VIỆT trong 2-3 câu ngắn gọn: ai, cái gì, ở đâu, khi nào, số liệu "
-            "quan trọng. Nếu tiêu đề chưa nêu rõ thời gian diễn ra sự kiện mà nội dung nguồn có ghi, "
-            "phải nêu rõ thời gian sự kiện trong phần tóm tắt (ví dụ: 'Vào ngày 15/12/2025, ...'). "
+            "quan trọng. Nếu tiêu đề chưa nêu rõ thời gian diễn ra sự kiện mà nội dung nguồn có ghi "
+            "(hoặc ghi mốc tương đối như hôm nay/sáng nay/hôm qua có thể đối chiếu với Ngày đăng bài), "
+            "phải nêu rõ ngày cụ thể trong phần tóm tắt (ví dụ: 'Vào ngày 11/12/2026, ...'). "
+            "Nếu nội dung nguồn KHÔNG nói về thời gian diễn ra sự kiện thì KHÔNG viết thời gian vào phần tóm tắt; "
+            "tuyệt đối không dùng các cụm mơ hồ như 'Vào thời điểm hiện tại', 'hiện tại', 'mới đây'. "
             "Chỉ dùng thông tin có trong bài, không suy đoán. Bài tiếng nước ngoài (Anh, Khmer, Thái, "
             "Trung…) thì dịch sang tiếng Việt.\n"
             "2) Chấm điểm 'hot' từ 1 đến 5 (5 = sự kiện lớn, nóng, ảnh hưởng rộng tới chính trị, "
@@ -5668,8 +5680,6 @@ def fmt_item(it, tags, want_summary):
         summary = str(info.get("summary") or "").strip()
         if summary:
             sections.append(f"Tóm tắt: {e(summary[:900])}")
-        else:
-            sections.append("Tóm tắt: Chưa đủ thông tin để tóm tắt.")
     sections.append(e(link))
     return "\n\n".join(sections)
 
