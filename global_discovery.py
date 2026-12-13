@@ -23,6 +23,8 @@ GDELT_QUERY = (
     'OR "IMF Cambodia" OR "Cambodia economic outlook" OR "Cambodia GDP growth" '
     'OR "Cambodia trade statistics" OR "Cambodia exports" OR "Cambodia imports" '
     'OR "Cambodia total trade" OR "Cambodia customs trade" OR "GDCE Cambodia" '
+    'OR "AIIB Cambodia" OR "Cambodia FDI" OR "CDC Cambodia investment" '
+    'OR "Cambodia inflation" OR "Cambodia public debt" OR "National Bank of Cambodia" '
     'OR "កម្ពុជា" OR "កម្ពុជ" OR "ហ៊ុន ម៉ាណែត" '
     'OR "ក្រសួងការបរទេស" OR "ក្រសួងការពារជាតិ" OR "ព្រំដែនកម្ពុជា ថៃ" '
     'OR "ធនាគារអភិវឌ្ឍន៍អាស៊ី" OR "ធនាគារពិភពលោក" OR "ប្រាក់កម្ចី" '
@@ -62,6 +64,7 @@ GOOGLE_NEWS_KHMER_DISCOVERY_QUERIES = [
     '"ក្រសួងការពារជាតិ" OR "កងយោធពលខេមរភូមិន្ទ" OR "សន្តិសុខជាតិ"',
     '"ព្រំដែនកម្ពុជា ថៃ" OR "បទឈប់បាញ់" OR "កិច្ចប្រជុំ GBC" OR "កិច្ចប្រជុំ RBC"',
     '"ក្រសួងសេដ្ឋកិច្ច និងហិរញ្ញវត្ថុ" OR "ធនាគារជាតិនៃកម្ពុជា" OR "គយ និងរដ្ឋាករកម្ពុជា"',
+    '"ក្រុមប្រឹក្សាអភិវឌ្ឍន៍កម្ពុជា" OR "ការវិនិយោគ" OR "តំបន់សេដ្ឋកិច្ចពិសេស" OR "វិទ្យាស្ថានជាតិស្ថិតិ"',
     '"ការឆបោកតាមអនឡាញ" OR "ការជួញដូរមនុស្ស" OR "ឧក្រិដ្ឋកម្មឆ្លងដែន"',
     '"ព្រះរាជក្រឹត្យ" OR "អនុក្រឹត្យ" OR "សេចក្តីប្រកាសព័ត៌មាន" OR "តែងតាំង"',
     '"កិច្ចសហប្រតិបត្តិការអន្តរជាតិ" OR "ទំនាក់ទំនងការទូត" OR "ជំនួយឥតសំណង" OR "ប្រាក់កម្ចី"',
