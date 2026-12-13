@@ -14,7 +14,7 @@ def validate_group_destination(token: str, chat_id: str, opener=urlopen) -> tupl
     chat_id = str(chat_id or "").strip()
     if not token:
         raise ValueError("TELEGRAM_BOT_TOKEN is missing.")
-    if not re.fullmatch(r"-\\d+", chat_id):
+    if not re.fullmatch(r"-\d+", chat_id):
         raise ValueError("NEWS_CHAT_ID must be a negative numeric Telegram group/supergroup ID.")
 
     url = f"https://api.telegram.org/bot{token}/getChat?chat_id={quote(chat_id, safe='')}"
