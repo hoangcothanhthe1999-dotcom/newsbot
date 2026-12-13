@@ -4172,13 +4172,14 @@ def is_routine_trafficking_rescue(it):
 
 
 SCAM_ENFORCEMENT_TERMS = (
-    "online scam", "cyber scam", "scam centre", "scam center", "scam compound",
+    "online scam", "cyber scam", "scam centre", "scam center", "call center scam", "call centre scam", "scam compound",
     "fraud centre", "fraud center", "lừa đảo trực tuyến", "đường dây lừa đảo",
     "ការឆបោកតាមអ៊ីនធឺណិត", "ศูนย์สแกม", "诈骗园区",
 )
 SCAM_ENFORCEMENT_ACTIONS = (
     "arrest", "arrests", "arrested", "detain", "detained", "raid", "raided",
     "dismantle", "dismantled", "bust", "busted", "shut down", "closed",
+    "rescue", "rescues", "rescued",
     "បង្ក្រាប", "จับกุม", "ทลาย", "捣毁", "逮捕",
 )
 SCAM_SCALE_OR_SYSTEMIC_MARKERS = (
@@ -6243,7 +6244,7 @@ def event_key(title):
             value = float(amount.group(1).replace(",", ""))
             return "cambodia_trade_total", int(period.group(1)), value
 
-    # Match multilateral financing/loan/grant stories about the same institution + USD amount in Cambodia.
+    # Match multilateral financing/loan/grant stories about the same institution + USD amount + sector/project in Cambodia.
     if any(m in text for m in ("cambodia", "cambodian", "siem reap", "phnom penh", "កម្ពុជា")):
         inst = next((k for k in ("adb", "asian development bank", "world bank", "imf", "aiib", "jica") if k in text), None)
         if inst:
@@ -6251,7 +6252,19 @@ def event_key(title):
             amt = re.search(r"(?:us\$|\$)\s*([0-9]+(?:\.[0-9]+)?)\s*(million|mn|m|billion|bn|b)\b", text)
             if amt and any(w in text for w in ("loan", "loans", "lends", "financing", "funding", "grant", "grants", "approves")):
                 val_m = float(amt.group(1)) * (1000.0 if amt.group(2) in ("billion", "bn", "b") else 1.0)
-                return "econ_financing", inst, round(val_m, 1)
+                sector_map = (
+                    ("health", ("healthcare", "health care", "hospital", "hospitals", "health")),
+                    ("road", ("ring road", "road", "highway", "transport")),
+                    ("water", ("water supply", "water", "sanitation", "irrigation")),
+                    ("energy", ("energy", "power", "grid", "bess", "battery", "solar")),
+                    ("education", ("education", "school", "schools", "skills")),
+                    ("agriculture", ("agriculture", "agricultural", "farming", "rice")),
+                )
+                sector = next(
+                    (tag for tag, kws in sector_map if any(re.search(r"\b" + re.escape(kw) + r"\b", text) for kw in kws)),
+                    "general",
+                )
+                return "econ_financing", inst, round(val_m, 1), sector
 
     # Match the same Thai claim + 20,000 displaced Cambodians across Khmer/English headlines.
     has_thai_army = "thai army" in text or "កងទ័ពថៃ" in text

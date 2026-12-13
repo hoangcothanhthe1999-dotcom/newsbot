@@ -178,3 +178,17 @@ def test_round2_pre_decide_and_fallback_and_dedupe_fixes():
     kt8 = bot.event_key("Cambodia trade tops $50B in 8 months")
     assert kt7 is not None and kt8 is not None and kt7 != kt8
 
+    # Final validation fixes: H04 routine small scam rescue dropped; Case A diff-project does not collide
+    h04 = {
+        "id": "h04",
+        "title": "Police rescue 5 victims from Sihanoukville call center scam",
+        "desc": "",
+        "domain": "kiripost.com",
+        "source": "Kiripost",
+        "lang": "en",
+    }
+    assert bot.pre_decide(bot.CAMBO_TAG, h04) is False
+    k_road = bot.event_key("ADB approves $30 million loan for Siem Reap ring road")
+    k_water = bot.event_key("ADB approves $30 million loan for Phnom Penh water supply")
+    assert k_road is not None and k_water is not None and k_road != k_water
+
