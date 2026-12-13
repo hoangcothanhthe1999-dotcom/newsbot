@@ -375,8 +375,8 @@ def test_summarize_extracts_category_without_extra_ai_calls(bot, monkeypatch):
 
 
 def test_legacy_pending_summary_edit_without_category_still_updates(bot, monkeypatch):
-    from datetime import datetime
     import json
+    from datetime import datetime
 
     bot._summary_cache.clear()
     bot._pending_sum.clear()

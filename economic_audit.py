@@ -216,7 +216,7 @@ def summarize_decisions_jsonl(path: str | Path) -> dict:
     stage_reason: Counter[str] = Counter()
     econ_cats: Counter[str] = Counter()
     total = 0
-    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in p.read_text(encoding="utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
             continue
