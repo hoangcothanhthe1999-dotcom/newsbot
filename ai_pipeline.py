@@ -121,18 +121,18 @@ _VI_UNIQUE_CHARS = set(
 )
 
 
-def _is_vietnamese_title(value: str) -> bool:
+def _is_vietnamese_title(value: object) -> bool:
     """Kiểm tra thận trọng tiêu đề có dấu hiệu là tiếng Việt; không chấp nhận nguyên văn Khmer/Thái/Anh."""
-    value = str(value or "").strip()
-    if not value:
+    text = str(value or "").strip()
+    if not text:
         return False
-    for ch in value:
+    for ch in text:
         cp = ord(ch)
         if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
                 or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
                 or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
             return False
-    words = set(re.findall(r"[a-zà-ỹđ]+", value.lower()))
+    words = set(re.findall(r"[a-zà-ỹđ]+", text.lower()))
     function_words = {
         "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
         "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "tiêu", "đề", "tiếng",
@@ -140,19 +140,19 @@ def _is_vietnamese_title(value: str) -> bool:
     matches = words & _VI_TITLE_WORDS
     if words & function_words:
         return True
-    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in value)
+    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in text)
 
 
-def _valid_vietnamese_translation(value: str, original: str = "") -> bool:
+def _valid_vietnamese_translation(value: object, original: object = "") -> bool:
     """Chặn bản dịch rỗng, ngoại ngữ, hoặc tiêu đề nguồn được chép nguyên văn."""
-    value = str(value or "").strip()
-    original = str(original or "").strip()
-    if not _is_vietnamese_title(value):
+    text = str(value or "").strip()
+    orig = str(original or "").strip()
+    if not _is_vietnamese_title(text):
         return False
     return not (
-        original
-        and not _is_vietnamese_title(original)
-        and re.sub(r"\s+", " ", value).casefold() == re.sub(r"\s+", " ", original).casefold()
+        orig
+        and not _is_vietnamese_title(orig)
+        and re.sub(r"\s+", " ", text).casefold() == re.sub(r"\s+", " ", orig).casefold()
     )
 
 
