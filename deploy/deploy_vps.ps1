@@ -26,9 +26,13 @@ if (-not $port) { $port = "22" }
 $tmp = Join-Path $env:TEMP "3x_upload"
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory -Path $tmp | Out-Null
-foreach ($f in @("bot.py","sources.py","tg_reader.py","requirements.txt","README.md",".env","state.json","3x_reader.session")) {
+Get-ChildItem -File -Filter "*.py" | Where-Object { $_.Name -notlike "test_*.py" } | ForEach-Object {
+  Copy-Item $_.FullName $tmp
+}
+foreach ($f in @("requirements.txt","README.md",".env","state.json","3x_reader.session")) {
   if (Test-Path $f) { Copy-Item $f $tmp }
 }
+Copy-Item "scripts" $tmp -Recurse -ErrorAction SilentlyContinue
 Copy-Item "assets" $tmp -Recurse -ErrorAction SilentlyContinue
 Copy-Item "deploy" $tmp -Recurse
 $pkg = Join-Path $env:TEMP "3x_upload.tgz"

@@ -20,6 +20,7 @@ def bot(monkeypatch, tmp_path):
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod, "robots_allows", lambda *_a, **_kw: True)
+    monkeypatch.setattr(mod, "public_url_ok", lambda *_a, **_kw: True)
     yield mod
     sys.path.remove(ROOT)
 
@@ -35,7 +36,7 @@ def _resp(status, text="<html></html>", url="https://example.com/"):
 def test_blocked_status_does_not_use_reader(bot, monkeypatch, status):
     calls = []
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(status))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ([], ""))
+    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
     with pytest.raises(bot.ReaderBlocked):
         bot.fetch_page("https://example.com/", "Example")
     assert calls == []

@@ -24,6 +24,10 @@ Bot Telegram tự động thu thập, lọc nghiệp vụ đa tầng và phân t
    - Hỗ trợ đọc chỉ-đọc từ shadow DB, tổng hợp timeline 4 giai đoạn sự kiện (`initial_detection` → `details_added` → `agreement_signed` → `completed`/`disrupted`) và chạy `event_shadow_replay_report()` đối chiếu với bộ lọc trùng hiện tại.
 6. **Autonomous News Intelligence (`autonomous_intelligence.py`):**
    - Tự đánh giá giá trị nguồn dựa trên tỷ lệ giữ/loại và sức khỏe nguồn (`score_sources_by_value`), phát hiện lỗ hổng độ phủ, đề xuất nguồn mới đã kiểm chứng và xuất báo cáo tự kiểm định (`autonomous_quality_audit()`, tắt/bật an toàn qua `NEWSBOT_AUTONOMOUS_AUDIT`).
+7. **Cambodia OSINT Intelligence Platform (GĐ 1–10, `intelligence_db.py`, `entity_graph.py`, `strategic_intelligence.py`, `early_warning.py`, `osint_assistant.py`):**
+   - **Persistent Intelligence DB (`intelligence_db.py`):** SQLite WAL + FTS5 lưu dài hạn 9 bảng cốt lõi (`source`, `article`, `event`, `entity`, `entity_alias`, `claim`, `evidence`, `timeline`, `assessment`, `relation`) cùng chuỗi kinh tế & cảnh báo sớm, ghi bất đồng bộ qua `intelligence_ingest.py` khi bật `NEWSBOT_INTELLIGENCE_DB` (Actions lưu snapshot trên nhánh `intelligence-state` của `newsbot-ops`).
+   - **Event, Entity Graph & Strategic Intelligence:** gộp sự kiện đa ngôn ngữ + phân loại 7 lớp diễn biến, đồ thị thực thể có bằng chứng bắt buộc (`evidence_id` + `article_id`), kiểm chứng chéo theo `independence_group` và phát hiện mâu thuẫn lập trường.
+   - **Early Warning & OSINT Assistant:** cảnh báo sớm 4 cấp (`Theo dõi` → `Khẩn cấp`) và truy xuất hỏi-đáp có trích dẫn nguồn qua CLI (`scripts/osint_ask.py`) hoặc lệnh Telegram `/hoi`, `/sukien`, `/chuthe`, `/canhbao`, `/baocao`.
 
 ---
 
@@ -186,5 +190,6 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
 
 **Ghi chú cho nhà phát triển:**
 - Hồ sơ kỹ thuật R&D-10 (Cambodia Economic Intelligence) và các nâng cấp P0 / AI Resilience: `docs/RND10_CAMBODIA_ECONOMIC_INTELLIGENCE_SPEC.md`.
+- Kiến trúc mục tiêu, phân tích khoảng trống và kế hoạch phát triển 2026–2028+: `docs/NEWSBOT_TARGET_ARCHITECTURE.md`, `docs/NEWSBOT_CAPABILITY_GAP_ANALYSIS.md`, `docs/NEWSBOT_MASTER_DEVELOPMENT_PLAN.md`.
 - Phần Event Store và A1 (nhánh PR219): `docs/PR219_HANDOVER_2026-12-07.md`.
-- Kiểm thử cục bộ: chạy `ruff check .`, `python scripts/eval_rnd108_live.py --dry-run` và `python -m pytest -q`.
+- Kiểm thử cục bộ: chạy `ruff check .`, `python scripts/eval_rnd108_live.py --dry-run`, `python scripts/osint_ask.py --eval-event-golden` và `python -m pytest -q`.
