@@ -313,7 +313,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "AKP – Business News", "url": "https://akp.gov.kh/post/category/9"},
     {"name": "Truyền hình quốc gia TVK", "url": "https://www.tvk.gov.kh/"},
     {"name": "Tổng cục Xuất nhập cảnh", "url": "https://immigration.gov.kh/"},
-    {"name": "Tổng cục Thuế", "url": "https://www.tax.gov.kh/"},
+    {"name": "Tổng cục Thuế Campuchia (GDT)", "url": "https://www.tax.gov.kh/"},
     {"name": "Ủy ban Bầu cử Quốc gia (NEC)", "url": "https://www.nec.gov.kh/"},
     {"name": "Bộ Công chính", "url": "https://www.mpwt.gov.kh/"},
     {"name": "Bộ Nông nghiệp", "url": "https://www.maff.gov.kh/"},
