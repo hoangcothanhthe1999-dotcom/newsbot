@@ -36,6 +36,8 @@ import comtrade_stats
 import economic_audit
 import economic_intelligence
 import gdce_stats
+import latency_metrics
+import semantic_filter
 import telegram_delivery
 import wb_news
 from ai_pipeline import (  # noqa: F401
@@ -1175,7 +1177,7 @@ def fetch_page(url, name=""):
             # Nguồn từ chối hoặc robots chặn (kể cả đích redirect): không đi vòng qua dịch vụ trung gian.
             raise
         links, text = _reader_links(url)
-        if links is None:
+        if links is None or not isinstance(links, dict):
             raise err
         dom = domain_of(url)
     now = time.time()
@@ -1224,6 +1226,7 @@ def fetch_page(url, name=""):
 
 
 SESSION_STATS = {"src": {}, "sent": 0, "ai_offtopic": 0, "ai_dup": 0, "ai": {}}
+_LATENCY_TRACKER = latency_metrics.LatencyTracker()
 
 
 def ai_track(name, fn, prompt):
@@ -1321,6 +1324,7 @@ def log_run_ledger():
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
                   "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
+                  "latency": _LATENCY_TRACKER.snapshot(),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
         runsum["flags"] = run_flags(runsum)
@@ -4429,7 +4433,12 @@ def fallback_decision(it):
     # trong mô tả kéo một tin nước ngoài không liên quan vào hàng chờ.
     dom = str(it.get("domain") or domain_of(str(it.get("link") or ""))).lower().removeprefix("www.")
     title_has_cambodia = _has_fallback_marker(title, FALLBACK_CAMBODIA_MARKERS)
-    if title_has_cambodia or dom.endswith((".gov.kh", ".org.kh")) or PROTECTED_SIGNAL_RE.search(text):
+    if (
+        title_has_cambodia
+        or dom.endswith((".gov.kh", ".org.kh"))
+        or PROTECTED_SIGNAL_RE.search(text)
+        or semantic_filter.is_critical_protected(it)
+    ):
         return "REVIEW"
     return "DROP"
 
@@ -4900,11 +4909,14 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                     SESSION_STATS["sent"] += 1
                     store_item(it, cid, tags)
                     cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+                    lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                 else:
                     unclaim_send(cs, it)
+                    lat = {}
                 trace("send", "sent" if ok else "error", ok_reason if ok else err_reason, it,
                       chat=str(cid), tags=sorted(tags), pos=pos, of=len(chunk),
-                      pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "")
+                      pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
+                      **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
 
 def item_kb(it):
     return None   # không nút bấm dưới tin
@@ -5222,8 +5234,86 @@ def handle_message(msg):
             save_state()
         send(cid, "Đã tắt bot. Gõ /bat để mở lại." if c["paused"] else "Đã mở bot, có tin mình gửi ngay.")
         WAKE.set()
+    elif cmd in ("/hoi", "/chuthe", "/canhbao", "/sukien", "/baocao"):
+        db_path = os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip()
+        if not db_path:
+            send(cid, "Kho tri thức OSINT (NEWSBOT_INTELLIGENCE_DB) chưa được bật trên phiên này.")
+            return
+        arg = " ".join(text.split()[1:]).strip()
+        try:
+            import early_warning
+            import entity_graph
+            import osint_assistant
+            from intelligence_db import IntelligenceDB
+            with IntelligenceDB(db_path) as idb:
+                if cmd == "/canhbao":
+                    alerts = early_warning.evaluate_early_warnings(idb, persist=False)
+                    if not alerts:
+                        send(cid, "Hiện chưa có cảnh báo sớm bất thường nào.")
+                    else:
+                        msg_txt = "\n\n".join(
+                            f"[{html.escape(a['level'])}] <b>{html.escape(a['title'])}</b>\n{html.escape(a['rationale'])}"
+                            for a in alerts[:5]
+                        )
+                        send(cid, msg_txt[:3800])
+                elif cmd == "/chuthe":
+                    if not arg:
+                        send(cid, "Cú pháp: /chuthe &lt;tên cơ quan/nhân vật/tổ chức&gt;")
+                    else:
+                        prof = entity_graph.query_entity_profile(idb, arg)
+                        if not prof:
+                            send(cid, f"Không tìm thấy chủ thể <b>{html.escape(arg)}</b> trong đồ thị tri thức.")
+                        else:
+                            e = prof["entity"]
+                            lines = [
+                                f"<b>{html.escape(e['canonical_name'])}</b> ({html.escape(e['entity_type'])})",
+                                f"Quan hệ có bằng chứng: {len(prof['outgoing_relations']) + len(prof['incoming_relations'])}",
+                                f"Tuyên bố ghi nhận: {len(prof['recorded_claims'])} | Sự kiện liên quan: {len(prof['related_events'])}",
+                            ]
+                            for rel in (prof["outgoing_relations"] + prof["incoming_relations"])[:5]:
+                                lines.append(f"• {html.escape(rel['predicate'])}: {html.escape(rel.get('target_name') or rel.get('source_name') or '')}")
+                            send(cid, "\n".join(lines)[:3800])
+                elif cmd == "/sukien":
+                    if not arg:
+                        send(cid, "Cú pháp: /sukien &lt;từ khóa sự kiện&gt;")
+                    else:
+                        import event_intelligence
+                        rows = idb.conn.execute(
+                            "SELECT event_id, canonical_title, status FROM event WHERE lower(canonical_title) LIKE ? ORDER BY last_updated_at DESC LIMIT 3",
+                            (f"%{arg.lower()}%",),
+                        ).fetchall()
+                        if not rows:
+                            send(cid, f"Chưa ghi nhận sự kiện nào khớp «{html.escape(arg)}».")
+                        else:
+                            eng = event_intelligence.EventIntelligenceEngine(idb)
+                            parts = []
+                            for r in rows:
+                                tl = eng.get_event_timeline(r["event_id"])
+                                if tl:
+                                    upd_lines = "\n".join(
+                                        f"  - [{u['development_class']}] {u['summary'][:120]}"
+                                        for u in tl["timeline"][-5:]
+                                    )
+                                    parts.append(f"<b>{html.escape(r['canonical_title'])}</b> ({html.escape(r['status'])})\n{html.escape(upd_lines)}")
+                            send(cid, "\n\n".join(parts)[:3800])
+                elif cmd == "/baocao":
+                    asst = osint_assistant.OSINTAssistant(idb)
+                    out = asst.answer_query("tình hình biên giới kinh tế ADB Campuchia Thái Lan", days=30)
+                    st_counts = idb.stats()
+                    header = f"<b>Báo cáo OSINT 30 ngày</b> (bài={st_counts['article']}, sự kiện={st_counts['event']}, claim={st_counts['claim']}, quan hệ={st_counts['relation']})\n\n"
+                    send(cid, (header + html.escape(out["answer"]))[:3800])
+                else:
+                    if not arg:
+                        send(cid, "Cú pháp: /hoi &lt;câu hỏi OSINT&gt;")
+                    else:
+                        asst = osint_assistant.OSINTAssistant(idb)
+                        out = asst.answer_query(arg, days=30)
+                        send(cid, html.escape(out["answer"])[:3800])
+        except Exception as exc:
+            log.warning("OSINT command error: %s", type(exc).__name__)
+            send(cid, "Không truy xuất được kho tri thức OSINT lúc này.")
     else:
-        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi hoặc /dangtheodoi.")
+        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao hoặc /baocao.")
 
 
 
@@ -5233,7 +5323,6 @@ def handle_callback(cq):
         tg("answerCallbackQuery", callback_query_id=cq.get("id"))
     except Exception:
         pass
-
 
 
 def feed_label(url):
@@ -5569,6 +5658,28 @@ def shadow_shutdown(timeout=10.0):
     try:
         if not mod.shutdown(timeout):
             log.warning("event_store_shadow: chưa ghi xong khi thoát, bỏ qua phần còn lại")
+    except Exception:
+        pass
+
+
+def intelligence_observe(entries):
+    """Ghi các tin ĐÃ ĐƯỢC DUYỆT vào kho IntelligenceDB qua hàng đợi nền không chặn vòng gửi."""
+    if not os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip():
+        return
+    try:
+        from intelligence_ingest import submit
+        submit([it for it, _tags in entries])
+    except Exception as exc:
+        log.warning("intelligence_ingest: bỏ qua do lỗi (%s)", type(exc).__name__)
+
+
+def intelligence_shutdown(timeout=10.0):
+    mod = sys.modules.get("intelligence_ingest")
+    if mod is None:
+        return
+    try:
+        if not mod.shutdown(timeout):
+            log.warning("intelligence_ingest: chưa ghi xong khi thoát, bỏ qua phần còn lại")
     except Exception:
         pass
 
@@ -6021,8 +6132,10 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
                         store_item(it, cid, tags)
                         cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                         SESSION_STATS["sent"] += 1
+                        lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                         trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
-                              tags=sorted(tags), pos=pos, of=len(chunk))
+                              tags=sorted(tags), pos=pos, of=len(chunk),
+                              **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
                 else:
                     for it, tags in chunk:
                         if not unclaim_send(cs, it):
@@ -6139,8 +6252,10 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             time.sleep(1.1)
             continue
         complete_send_claim(cs, it, now)
+        lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
         trace("send", "sent", "sent", it, chat=str(cid), tags=sorted(tags),
-              msg=(r or {}).get("message_id") if isinstance(r, dict) else None)
+              msg=(r or {}).get("message_id") if isinstance(r, dict) else None,
+              **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
         SESSION_STATS["sent"] += 1
         store_item(it, cid, tags)
         translation_pending.pop(str(it.get("id") or ""), None)
@@ -6240,6 +6355,8 @@ def run_cycle():
                     cand[item_id] = [it, {tag}]
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
+        if out:
+            intelligence_observe(out)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
         if new_tags:
             # chủ đề / từ khoá mới đăng ký: chỉ giữ INIT_COUNT tin mới nhất mỗi mục
@@ -6512,6 +6629,20 @@ def health_report():
         tasks = (auto_rep.get("gaps_and_proposals") or {}).get("recommended_tasks") or []
         if tasks:
             lines.append("Tự kiểm định (Autonomous): " + "; ".join(t["task"] for t in tasks[:2]) + ".")
+    intl_db = os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip()
+    if intl_db and os.path.exists(intl_db):
+        try:
+            import early_warning
+            from intelligence_db import IntelligenceDB
+            with IntelligenceDB(intl_db) as idb:
+                st_c = idb.stats()
+                ew_list = early_warning.evaluate_early_warnings(idb, persist=False)
+                lines.append(
+                    f"OSINT Platform: bài={st_c['article']}, sự kiện={st_c['event']}, thực thể={st_c['entity']}, "
+                    f"quan hệ={st_c['relation']}, cảnh báo sớm={len(ew_list)}."
+                )
+        except Exception:
+            pass
     result = send(target, "\n".join(lines), silent=True)
     if result is not None:
         with state_lock:
@@ -6724,6 +6855,7 @@ def main():
                 log.warning("Không ghi được số liệu cuối phiên: %s", e)
             save_state()
         shadow_shutdown()
+        intelligence_shutdown()
 
 
 if __name__ == "__main__":

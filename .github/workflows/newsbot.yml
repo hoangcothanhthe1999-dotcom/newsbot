@@ -22,6 +22,8 @@ jobs:
       # PR219: shadow Event Store (chỉ ghi quan sát, bot không đọc). "0" = TẮT, "1" = BẬT (bước 4, Boss duyệt 08/12).
       # Rollback: đặt lại "0". Snapshot giữ ở nhánh shadow-state của newsbot-ops, không đụng main.
       NEWSBOT_SHADOW_ENABLED: "1"
+      # Cambodia OSINT IntelligenceDB (GĐ 4-10, mặc định BẬT; rollback đặt "0"). Snapshot lưu ở nhánh intelligence-state của newsbot-ops.
+      NEWSBOT_INTEL_ENABLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -111,6 +113,17 @@ jobs:
           --db "$RUNNER_TEMP/newsbot-shadow/shadow.db"
           --github-output "$GITHUB_OUTPUT"
 
+      - name: Khôi phục OSINT Intelligence DB (không chặn bot)
+        id: intel_restore
+        if: env.NEWSBOT_INTEL_ENABLED == '1'
+        continue-on-error: true
+        shell: bash
+        run: >-
+          python scripts/intelligence_snapshot_branch.py restore
+          --repo .newsbot-state
+          --db "$RUNNER_TEMP/newsbot-intel/intelligence.db"
+          --github-output "$GITHUB_OUTPUT"
+
       - name: Chạy bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -136,6 +149,7 @@ jobs:
           APPS_PROXY_KEY: ${{ secrets.APPS_PROXY_KEY }}
           STATE_FILE: ${{ github.workspace }}/.newsbot-state/runtime-state/state.json
           NEWSBOT_EVENT_STORE_SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}   # rỗng = shadow TẮT
+          NEWSBOT_INTELLIGENCE_DB: ${{ steps.intel_restore.outputs.db }}   # rỗng = OSINT DB TẮT
         run: python bot.py
 
       - name: Lưu sổ quyết định (artifact, giữ 7 ngày)
@@ -199,3 +213,18 @@ jobs:
           --db "$SHADOW_DB"
           --lease "$SHADOW_LEASE"
           --base "$SHADOW_BASE"
+
+      - name: Lưu snapshot OSINT Intelligence DB (không chặn bot)
+        if: always() && steps.intel_restore.outputs.db != ''
+        continue-on-error: true
+        env:
+          INTEL_DB: ${{ steps.intel_restore.outputs.db }}
+          INTEL_LEASE: ${{ steps.intel_restore.outputs.lease }}
+          INTEL_BASE: ${{ steps.intel_restore.outputs.base }}
+        shell: bash
+        run: >-
+          python scripts/intelligence_snapshot_branch.py save
+          --repo .newsbot-state
+          --db "$INTEL_DB"
+          --lease "$INTEL_LEASE"
+          --base "$INTEL_BASE"

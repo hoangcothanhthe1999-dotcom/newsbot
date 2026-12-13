@@ -1,6 +1,7 @@
 """R&D-10 Cambodia Economic Intelligence: structured tracking, strict period separation, and change detection."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any
@@ -433,3 +434,132 @@ def assess_economic_source_gaps(
         "alerts": alerts,
         "tracked_buckets": len(snapshots or {}),
     }
+
+
+def extract_project_ref(item: dict[str, Any], obs: dict[str, Any]) -> str:
+    """Derive a stable project/loan reference key so approvals, signings, and disbursements link together."""
+    text = f"{item.get('title', '')} {item.get('desc', '')}".lower()
+    m_code = re.search(r"\b(?:loan|grant|project|qip|adb|wb)[-\s#:/]*([a-z0-9]{3,12})\b", text)
+    if m_code and any(ch.isdigit() for ch in m_code.group(1)):
+        return f"{obs['agency']}:{m_code.group(1).upper()}"
+    sector = next(
+        (s for s in ("water", "road", "railway", "port", "energy", "power", "grid", "health", "education", "agriculture", "canal", "irrigation")
+         if re.search(rf"\b{s}\b", text)),
+        "",
+    )
+    amt = obs.get("metrics", {}).get("amount_usd_m")
+    if obs["econ_cat"] in ("intl_finance", "investment") and (sector or amt):
+        amt_tag = f"{round(amt)}m" if amt else "na"
+        return f"{obs['agency']}:{sector or obs['indicator']}:{amt_tag}"
+    return ""
+
+
+class EconomicIntelligencePlatform:
+    """GĐ 8 Long-term SQLite-backed Economic Intelligence Platform (no 180d/200-bucket truncation)."""
+
+    def __init__(self, db: Any) -> None:
+        self.db = db
+
+    def record_observation(
+        self,
+        item: dict[str, Any],
+        *,
+        article_id: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        obs = extract_economic_observation(item, now=now)
+        if obs is None:
+            return None
+        proj_ref = extract_project_ref(item, obs)
+        obs_id = f"econ_{obs['agency']}_{obs['indicator']}_{obs['period_type']}_{obs['data_period'] or int(obs['observed_at'])}_{obs['item_id'][:8]}"
+
+        with self.db._lock:
+            prev_row = self.db.conn.execute(
+                """
+                SELECT * FROM econ_observation
+                WHERE agency = ? AND indicator = ? AND period_type = ?
+                ORDER BY observed_at DESC LIMIT 1
+                """,
+                (obs["agency"], obs["indicator"], obs["period_type"]),
+            ).fetchone()
+            self.db.conn.execute(
+                """
+                INSERT OR REPLACE INTO econ_observation(
+                    obs_id, agency, indicator, period_type, data_period,
+                    project_ref, milestone, metrics_json, article_id, observed_at, is_preliminary
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    obs_id, obs["agency"], obs["indicator"], obs["period_type"],
+                    obs["data_period"], proj_ref, obs["milestone"],
+                    json.dumps(obs["metrics"], ensure_ascii=False),
+                    article_id, obs["observed_at"], 1 if obs["is_preliminary"] else 0,
+                ),
+            )
+            self.db.conn.commit()
+
+        prev_metrics = json.loads(prev_row["metrics_json"]) if prev_row else {}
+        deltas = _compute_deltas(prev_metrics, obs["metrics"]) if prev_row else {}
+        return {
+            "obs_id": obs_id,
+            "agency": obs["agency"],
+            "indicator": obs["indicator"],
+            "period_type": obs["period_type"],
+            "data_period": obs["data_period"],
+            "project_ref": proj_ref,
+            "milestone": obs["milestone"],
+            "metrics": obs["metrics"],
+            "deltas": deltas,
+        }
+
+    def get_project_lifecycle(self, project_ref: str) -> list[dict[str, Any]]:
+        """Track a loan or investment project across proposed -> approved -> signed -> disbursed."""
+        with self.db._lock:
+            rows = self.db.conn.execute(
+                """
+                SELECT eo.*, a.title AS article_title, a.canonical_url
+                FROM econ_observation eo
+                LEFT JOIN article a ON a.article_id = eo.article_id
+                WHERE eo.project_ref = ?
+                ORDER BY eo.observed_at ASC
+                """,
+                (project_ref,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
+            out.append(d)
+        return out
+
+    def compare_series(self, agency: str, indicator: str, period_type: str = "monthly") -> dict[str, Any]:
+        """Compare current period vs prior period (MoM/YoY/forecast revision) over full stored history."""
+        with self.db._lock:
+            rows = self.db.conn.execute(
+                """
+                SELECT * FROM econ_observation
+                WHERE agency = ? AND indicator = ? AND period_type = ?
+                ORDER BY data_period ASC, observed_at ASC
+                """,
+                (agency, indicator, period_type),
+            ).fetchall()
+        points = []
+        for r in rows:
+            d = dict(r)
+            d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
+            points.append(d)
+        if len(points) < 2:
+            return {"agency": agency, "indicator": indicator, "period_type": period_type, "count": len(points), "points": points, "latest_deltas": {}}
+        latest = points[-1]
+        prev = points[-2]
+        return {
+            "agency": agency,
+            "indicator": indicator,
+            "period_type": period_type,
+            "count": len(points),
+            "latest_period": latest["data_period"],
+            "previous_period": prev["data_period"],
+            "latest_deltas": _compute_deltas(prev["metrics"], latest["metrics"]),
+            "points": points,
+        }
