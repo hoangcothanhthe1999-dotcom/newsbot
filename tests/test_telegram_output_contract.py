@@ -235,7 +235,7 @@ def test_profile_exposes_bot_commands_and_project_description(bot, monkeypatch):
 
     commands = next(kwargs["commands"] for method, kwargs in calls if method == "setMyCommands")
     assert [command["command"] for command in commands] == [
-        "tat", "bat", "theodoi", "ngungtheodoi", "dangtheodoi",
+        "tat", "bat", "theodoi", "ngungtheodoi", "dangtheodoi", "hoi",
     ]
 
     short_description = next(

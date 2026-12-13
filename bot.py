@@ -5074,7 +5074,8 @@ def should_ring(c, it):
 
 HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
         "Gõ /bat để bật, /tat để tắt.\n"
-        "Theo dõi tạm thời: /theodoi &lt;chủ đề&gt; · /ngungtheodoi &lt;chủ đề&gt; · /dangtheodoi")
+        "Theo dõi tạm thời: /theodoi &lt;chủ đề&gt; · /ngungtheodoi &lt;chủ đề&gt; · /dangtheodoi\n"
+        "Tra cứu kho tin: /hoi &lt;từ khóa hoặc câu hỏi&gt;")
 
 MAIN_KB = {"remove_keyboard": True}
 BUTTONS = {}
@@ -5287,30 +5288,25 @@ def _query_state_items(query: str, days: int = 45, limit: int = 10) -> list[dict
 
 
 def _answer_from_state_items(cmd: str, arg: str) -> str:
-    """Fallback trả lời /hoi và /sukien trực tiếp từ STATE['items'] khi chưa bật NEWSBOT_INTELLIGENCE_DB."""
+    """Trả lời /hoi (và alias /sukien) trực tiếp từ STATE['items'] khi chưa bật NEWSBOT_INTELLIGENCE_DB."""
     if not arg:
-        return "Cú pháp: /sukien &lt;từ khóa&gt;" if cmd == "/sukien" else "Cú pháp: /hoi &lt;câu hỏi&gt;"
-    days = 60 if cmd == "/sukien" else 45
-    hits = _query_state_items(arg, days=days, limit=8 if cmd == "/sukien" else 12)
+        return "Cú pháp: /hoi &lt;từ khóa hoặc câu hỏi&gt;"
+    days = 60
+    hits = _query_state_items(arg, days=days, limit=12)
     if not hits:
         return f"Chưa tìm thấy tin nào trong {days} ngày gần đây liên quan tới «{html.escape(arg)}»."
-    if cmd == "/sukien":
-        ordered = sorted(hits, key=lambda x: float(x.get("ts") or x.get("stored") or 0))
-        lines = [f"<b>Dòng thời gian sự kiện: {html.escape(arg)}</b>"]
-        for it in ordered:
-            ts_num = float(it.get("ts") or it.get("stored") or 0)
-            date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
-            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
-            summary = html.escape(str(it.get("summary") or "")[:140])
-            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
-            line = f"• <b>[{date_str}]</b> {title}"
-            if summary:
-                line += f" — {summary}"
-            if link:
-                line += f"\n  {link}"
-            lines.append(line)
-        return "\n".join(lines)[:3800]
-    if ai_available():
+    ordered = sorted(hits, key=lambda x: float(x.get("ts") or x.get("stored") or 0))
+    timeline_lines = ["<b>Các mốc tin liên quan:</b>"]
+    for it in ordered[-6:]:
+        ts_num = float(it.get("ts") or it.get("stored") or 0)
+        date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
+        title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
+        link = html.escape(str(it.get("real_link") or it.get("link") or ""))
+        line = f"• <b>[{date_str}]</b> {title}" + (f"\n  {link}" if link else "")
+        timeline_lines.append(line)
+    timeline_block = "\n".join(timeline_lines)
+
+    if cmd != "/sukien" and ai_available():
         ctx_lines = []
         for idx, it in enumerate(hits, 1):
             ts_num = float(it.get("ts") or it.get("stored") or 0)
@@ -5320,21 +5316,15 @@ def _answer_from_state_items(cmd: str, arg: str) -> str:
             src = _untrusted(it.get("source") or "", 60)
             ctx_lines.append(f"{idx}. [{date_str}] ({src}) {title}" + (f" — {summary}" if summary else ""))
         prompt = (
-            "Bạn là trợ lý phân tích tin tức. Dựa CHỈ vào danh sách tin đã lưu dưới đây để trả lời câu hỏi ngắn gọn bằng tiếng Việt "
-            "(nêu rõ ngày, nguồn nếu có; không tự bịa dữ kiện ngoài danh sách):\n\n"
-            + f"CÂU HỎI: {_untrusted(arg, 300)}\n\nKHO TIN ĐÃ LƯU:\n"
+            "Bạn là trợ lý phân tích tin tức. Dựa CHỈ vào danh sách tin đã lưu dưới đây để trả lời ngắn gọn bằng tiếng Việt "
+            "(nêu rõ ngày, nguồn nếu có; nếu người dùng chỉ nhập từ khóa thì tóm tắt nhanh diễn biến chính; không tự bịa dữ kiện ngoài danh sách):\n\n"
+            + f"TRUY VẤN: {_untrusted(arg, 300)}\n\nKHO TIN ĐÃ LƯU:\n"
             + "\n".join(ctx_lines)
         )
         ans = str(gemini(prompt) or "").strip()
         if ans:
-            return html.escape(ans)[:3800]
-    lines = [f"<b>Các tin liên quan tới «{html.escape(arg)}»:</b>"]
-    for it in hits[:6]:
-        ts_num = float(it.get("ts") or it.get("stored") or 0)
-        date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
-        title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
-        lines.append(f"• [{date_str}] {title}")
-    return "\n".join(lines)[:3800]
+            return f"{html.escape(ans)}\n\n{timeline_block}"[:3800]
+    return timeline_block[:3800]
 
 
 def handle_message(msg):
@@ -6970,6 +6960,7 @@ def setup_profile():
         {"command": "theodoi", "description": "Theo dõi tạm thời một chủ đề"},
         {"command": "ngungtheodoi", "description": "Ngừng theo dõi một chủ đề"},
         {"command": "dangtheodoi", "description": "Xem chủ đề đang theo dõi"},
+        {"command": "hoi", "description": "Hỏi đáp và tra cứu dòng thời gian tin đã lưu"},
     ])
     try:
         cur = (tg("getMyName") or {}).get("name", "")
@@ -6987,7 +6978,8 @@ def setup_profile():
             "/bat – bật bot\n/tat – tắt bot\n"
             "/theodoi <chủ đề> – theo dõi tạm thời\n"
             "/ngungtheodoi <chủ đề> – dừng theo dõi\n"
-            "/dangtheodoi – xem danh sách đang theo dõi"
+            "/dangtheodoi – xem danh sách đang theo dõi\n"
+            "/hoi <từ khóa / câu hỏi> – hỏi đáp và xem dòng thời gian từ kho tin đã lưu"
         )[:512])
     except Exception as e:
         log.warning("Không đặt được tên/mô tả bot: %s", e)

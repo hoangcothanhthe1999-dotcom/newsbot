@@ -168,12 +168,35 @@ def test_hoi_and_sukien_fallback_to_state_items():
         bot.gemini = lambda prompt: "Theo tin đã lưu từ AKP, ADB đã duyệt khoản vay 30 triệu USD."
 
         tl = bot._answer_from_state_items("/sukien", "ADB")
-        assert "Dòng thời gian sự kiện: ADB" in tl
+        assert "Các mốc tin liên quan:" in tl
         assert "30 triệu USD" in tl
 
         ans = bot._answer_from_state_items("/hoi", "ADB vay bao nhiêu?")
         assert "30 triệu USD" in ans
+        assert "Các mốc tin liên quan:" in ans
     finally:
         bot.STATE["items"] = orig_items
         bot.ai_available = orig_avail
         bot.gemini = orig_gemini
+
+
+def test_setup_profile_registers_hoi_in_menu():
+    calls = []
+    orig_tg = bot.tg
+    try:
+        def fake_tg(method, **kwargs):
+            calls.append((method, kwargs))
+            if method == "getMyName":
+                return {"name": bot.BOT_NAME}
+            return True
+        bot.tg = fake_tg
+        bot.setup_profile()
+    finally:
+        bot.tg = orig_tg
+
+    cmd_call = next((kw for m, kw in calls if m == "setMyCommands"), None)
+    assert cmd_call is not None
+    names = [c["command"] for c in cmd_call["commands"]]
+    assert "hoi" in names
+    assert "sukien" not in names
+
