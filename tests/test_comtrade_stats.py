@@ -14,7 +14,7 @@ def bot(monkeypatch, tmp_path):
     return bot_mod
 
 
-def test_comtrade_parse_records_aggregates_total_trade():
+def test_comtrade_parse_records_aggregates_total_trade_and_labels_annual():
     import comtrade_stats
 
     payload = {
@@ -24,15 +24,23 @@ def test_comtrade_parse_records_aggregates_total_trade():
             {"period": "2025", "flowCode": "X", "primaryValue": 31_281_322_846.405},
             {"period": "2025", "flowCode": "M", "primaryValue": 33_993_669_939.773},
             {"period": "2025", "flowCode": "RM", "primaryValue": 1_435_398.835},
+            # Sub-breakdown or duplicate row must NOT be double-counted
+            {"period": "2025", "flowCode": "X", "partnerCode": 840, "primaryValue": 9_999_999_999.0},
+            {"period": "2025", "flowCode": "X", "primaryValue": 99_999_999_999.0},
         ]
     }
     items = comtrade_stats.parse_records(payload)
     assert len(items) == 1
     it = items[0]
-    assert "2025" in it["title"]
+    assert "năm 2025" in it["title"]
     assert "31,28 tỷ USD" in it["title"]
     assert "33,99 tỷ USD" in it["title"]
     assert "65,27 tỷ USD" in it["title"]
+    assert it["period_type"] == "annual"
+    assert it["data_period"] == "2025"
+    assert it["monthly_status"] == "NO_DATA"
+    assert it["published_at"] is None
+    assert it["retrieved_at"] > 0
     assert it["official"] is True
     assert it["domain"] == "comtradeapi.un.org"
 
@@ -62,7 +70,7 @@ def test_bot_fetch_source_handles_comtrade_api(bot, monkeypatch):
     )
     items = bot.fetch_source(comtrade_stats.API_URL, "UN Comtrade (Campuchia)")
     assert len(items) == 1
-    assert "2025" in items[0]["title"]
+    assert "năm 2025" in items[0]["title"]
     h = bot.health("src:" + comtrade_stats.API_URL)
     assert h["ok"] == 1
     assert h["last_items"] == 1
