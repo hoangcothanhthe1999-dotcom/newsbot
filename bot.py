@@ -6100,8 +6100,12 @@ def process_pending_summaries():
     completed = set()
     for p in batch:
         if _summary_cache.get(p["it"]["id"], {}).get("summary"):
+            to = news_target(p["cid"])
+            if not to:
+                _alert_missing_news_group()
+                continue
             try:
-                edited = edit(news_target(p["cid"]), p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
+                edited = edit(to, p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
             except Exception:
                 log.exception("Summary edit failed")
                 edited = None
@@ -6560,6 +6564,10 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
         save_state()
         return
     to = news_target(cid)
+    if not to:
+        log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi hàng đợi buổi sáng vào chat cá nhân.", cid)
+        _alert_missing_news_group()
+        return
     sendable = []
     for it, tags in entries:
         if claim_send(cs, it):
@@ -6641,16 +6649,38 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
     save_state()
 
 
+_missing_news_group_alerted = False
+
+
+def _alert_missing_news_group():
+    """Cảnh báo riêng cho chủ bot (tối đa 1 lần/phiên) khi thiếu NEWS_CHAT_ID trên Actions."""
+    global _missing_news_group_alerted
+    if _missing_news_group_alerted:
+        return
+    _missing_news_group_alerted = True
+    target = _owner_target()
+    if target:
+        send(target, "⚠️ Thiếu cấu hình NEWS_CHAT_ID: tạm dừng gửi tin tức để tránh gửi nhầm vào chat cá nhân.", silent=False)
+
+
 def news_target(cid):
     """Nơi gửi TIN của chat cid. Chỉ tin của chủ bot được chuyển vào NEWS_CHAT_ID; lệnh và cảnh báo vẫn ở chat riêng,
-    sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ."""
-    if NEWS_CHAT_ID and str(cid) == str(_owner_target()):
-        return NEWS_CHAT_ID
+    sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ.
+    Trên GitHub Actions (IS_ACTIONS), nếu thiếu NEWS_CHAT_ID cho chủ bot thì trả về None thay vì âm thầm gửi vào chat riêng."""
+    if str(cid) == str(_owner_target()):
+        if NEWS_CHAT_ID:
+            return NEWS_CHAT_ID
+        if IS_ACTIONS:
+            return None
     return cid
 
 
 def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     to = news_target(cid)
+    if not to:
+        log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi tin vào chat cá nhân.", cid)
+        _alert_missing_news_group()
+        return
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
     translation_pending = cs.setdefault("translation_pending", {})

@@ -43,6 +43,16 @@ jobs:
             exit 1
           fi
 
+      - name: Kiểm tra secret nhóm nhận tin
+        env:
+          NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
+        shell: bash
+        run: |
+          if [ -z "$NEWS_CHAT_ID" ]; then
+            echo "::error::Thiếu Actions secret NEWS_CHAT_ID; dừng chạy bot để không gửi tin nhầm vào chat cá nhân."
+            exit 1
+          fi
+
       - name: Checkout kho state riêng tư
         id: private_state_checkout
         uses: actions/checkout@v7
