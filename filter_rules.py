@@ -472,6 +472,12 @@ TOURISM_DIPLOMACY_EXCEPTIONS = (
     "bilateral talks", "bilateral meeting",
     "memorandum of understanding", "foreign minister",
 )
+STRATEGIC_ENV_RESOURCE_MARKERS = (
+    "mekong", "water resources", "transboundary water", "hydropower", "renewable energy",
+    "solar power", "power plant", "energy policy", "climate policy", "climate finance",
+    "green energy", "carbon credit", "environmental impact", "mrc", "mekong river commission",
+    "មេគង្គ", "ធនធានទឹក", "វារីអគ្គិសនី", "ថាមពល", "แม่น้ำโขง", "湄公河",
+)
 CULTURE_EVENT_TITLE_MARKERS = (
     "temple restoration", "restoration of beng mealea",
     "traditional wedding", "intangible cultural heritage",
@@ -900,6 +906,24 @@ def is_out_of_scope_cambo_content(it: dict) -> bool:
     )
 
 
+def has_strategic_env_or_resource_signal(it: dict) -> bool:
+    """True when an item involves Mekong/water/energy/climate policy or international aid."""
+    text = _cambo_text(it)
+    has_resource = has_positive_marker(text, STRATEGIC_ENV_RESOURCE_MARKERS)
+    if not has_resource:
+        return False
+    has_policy_or_aid = (
+        has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
+        or has_positive_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
+        or has_positive_marker(text, (
+            "policy", "agreement", "treaty", "project", "investment", "loan", "grant",
+            "strategy", "commission", "ministry", "dam", "canal", "grid", "megawatt", "mw",
+            "គោលនយោបាយ", "កិច្ចព្រមព្រៀង", "គម្រោង",
+        ))
+    )
+    return has_policy_or_aid
+
+
 def has_cambo_scope_override(it: dict) -> bool:
     text = _cambo_text(it)
     title = str(it.get("title", "")).lower()
@@ -917,6 +941,7 @@ def has_cambo_scope_override(it: dict) -> bool:
     ))
     return (
         foreign_assistance
+        or has_strategic_env_or_resource_signal(it)
         or ambassador_meeting
         or formal_mou
         or tourist_arrivals

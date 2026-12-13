@@ -1368,6 +1368,18 @@ def _latest_published_ts(items):
     return latest or None
 
 
+_fallback_telemetry: dict[str, dict[str, Any]] = {}
+_fallback_telemetry_lock = threading.Lock()
+
+
+def fallback_telemetry_report() -> dict[str, Any]:
+    """Return configured vs attempted vs succeeded fallback telemetry."""
+    import source_intelligence
+    with _fallback_telemetry_lock:
+        snapshot = {k: dict(v) for k, v in _fallback_telemetry.items()}
+    return source_intelligence.aggregate_fallback_telemetry(snapshot)
+
+
 def _fetch_fallback_items(primary_key, reason="", seen_links=None):
     """Tự động chuyển sang nguồn dự phòng khi nguồn chính lỗi/bị chặn; không gọi lặp đệ quy."""
     import source_intelligence
@@ -1378,11 +1390,16 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
         return []
     seen = set(seen_links or ())
     collected = []
+    attempted_ids: list[str] = []
+    skipped_ids: list[str] = []
+    succeeded_ids: list[str] = []
     for cand in plan:
         cid = cand["source_id"]
         method = cand.get("method", "")
-        if method == "search_fallback" or cand.get("current_status") in ("BLOCKED", "FAILED"):
+        if cand.get("current_status") in ("BLOCKED", "FAILED"):
+            skipped_ids.append(cid)
             continue
+        attempted_ids.append(cid)
         try:
             sub_items = []
             if cid.startswith("tgch:"):
@@ -1391,11 +1408,16 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                 sub_items = fetch_feed(cid[4:])
             elif cid == "api:worldbank_cambodia":
                 sub_items = fetch_source(wb_news.API_URL, allow_fallback=False)
+            elif cid == "api:un_comtrade_cambodia":
+                sub_items = fetch_source(comtrade_stats.API_URL, allow_fallback=False)
+            elif method == "search_fallback" or cid.startswith("gnews:"):
+                query = cid.removeprefix("gnews:")
+                if query:
+                    sub_items = fetch_feed(gnews_url(query, "en"))
             elif cid.startswith("src:"):
                 sub_items = fetch_source(cid[4:], allow_fallback=False)
             if sub_items:
-                log.info("[FALLBACK] %s -> %s (%s, items=%d)",
-                         _sk(primary_key), cid, _redact(reason)[:80] or "primary_unavailable", len(sub_items))
+                added_here = 0
                 for it in sub_items:
                     lk = it.get("link") or it.get("id")
                     if lk and lk in seen:
@@ -1403,9 +1425,23 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                     if lk:
                         seen.add(lk)
                     collected.append(it)
-                break
+                    added_here += 1
+                if added_here:
+                    succeeded_ids.append(cid)
+                    log.info("[FALLBACK] %s -> %s (%s, items=%d)",
+                             _sk(primary_key), cid, _redact(reason)[:80] or "primary_unavailable", added_here)
+                    break
         except Exception as exc:
             log.warning("[FALLBACK] Thử dự phòng %s cho %s lỗi: %s", cid, _sk(primary_key), _redact(exc))
+    with _fallback_telemetry_lock:
+        _fallback_telemetry[primary_key] = source_intelligence.summarize_fallback_execution(
+            plan,
+            attempted_ids,
+            succeeded_ids,
+            skipped_ids=skipped_ids,
+            items_retrieved=len(collected),
+            reason=reason,
+        )
     return collected
 
 
@@ -2939,8 +2975,10 @@ def resolve_link(item):
         try:
             from googlenewsdecoder import gnewsdecoder
             r: Any = gnewsdecoder(link)
-            if r.get("status"):
-                return r["decoded_url"]
+            if isinstance(r, dict) and (r.get("success") or r.get("status")):
+                decoded = str(r.get("decoded_url") or "").strip()
+                if decoded.startswith(("http://", "https://")):
+                    return decoded
         except Exception as e:
             log.debug("Không giải mã được link Google News: %s", e)
     return link
@@ -4070,10 +4108,11 @@ def fallback_ok(it):
     has_macro_update = _has_qualified_macro_update(text)
     has_investment_or_trade = _has_qualified_investment_or_trade(text)
     has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
+    has_strategic_env = has_strategic_env_or_resource_signal(it)
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
-    has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
-    has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
+    has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
     has_cambodia = (
         has_positive_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
         or (has_development_finance and has_finance_geo)
@@ -5395,7 +5434,13 @@ def filter_new(cs, c, entries, now):
         hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
         if hit is not None:
             matched_raw = recent_raw[hit] if hit < len(recent_raw) else ""
-            if not (matched_raw and economic_audit.has_material_update_delta(it, matched_raw)):
+            if not (
+                matched_raw
+                and (
+                    economic_audit.has_material_update_delta(it, matched_raw)
+                    or economic_audit.has_substantive_stage_transition(it, matched_raw)
+                )
+            ):
                 same.append(it)
                 trace("title_dedupe", "dropped", "duplicate_title", it, chat=str(cs.get("_id", "")))
                 if hit >= n_hist_tk:
@@ -5406,8 +5451,11 @@ def filter_new(cs, c, entries, now):
                 continue
         hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
         if hit is not None and not (
-            economic_audit.classify_economic_category(it) != "none"
-            and economic_audit.has_material_update_delta(it, event_titles[hit])
+            (
+                economic_audit.classify_economic_category(it) != "none"
+                and economic_audit.has_material_update_delta(it, event_titles[hit])
+            )
+            or economic_audit.has_substantive_stage_transition(it, event_titles[hit])
         ):
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
