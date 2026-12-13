@@ -224,7 +224,7 @@ def test_m3_eval_rnd108_live_dry_run_and_workflow_secrets():
     assert "fallback_keep_drop=0" in proc.stdout
 
     wf = (ROOT / ".github" / "workflows" / "eval-rnd108.yml").read_text(encoding="utf-8")
-    for secret in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
+    for secret in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CF_API_TOKEN", "CF_ACCOUNT_ID"):
         assert secret in wf
     assert "eval_rnd108_live.py" in wf
     golden_wf = (ROOT / ".github" / "workflows" / "eval-golden.yml").read_text(encoding="utf-8")
