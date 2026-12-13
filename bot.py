@@ -3396,7 +3396,8 @@ def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, pro
             log.warning("%s xác thực thất bại (HTTP 401); kiểm tra API key.", provider_label)
         else:
             log.warning(
-                "%s từ chối quyền truy cập (HTTP 403); kiểm tra quyền API và quyền dùng model %s.",
+                "%s từ chối quyền truy cập (HTTP 403); chưa thể kết luận API key sai. "
+                "Kiểm tra quyền API và quyền dùng model %s.",
                 provider_label,
                 model,
             )
