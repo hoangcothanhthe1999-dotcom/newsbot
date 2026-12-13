@@ -1,0 +1,96 @@
+"""Telegram message rendering and batch chunking helpers for Newsbot."""
+from __future__ import annotations
+
+import html
+from datetime import datetime
+
+from ai_pipeline import (
+    _CATEGORY_DEFAULT,
+    _resolve_category,
+    _valid_vietnamese_translation,
+)
+
+_BORDER_A = ("biên giới", "border", "ព្រំដែន", "ชายแดน", "边境", "边界", "frontière", "frontera")
+_BORDER_B = (
+    "thái", "thai", "ថៃ", "ไทย", "泰国", "泰國", "thailand", "siam",
+    "campuchia", "cambodia", "កម្ពុជា", "柬埔寨",
+)
+
+
+def is_border_news_item(it: dict) -> bool:
+    """Tin biên giới Campuchia–Thái: có từ 'biên giới' (mọi ngôn ngữ) và nhắc tới Thái hoặc Campuchia."""
+    text = (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300]).lower()
+    return any(a in text for a in _BORDER_A) and any(b in text for b in _BORDER_B)
+
+
+def render_telegram_item(
+    it: dict,
+    tags,
+    want_summary: bool,
+    *,
+    item_info_fn,
+    item_tier_fn,
+    short_ago_fn,
+    is_border_fn,
+    tz,
+) -> str:
+    """Render category, publication time, publisher, title, optional summary, and original link."""
+    e = html.escape
+    info = item_info_fn(it)
+    title = str(info.get("title_vi") or "").strip()
+    if not _valid_vietnamese_translation(title, it.get("title", "")):
+        raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+    link = it.get("real_link") or it["link"]
+    source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
+    prefixes = ("Báo ", "Hãng tin ", "News agency ")
+    if item_tier_fn(it) != 1 and not source.casefold().startswith(tuple(p.casefold() for p in prefixes)):
+        source = "Báo " + source
+    if it.get("published_at") is None and it.get("time_basis") in ("discovered", "state_first_seen"):
+        published = "chưa xác định giờ đăng"
+    else:
+        try:
+            _dt = datetime.fromtimestamp(float(it["ts"]), tz)
+            published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago_fn(float(it['ts']))})"
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            published = "không rõ giờ"
+    mark = "[Biên giới] " if is_border_fn(it) else ""
+    sections = []
+    category = _resolve_category(it, info)
+    if category and category != _CATEGORY_DEFAULT:
+        sections.append(e(category))
+    sections.append(f"{mark}{published} {e(source)} đăng tin: {e(title)}")
+    if want_summary:
+        summary = str(info.get("summary") or "").strip()
+        if summary:
+            sections.append(f"Tóm tắt: {e(summary[:900])}")
+    sections.append(e(link))
+    return "\n\n".join(sections)
+
+
+def batch_telegram_items(
+    entries: list,
+    *,
+    fmt_fn,
+    limit: int = 3600,
+    night: bool = False,
+    want_summary: bool = False,
+) -> list[tuple[str, list]]:
+    """Group formatted Telegram items into <= `limit` char messages, returning (text, group)."""
+    groups: list[tuple[str, list]] = []
+    current_entries: list = []
+    current = ""
+    for it, tags in entries:
+        item_text = fmt_fn(it, tags, want_summary)
+        if night:
+            header, sep, link = item_text.partition("\n")
+            item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"
+        separator = "\n\n" if current else ""
+        if current and len(current) + len(separator) + len(item_text) > limit:
+            groups.append((current, current_entries))
+            current_entries, current = [], ""
+            separator = ""
+        current += separator + item_text
+        current_entries.append((it, tags))
+    if current:
+        groups.append((current, current_entries))
+    return groups
