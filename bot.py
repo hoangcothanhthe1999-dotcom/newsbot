@@ -1460,9 +1460,11 @@ def fetch_channel(username):
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
         title = lines[0][:200] if lines else m["text"][:200]
+        body_tail = " ".join(lines[1:]).strip()
+        desc_text = body_tail if len(body_tail) >= 80 else m["text"]
         link = m.get("url") or f"https://t.me/{username}/{m['id']}"
         item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
-                "desc": " ".join(lines[1:])[:900], "source": conf.get("title") or m["channel"],
+                "desc": re.sub(r"\s+", " ", desc_text).strip()[:900], "source": conf.get("title") or m["channel"],
                 "domain": domain_of(link), "gnews": False, "vn": False,
                 "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
                 "photo": m["photo"]}
@@ -3599,7 +3601,9 @@ def summarize(items):
             glossary_for(" ".join(parts)) +
             "Bạn là biên tập viên tin tức. Với MỖI bài báo dưới đây, hãy:\n"
             "1) Tóm tắt bằng TIẾNG VIỆT trong 2-3 câu ngắn gọn: ai, cái gì, ở đâu, khi nào, số liệu "
-            "quan trọng. Chỉ dùng thông tin có trong bài, không suy đoán. Bài tiếng nước ngoài (Anh, Khmer, Thái, "
+            "quan trọng. Nếu tiêu đề chưa nêu rõ thời gian diễn ra sự kiện mà nội dung nguồn có ghi, "
+            "phải nêu rõ thời gian sự kiện trong phần tóm tắt (ví dụ: 'Vào ngày 15/12/2025, ...'). "
+            "Chỉ dùng thông tin có trong bài, không suy đoán. Bài tiếng nước ngoài (Anh, Khmer, Thái, "
             "Trung…) thì dịch sang tiếng Việt.\n"
             "2) Chấm điểm 'hot' từ 1 đến 5 (5 = sự kiện lớn, nóng, ảnh hưởng rộng tới chính trị, "
             "ngoại giao, kinh tế Việt Nam hoặc thế giới; 1 = tin vặt).\n"
@@ -5649,35 +5653,11 @@ def fmt_item(it, tags, want_summary):
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_news(it) else ""
-    header_lines = [f"{mark}{published} {e(source)} đăng tin: {e(title)}"]
-    # Chỉ dùng timestamp do nguồn cung cấp; ts có thể là lúc bot phát hiện bài.
-    source_time = ""
-    published_at = it.get("published_at")
-    if isinstance(published_at, (int, float)) and not isinstance(published_at, bool):
-        try:
-            dt = datetime.fromtimestamp(float(published_at), VN_TZ)
-            source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
-        except (ValueError, OverflowError, OSError):
-            pass
-    elif it.get("published_raw"):
-        parsed = item_time.classify(it["published_raw"])
-        if parsed.get("kind") == "date_only" and parsed.get("date"):
-            try:
-                day = datetime.fromisoformat(str(parsed["date"])).date()
-                source_time = f"🕒 Thời gian đăng: {day:%d/%m/%Y} (nguồn chỉ ghi ngày)"
-            except ValueError:
-                pass
-        elif parsed.get("kind") == "exact" and parsed.get("ts") is not None:
-            dt = datetime.fromtimestamp(float(parsed["ts"]), VN_TZ)
-            source_time = f"🕒 Thời gian đăng: {dt:%d/%m/%Y} {dt.hour:02d}h{dt.minute:02d} (giờ VN)"
-    if source_time:
-        header_lines.append(source_time)
-    pub_date = _item_pub_date(it)
-    if pub_date and _event_cache.get(it.get("id")):
-        event_line = event_time.format_line(_event_cache[it["id"]], pub_date, datetime.now(VN_TZ).date())
-        if event_line:
-            header_lines.append(e(event_line))
-    sections = [e(_resolve_category(it, info)), "\n".join(header_lines)]
+    sections = []
+    category = _resolve_category(it, info)
+    if category and category != _CATEGORY_DEFAULT:
+        sections.append(e(category))
+    sections.append(f"{mark}{published} {e(source)} đăng tin: {e(title)}")
     if want_summary:
         summary = str(info.get("summary") or "").strip()
         if summary:

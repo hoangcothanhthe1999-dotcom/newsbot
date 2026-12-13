@@ -52,7 +52,6 @@ def test_press_item_has_time_source_title_link(bot, monkeypatch, border):
     text = bot.fmt_item(_item(1), {"campuchia"}, True)
     mark = "[Biên giới] " if border else ""
     assert text == (
-        "CHƯA PHÂN LOẠI\n\n"
         f"{mark}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-1\n\n"
         "Tóm tắt: Chưa đủ thông tin để tóm tắt.\n\n"
         "https://publisher.example/story/1"
@@ -64,7 +63,7 @@ def test_official_source_keeps_its_name(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     text = bot.fmt_item(_item(2, "AKP"), {"campuchia"}, True)
     assert text.startswith(
-        "CHƯA PHÂN LOẠI\n\n5h30 (3p trước) AKP đăng tin: Tiêu đề inv-2\n\n"
+        "5h30 (3p trước) AKP đăng tin: Tiêu đề inv-2\n\n"
     )
 
 
@@ -84,8 +83,7 @@ def test_batch_keeps_time_and_source_day_and_night(bot, monkeypatch, night):
     assert len(chunks) == 1
     moon = "🌙 " if night else ""
     expected = "\n\n".join(
-        f"{moon}CHƯA PHÂN LOẠI\n\n"
-        f"5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-{n}\n\n"
+        f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-{n}\n\n"
         f"https://publisher.example/story/{n}"
         for n in (1, 2)
     )

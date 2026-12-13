@@ -125,9 +125,11 @@ def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
     monkeypatch.setattr(bot, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: datetime(2026, 12, 4, 10, 0, tzinfo=tz)),
                                                          "fromtimestamp": staticmethod(datetime.fromtimestamp)}))
     text_a, text_b = bot.fmt_item(a, [], False), bot.fmt_item(b, [], False)
-    assert "📅 Diễn ra: Thứ Hai 30/11 (đã qua, báo đăng trễ ~4 ngày)" in text_a
+    assert bot._event_cache.get("a") is not None
+    assert "📅" not in text_a and "Thời gian đăng:" not in text_a
     assert text_a.endswith("https://x.test/a")
-    assert "📅" not in text_b and "Thời gian đăng:" not in text_b  # tin không rõ thời điểm: không thêm dòng sự kiện
+    assert bot._event_cache.get("b") is None
+    assert "📅" not in text_b and "Thời gian đăng:" not in text_b
 
 
 def test_ai_failure_or_off_switch_keeps_items_unchanged(bot, monkeypatch):

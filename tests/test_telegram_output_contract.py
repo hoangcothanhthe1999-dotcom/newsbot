@@ -41,7 +41,6 @@ def test_single_item_includes_time_source_title_and_original_link(bot, monkeypat
     rendered = bot.fmt_item(item, {"campuchia"}, True)
 
     assert rendered == (
-        "CHƯA PHÂN LOẠI\n\n"
         "[Biên giới] 13h00 (3p trước) Báo Fresh News đăng tin: "
         "Tiêu đề tiếng Việt\n\n"
         "Tóm tắt: Chưa đủ thông tin để tóm tắt.\n\n"
@@ -65,7 +64,6 @@ def test_official_source_keeps_its_institution_name_without_press_prefix(bot, mo
     monkeypatch.setattr(bot, "item_tier", lambda _item: 1)
 
     assert bot.fmt_item(item, set(), False) == (
-        "CHƯA PHÂN LOẠI\n\n"
         "13h05 (3p trước) Bộ Ngoại giao đăng tin: Tiêu đề tiếng Việt\n\n"
         "https://example.gov.kh/story"
     )
@@ -88,7 +86,7 @@ def test_press_source_with_existing_bao_prefix_is_not_duplicated(bot, monkeypatc
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "CHƯA PHÂN LOẠI\n\n13h10 (3p trước) Báo Fresh News đăng tin: "
+        "13h10 (3p trước) Báo Fresh News đăng tin: "
     )
 
 
@@ -109,7 +107,7 @@ def test_news_agency_prefix_is_not_duplicated(bot, monkeypatch, source):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        f"CHƯA PHÂN LOẠI\n\n13h20 (3p trước) {source} đăng tin: "
+        f"13h20 (3p trước) {source} đăng tin: "
     )
 
 
@@ -128,7 +126,7 @@ def test_invalid_publication_timestamp_uses_safe_fallback(bot, monkeypatch, time
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "CHƯA PHÂN LOẠI\n\nkhông rõ giờ Báo Fresh News đăng tin: "
+        "không rõ giờ Báo Fresh News đăng tin: "
     )
 
 
@@ -145,7 +143,7 @@ def test_missing_publication_timestamp_uses_safe_fallback(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
 
     assert bot.fmt_item(item, set(), False).startswith(
-        "CHƯA PHÂN LOẠI\n\nkhông rõ giờ Báo Fresh News đăng tin: "
+        "không rõ giờ Báo Fresh News đăng tin: "
     )
 
 
@@ -167,8 +165,7 @@ def test_night_batch_uses_same_format_with_moon_at_the_start(bot, monkeypatch):
     rendered = bot.format_item_batch([(item, set())], night=True)[0]
 
     assert rendered == (
-        "\U0001f319 CHƯA PHÂN LOẠI\n\n"
-        "23h15 (3p trước) Báo Fresh News đăng tin: Tiêu đề tiếng Việt\n\n"
+        "\U0001f319 23h15 (3p trước) Báo Fresh News đăng tin: Tiêu đề tiếng Việt\n\n"
         "https://example.com/night"
     )
 
@@ -192,8 +189,8 @@ def test_batch_messages_use_the_same_time_source_title_link_contract(bot, monkey
 
     assert chunks == [
         (
-            "CHƯA PHÂN LOẠI\n\n[Biên giới] 13h00 (3p trước) Báo Source A đăng tin: Tiêu đề tiếng Việt\n\nhttps://a.example/1\n\n"
-            "CHƯA PHÂN LOẠI\n\n13h00 (3p trước) Báo Source B đăng tin: Tiêu đề tiếng Việt\n\nhttps://b.example/2"
+            "[Biên giới] 13h00 (3p trước) Báo Source A đăng tin: Tiêu đề tiếng Việt\n\nhttps://a.example/1\n\n"
+            "13h00 (3p trước) Báo Source B đăng tin: Tiêu đề tiếng Việt\n\nhttps://b.example/2"
         )
     ]
 
@@ -268,12 +265,12 @@ def test_source_publication_time_and_summary_are_rendered(bot, monkeypatch):
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
     rendered = bot.fmt_item(item, set(), True)
     assert rendered == (
-        "CHƯA PHÂN LOẠI\n\n"
-        "13h05 (3p trước) AKP đăng tin: Tiêu đề tiếng Việt\n"
-        "🕒 Thời gian đăng: 23/11/2026 13h05 (giờ VN)\n\n"
+        "13h05 (3p trước) AKP đăng tin: Tiêu đề tiếng Việt\n\n"
         "Tóm tắt: Chính phủ công bố số liệu mới. Cơ quan chức năng nêu kế hoạch triển khai.\n\n"
         "https://example.com/rich"
     )
+    assert "Thời gian đăng:" not in rendered
+    assert "CHƯA PHÂN LOẠI" not in rendered
 
 
 @pytest.mark.parametrize("category", [
@@ -285,7 +282,6 @@ def test_source_publication_time_and_summary_are_rendered(bot, monkeypatch):
     "XÃ HỘI",
     "PHÁP LUẬT",
     "HẠ TẦNG - GIAO THÔNG",
-    "CHƯA PHÂN LOẠI",
 ])
 def test_new_format_renders_ai_category_summary_and_link(bot, monkeypatch, category):
     from datetime import datetime
@@ -337,7 +333,8 @@ def test_missing_or_ambiguous_category_never_guesses_by_keywords(bot, monkeypatc
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
 
     rendered = bot.fmt_item(item, set(), True)
-    assert rendered.startswith("CHƯA PHÂN LOẠI\n\n8h30 (3p trước) Báo Fresh News đăng tin: ")
+    assert rendered.startswith("8h30 (3p trước) Báo Fresh News đăng tin: ")
+    assert "CHƯA PHÂN LOẠI" not in rendered
 
 
 def test_summarize_extracts_category_without_extra_ai_calls(bot, monkeypatch):
@@ -415,5 +412,46 @@ def test_legacy_pending_summary_edit_without_category_still_updates(bot, monkeyp
 
     assert len(edited) == 1
     assert edited[0][0] == "-100123"
-    assert edited[0][2].startswith("CHƯA PHÂN LOẠI\n\n9h15 (3p trước) Báo AKP đăng tin: Tiêu đề tiếng Việt")
+    assert edited[0][2].startswith("9h15 (3p trước) Báo AKP đăng tin: Tiêu đề tiếng Việt")
+    assert "CHƯA PHÂN LOẠI" not in edited[0][2]
     assert "Tóm tắt: Ngày 13/12/2026, Quốc hội tổ chức phiên họp xem xét dự luật mới." in edited[0][2]
+
+
+def test_single_paragraph_telegram_post_populates_desc_for_summarize(bot, monkeypatch):
+    import json
+
+    long_post = (
+        "Vào ngày 12 tháng 12 năm 2026, Tổng cục Xuất nhập cảnh Campuchia (GDI) đã tổ chức "
+        "lễ bàn giao nhiệm vụ và triển khai công tác kiểm soát xuất nhập cảnh tại cửa khẩu."
+    )
+    monkeypatch.setattr(bot, "web_reader", type("WR", (), {
+        "fetch": staticmethod(lambda _u, _n: [{
+            "id": 31555,
+            "channel": "GDI",
+            "text": long_post,
+            "url": "https://t.me/GDIOfficial/31555",
+            "ts": 1765610400.0,
+            "published_raw": "2026-12-13T07:20:00+00:00",
+            "photo": None,
+        }])
+    })())
+    monkeypatch.setattr(bot, "tg_reader", None)
+    monkeypatch.setattr(bot, "mark_ok", lambda *_a, **_k: None)
+    monkeypatch.setitem(bot.STATE, "channels", [{"u": "GDIOfficial", "title": "Tổng cục Xuất nhập cảnh Campuchia (GDI)", "official": True}])
+    items = bot.fetch_channel("GDIOfficial")
+    assert len(items) == 1
+    assert len(items[0]["desc"]) >= 80
+
+    bot._summary_cache.clear()
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(bot, "FETCH_FULLTEXT", 0)
+    monkeypatch.setattr(bot, "gemini", lambda _prompt: json.dumps([{
+        "i": 1,
+        "summary": "Vào ngày 12/12/2026, Tổng cục Xuất nhập cảnh Campuchia (GDI) tổ chức lễ bàn giao nhiệm vụ.",
+        "hot": 3,
+        "title_vi": "Tổng cục Xuất nhập cảnh Campuchia tổ chức lễ bàn giao nhiệm vụ",
+        "category": "AN NINH",
+    }]))
+    bot.summarize(items)
+    assert bot._summary_cache[items[0]["id"]]["category"] == "AN NINH"
+    assert "12/12/2026" in bot._summary_cache[items[0]["id"]]["summary"]
