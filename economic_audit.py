@@ -24,6 +24,91 @@ ECON_CATEGORIES = (
     "investment",
 )
 
+DOMAIN_CATEGORIES = (
+    "Chính trị – đối ngoại",
+    "Quốc phòng – quân sự – an ninh",
+    "Kinh tế – tài chính – ngân hàng – thương mại",
+    "Xã hội – giáo dục – y tế – lao động",
+    "Pháp luật – nội chính – tội phạm",
+    "Hạ tầng – năng lượng – tài nguyên – môi trường",
+    "Khoa học – công nghệ – chuyển đổi số",
+    "Quốc tế – khu vực",
+)
+
+_DOMAIN_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Quốc phòng – quân sự – an ninh",
+        (
+            "military", "defense", "defence", "army", "navy", "air force", "troop", "troops",
+            "soldier", "soldiers", "weapon", "weapons", "arms", "himars", "tank", "artillery",
+            "ceasefire", "cease-fire", "border clash", "border security", "maritime security",
+            "ream naval base", "mod.gov.kh", "mod.go.th", "rta.mi.th", "nsc.go.th",
+            "កងទ័ព", "ទាហាន", "ព្រំដែន", "បទឈប់បាញ់", "ชายแดน", "ทหาร", "หยุดยิง", "军事", "边境",
+            "quốc phòng", "quân sự", "tập trận", "vũ khí", "biên giới", "ngừng bắn",
+        ),
+    ),
+    (
+        "Hạ tầng – năng lượng – tài nguyên – môi trường",
+        (
+            "funan techo", "canal", "port", "airport", "railway", "expressway", "highway",
+            "hydropower", "power plant", "electricity", "energy", "renewable", "solar",
+            "mining", "mineral", "mekong", "water resources", "climate", "flood", "disaster",
+            "mpwt.gov.kh", "mme.gov.kh", "moe.gov.kh", "ncdm.gov.kh", "mowram.gov.kh",
+            "ព្រែកជីកហ្វូណន", "ប្រឡាយ", "កំពង់ផែ", "ព្រលានយន្តហោះ", "អគ្គិសនី",
+            "hạ tầng", "kênh đào", "cảng biển", "sân bay", "điện lực", "năng lượng",
+        ),
+    ),
+    (
+        "Khoa học – công nghệ – chuyển đổi số",
+        (
+            "artificial intelligence", "telecom", "telecommunications", "5g", "cybersecurity",
+            "cyber defense", "digital transformation", "digital economy", "semiconductor",
+            "fintech", "e-government", "technology transfer", "mptc.gov.kh", "misti.gov.kh",
+            "បច្ចេកវិទ្យា", "ឌីជីថល", "សន្តិសុខសាយប័រ",
+            "công nghệ", "chuyển đổi số", "viễn thông", "an ninh mạng",
+        ),
+    ),
+    (
+        "Pháp luật – nội chính – tội phạm",
+        (
+            "law", "legislation", "sub-decree", "royal decree", "prakas", "court", "judicial",
+            "scam", "cyber scam", "online scam", "human trafficking", "money laundering",
+            "aml", "fatf", "sanction", "sanctions", "extradition", "interpol", "fbi",
+            "police", "crime", "transnational", "ncct.gov.kh", "amlo.go.th", "dsi.go.th",
+            "ច្បាប់", "ព្រះរាជក្រឹត្យ", "អនុក្រឹត្យ", "លាងលុយ", "ជួញដូរមនុស្ស", "ឆបោក",
+            "pháp luật", "lừa đảo", "buôn người", "rửa tiền", "trừng phạt", "tội phạm",
+        ),
+    ),
+    (
+        "Xã hội – giáo dục – y tế – lao động",
+        (
+            "labor", "labour", "migrant worker", "migrant workers", "repatriation", "employment",
+            "education", "public health", "outbreak", "epidemic", "social policy", "poverty",
+            "mlvt.gov.kh", "mosvy.gov.kh", "mowa.gov.kh",
+            "ពលករ", "ការងារ", "អប់រំ", "សុខាភិបាល",
+            "lao động", "người lao động", "hồi hương", "di cư", "y tế", "giáo dục", "xã hội",
+        ),
+    ),
+    (
+        "Chính trị – đối ngoại",
+        (
+            "prime minister", "king", "foreign minister", "diplomatic", "diplomacy", "bilateral",
+            "summit", "joint statement", "state visit", "ambassador", "cabinet", "election",
+            "parliament", "senate", "national assembly", "mfaic.gov.kh", "pressocm.gov.kh", "mfa.go.th",
+            "នាយករដ្ឋមន្ត្រី", "ព្រះមហាក្សត្រ", "ការទូត", "ទស្សនកិច្ច",
+            "thủ tướng", "quốc vương", "ngoại giao", "đối ngoại", "hội đàm", "chính trị",
+        ),
+    ),
+    (
+        "Quốc tế – khu vực",
+        (
+            "asean", "south china sea", "indo-pacific", "us-china", "china-us", "southeast asia",
+            "regional", "geopolitic", "asean.org", "មហាសមុទ្រ", "សមុទ្រចិនខាងត្បូង", "អាស៊ាន",
+            "biển đông", "khu vực", "đông nam á", "quốc tế",
+        ),
+    ),
+)
+
 _KHMER_DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
 
 _CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -138,6 +223,28 @@ def classify_economic_category(item: dict | str) -> str:
     return "none"
 
 
+def classify_domain_category(item: dict | str) -> str:
+    """Classify an item into one of the 8 R&D domain categories or 'none'."""
+    if isinstance(item, dict):
+        raw = " ".join(
+            str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")
+        )
+    else:
+        raw = str(item or "")
+    text = _norm_text(raw)
+    if not text:
+        return "none"
+    econ_cat = classify_economic_category(item)
+    for cat, markers in _DOMAIN_RULES:
+        if cat == "Chính trị – đối ngoại" and econ_cat != "none":
+            return "Kinh tế – tài chính – ngân hàng – thương mại"
+        if any(_has_marker(text, m) for m in markers):
+            return cat
+    if econ_cat != "none":
+        return "Kinh tế – tài chính – ngân hàng – thương mại"
+    return "none"
+
+
 def _extract_numeric_tokens(text: str) -> set[str]:
     out = set()
     for m in _NUMBER_UNIT_RE.finditer(text):
@@ -209,13 +316,31 @@ def extract_pdf_summary(pdf_bytes: bytes, max_pages: int = 2, max_chars: int = 8
 
 
 def summarize_decisions_jsonl(path: str | Path) -> dict:
-    """Aggregate `decisions.jsonl` counts by (stage, status, reason) and by `econ_cat`."""
+    """Aggregate `decisions.jsonl` counts by stage/reason, status, domain category, source, and `econ_cat`."""
     p = Path(path)
     if not p.exists():
-        return {"total": 0, "by_stage_reason": {}, "by_econ_cat": {}}
+        return {
+            "total": 0,
+            "by_stage_reason": {},
+            "by_status": {},
+            "by_reason": {},
+            "by_econ_cat": {},
+            "by_domain_cat": {},
+            "kept_by_domain_cat": {},
+            "by_source": {},
+            "kept_by_source": {},
+            "dedup_rate": 0.0,
+        }
     stage_reason: Counter[str] = Counter()
+    statuses: Counter[str] = Counter()
+    reasons: Counter[str] = Counter()
     econ_cats: Counter[str] = Counter()
+    domain_cats: Counter[str] = Counter()
+    kept_domain_cats: Counter[str] = Counter()
+    sources: Counter[str] = Counter()
+    kept_sources: Counter[str] = Counter()
     total = 0
+    dedup_drops = 0
     for line in p.read_text(encoding="utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
@@ -225,11 +350,31 @@ def summarize_decisions_jsonl(path: str | Path) -> dict:
         except json.JSONDecodeError:
             continue
         total += 1
-        key = f"{rec.get('stage', '?')}/{rec.get('status', '?')}/{rec.get('reason', '?')}"
-        stage_reason[key] += 1
+        stage = str(rec.get("stage", "?"))
+        status = str(rec.get("status", "?"))
+        reason = str(rec.get("reason", "?"))
+        src = str(rec.get("src") or "?")
+        dcat = str(rec.get("domain_cat") or rec.get("econ_cat") or "none")
+        stage_reason[f"{stage}/{status}/{reason}"] += 1
+        statuses[status] += 1
+        reasons[reason] += 1
         econ_cats[str(rec.get("econ_cat") or "none")] += 1
+        domain_cats[dcat] += 1
+        sources[src] += 1
+        if status in ("passed", "sent"):
+            kept_domain_cats[dcat] += 1
+            kept_sources[src] += 1
+        if reason in ("duplicate_event", "duplicate_event_rule", "duplicate_title"):
+            dedup_drops += 1
     return {
         "total": total,
         "by_stage_reason": dict(stage_reason),
+        "by_status": dict(statuses),
+        "by_reason": dict(reasons),
         "by_econ_cat": dict(econ_cats),
+        "by_domain_cat": dict(domain_cats),
+        "kept_by_domain_cat": dict(kept_domain_cats),
+        "by_source": dict(sources),
+        "kept_by_source": dict(kept_sources),
+        "dedup_rate": round(dedup_drops / total, 4) if total else 0.0,
     }
