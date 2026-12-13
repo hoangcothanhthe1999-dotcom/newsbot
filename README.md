@@ -1,10 +1,29 @@
-# 🔴 3X – Bot Telegram săn tin nóng từ báo chính thống
+# Newsbot – Hệ thống thu thập & phân tích tin tức Campuchia
 
-Bot tự quét **báo Campuchia, Thái Lan, Trung Quốc và quốc tế**, gồm (Reuters, AP, BBC, Al Jazeera, Guardian, DW…) **mỗi 3 phút**, rồi gửi bài mới qua Telegram kèm **tóm tắt 2–3 câu bằng AI** và dấu 🔥 cho tin nóng.
+Bot Telegram tự động thu thập, lọc nghiệp vụ đa tầng và phân tích tin tức về **Campuchia và an ninh – kinh tế khu vực** từ các nguồn chính thức (`.gov.kh`, cơ quan Thái Lan liên quan, ADB, World Bank, IMF, UN Comtrade, ASEAN), báo chí Khmer/Anh/Thái/Trung và kênh Telegram công khai, kèm **tóm tắt 2–3 câu tiếng Việt bằng AI**, phân loại lĩnh vực và cảnh báo tin nóng/biên giới.
 
-- Chọn chủ đề bằng nút bấm: Tin mới nhất, Thời sự, Thế giới, **Chiến sự**, **Ngoại giao**, Kinh tế, Kinh tế quốc tế, Tài chính – Chứng khoán – Vàng, BĐS, Pháp luật, Công nghệ, Giáo dục, Sức khỏe, Thể thao, Giải trí, Báo quốc tế (tiếng Anh).
-- Theo dõi **từ khoá bất kỳ**: bot vừa lọc trong ~70 chuyên mục RSS, vừa tìm trên Google News (chỉ giữ báo chính thống).
-- Tin trùng tiêu đề giữa các báo được lọc bớt; nếu một lúc có quá nhiều tin, phần dư được gộp thành một tin nhắn danh sách.
+## Kiến trúc hiện tại
+
+1. **Source Intelligence (`source_intelligence.py`, `sources.py`, `collectors.py`):**
+   - Danh mục nguồn phân cấp `P1–P4` (cơ quan chính thức, báo chí chính thống, bộ tổng hợp, kênh Telegram).
+   - Giám sát 16 trường sức khỏe nguồn (`HEALTHY`, `DEGRADED`, `FAILED`, `STALE`, `BLOCKED`, `NOT_VERIFIED`) và thực thi chuỗi nguồn dự phòng (`Telegram` → `RSS/HTML/API` → `Google News site:...`) kèm telemetry `configured / attempted / succeeded`.
+   - Tích hợp nguồn dữ liệu kinh tế có cấu trúc: **GDCE** (`gdce_stats.py`), **World Bank Cambodia News API** (`wb_news.py`), **UN Comtrade** (`comtrade_stats.py`, tách riêng dữ liệu năm, không bịa dữ liệu tháng).
+2. **Bộ lọc đa tầng & Chống trùng 3 cấp (`filter_rules.py`, `ai_pipeline.py`, `economic_audit.py`):**
+   - Hỗ trợ đa ngôn ngữ (Khmer, Thái, Trung, Anh, Việt) với cổng tiền xử lý xác định, bảo vệ tin kinh tế/biên giới/Mekong chiến lược và loại tin hành chính định kỳ.
+   - Phân biệt **Sự kiện lớn**, **Diễn biến mới** và **Cập nhật** để không loại nhầm diễn biến mới thuộc cùng hội nghị/thỏa thuận/dự án.
+   - Cache AI bền vững (TTL 48 giờ, gắn `AI_PROMPT_VERSION`).
+3. **Cambodia Economic Intelligence (`economic_intelligence.py`, R&D-10):**
+   - Theo dõi các chỉ số từ **MEF, GDCE, NBC, CDC, ADB, World Bank, IMF, UN Comtrade** với phân tách kỳ nghiêm ngặt (`monthly`, `ytd`, `quarterly`, `annual`, `event`).
+   - Tự động phát hiện kỳ mới, điều chỉnh số liệu, chuyển giai đoạn khoản vay/FDI (`approved → signed → disbursed`) và cảnh báo thiếu dữ liệu.
+   - Có luồng `is_structured_economic_fasttrack` độc lập với AI cho các công bố kinh tế chính thức đã xác minh.
+4. **AI Resilience & Hàng đợi kiểm tra (`bot.py`):**
+   - Chuỗi dự phòng đa nhà cung cấp: **Gemini → Groq → Cerebras → OpenRouter → Cloudflare Workers AI**.
+   - Phân tầng ưu tiên **A / B / C** trước khi gọi AI và giữ tin chưa đánh giá trong hàng đợi `ai_review` (tối đa 1.500 mục, thử lại tối đa 1 lần/15 phút, TTL 24 giờ) kèm giám sát trạng thái provider và độ tuổi hàng đợi.
+5. **Event Store Shadow Mode & Event Intelligence Replay (`event_store*.py`, `event_intelligence.py`):**
+   - Ghi quan sát bất đồng bộ khi cấu hình `NEWSBOT_EVENT_STORE_SHADOW_DB`, tách biệt hoàn toàn khỏi luồng lọc/gửi production.
+   - Hỗ trợ đọc chỉ-đọc từ shadow DB, tổng hợp timeline 4 giai đoạn sự kiện (`initial_detection` → `details_added` → `agreement_signed` → `completed`/`disrupted`) và chạy `event_shadow_replay_report()` đối chiếu với bộ lọc trùng hiện tại.
+6. **Autonomous News Intelligence (`autonomous_intelligence.py`):**
+   - Tự đánh giá giá trị nguồn dựa trên tỷ lệ giữ/loại và sức khỏe nguồn (`score_sources_by_value`), phát hiện lỗ hổng độ phủ, đề xuất nguồn mới đã kiểm chứng và xuất báo cáo tự kiểm định (`autonomous_quality_audit()`, tắt/bật an toàn qua `NEWSBOT_AUTONOMOUS_AUDIT`).
 
 ---
 
@@ -165,4 +184,7 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
 
 ---
 
-**Ghi chú cho nhà phát triển:** phần Event Store và A1 (nhánh PR219) được mô tả kỹ thuật trong `docs/PR219_HANDOVER_2026-12-07.md`. Phần này không ảnh hưởng cách chạy bot bên trên.
+**Ghi chú cho nhà phát triển:**
+- Hồ sơ kỹ thuật R&D-10 (Cambodia Economic Intelligence) và các nâng cấp P0 / AI Resilience: `docs/RND10_CAMBODIA_ECONOMIC_INTELLIGENCE_SPEC.md`.
+- Phần Event Store và A1 (nhánh PR219): `docs/PR219_HANDOVER_2026-12-07.md`.
+- Kiểm thử cục bộ: chạy `ruff check .`, `python scripts/eval_rnd108_live.py --dry-run` và `python -m pytest -q`.

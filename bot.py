@@ -34,6 +34,7 @@ import ai_pipeline
 import collectors
 import comtrade_stats
 import economic_audit
+import economic_intelligence
 import gdce_stats
 import telegram_delivery
 import wb_news
@@ -659,6 +660,26 @@ def prune_state():
             if isinstance(STATE.get(k), dict):
                 STATE[k] = {u: v for u, v in STATE[k].items() if not is_vn(domain_of(u))}
         ai_pipeline.prune_ai_cache_in_state(STATE, now)
+        econ_snaps = STATE.get("econ_snapshots")
+        if isinstance(econ_snaps, dict):
+            kept_snaps = {}
+            for bkey, bucket in econ_snaps.items():
+                if not isinstance(bucket, dict):
+                    continue
+                latest = bucket.get("latest")
+                if not isinstance(latest, dict):
+                    continue
+                obs_at = float(latest.get("observed_at") or 0)
+                if now - obs_at <= 180 * 86400:
+                    kept_snaps[bkey] = bucket
+            if len(kept_snaps) > 200:
+                ordered_snaps = sorted(
+                    kept_snaps.items(),
+                    key=lambda kv: float((kv[1].get("latest") or {}).get("observed_at") or 0),
+                    reverse=True,
+                )[:200]
+                kept_snaps = dict(ordered_snaps)
+            STATE["econ_snapshots"] = kept_snaps
 
 
 # --------------------------------------------------------------- tiện ích --
@@ -1368,6 +1389,18 @@ def _latest_published_ts(items):
     return latest or None
 
 
+_fallback_telemetry: dict[str, dict[str, Any]] = {}
+_fallback_telemetry_lock = threading.Lock()
+
+
+def fallback_telemetry_report() -> dict[str, Any]:
+    """Return configured vs attempted vs succeeded fallback telemetry."""
+    import source_intelligence
+    with _fallback_telemetry_lock:
+        snapshot = {k: dict(v) for k, v in _fallback_telemetry.items()}
+    return source_intelligence.aggregate_fallback_telemetry(snapshot)
+
+
 def _fetch_fallback_items(primary_key, reason="", seen_links=None):
     """Tự động chuyển sang nguồn dự phòng khi nguồn chính lỗi/bị chặn; không gọi lặp đệ quy."""
     import source_intelligence
@@ -1378,11 +1411,16 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
         return []
     seen = set(seen_links or ())
     collected = []
+    attempted_ids: list[str] = []
+    skipped_ids: list[str] = []
+    succeeded_ids: list[str] = []
     for cand in plan:
         cid = cand["source_id"]
         method = cand.get("method", "")
-        if method == "search_fallback" or cand.get("current_status") in ("BLOCKED", "FAILED"):
+        if cand.get("current_status") in ("BLOCKED", "FAILED"):
+            skipped_ids.append(cid)
             continue
+        attempted_ids.append(cid)
         try:
             sub_items = []
             if cid.startswith("tgch:"):
@@ -1391,11 +1429,16 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                 sub_items = fetch_feed(cid[4:])
             elif cid == "api:worldbank_cambodia":
                 sub_items = fetch_source(wb_news.API_URL, allow_fallback=False)
+            elif cid == "api:un_comtrade_cambodia":
+                sub_items = fetch_source(comtrade_stats.API_URL, allow_fallback=False)
+            elif method == "search_fallback" or cid.startswith("gnews:"):
+                query = cid.removeprefix("gnews:")
+                if query:
+                    sub_items = fetch_feed(gnews_url(query, "en"))
             elif cid.startswith("src:"):
                 sub_items = fetch_source(cid[4:], allow_fallback=False)
             if sub_items:
-                log.info("[FALLBACK] %s -> %s (%s, items=%d)",
-                         _sk(primary_key), cid, _redact(reason)[:80] or "primary_unavailable", len(sub_items))
+                added_here = 0
                 for it in sub_items:
                     lk = it.get("link") or it.get("id")
                     if lk and lk in seen:
@@ -1403,9 +1446,23 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                     if lk:
                         seen.add(lk)
                     collected.append(it)
-                break
+                    added_here += 1
+                if added_here:
+                    succeeded_ids.append(cid)
+                    log.info("[FALLBACK] %s -> %s (%s, items=%d)",
+                             _sk(primary_key), cid, _redact(reason)[:80] or "primary_unavailable", added_here)
+                    break
         except Exception as exc:
             log.warning("[FALLBACK] Thử dự phòng %s cho %s lỗi: %s", cid, _sk(primary_key), _redact(exc))
+    with _fallback_telemetry_lock:
+        _fallback_telemetry[primary_key] = source_intelligence.summarize_fallback_execution(
+            plan,
+            attempted_ids,
+            succeeded_ids,
+            skipped_ids=skipped_ids,
+            items_retrieved=len(collected),
+            reason=reason,
+        )
     return collected
 
 
@@ -1728,6 +1785,49 @@ def source_intelligence_report():
     with state_lock:
         health_copy = {k: dict(v) for k, v in STATE.get("health", {}).items()}
     return source_intelligence.build_health_report(health_copy)
+
+
+def economic_intelligence_report(now=None):
+    """Báo cáo hiện trạng theo dõi kinh tế Campuchia (R&D-10) và cảnh báo thiếu dữ liệu."""
+    with state_lock:
+        health_copy = {k: dict(v) for k, v in STATE.get("health", {}).items()}
+        snaps_copy = {k: dict(v) for k, v in (STATE.get("econ_snapshots") or {}).items() if isinstance(v, dict)}
+    return economic_intelligence.assess_economic_source_gaps(snaps_copy, health_copy, now=now)
+
+
+def event_shadow_replay_report(items=None, db_path=None):
+    """Giai đoạn 2 (shadow-only): đối chiếu Event Intelligence timeline với bộ lọc trùng hiện tại, không ảnh hưởng production."""
+    import event_intelligence
+    target_db = db_path if db_path is not None else os.environ.get("NEWSBOT_EVENT_STORE_SHADOW_DB", "").strip()
+    if items is None:
+        if not target_db:
+            return None
+        items = event_intelligence.read_shadow_articles(target_db)
+    return event_intelligence.replay_against_production_dedupe(list(items or []), same_event_rule)
+
+
+def autonomous_quality_audit(now=None, shadow_items=None):
+    """Giai đoạn 4: tự đánh giá chất lượng nguồn, lỗ hổng độ phủ, AI resilience và đề xuất cải tiến."""
+    import autonomous_intelligence
+    si_rep = source_intelligence_report()
+    econ_rep = economic_intelligence_report(now=now)
+    ai_health = ai_provider_health_snapshot(now=now)
+    rq_metrics = ai_review_queue_metrics(now=now)
+    fb_tel = fallback_telemetry_report()
+    with state_lock:
+        pubs_copy = {k: dict(v) for k, v in (STATE.get("discovery_publishers") or {}).items() if isinstance(v, dict)}
+    shadow_rep = event_shadow_replay_report(items=shadow_items) if shadow_items is not None else event_shadow_replay_report()
+    return autonomous_intelligence.run_autonomous_self_audit(
+        health_report=si_rep,
+        econ_report=econ_rep,
+        ai_health=ai_health,
+        ai_queue=rq_metrics,
+        fallback_telemetry=fb_tel,
+        decisions_path=DECISIONS_FILE,
+        discovery_publishers=pubs_copy,
+        shadow_replay=shadow_rep,
+        now=now,
+    )
 
 
 APPS_PROXY_URL = os.environ.get("APPS_PROXY_URL", "").strip()   # web app Apps Script "đọc hộ" (IP của Google) cho các trang chặn IP máy chủ Actions
@@ -2939,8 +3039,10 @@ def resolve_link(item):
         try:
             from googlenewsdecoder import gnewsdecoder
             r: Any = gnewsdecoder(link)
-            if r.get("status"):
-                return r["decoded_url"]
+            if isinstance(r, dict) and (r.get("success") or r.get("status")):
+                decoded = str(r.get("decoded_url") or "").strip()
+                if decoded.startswith(("http://", "https://")):
+                    return decoded
         except Exception as e:
             log.debug("Không giải mã được link Google News: %s", e)
     return link
@@ -3151,6 +3253,95 @@ _groq = {"off_until": 0.0, "last": 0.0}
 _cerebras = {"off_until": 0.0, "last": 0.0}
 _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
+
+
+def ai_provider_health_snapshot(now=None):
+    """Trạng thái sẵn sàng / cooldown của từng nhà cung cấp AI (Gemini, Groq, Cerebras, OpenRouter, Cloudflare)."""
+    ts_now = float(now if now is not None else time.time())
+    specs = (
+        ("gemini", bool(GEMINI_KEY), max(float(_gem_cool[0] or 0.0), float(AI.get("disabled_until") or 0.0))),
+        ("groq", bool(GROQ_KEY), float(_groq.get("off_until") or 0.0)),
+        ("cerebras", bool(CEREBRAS_KEY), float(_cerebras.get("off_until") or 0.0)),
+        ("openrouter", bool(OPENROUTER_KEY), float(_orr.get("off_until") or 0.0)),
+        ("cloudflare", bool(CF_KEY), float(_cf.get("off_until") or 0.0)),
+    )
+    providers = {}
+    ready_count = configured_count = cooldown_count = 0
+    for name, configured, off_until in specs:
+        if not configured:
+            providers[name] = {"configured": False, "status": "unconfigured", "cooldown_remaining_sec": 0}
+            continue
+        configured_count += 1
+        rem = max(0, round(off_until - ts_now))
+        if rem > 0:
+            cooldown_count += 1
+            providers[name] = {"configured": True, "status": "cooldown", "cooldown_remaining_sec": rem}
+        else:
+            ready_count += 1
+            providers[name] = {"configured": True, "status": "ready", "cooldown_remaining_sec": 0}
+    return {
+        "providers": providers,
+        "ready_count": ready_count,
+        "configured_count": configured_count,
+        "cooldown_count": cooldown_count,
+    }
+
+
+def item_priority_grade(it):
+    """Phân tầng ưu tiên AI A/B/C: A=Campuchia trực tiếp/kinh tế-chính thức, B=tác động khu vực, C=khác."""
+    if economic_intelligence.is_structured_economic_fasttrack(it):
+        return "A"
+    dom = str(it.get("domain") or domain_of(str(it.get("real_link") or it.get("link") or ""))).lower().removeprefix("www.")
+    text = _cambo_text(it)
+    has_kh = _has_fallback_marker(text, FALLBACK_CAMBODIA_MARKERS) or dom.endswith((".gov.kh", ".org.kh"))
+    if has_kh and (
+        dom.endswith((".gov.kh", ".org.kh"))
+        or is_priority_economic_item(it)
+        or any(w in text for w in STRONG_CORE_WORDS)
+        or bool(it.get("official"))
+    ):
+        return "A"
+    if has_kh or has_protected_news_signal(it) or has_strategic_env_or_resource_signal(it):
+        return "B"
+    return "C"
+
+
+def ai_review_queue_metrics(now=None):
+    """Tổng hợp số liệu giám sát hàng đợi ai_review: tổng, chờ lâu nhất, retry, hết hạn, theo lĩnh vực & cấp A/B/C."""
+    ts_now = float(now if now is not None else time.time())
+    total = retried = 0
+    oldest_wait = 0.0
+    by_grade = {"A": 0, "B": 0, "C": 0}
+    by_domain = {}
+    with state_lock:
+        expired_count = int((STATE.get("ai_review_stats") or {}).get("expired") or 0)
+        for cs in STATE.get("chats", {}).values():
+            rq = cs.get("ai_review") if isinstance(cs, dict) else None
+            if not isinstance(rq, dict):
+                continue
+            for rec in rq.values():
+                if not isinstance(rec, dict) or not isinstance(rec.get("item"), dict):
+                    continue
+                total += 1
+                queued_at = rec.get("queued_at")
+                if isinstance(queued_at, (int, float)):
+                    oldest_wait = max(oldest_wait, max(0.0, ts_now - float(queued_at)))
+                if int(rec.get("attempts") or 0) > 1:
+                    retried += 1
+                it = rec["item"]
+                grade = item_priority_grade(it)
+                by_grade[grade] = by_grade.get(grade, 0) + 1
+                dom_cat = economic_audit.classify_domain_category(it)
+                label = "Khác" if dom_cat == "none" else dom_cat
+                by_domain[label] = by_domain.get(label, 0) + 1
+    return {
+        "total": total,
+        "oldest_wait_sec": round(oldest_wait),
+        "retried_count": retried,
+        "expired_count": expired_count,
+        "by_grade": by_grade,
+        "by_domain": by_domain,
+    }
 
 
 def ai_fallback_batch_size(default):
@@ -4070,10 +4261,11 @@ def fallback_ok(it):
     has_macro_update = _has_qualified_macro_update(text)
     has_investment_or_trade = _has_qualified_investment_or_trade(text)
     has_finance_geo = _has_fallback_marker(text, FALLBACK_FINANCE_GEO_MARKERS)
+    has_strategic_env = has_strategic_env_or_resource_signal(it)
     # POW theo ranh giới từ (không khớp "powerful", "Powell"); thay cho chuỗi trần "pow".
     has_pow = bool(re.search(r"\bpows?\b", text))
-    has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
-    has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
+    has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
+    has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
     has_cambodia = (
         has_positive_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
         or (has_development_finance and has_finance_geo)
@@ -4146,6 +4338,8 @@ def fallback_ok(it):
             return False
         return has_cambodia and has_topic
 
+    if economic_intelligence.is_structured_economic_fasttrack(it):
+        return True
     if any(w in title for w in JUNK_TITLE_WORDS) and not has_priority:
         return False
     return has_cambodia and has_topic
@@ -4156,6 +4350,8 @@ def fallback_strict_ok(it):
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     if is_clear_non_news_noise(it) or is_generic_recruitment_warning(it):
         return False
+    if economic_intelligence.is_structured_economic_fasttrack(it):
+        return True
     # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
     thai_actor = any(w in title for w in (
         "thai army", "royal thai army", "thai military", "thai armed forces",
@@ -4258,6 +4454,8 @@ def drop_irrelevant(entries, review_candidates=None):
              and (t.startswith("👁 ") or not hard_official(it))
              and pre_decide(t, it) is None]
     if pairs:
+        _grade_rank = {"A": 0, "B": 1, "C": 2}
+        pairs.sort(key=lambda pair: (_grade_rank.get(item_priority_grade(pair[0]), 2), -(pair[0].get("ts") or 0)))
         ok, unknown = ai_relevant(pairs)
     else:
         ok, unknown = set(), set()
@@ -5395,7 +5593,13 @@ def filter_new(cs, c, entries, now):
         hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
         if hit is not None:
             matched_raw = recent_raw[hit] if hit < len(recent_raw) else ""
-            if not (matched_raw and economic_audit.has_material_update_delta(it, matched_raw)):
+            if not (
+                matched_raw
+                and (
+                    economic_audit.has_material_update_delta(it, matched_raw)
+                    or economic_audit.has_substantive_stage_transition(it, matched_raw)
+                )
+            ):
                 same.append(it)
                 trace("title_dedupe", "dropped", "duplicate_title", it, chat=str(cs.get("_id", "")))
                 if hit >= n_hist_tk:
@@ -5406,8 +5610,11 @@ def filter_new(cs, c, entries, now):
                 continue
         hit = next((i for i, t in enumerate(event_titles) if same_event_rule(it["title"], t)), None)
         if hit is not None and not (
-            economic_audit.classify_economic_category(it) != "none"
-            and economic_audit.has_material_update_delta(it, event_titles[hit])
+            (
+                economic_audit.classify_economic_category(it) != "none"
+                and economic_audit.has_material_update_delta(it, event_titles[hit])
+            )
+            or economic_audit.has_substantive_stage_transition(it, event_titles[hit])
         ):
             same.append(it)       # cùng sự kiện (luật xác định), giữ bản đến trước
             trace("event_dedupe", "dropped", "duplicate_event_rule", it, chat=str(cs.get("_id", "")))
@@ -5510,6 +5717,16 @@ def filter_new(cs, c, entries, now):
         log_dropped(cs, dropped, "lạc đề")
         log_dropped(cs, dups, "trùng sự kiện")
         log_dropped(cs, same, "trùng tiêu đề")
+        econ_store = STATE.setdefault("econ_snapshots", {})
+        for it, _tags in out:
+            change = economic_intelligence.detect_and_record_economic_change(econ_store, it, now=now)
+            if change and change["change_type"] in ("new_period", "value_updated", "milestone_progressed"):
+                log.info(
+                    "[ECON-CHANGE] %s | %s | deltas=%s",
+                    change["bucket_key"],
+                    change["change_type"],
+                    change["deltas"] or "milestone",
+                )
     if n_in:
         log.info("Chat %s: %d tin mới → gửi %d (trùng tiêu đề %d, lạc đề %d, trùng sự kiện %d)",
                  cs.get("_id", "?"), n_in, len(out), len(same), len(dropped), len(dups))
@@ -5977,10 +6194,14 @@ def run_cycle():
             review_queue = cs.setdefault("ai_review", {})
             for item_id, record in list(review_queue.items()):
                 queued_at = record.get("queued_at") if isinstance(record, dict) else None
+                expired = isinstance(queued_at, (int, float)) and now - queued_at >= 24 * 3600
                 if (not isinstance(record, dict) or not isinstance(record.get("item"), dict)
                         or not isinstance(queued_at, (int, float))
-                        or now - queued_at >= 24 * 3600):
+                        or expired):
                     review_queue.pop(item_id, None)
+                    if expired:
+                        stats = STATE.setdefault("ai_review_stats", {})
+                        stats["expired"] = int(stats.get("expired") or 0) + 1
                     continue
                 item = record["item"]
                 if str(item.get("id") or "") != str(item_id):
@@ -6273,6 +6494,24 @@ def health_report():
         hist = STATE.setdefault("si_history", [])
         hist.append({"at": int(time.time()), "total": si_rep["total_sources"], "counts": dict(si_c)})
         del hist[:-30]
+    ai_health = ai_provider_health_snapshot()
+    rq_metrics = ai_review_queue_metrics()
+    econ_rep = economic_intelligence_report()
+    lines.append(
+        f"AI Resilience: {ai_health['ready_count']}/{ai_health['configured_count']} provider sẵn sàng"
+        + (f" ({ai_health['cooldown_count']} đang cooldown)" if ai_health["cooldown_count"] else "")
+        + f"; hàng đợi ai_review={rq_metrics['total']} (A={rq_metrics['by_grade']['A']}, B={rq_metrics['by_grade']['B']}, "
+          f"lâu nhất={rq_metrics['oldest_wait_sec'] // 60}p, retry={rq_metrics['retried_count']}, hết hạn={rq_metrics['expired_count']})."
+    )
+    lines.append(
+        f"Economic Intelligence: đang theo dõi {econ_rep['tracked_buckets']} chuỗi chỉ số"
+        + (f"; cảnh báo: {'; '.join(econ_rep['alerts'][:3])}" if econ_rep["alerts"] else "; không có cảnh báo thiếu dữ liệu.")
+    )
+    auto_rep = autonomous_quality_audit()
+    if auto_rep.get("enabled"):
+        tasks = (auto_rep.get("gaps_and_proposals") or {}).get("recommended_tasks") or []
+        if tasks:
+            lines.append("Tự kiểm định (Autonomous): " + "; ".join(t["task"] for t in tasks[:2]) + ".")
     result = send(target, "\n".join(lines), silent=True)
     if result is not None:
         with state_lock:

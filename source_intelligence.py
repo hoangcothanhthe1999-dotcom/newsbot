@@ -447,6 +447,50 @@ def resolve_fallback_plan(source_id: str, health_state: dict[str, dict[str, Any]
     return plan
 
 
+def summarize_fallback_execution(
+    plan: list[dict[str, str]],
+    attempted_ids: list[str],
+    succeeded_ids: list[str],
+    *,
+    skipped_ids: list[str] | None = None,
+    items_retrieved: int = 0,
+    reason: str = "",
+    timestamp: float | None = None,
+) -> dict[str, Any]:
+    """Distinguish configured, attempted, skipped, and succeeded fallback candidates."""
+    configured_ids = [str(c.get("source_id") or "") for c in (plan or []) if c.get("source_id")]
+    attempted = list(dict.fromkeys(str(x) for x in (attempted_ids or []) if x))
+    succeeded = list(dict.fromkeys(str(x) for x in (succeeded_ids or []) if x))
+    skipped = list(dict.fromkeys(str(x) for x in (skipped_ids or []) if x))
+    return {
+        "configured": configured_ids,
+        "attempted": attempted,
+        "skipped": skipped,
+        "succeeded": succeeded,
+        "configured_count": len(configured_ids),
+        "attempted_count": len(attempted),
+        "skipped_count": len(skipped),
+        "succeeded_count": len(succeeded),
+        "items_retrieved": int(items_retrieved or 0),
+        "reason": redact_secret_text(reason)[:160],
+        "at": float(timestamp if timestamp is not None else time.time()),
+    }
+
+
+def aggregate_fallback_telemetry(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate fallback execution telemetry across primary sources."""
+    by_primary = dict(records or {})
+    return {
+        "chains_triggered": len(by_primary),
+        "configured_total": sum(int(r.get("configured_count") or 0) for r in by_primary.values()),
+        "attempted_total": sum(int(r.get("attempted_count") or 0) for r in by_primary.values()),
+        "skipped_total": sum(int(r.get("skipped_count") or 0) for r in by_primary.values()),
+        "succeeded_total": sum(int(r.get("succeeded_count") or 0) for r in by_primary.values()),
+        "items_retrieved_total": sum(int(r.get("items_retrieved") or 0) for r in by_primary.values()),
+        "by_primary": by_primary,
+    }
+
+
 def classify_content_nature(item: dict[str, Any]) -> str:
     """Distinguish official_statement vs press_report vs analysis_or_commentary."""
     dom = _domain_of(str(item.get("link") or item.get("domain") or ""))
