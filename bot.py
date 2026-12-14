@@ -5139,7 +5139,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
         if STOP.is_set():
             break
         group = current_entries(original_group) if current_entries else original_group
-        claimed = [(it, tags) for it, tags in group if claim_send(cs, it)]
+        claimed = [(it, tags) for it, tags in group if _try_claim_send(cs, it)]
         if not claimed:
             continue
         try:
@@ -5784,29 +5784,49 @@ def _title_reservation(cs, it):
     return str(cs.get("_id", "?")), frozenset(title_tokens(it["title"]))
 
 
+_TERMINAL_CLAIM_REJECT_REASONS = frozenset({"already_sent", "similar_title_48h", "send_failure_limit"})
+_claim_reject_reason = threading.local()
+
+
+def _try_claim_send(cs, it):
+    """Gọi claim_send và xóa khỏi translation_pending nếu bị từ chối vĩnh viễn."""
+    _claim_reject_reason.reason = None
+    if claim_send(cs, it):
+        return True
+    if getattr(_claim_reject_reason, "reason", None) in _TERMINAL_CLAIM_REJECT_REASONS:
+        cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+    return False
+
+
 def claim_send(cs, it):
     """Chống gửi trùng: 1 bài (hoặc bài cùng tiêu đề từ link khác) chỉ được gửi 1 lần cho mỗi người, kể cả khi
     khớp nhiều từ khoá hay vòng quét và lệnh tìm chạy cùng lúc. Trả về True nếu được phép gửi."""
+    _claim_reject_reason.reason = None
     key = _send_claim_key(cs, it)
     title_key = _title_reservation(cs, it)
     with _in_flight_lock:
         if key in _in_flight:
+            _claim_reject_reason.reason = "already_in_flight"
             trace("claim_send", "dropped", "already_in_flight", it, chat=key[0])
             return False
         if it["id"] in cs["sent"]:
+            _claim_reject_reason.reason = "already_sent"
             trace("claim_send", "dropped", "already_sent", it, chat=str(cs.get("_id", "")))
             return False
         if _send_fail.get(key, 0) >= SEND_MAX_FAILS:
+            _claim_reject_reason.reason = "send_failure_limit"
             trace("claim_send", "dropped", "send_failure_limit", it, chat=key[0])
             return False
         tk = title_tokens(it["title"])
         for reserved in _in_flight_titles.get(title_key[0], set()):
             if similar(tk, set(reserved)):
+                _claim_reject_reason.reason = "similar_title_in_flight"
                 trace("claim_send", "dropped", "similar_title_in_flight", it, chat=key[0])
                 return False
         now = time.time()
         for t in cs["titles"][-400:]:
             if now - t[1] < 48 * 3600 and similar(tk, set(t[0])):
+                _claim_reject_reason.reason = "similar_title_48h"
                 trace("claim_send", "dropped", "similar_title_48h", it, chat=str(cs.get("_id", "")))
                 return False
         _in_flight.add(key)
@@ -6283,6 +6303,7 @@ def queue_deferred_entries(cs, entries, now):
 
 
 PENDING_MAX_HOURS = 24      # tin nằm hàng đợi quá số giờ này (bot ngưng nhiều ngày) bị loại, không phát lại tin cũ
+TRANSLATION_PENDING_MAX_PUB_HOURS = 48  # trần tuổi bài đăng trong hàng chờ dịch tính từ effective_ts
 
 
 def pending_entries(cs, now=None):
@@ -6316,8 +6337,9 @@ def pending_entries(cs, now=None):
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
 
-def restore_translation_pending_entries(plan, active):
-    """Khôi phục tin chưa gửi do thiếu bản dịch ở vòng quét trước; tránh mất tin khi nguồn ngừng trả lại."""
+def restore_translation_pending_entries(plan, active, now=None):
+    """Khôi phục tin chưa gửi do thiếu bản dịch ở vòng quét trước; loại tin quá 24h chờ hoặc 48h từ giờ đăng."""
+    now = time.time() if now is None else float(now)
     for cid in active:
         cs = chat_state(cid)
         pending = cs.setdefault("pending", {})
@@ -6333,6 +6355,24 @@ def restore_translation_pending_entries(plan, active):
             item = record["item"]
             if str(item.get("id") or "") != str(item_id):
                 translation_pending.pop(item_id, None)
+                continue
+            queued_at = record.get("queued_at")
+            if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+                ts = item.get("ts")
+                queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
+                record["queued_at"] = queued_at
+            if now - queued_at > PENDING_MAX_HOURS * 3600:
+                translation_pending.pop(item_id, None)
+                trace("queue", "dropped", "translation_pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+                continue
+            pub_ts = effective_ts(item) if ("effective_published_at" in item or "ts" in item) else None
+            if (
+                isinstance(pub_ts, (int, float))
+                and not isinstance(pub_ts, bool)
+                and now - pub_ts > TRANSLATION_PENDING_MAX_PUB_HOURS * 3600
+            ):
+                translation_pending.pop(item_id, None)
+                trace("queue", "dropped", "translation_pending_too_old", item, age_h=round((now - pub_ts) / 3600, 1))
                 continue
             if item_id not in planned_ids:
                 plan.setdefault(cid, []).append((item, set(record.get("tags") or [])))
@@ -6584,7 +6624,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         if not fresh:
             continue
         it, tags = fresh[0]
-        if not claim_send(cs, it):
+        if not _try_claim_send(cs, it):
             continue
         fresh = current_entries([(it, tags)])
         if not fresh:
@@ -6746,7 +6786,7 @@ def run_cycle():
     run_dynamic_watchlist(list(approved_items_map.values()), now)
     save_state()
     include_pending_chats_for_morning_release(plan, active, time.time())
-    restore_translation_pending_entries(plan, active)
+    restore_translation_pending_entries(plan, active, now=time.time())
     if not plan:
         return
 
