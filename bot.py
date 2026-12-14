@@ -33,6 +33,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 import ai_pipeline
 import collectors
 import comtrade_stats
+import dynamic_watchlist
 import economic_audit
 import economic_intelligence
 import gdce_stats
@@ -501,6 +502,7 @@ def load_state():
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
     st.setdefault("discovery_publishers", {})  # publisher mới: candidate/active, chỉ từ discovery Campuchia
     st.setdefault("discovery_publisher_probes", [])  # timestamp thăm dò publisher trong 1 giờ gần nhất
+    dynamic_watchlist.ensure_watchlist_state(st)
     if not isinstance(st["discovery_publishers"], dict):
         st["discovery_publishers"] = {}
     st["discovery_publishers"] = {str(k): v for k, v in st["discovery_publishers"].items()
@@ -2528,6 +2530,42 @@ def discovered_publisher_urls():
             if current:
                 urls.append("src:" + str(rec["home_url"]))
         return urls
+
+
+def _fetch_watchlist_html(url):
+    r = safe_get(url, timeout=15)
+    r.raise_for_status()
+    return r.text
+
+
+def run_dynamic_watchlist(approved_items, now=None):
+    """Phát hiện sự kiện quốc tế sắp tới và theo dõi trang gốc ở chế độ Shadow/Intelligence."""
+    ts_now = float(now or time.time())
+    candidates = dynamic_watchlist.extract_watchlist_candidates(
+        approved_items,
+        existing_domains=_configured_publisher_domains(),
+    )
+    with state_lock:
+        added = dynamic_watchlist.register_watchlist_candidates(STATE, candidates, now=ts_now)
+        snapshot = {
+            "dynamic_watchlist": {
+                k: dict(v) for k, v in dynamic_watchlist.ensure_watchlist_state(STATE).items()
+            }
+        }
+    new_items = dynamic_watchlist.poll_watchlist_due(
+        snapshot,
+        fetch_html=_fetch_watchlist_html,
+        robots_check=robots_allows,
+        public_check=public_url_ok,
+        now=ts_now,
+    )
+    with state_lock:
+        STATE["dynamic_watchlist"] = snapshot["dynamic_watchlist"]
+    if new_items:
+        intelligence_observe([(it, set()) for it in new_items])
+    if added or new_items:
+        log.info("DYNAMIC_WATCHLIST|added=%d|new_items=%d|total=%d", added, len(new_items), len(snapshot["dynamic_watchlist"]))
+    return new_items
 
 
 def topic_feeds(key):
@@ -6645,6 +6683,13 @@ def run_cycle():
             fetched, approved_ids.intersection(global_ids), now
         )
         probe_discovery_publishers(fetched, now)
+    approved_items_map = {}
+    for lst in plan.values():
+        for it, _tags in lst:
+            aid = str(it.get("id") or it.get("link") or "")
+            if aid and aid not in approved_items_map:
+                approved_items_map[aid] = it
+    run_dynamic_watchlist(list(approved_items_map.values()), now)
     save_state()
     include_pending_chats_for_morning_release(plan, active, time.time())
     restore_translation_pending_entries(plan, active)
