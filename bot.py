@@ -7239,7 +7239,7 @@ def main():
     deadline = time.time() + RUN_MINUTES * 60 if RUN_MINUTES > 0 else None
     if deadline and END_TIME_VN:
         _e = end_ts_today()
-        if _e and datetime.now(VN_TZ).hour >= 12 and _e < deadline:
+        if _e and time.time() < _e < deadline:
             deadline = max(_e, time.time() + 60)
             log.info("Phiên sẽ dừng lúc %s giờ VN.", END_TIME_VN)
     th = threading.Thread(target=worker, daemon=True)
