@@ -4919,6 +4919,85 @@ API = f"https://api.telegram.org/bot{TOKEN}/"
 
 
 _last_tg_error = [""]
+_tg_error_ctx = threading.local()
+_PERM_TG_ALERT_TTL_SEC = 24 * 3600
+
+
+def classify_tg_permanent_error(error_code=None, description="", parameters=None):
+    """Phân loại lỗi Telegram vĩnh viễn (kicked, chat not found, Forbidden, migrate_to_chat_id)."""
+    desc = str(description or "")
+    desc_low = desc.lower()
+    params = parameters if isinstance(parameters, dict) else {}
+    migrate_id = params.get("migrate_to_chat_id")
+    if isinstance(migrate_id, bool) or not isinstance(migrate_id, int):
+        migrate_id = None
+    if migrate_id is not None or "group chat was upgraded" in desc_low or "upgraded to a supergroup" in desc_low:
+        return {"kind": "migrated", "description": desc, "migrate_to_chat_id": migrate_id}
+    if "chat not found" in desc_low:
+        return {"kind": "chat_not_found", "description": desc, "migrate_to_chat_id": None}
+    if (
+        error_code == 403
+        or "forbidden" in desc_low
+        or "bot was kicked" in desc_low
+        or "bot was blocked" in desc_low
+        or "not a member" in desc_low
+        or "have no rights to send" in desc_low
+        or "chat_write_forbidden" in desc_low
+    ):
+        return {"kind": "forbidden", "description": desc, "migrate_to_chat_id": None}
+    return None
+
+
+def _is_last_tg_permanent_error():
+    return getattr(_tg_error_ctx, "perm", None)
+
+
+def _is_last_tg_timeout():
+    return bool(getattr(_tg_error_ctx, "timeout", False))
+
+
+def _alert_permanent_tg_error(cid, perm):
+    """Cảnh báo chủ bot qua chat riêng tối đa 1 lần/ngày cho mỗi chat hỏng; không tự đổi Secret."""
+    if getattr(_tg_error_ctx, "alerting", False):
+        return
+    cid_str = str(cid)
+    migrate_id = perm.get("migrate_to_chat_id")
+    if migrate_id is not None:
+        log.error(
+            "Chat %s đã nâng cấp lên supergroup (migrate_to_chat_id=%s). Hãy cập nhật Secret NEWS_CHAT_ID thành %s.",
+            cid_str,
+            migrate_id,
+            migrate_id,
+        )
+    now = time.time()
+    with state_lock:
+        alerts = STATE.setdefault("tg_perm_alerts", {})
+        last_ts = alerts.get(cid_str, 0)
+        if isinstance(last_ts, (int, float)) and not isinstance(last_ts, bool) and now - float(last_ts) < _PERM_TG_ALERT_TTL_SEC:
+            return
+        alerts[cid_str] = now
+        save_state()
+    owner_cid = _owner_target()
+    if not owner_cid or str(owner_cid) == cid_str:
+        return
+    if migrate_id is not None:
+        msg = (
+            f"⚠️ Nhóm {cid_str} đã nâng cấp lên supergroup.\n"
+            f"ID mới: {migrate_id}\n"
+            f"Boss hãy tự cập nhật Secret NEWS_CHAT_ID = {migrate_id}."
+        )
+    else:
+        msg = (
+            f"⚠️ Lỗi gửi Telegram vĩnh viễn tới chat {cid_str}: {_scrub_tg(perm.get('description') or '')}\n"
+            "Tin vẫn được giữ trong hàng chờ (hạn 24h)."
+        )
+    saved_perm = getattr(_tg_error_ctx, "perm", None)
+    _tg_error_ctx.alerting = True
+    try:
+        send(owner_cid, msg, silent=False)
+    finally:
+        _tg_error_ctx.alerting = False
+        _tg_error_ctx.perm = saved_perm
 
 
 def _scrub_tg(x):
@@ -4931,12 +5010,17 @@ def _scrub_tg(x):
 
 def tg(method, **params):
     _last_tg_error[0] = ""
+    _tg_error_ctx.perm = None
+    _tg_error_ctx.timeout = False
     for attempt in range(5):
         try:
             r = HTTP.post(API + method, json=params, timeout=40 if method == "getUpdates" else 20)
             data = r.json()
         except Exception as e:
             log.warning("Telegram %s lỗi mạng: %s", method, _scrub_tg(e))
+            if method == "sendMessage" and isinstance(e, requests.exceptions.ReadTimeout):
+                _tg_error_ctx.timeout = True
+                return None
             time.sleep(2 + attempt * 2)
             continue
         if data.get("ok"):
@@ -4946,6 +5030,9 @@ def tg(method, **params):
             time.sleep(retry + 1)
             continue
         _last_tg_error[0] = str(data.get("description"))
+        _tg_error_ctx.perm = classify_tg_permanent_error(
+            data.get("error_code"), data.get("description"), data.get("parameters")
+        )
         if "message is not modified" not in str(data.get("description")):
             log.warning("Telegram %s lỗi: %s", method, _scrub_tg(data.get("description")))
         return None
@@ -4988,6 +5075,10 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
             res = tg("sendMessage", **params)
         if not res:
             all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
+            perm = _is_last_tg_permanent_error()
+            if perm:
+                _alert_permanent_tg_error(cid, perm)
+                break
     return res if all_ok else None
 
 
@@ -5165,6 +5256,8 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
             except Exception:
                 log.exception("Lỗi khi gửi nhóm tin cho chat %s", cid)
                 ok = False
+            perm = False if ok else bool(_is_last_tg_permanent_error())
+            timed_out = False if ok else _is_last_tg_timeout()
             for pos, (it, tags) in enumerate(chunk, 1):
                 if ok:
                     complete_send_claim(cs, it, now)
@@ -5173,9 +5266,10 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                     cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                     lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                 else:
-                    unclaim_send(cs, it)
+                    unclaim_send(cs, it, count_failure=not (perm or timed_out))
                     lat = {}
-                trace("send", "sent" if ok else "error", ok_reason if ok else err_reason, it,
+                reason = ok_reason if ok else ("send_error_timeout" if timed_out else err_reason)
+                trace("send", "sent" if ok else "error", reason, it,
                       chat=str(cid), tags=sorted(tags), pos=pos, of=len(chunk),
                       pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
                       **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
@@ -6531,10 +6625,12 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
                               tags=sorted(tags), pos=pos, of=len(chunk),
                               **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
                 else:
+                    perm = bool(_is_last_tg_permanent_error())
+                    timed_out = _is_last_tg_timeout()
                     for it, tags in chunk:
-                        if not unclaim_send(cs, it):
+                        if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
                             cs["pending"].pop(str(it.get("id") or ""), None)
-                        trace("send", "error", "morning_queue_send_error", it,
+                        trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
                               chat=str(cid), tags=sorted(tags))
                     log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
     save_state()
@@ -6640,9 +6736,12 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             log.exception("Lỗi khi gửi tin cho chat %s", cid)
             r = None
         if not r:
-            if not unclaim_send(cs, it):
+            perm = bool(_is_last_tg_permanent_error())
+            timed_out = _is_last_tg_timeout()
+            if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
                 log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, _sk(str(it.get("title", "")))[:80])
-            trace("send", "error", "send_error", it, chat=str(cid), tags=sorted(tags))
+            err_kind = "send_error_permanent" if perm else ("send_error_timeout" if timed_out else "send_error")
+            trace("send", "error", err_kind, it, chat=str(cid), tags=sorted(tags))
             time.sleep(1.1)
             continue
         complete_send_claim(cs, it, now)
