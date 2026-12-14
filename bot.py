@@ -36,9 +36,13 @@ import comtrade_stats
 import dynamic_watchlist
 import economic_audit
 import economic_intelligence
+import forward_calendar
 import gdce_stats
 import latency_metrics
+import narrative_diff
+import pdf_intelligence
 import semantic_filter
+import silence_monitor
 import telegram_delivery
 import wb_news
 from ai_pipeline import (  # noqa: F401
@@ -2538,6 +2542,12 @@ def _fetch_watchlist_html(url):
     return r.text
 
 
+def _fetch_watchlist_bytes(url):
+    r = safe_get(url, timeout=20)
+    r.raise_for_status()
+    return r.content
+
+
 def _search_official_watchlist_urls(query):
     url = gnews_url(f"{query} (site:.int OR site:.org OR site:.gov)", "en", "7d")
     r = safe_get(url, timeout=15)
@@ -2582,6 +2592,12 @@ def run_dynamic_watchlist(approved_items, now=None):
     with state_lock:
         STATE["dynamic_watchlist"] = snapshot["dynamic_watchlist"]
     if new_items:
+        pdf_intelligence.enrich_pdf_items(
+            new_items,
+            fetch_bytes=_fetch_watchlist_bytes,
+            robots_check=robots_allows,
+            public_check=public_url_ok,
+        )
         intelligence_observe([(it, set()) for it in new_items])
     wl_entries = snapshot["dynamic_watchlist"].values()
     two_hop_count = sum(1 for r in wl_entries if r.get("is_two_hop"))
@@ -5557,7 +5573,16 @@ def handle_message(msg):
             save_state()
         send(cid, "Đã tắt bot. Gõ /bat để mở lại." if c["paused"] else "Đã mở bot, có tin mình gửi ngay.")
         WAKE.set()
-    elif cmd in ("/hoi", "/chuthe", "/canhbao", "/sukien", "/baocao"):
+    elif cmd in ("/lich", "/imlang"):
+        if cmd == "/lich":
+            entries = forward_calendar.build_forward_lookahead(STATE, horizon_days=7)
+            send(cid, html.escape(forward_calendar.format_lookahead_text(entries, horizon_days=7))[:3800])
+        else:
+            with state_lock:
+                health_snap = {k: dict(v) for k, v in (STATE.get("health") or {}).items() if isinstance(v, dict)}
+            alerts = silence_monitor.detect_silent_sources(health_snap, min_silence_hours=48.0)
+            send(cid, html.escape(silence_monitor.format_silence_report(alerts, min_silence_hours=48.0))[:3800])
+    elif cmd in ("/hoi", "/chuthe", "/canhbao", "/sukien", "/baocao", "/doichieu"):
         db_path = os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip()
         arg = " ".join(text.split()[1:]).strip()
         if not db_path:
@@ -5628,6 +5653,9 @@ def handle_message(msg):
                     st_counts = idb.stats()
                     header = f"<b>Báo cáo OSINT 30 ngày</b> (bài={st_counts['article']}, sự kiện={st_counts['event']}, claim={st_counts['claim']}, quan hệ={st_counts['relation']})\n\n"
                     send(cid, (header + html.escape(out["answer"]))[:3800])
+                elif cmd == "/doichieu":
+                    diff = narrative_diff.build_cross_side_diff(idb, query=arg, days=14)
+                    send(cid, html.escape(narrative_diff.format_narrative_diff(diff))[:3800])
                 else:
                     if not arg:
                         send(cid, "Cú pháp: /hoi &lt;câu hỏi OSINT&gt;")
@@ -5639,7 +5667,7 @@ def handle_message(msg):
             log.warning("OSINT command error: %s", type(exc).__name__)
             send(cid, "Không truy xuất được kho tri thức OSINT lúc này.")
     else:
-        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao hoặc /baocao.")
+        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao, /baocao, /doichieu, /lich hoặc /imlang.")
 
 
 

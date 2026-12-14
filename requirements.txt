@@ -4,3 +4,4 @@ trafilatura>=1.8
 googlenewsdecoder>=0.1.7
 openpyxl>=3.1
 telethon>=1.36
+pypdf>=4.0
