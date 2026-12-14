@@ -23,7 +23,8 @@ Tin chỉ có ngày (múi giờ không quan trọng): nếu NGÀY đó đã trư
 """
 import email.utils
 import re
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 FUTURE_TOLERANCE_SEC = 600          # lệch đồng hồ cho phép: giờ đăng > bây giờ + 10 phút là bất hợp lý
 VN_TZ = timezone(timedelta(hours=7))   # ngày của tin chỉ có ngày được so với ngày phát hiện theo giờ VN (múi giờ nguồn bỏ qua)
@@ -170,13 +171,46 @@ def stamp_feed_entry(item, raw, parsed_ts, discovered_at, first_discovered_at=No
     return apply(item, resolve(classify(raw, parsed_ts, precise), discovered_at, first_discovered_at))
 
 
+_URL_DATE_RE = re.compile(
+    r"/(?:((?:19|20)\d{2})[/-](0?[1-9]|1[0-2])[/-](0?[1-9]|[12]\d|3[01])(?:/|$|[?#_-])"
+    r"|((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:/|$))"
+)
+
+
+def extract_url_date(url):
+    """Trích ngày (date) hợp lệ từ đường dẫn URL (vd /2019/10/01/ hoặc /20261214/); không có trả None."""
+    if not url:
+        return None
+    try:
+        path = urlparse(str(url)).path or ""
+    except ValueError:
+        return None
+    m = _URL_DATE_RE.search(path)
+    if not m:
+        return None
+    y, mo, d = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(4), m.group(5), m.group(6))
+    try:
+        return date(int(y), int(mo), int(d))
+    except ValueError:
+        return None
+
+
 def stamp_state_first_seen(item, first_seen_ts, discovered_at, bootstrap=False):
     """Nguồn không có giờ đăng (trang web theo dõi bằng sổ link): mốc là LẦN ĐẦU bot thấy link, lưu bền trong state.
-    Không lấy lúc quét hiện tại để cùng một link không 'mới lại' mỗi vòng quét (T11)."""
+    Không lấy lúc quét hiện tại để cùng một link không 'mới lại' mỗi vòng quét (T11).
+    Nếu URL chứa ngày trong quá khứ (/YYYY/MM/DD/), neo về 12:00 VN ngày đó để không biến bài cũ thành tin mới."""
     flags = ["no_time"] + (["bootstrap_backdated"] if bootstrap else [])
+    eff = int(first_seen_ts)
+    basis = "state_first_seen"
+    url_day = extract_url_date(item.get("link") or item.get("real_link"))
+    if url_day is not None and url_day < datetime.fromtimestamp(float(first_seen_ts), VN_TZ).date():
+        noon = datetime(url_day.year, url_day.month, url_day.day, DATE_ONLY_NOON_HOUR, tzinfo=VN_TZ).timestamp()
+        eff = min(noon, float(first_seen_ts))
+        basis = "date_noon"
+        flags.append("url_date_past_day")
     fields = {"published_at": None, "published_raw": None, "discovered_at": float(discovered_at),
-              "first_discovered_at": int(first_seen_ts), "effective_published_at": int(first_seen_ts),
-              "time_basis": "state_first_seen", "time_flags": flags}
+              "first_discovered_at": int(first_seen_ts), "effective_published_at": eff,
+              "time_basis": basis, "time_flags": flags}
     return apply(item, fields)
 
 
