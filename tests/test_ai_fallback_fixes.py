@@ -119,16 +119,17 @@ def test_groq_ok(bot, monkeypatch):
     assert AI_SET_CALLS[-1][0] is True
 
 
-@pytest.mark.parametrize("code,min_off", [(413, 500), (500, 60), (503, 60)])
-def test_groq_pauses_on_413_and_5xx(bot, monkeypatch, code, min_off):
+@pytest.mark.parametrize("code,min_off", [(500, 60), (503, 60)])
+def test_groq_pauses_on_5xx(bot, monkeypatch, code, min_off):
     monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(code, text="err"))
     t0 = bot.time.time()
     assert bot._groq_call("p") is None
     assert bot._groq["off_until"] >= t0 + min_off
 
 
-def test_groq_400_no_pause(bot, monkeypatch):
-    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(400, text="bad"))
+@pytest.mark.parametrize("code", [400, 413])
+def test_groq_400_and_413_no_pause(bot, monkeypatch, code):
+    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: FakeResp(code, text="bad"))
     assert bot._groq_call("p") is None
     assert bot._groq["off_until"] == 0.0
 

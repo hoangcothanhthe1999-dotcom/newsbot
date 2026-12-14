@@ -3348,18 +3348,23 @@ def ai_review_queue_metrics(now=None):
     }
 
 
+def _is_small_fallback_active():
+    """Return True when Gemini is unavailable and Groq/Cerebras is the next fallback."""
+    gemini_unavailable = (
+        not GEMINI_KEY
+        or time.time() < _gem_cool[0]
+        or time.time() < AI["disabled_until"]
+    )
+    return bool((GROQ_KEY or CEREBRAS_KEY) and gemini_unavailable)
+
+
 def ai_fallback_batch_size(default):
     """Use smaller AI batches while Gemini is unavailable and Groq/Cerebras is the next fallback.
 
     Free chat-completion fallbacks enforce tighter payload/TPM caps. Shrinking batches
     during a Gemini outage keeps free fallbacks usable without increasing normal Gemini traffic.
     """
-    gemini_unavailable = (
-        not GEMINI_KEY
-        or time.time() < _gem_cool[0]
-        or time.time() < AI["disabled_until"]
-    )
-    if (GROQ_KEY or CEREBRAS_KEY) and gemini_unavailable:
+    if _is_small_fallback_active():
         return min(int(default), 8)
     return int(default)
 
@@ -3599,8 +3604,11 @@ def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, pro
     elif r.status_code in (404, 410):
         state["off_until"] = time.time() + 86400
         log.error("%s không còn model %s (HTTP %s); tạm ngừng 24 giờ.", provider_label, model, r.status_code)
-    elif r.status_code == 413 or r.status_code >= 500:
-        state["off_until"] = time.time() + (3600 if r.status_code == 413 else 300)
+    elif r.status_code == 413:
+        # 413 chỉ do payload của riêng request này quá lớn; không khóa provider cho các tác vụ nhẹ hơn.
+        log.warning("%s trả lỗi 413 (payload quá lớn), bỏ qua lượt này: %s", provider_label, r.text[:150])
+    elif r.status_code >= 500:
+        state["off_until"] = time.time() + 300
         log.warning("%s trả lỗi %s, tạm ngừng: %s", provider_label, r.status_code, r.text[:150])
     else:
         log.warning("%s trả lỗi %s: %s", provider_label, r.status_code, r.text[:150])
@@ -3880,15 +3888,18 @@ def summarize(items):
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
         texts = list(ex.map(fetch_text, todo))
+    small_fallback = _is_small_fallback_active()
+    batch_size = 2 if small_fallback else 6
+    max_content_chars = 2500 if small_fallback else 6000
     eligible = []
     for it, fetched in zip(todo, texts):
         content = str(fetched or it.get("desc") or "").strip()
         if len(re.sub(r"\s+", " ", content)) >= 80:
-            eligible.append((it, content[:6000]))
+            eligible.append((it, content[:max_content_chars]))
     if not eligible:
         return
-    for i in range(0, len(eligible), 6):
-        chunk = eligible[i:i + 6]
+    for i in range(0, len(eligible), batch_size):
+        chunk = eligible[i:i + batch_size]
         parts = []
         for n, (it, content) in enumerate(chunk, 1):
             pub_date = _item_pub_date(it)
