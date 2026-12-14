@@ -971,7 +971,9 @@ def resolve_source(url, force=False):
     / nếu không có thì theo dõi trang chủ. Lưu kết quả 7 ngày."""
     with state_lock:
         r = STATE["resolved"].get(_sk(url))
-    if r and not force and time.time() - r.get("at", 0) < 7 * 86400 and not (
+    # Lỗi dò nguồn (vd robots.txt HTTP 415/mạng) chỉ giữ ngắn hạn để thử lại, không khóa 7 ngày như kết quả hợp lệ.
+    resolve_ttl = ROBOTS_RETRY_TTL if (r and r.get("error")) else 7 * 86400
+    if r and not force and time.time() - r.get("at", 0) < resolve_ttl and not (
         url in _NO_RSS_REDIRECT_URLS and r.get("type") == "rss"
     ):
         return r
