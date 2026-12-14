@@ -212,6 +212,10 @@ EVENT_TIME = env_int("EVENT_TIME", 1)                # 1 = thêm dòng 📅 th�
 EVENT_MAX_ITEMS = env_int("EVENT_MAX_ITEMS", 24)     # trần số tin hỏi AI thời điểm sự kiện mỗi lần gửi (tiết kiệm hạn mức AI)
 LINK_PREVIEW = env_int("LINK_PREVIEW", 0)
 STATE_FILE = os.environ.get("STATE_FILE", "").strip() or os.path.join(BASE_DIR, "state.json")
+SCAN_MARKER_FILE = (
+    os.environ.get("NEWSBOT_SCAN_MARKER", "").strip()
+    or os.path.join(BASE_DIR, "newsbot-scan-completed.marker")
+)
 
 VN_TZ = timezone(timedelta(hours=7))
 # Tự giới thiệu minh bạch là trình đọc RSS (giống Feedly, Inoreader…)
@@ -7237,6 +7241,29 @@ def daily_briefing(now=None):
     return sent_any
 
 
+def _clear_scan_marker():
+    if not SCAN_MARKER_FILE:
+        return
+    try:
+        if os.path.exists(SCAN_MARKER_FILE):
+            os.remove(SCAN_MARKER_FILE)
+    except Exception as e:
+        log.warning("Không xóa được scan marker: %s", e)
+
+
+def _mark_scan_completed():
+    if not SCAN_MARKER_FILE:
+        return
+    try:
+        parent = os.path.dirname(SCAN_MARKER_FILE)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(SCAN_MARKER_FILE, "w", encoding="utf-8") as f:
+            f.write(f"{time.time():.3f}\n")
+    except Exception as e:
+        log.warning("Không ghi được scan marker: %s", e)
+
+
 def worker():
     fails = 0
     while not STOP.is_set():
@@ -7245,6 +7272,7 @@ def worker():
             health_report()
             daily_briefing()
             run_cycle()
+            _mark_scan_completed()
             process_pending_summaries()
             check_alerts()
             save_state()
@@ -7325,6 +7353,7 @@ def main():
     if not RUN_MINUTES and not single_instance():
         print("⚠️ Bot ĐANG CHẠY ở một cửa sổ khác rồi. Đóng cửa sổ này lại.")
         sys.exit(2)
+    _clear_scan_marker()
     _end = end_ts_today() if (RUN_MINUTES and END_TIME_VN) else None
     if _end and datetime.now(VN_TZ).hour >= 12 and time.time() >= _end:
         log.info("Đã quá %s giờ VN – hết giờ làm việc, phiên này thoát ngay.", END_TIME_VN)
