@@ -176,3 +176,109 @@ def test_bot_run_dynamic_watchlist_observes_without_touching_telegram(monkeypatc
     assert any(it["link"].endswith("unclos-hearing-2026.pdf") for it in new_items)
     assert len(observed) == len(new_items)
     assert "https://www.un.org/depts/los/index.htm" in bot.STATE["dynamic_watchlist"]
+
+
+def test_extract_event_window_and_broad_institution_gating():
+    from datetime import UTC, datetime
+
+    start_ts, end_ts = dw.extract_event_window(
+        "The 23MSP will be held from 30 November to 4 December 2026 in Geneva."
+    )
+    assert start_ts == datetime(2026, 11, 30, 0, 0, 0, tzinfo=UTC).timestamp()
+    assert end_ts == datetime(2026, 12, 4, 23, 59, 59, tzinfo=UTC).timestamp()
+
+    s2, e2 = dw.extract_event_window("Intersessional meetings 15–18 June 2026.")
+    assert s2 == datetime(2026, 6, 15, 0, 0, 0, tzinfo=UTC).timestamp()
+    assert e2 == datetime(2026, 6, 18, 23, 59, 59, tzinfo=UTC).timestamp()
+
+    # Broad institution without event signal should NOT occupy watchlist slot
+    casual = [{"id": "c1", "title": "ASEAN trade volume rose last year", "desc": "Opinion piece", "link": "https://x.com/1"}]
+    assert dw.extract_watchlist_candidates(casual) == []
+
+    # Broad institution WITH event signal should be captured with extracted window
+    upcoming = [{
+        "id": "c2",
+        "title": "Cambodia PM will attend upcoming ASEAN Summit",
+        "desc": "Scheduled for 15–18 June 2026.",
+        "link": "https://x.com/2",
+    }]
+    cands = dw.extract_watchlist_candidates(upcoming)
+    assert len(cands) == 1
+    assert cands[0]["institution_id"] == "ASEAN"
+    assert cands[0]["event_start_ts"] == s2
+    assert cands[0]["event_end_ts"] == e2
+
+
+def test_two_hop_subpage_resolution_adds_23msp_without_infinite_recursion():
+    now = 1_700_000_000.0
+    parent_url = "https://www.apminebanconvention.org/en/meetings-of-the-states-parties/"
+    subpage_url = "https://www.apminebanconvention.org/en/meetings-of-the-states-parties/23msp"
+    state: dict = {}
+    dw.register_watchlist_candidates(
+        state,
+        [{
+            "url": parent_url,
+            "institution_id": "AP_MINE_BAN",
+            "source_name": "AP Mine Ban",
+            "reason_title": "Cambodia delegation briefing on 23MSP",
+        }],
+        now=now,
+    )
+
+    def fake_fetch(url: str) -> str:
+        if url == parent_url:
+            return '<a href="/en/meetings-of-the-states-parties/23msp">23rd Meeting of the States Parties</a>'
+        return (
+            '<a href="/en/meetings-of-the-states-parties/23msp/cambodia-statement.pdf">Cambodia Statement</a>'
+            '<a href="/en/meetings-of-the-states-parties/24msp">24MSP</a>'
+        )
+
+    dw.poll_watchlist_due(
+        state,
+        fetch_html=fake_fetch,
+        robots_check=lambda _u: True,
+        public_check=lambda _u: True,
+        now=now,
+        max_checks=2,
+    )
+    assert subpage_url in state["dynamic_watchlist"]
+    assert state["dynamic_watchlist"][subpage_url]["is_two_hop"] is True
+
+    # Polling the two-hop subpage emits PDF but does NOT spawn a 3rd-hop subpage
+    items = dw.poll_watchlist_due(
+        state,
+        fetch_html=fake_fetch,
+        robots_check=lambda _u: True,
+        public_check=lambda _u: True,
+        now=now,
+        max_checks=5,
+    )
+    assert any(it["link"].endswith("cambodia-statement.pdf") for it in items)
+    assert "https://www.apminebanconvention.org/en/meetings-of-the-states-parties/24msp" not in state["dynamic_watchlist"]
+
+
+def test_discover_unlisted_official_urls_verifies_domain_and_content():
+    items = [{
+        "id": "u1",
+        "title": "Cambodia to attend Mekong River Commission Joint Committee",
+        "desc": "Scheduled for 15–18 June 2026.",
+        "link": "https://phnompenhpost.com/national/mrc",
+    }]
+
+    def fake_search(_q: str) -> list[str]:
+        return [
+            "https://random-blog.com/mrc",
+            "https://www.mrcmekong.org/news-and-events/press-releases/joint-committee-2026/",
+        ]
+
+    verified = dw.discover_unlisted_official_urls(
+        items,
+        search_fn=fake_search,
+        fetch_html=lambda _u: "<html>Mekong River Commission Joint Committee session</html>",
+        robots_check=lambda _u: True,
+        public_check=lambda _u: True,
+    )
+    assert len(verified) == 1
+    assert verified[0]["domain"] == "mrcmekong.org"
+    assert verified[0]["discovery_method"] == "verified_open_discovery"
+    assert verified[0]["event_start_ts"] is not None

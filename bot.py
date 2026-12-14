@@ -2538,13 +2538,33 @@ def _fetch_watchlist_html(url):
     return r.text
 
 
+def _search_official_watchlist_urls(query):
+    url = gnews_url(f"{query} (site:.int OR site:.org OR site:.gov)", "en", "7d")
+    r = safe_get(url, timeout=15)
+    r.raise_for_status()
+    parsed = feedparser.parse(r.text)
+    return [str(entry.get("link") or "") for entry in (parsed.entries or [])[:5] if entry.get("link")]
+
+
 def run_dynamic_watchlist(approved_items, now=None):
     """Phát hiện sự kiện quốc tế sắp tới và theo dõi trang gốc ở chế độ Shadow/Intelligence."""
     ts_now = float(now or time.time())
+    existing_domains = _configured_publisher_domains()
     candidates = dynamic_watchlist.extract_watchlist_candidates(
         approved_items,
-        existing_domains=_configured_publisher_domains(),
+        existing_domains=existing_domains,
     )
+    if os.environ.get("NEWSBOT_DYNAMIC_WATCHLIST_OPEN_DISCOVERY", "").strip() == "1":
+        candidates.extend(
+            dynamic_watchlist.discover_unlisted_official_urls(
+                approved_items,
+                search_fn=_search_official_watchlist_urls,
+                fetch_html=_fetch_watchlist_html,
+                robots_check=robots_allows,
+                public_check=public_url_ok,
+                existing_domains=existing_domains,
+            )
+        )
     with state_lock:
         added = dynamic_watchlist.register_watchlist_candidates(STATE, candidates, now=ts_now)
         snapshot = {
@@ -2563,8 +2583,14 @@ def run_dynamic_watchlist(approved_items, now=None):
         STATE["dynamic_watchlist"] = snapshot["dynamic_watchlist"]
     if new_items:
         intelligence_observe([(it, set()) for it in new_items])
-    if added or new_items:
-        log.info("DYNAMIC_WATCHLIST|added=%d|new_items=%d|total=%d", added, len(new_items), len(snapshot["dynamic_watchlist"]))
+    wl_entries = snapshot["dynamic_watchlist"].values()
+    two_hop_count = sum(1 for r in wl_entries if r.get("is_two_hop"))
+    blocked_count = sum(1 for r in wl_entries if r.get("robots_blocked"))
+    if added or new_items or blocked_count:
+        log.info(
+            "DYNAMIC_WATCHLIST|added=%d|new_items=%d|total=%d|two_hop=%d|blocked=%d",
+            added, len(new_items), len(snapshot["dynamic_watchlist"]), two_hop_count, blocked_count,
+        )
     return new_items
 
 

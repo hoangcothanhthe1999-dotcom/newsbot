@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
@@ -30,6 +31,38 @@ _TRACKING_PARAMS = frozenset({
 })
 
 _TRUSTED_TLDS = (".int", ".gov", ".gov.kh", ".edu")
+_DISCOVERY_TRUSTED_TLDS = _TRUSTED_TLDS + (".org",)
+_UNTRUSTED_ORG_DOMAINS = frozenset({"wikipedia.org", "wikimedia.org", "archive.org", "change.org", "wordpress.org"})
+_BROAD_INSTITUTIONS = frozenset({"ASEAN", "UNESCO_WHC", "WTO", "UN_OHCHR"})
+_DOC_EXT_RE = re.compile(r"\.(?:pdf|docx?|rtf)(?:$|\?)", re.IGNORECASE)
+_TWO_HOP_CORE_RE = re.compile(r"(?:cambodia|thailand|\b\d{2}msp\b)", re.IGNORECASE)
+_STOPWORDS = frozenset({
+    "cambodia", "will", "attend", "upcoming", "meeting", "session", "with", "from",
+    "that", "this", "states", "parties", "official", "report", "news", "next", "month",
+})
+
+_MONTHS = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_MON_PAT = "|".join(_MONTHS)
+_RANGE_CROSS_MONTH_RE = re.compile(
+    rf"\b(\d{{1,2}})\s+({_MON_PAT})\s*(?:to|[-–—])\s*(\d{{1,2}})\s+({_MON_PAT}),?\s*(20\d{{2}})\b",
+    re.IGNORECASE,
+)
+_RANGE_SAME_MONTH_DM_RE = re.compile(
+    rf"\b(\d{{1,2}})\s*(?:to|[-–—])\s*(\d{{1,2}})\s+({_MON_PAT}),?\s*(20\d{{2}})\b",
+    re.IGNORECASE,
+)
+_RANGE_SAME_MONTH_MD_RE = re.compile(
+    rf"\b({_MON_PAT})\s+(\d{{1,2}})\s*(?:to|[-–—])\s*(\d{{1,2}}),?\s*(20\d{{2}})\b",
+    re.IGNORECASE,
+)
+_SINGLE_DMY_RE = re.compile(rf"\b(\d{{1,2}})\s+({_MON_PAT}),?\s*(20\d{{2}})\b", re.IGNORECASE)
+_SINGLE_MDY_RE = re.compile(rf"\b({_MON_PAT})\s+(\d{{1,2}}),?\s*(20\d{{2}})\b", re.IGNORECASE)
+_SINGLE_ISO_RE = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
 
 _EVENT_SIGNAL_RE = re.compile(
     r"(?:"
@@ -273,6 +306,48 @@ def _is_trusted_cited_url(url: str) -> bool:
     return host.endswith(_TRUSTED_TLDS)
 
 
+def _day_bounds_utc(year: int, month: int, day: int) -> tuple[float, float] | None:
+    try:
+        start = datetime(year, month, day, 0, 0, 0, tzinfo=UTC).timestamp()
+        end = datetime(year, month, day, 23, 59, 59, tzinfo=UTC).timestamp()
+        return start, end
+    except ValueError:
+        return None
+
+
+def extract_event_window(text: str) -> tuple[float | None, float | None]:
+    """Extract (event_start_ts, event_end_ts) in UTC from common date/range strings."""
+    blob = text or ""
+    if m := _RANGE_CROSS_MONTH_RE.search(blob):
+        d1, m1, d2, m2, yr = int(m.group(1)), _MONTHS[m.group(2).lower()], int(m.group(3)), _MONTHS[m.group(4).lower()], int(m.group(5))
+        b1, b2 = _day_bounds_utc(yr, m1, d1), _day_bounds_utc(yr, m2, d2)
+        if b1 and b2 and b1[0] <= b2[1]:
+            return b1[0], b2[1]
+    if m := _RANGE_SAME_MONTH_DM_RE.search(blob):
+        d1, d2, mo, yr = int(m.group(1)), int(m.group(2)), _MONTHS[m.group(3).lower()], int(m.group(4))
+        b1, b2 = _day_bounds_utc(yr, mo, d1), _day_bounds_utc(yr, mo, d2)
+        if b1 and b2 and b1[0] <= b2[1]:
+            return b1[0], b2[1]
+    if m := _RANGE_SAME_MONTH_MD_RE.search(blob):
+        mo, d1, d2, yr = _MONTHS[m.group(1).lower()], int(m.group(2)), int(m.group(3)), int(m.group(4))
+        b1, b2 = _day_bounds_utc(yr, mo, d1), _day_bounds_utc(yr, mo, d2)
+        if b1 and b2 and b1[0] <= b2[1]:
+            return b1[0], b2[1]
+    if m := _SINGLE_DMY_RE.search(blob):
+        b = _day_bounds_utc(int(m.group(3)), _MONTHS[m.group(2).lower()], int(m.group(1)))
+        if b:
+            return b
+    if m := _SINGLE_MDY_RE.search(blob):
+        b = _day_bounds_utc(int(m.group(3)), _MONTHS[m.group(1).lower()], int(m.group(2)))
+        if b:
+            return b
+    if m := _SINGLE_ISO_RE.search(blob):
+        b = _day_bounds_utc(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if b:
+            return b
+    return None, None
+
+
 def extract_watchlist_candidates(
     items: list[dict[str, Any]],
     *,
@@ -297,8 +372,11 @@ def extract_watchlist_candidates(
         if not matched_entries and not has_signal:
             continue
 
+        start_ts, end_ts = extract_event_window(blob)
         article_id = str(item.get("id") or "")
         for entry in matched_entries:
+            if entry.institution_id in _BROAD_INSTITUTIONS and not has_signal:
+                continue
             for seed_url in entry.seed_urls:
                 canon = canonicalize_url(seed_url)
                 if not canon:
@@ -314,6 +392,8 @@ def extract_watchlist_candidates(
                     "reason_title": title[:200],
                     "reason_article_id": article_id,
                     "discovery_method": "institution_registry",
+                    "event_start_ts": start_ts,
+                    "event_end_ts": end_ts,
                 })
 
         if has_signal:
@@ -340,9 +420,87 @@ def extract_watchlist_candidates(
                     "reason_title": title[:200],
                     "reason_article_id": article_id,
                     "discovery_method": "cited_url",
+                    "event_start_ts": start_ts,
+                    "event_end_ts": end_ts,
                 })
 
     return list(candidates.values())
+
+
+def discover_unlisted_official_urls(
+    items: list[dict[str, Any]],
+    *,
+    search_fn: Callable[[str], list[str]],
+    fetch_html: Callable[[str], str],
+    robots_check: Callable[[str], bool],
+    public_check: Callable[[str], bool],
+    existing_domains: set[str] | None = None,
+    max_queries: int = 2,
+) -> list[dict[str, Any]]:
+    """Verified open discovery for unlisted international commissions/events."""
+    known = {_strip_www(d) for d in (existing_domains or set()) if d}
+    verified: dict[str, dict[str, Any]] = {}
+    queries_used = 0
+
+    for item in items:
+        if queries_used >= max_queries:
+            break
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        desc = str(item.get("desc") or "").strip()
+        blob = f"{title}\n{desc}".strip()
+        if not blob or not _EVENT_SIGNAL_RE.search(blob):
+            continue
+        if _match_registry_institution(blob) or _URL_IN_TEXT_RE.search(blob):
+            continue
+
+        tokens = [
+            tok for tok in re.findall(r"[A-Za-z0-9]{4,}", title)
+            if tok.lower() not in _STOPWORDS
+        ]
+        if not tokens:
+            continue
+        query = " ".join(tokens[:5])
+        queries_used += 1
+        start_ts, end_ts = extract_event_window(blob)
+
+        for raw_url in search_fn(query):
+            canon = canonicalize_url(raw_url)
+            if not canon or _NON_PAGE_EXT_RE.search(urlparse(canon).path):
+                continue
+            if not _is_trusted_cited_url(canon):
+                host_check = _strip_www(urlparse(canon).hostname or "")
+                if not host_check.endswith(".org") or any(
+                    _domain_matches(host_check, bad) for bad in _UNTRUSTED_ORG_DOMAINS
+                ):
+                    continue
+            host = _strip_www(urlparse(canon).hostname or "")
+            if host in known or canon in verified:
+                continue
+            if not public_check(canon) or not robots_check(canon):
+                continue
+            try:
+                page_text = fetch_html(canon)
+            except Exception:
+                continue
+            lowered_page = (page_text or "").lower()
+            if not any(tok.lower() in lowered_page for tok in tokens[:4]):
+                continue
+            verified[canon] = {
+                "url": canon,
+                "domain": host,
+                "institution_id": "DISCOVERED_OFFICIAL",
+                "source_name": host,
+                "reason_title": title[:200],
+                "reason_article_id": str(item.get("id") or ""),
+                "discovery_method": "verified_open_discovery",
+                "event_start_ts": start_ts,
+                "event_end_ts": end_ts,
+            }
+            break
+
+    return list(verified.values())
 
 
 def ensure_watchlist_state(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -392,6 +550,10 @@ def register_watchlist_candidates(
             rec = watchlist[canon]
             rec["last_signal_at"] = ts_now
             rec["expires_at"] = max(float(rec.get("expires_at") or 0), ts_now + ttl)
+            if rec.get("event_start_ts") is None and cand.get("event_start_ts") is not None:
+                rec["event_start_ts"] = cand.get("event_start_ts")
+            if rec.get("event_end_ts") is None and cand.get("event_end_ts") is not None:
+                rec["event_end_ts"] = cand.get("event_end_ts")
             continue
         if len(watchlist) >= max_entries:
             break
@@ -403,6 +565,8 @@ def register_watchlist_candidates(
             "reason_title": str(cand.get("reason_title") or "")[:200],
             "reason_article_id": str(cand.get("reason_article_id") or ""),
             "discovery_method": str(cand.get("discovery_method") or "institution_registry"),
+            "is_two_hop": bool(cand.get("is_two_hop")),
+            "parent_url": str(cand.get("parent_url") or ""),
             "status": "shadow",
             "created_at": ts_now,
             "last_signal_at": ts_now,
@@ -535,6 +699,23 @@ def diff_page_links(
     return items
 
 
+def _is_two_hop_target(link_entry: dict[str, str], parent_rec: dict[str, Any]) -> bool:
+    """Identify subpages (not raw documents) worth following one hop deeper."""
+    url = link_entry.get("url") or ""
+    if not url or _DOC_EXT_RE.search(urlparse(url).path):
+        return False
+    combined = f"{url} {link_entry.get('title') or ''}".lower()
+    if _TWO_HOP_CORE_RE.search(combined):
+        return True
+    reason = str(parent_rec.get("reason_title") or "").lower()
+    reason_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{4,}", reason)
+        if tok not in _STOPWORDS
+    }
+    path_lower = urlparse(url).path.lower()
+    return any(tok in path_lower for tok in reason_tokens)
+
+
 def poll_watchlist_due(
     state: dict[str, Any],
     *,
@@ -558,6 +739,7 @@ def poll_watchlist_due(
     due.sort(key=lambda r: float(r.get("next_check_at") or 0))
 
     discovered_items: list[dict[str, Any]] = []
+    two_hop_candidates: list[dict[str, Any]] = []
     for rec in due[:max_checks]:
         url = str(rec.get("url") or "")
         if not url or not public_check(url):
@@ -581,10 +763,29 @@ def poll_watchlist_due(
             if new_items:
                 rec["last_changed_at"] = ts_now
                 discovered_items.extend(new_items)
+            if not rec.get("is_two_hop"):
+                for entry in links:
+                    if _is_two_hop_target(entry, rec):
+                        two_hop_candidates.append({
+                            "url": entry["url"],
+                            "domain": rec.get("domain"),
+                            "institution_id": rec.get("institution_id"),
+                            "source_name": rec.get("source_name"),
+                            "reason_title": rec.get("reason_title"),
+                            "reason_article_id": rec.get("reason_article_id"),
+                            "discovery_method": "two_hop_subpage",
+                            "is_two_hop": True,
+                            "parent_url": url,
+                            "event_start_ts": rec.get("event_start_ts"),
+                            "event_end_ts": rec.get("event_end_ts"),
+                        })
         except Exception:
             rec["consecutive_errors"] = int(rec.get("consecutive_errors") or 0) + 1
             rec["last_checked_at"] = ts_now
 
         rec["next_check_at"] = ts_now + compute_poll_interval(rec, now=ts_now)
+
+    if two_hop_candidates:
+        register_watchlist_candidates(state, two_hop_candidates, now=ts_now)
 
     return discovered_items
