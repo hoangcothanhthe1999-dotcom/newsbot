@@ -4743,13 +4743,16 @@ def ai_dedupe(entries, sent_titles):
                     dup_of[it["id"]] = keeper_item["title"]
                     merged = keeper_item.setdefault("_merged_sources", [])
                     src_name = str(it.get("source") or "").strip()
-                    if src_name and src_name.casefold() != str(keeper_item.get("source") or "").strip().casefold():
-                        if not any(str(m.get("source") or "").casefold() == src_name.casefold() for m in merged):
-                            merged.append({
-                                "source": src_name,
-                                "title": str(it.get("title") or "")[:200],
-                                "desc": str(it.get("desc") or "")[:200],
-                            })
+                    if (
+                        src_name
+                        and src_name.casefold() != str(keeper_item.get("source") or "").strip().casefold()
+                        and not any(str(m.get("source") or "").casefold() == src_name.casefold() for m in merged)
+                    ):
+                        merged.append({
+                            "source": src_name,
+                            "title": str(it.get("title") or "")[:200],
+                            "desc": str(it.get("desc") or "")[:200],
+                        })
                 dropped.append(it)
             else:
                 kept.append((it, tags))
