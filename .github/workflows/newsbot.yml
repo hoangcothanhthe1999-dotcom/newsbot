@@ -151,7 +151,57 @@ jobs:
           NEWSBOT_EVENT_STORE_SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}   # rỗng = shadow TẮT
           NEWSBOT_INTELLIGENCE_DB: ${{ steps.intel_restore.outputs.db }}   # rỗng = OSINT DB TẮT
           NEWSBOT_SCAN_MARKER: ${{ github.workspace }}/newsbot-scan-completed.marker
-        run: python bot.py
+        shell: bash
+        run: |
+          SYNC_REPO="$RUNNER_TEMP/newsbot-state-sync"
+          sync_state_once() {
+            local tmp_state="$RUNNER_TEMP/state-sync-copy.json"
+            [ -f "$STATE_FILE" ] || return 0
+            cp "$STATE_FILE" "$tmp_state" || return 1
+            python scripts/validate_private_state.py --state "$tmp_state" >/dev/null 2>&1 || return 1
+            rm -rf "$SYNC_REPO"
+            cp -a .newsbot-state "$SYNC_REPO" || return 1
+            cp "$tmp_state" "$SYNC_REPO/runtime-state/state.json" || return 1
+            git -C "$SYNC_REPO" config user.name "newsbot"
+            git -C "$SYNC_REPO" config user.email "newsbot@users.noreply.github.com"
+            git -C "$SYNC_REPO" add -- runtime-state/state.json
+            if git -C "$SYNC_REPO" diff --cached --quiet; then
+              return 0
+            fi
+            git -C "$SYNC_REPO" commit -m "cập nhật NewsBot runtime state giữa phiên [skip ci]" >/dev/null || return 1
+            for i in 1 2 3; do
+              if git -C "$SYNC_REPO" fetch origin main && git -C "$SYNC_REPO" rebase origin/main && git -C "$SYNC_REPO" push origin HEAD:main; then
+                echo "Đã đồng bộ state.json giữa phiên (lần $i)."
+                return 0
+              fi
+              if [ -d "$SYNC_REPO/.git/rebase-merge" ] || [ -d "$SYNC_REPO/.git/rebase-apply" ]; then
+                git -C "$SYNC_REPO" rebase --abort >/dev/null 2>&1 || true
+                echo "::warning::Xung đột rebase khi đồng bộ state.json giữa phiên; bỏ qua lần này."
+                return 1
+              fi
+              echo "::warning::Đồng bộ state.json giữa phiên thất bại lần $i."
+              sleep $((i * 10))
+            done
+            echo "::warning::Không đồng bộ được state.json giữa phiên sau 3 lần thử; tiếp tục chạy bot."
+            return 1
+          }
+          (
+            while true; do
+              sleep 1800
+              sync_state_once || echo "::warning::Chu kỳ đồng bộ state.json giữa phiên gặp lỗi; bỏ qua."
+            done
+          ) &
+          SYNC_PID=$!
+          set +e
+          python bot.py
+          BOT_RC=$?
+          set -e
+          kill "$SYNC_PID" 2>/dev/null || true
+          wait "$SYNC_PID" 2>/dev/null || true
+          if [ -d .newsbot-state/.git ]; then
+            git -C .newsbot-state fetch origin main 2>/dev/null && git -C .newsbot-state reset --soft origin/main 2>/dev/null || true
+          fi
+          exit $BOT_RC
 
       - name: Lưu sổ quyết định (artifact, giữ 7 ngày)
         if: always()
