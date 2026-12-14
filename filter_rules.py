@@ -1072,6 +1072,8 @@ def is_calendar_only_title(it: dict) -> bool:
     title = re.sub(r"\s+", " ", str(it.get("title", ""))).strip()
     if not title:
         return False
+    if re.fullmatch(r"posts?\s+published\s+on\s+[a-z]+\s+\d{1,2},?\s+\d{4}\.?", title, re.IGNORECASE):
+        return True
     pattern = (
         r"\u1790\u17d2\u1784\u17c3(?:\u1785\u1793\u17d2\u1791|\u17a2\u1784\u17d2\u1782\u17b6\u179a|"
         r"\u1796\u17bb\u1792|\u1796\u17d2\u179a\u17a0\u179f\u17d2\u1794\u178f\u17b7\u17cd|"
@@ -1153,7 +1155,7 @@ def has_protected_news_signal(it: dict) -> bool:
         return True
     if dom.endswith((".gov.kh", ".org.kh")) and not is_out_of_scope_cambo_content(it):
         return True
-    has_intl_org = bool(re.search(r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|aiib|jica|asean|fatf|unodc|ohchr)(?![a-z0-9])", text)) or any(
+    has_intl_org = bool(re.search(r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|aiib|jica|asean|fatf|unodc|ohchr|un\s+agencies|undp|uncdf|amk)(?![a-z0-9])", text)) or any(
         m in text for m in ("ធនាគារអភិវឌ្ឍន៍អាស៊ី", "ធនាគារពិភពលោក", "អាស៊ាន", "亚行", "世行", "东盟")
     )
     has_non_kh = any(re.search(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])", text) for c in _NON_CAMBODIA_COUNTRY_MARKERS)

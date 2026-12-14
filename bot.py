@@ -1080,6 +1080,8 @@ def _page_links(text, base_url):
             continue
         if re.search(r"/(tag|tags|category|categories|author|page|search|login|contact|about)(/|$|\?)", full, re.IGNORECASE):
             continue
+        if re.search(r"/(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])(?:/(?:0?[1-9]|[12]\d|3[01]))?/?$", urlparse(full).path):
+            continue
         if full not in links or len(label) > len(links[full]):
             links[full] = label
     return links
@@ -1480,7 +1482,14 @@ def fetch_source(home, name="", allow_fallback=True):
         cached_items = _feed_cache.get(key, {}).get("items", [])
         stat_src_skip(key, "cooldown_skip")
         if not cached_items and allow_fallback:
-            return _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
+            fb_items = _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
+            if fb_items:
+                with state_lock:
+                    d = SESSION_STATS["src"].get(key)
+                    if d is not None:
+                        d["n"] = max(d["n"], len(fb_items))
+                _feed_cache[key] = {"items": fb_items, "at": time.time()}
+            return fb_items
         return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
@@ -1572,6 +1581,10 @@ def fetch_source(home, name="", allow_fallback=True):
             fb_items = _fetch_fallback_items(key, reason=str(e), seen_links={it.get("link") or it.get("id") for it in items})
             if fb_items:
                 items = list(items) + fb_items
+                with state_lock:
+                    d = SESSION_STATS["src"].get(key)
+                    if d is not None:
+                        d["n"] = max(d["n"], len(items))
     _feed_cache[key] = {"items": items, "at": time.time()}
     return items
 
@@ -2893,7 +2906,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     if key == "campuchia":
         for u in cambodia_channel_urls():
             for it in fetched.get(u, []):
-                if it.get("official") or any_match_ml(flt or [], it["title"] + " " + it["desc"]):
+                if it.get("official") or cambodia_en_outlet(it) or any_match_ml(flt or [], it["title"] + " " + it["desc"]):
                     res.append(it)
                 elif has_protected_news_signal(it):
                     trace("collect", "passed", "protected_candidate", it, topic=key)
@@ -3112,7 +3125,7 @@ def robots_allows(url):
         rp = False
         ttl = ROBOTS_RETRY_TTL
         try:
-            r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10)
+            r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10, headers={"Accept": "text/plain, */*;q=0.8"})
             if 200 <= r.status_code < 300:
                 rp = RobotFileParser()
                 rp.set_url(f"{p.scheme}://{dom}/robots.txt")
@@ -4065,15 +4078,33 @@ def translate_titles(items):
 
     return translated
 
+FALLBACK_AI_PROVIDERS = frozenset({"groq", "cerebras", "openrouter", "cloudflare"})
 _relevance_cache = {}  # (id, kw) -> True/False
+_relevance_cache_provider = {}  # (id, kw) -> provider used for in-session fallback invalidation
 _relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại
 _relevance_lowconf = set()  # (id, kw) AI trả thiếu hoặc độ tin cậy thấp; không tự động gửi
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
 ai_pipeline.hydrate_ai_cache_from_state(STATE, _relevance_cache, _summary_cache)
 
 
+def _norm_rationale_key(text):
+    """Chuẩn hóa lý do của AI để phát hiện trường hợp model dự phòng lặp nguyên văn qua nhiều bài khác nhau."""
+    return re.sub(
+        r"[^\w\u0e00-\u0e7f\u1780-\u17ff]+",
+        " ",
+        unicodedata.normalize("NFC", str(text or "")).casefold(),
+    ).strip()
+
+
 def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
+    gemini_ready = bool(GEMINI_KEY) and time.time() >= _gem_cool[0] and time.time() >= AI["disabled_until"]
+    if gemini_ready:
+        for it, kw in pairs:
+            key = (it["id"], kw)
+            if _relevance_cache_provider.get(key) in FALLBACK_AI_PROVIDERS:
+                _relevance_cache.pop(key, None)
+                _relevance_cache_provider.pop(key, None)
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
 
     def _run_chunk(chunk):
@@ -4109,61 +4140,92 @@ def ai_relevant(pairs):
         ai_calls = list(getattr(_tls, "ai_attempts", []))
         successful_calls = [call for call in ai_calls if call.get("ok")]
         ai_used = successful_calls[-1] if successful_calls else (ai_calls[-1] if ai_calls else {})
+        provider = str(ai_used.get("provider") or "untracked")[:24]
+        is_fallback = provider in FALLBACK_AI_PROVIDERS
         data = ai_json(raw)
         escalate = []
         try:
+            parsed_rows = []
+            seen_indices = set()
+            keep_rat_items = {}
             for d in data or []:
-                n = int(d.get("i", 0))
-                if 1 <= n <= len(chunk) and "ok" in d:   # thiếu "ok" = chưa chấm → lọc chặt dự phòng, không mặc định loại
-                    it, kw = chunk[n - 1]
-                    decision = truthy(d.get("ok"))
-                    confidence = str(d.get("c", "")).strip().lower()
-                    if confidence not in ("hi", "lo"):
-                        confidence = "unknown"
-                    key = (it["id"], kw)
-                    _relevance_pending.discard(key)
-                    _relevance_lowconf.discard(key)
-                    _relevance_audit.pop(key, None)
-                    try:
-                        score = max(1, min(5, int(d.get("s"))))
-                    except (TypeError, ValueError):
-                        score = None
-                    low_confidence = confidence != "hi" or score is None or score < 4
-                    if low_confidence and decision:
-                        _relevance_pending.add((it["id"], kw))
-                    else:
-                        _relevance_cache[(it["id"], kw)] = decision
+                if not isinstance(d, dict):
+                    continue
+                raw_idx = d.get("i", 0)
+                if isinstance(raw_idx, bool):
+                    continue
+                try:
+                    n = int(raw_idx)
+                except (TypeError, ValueError):
+                    continue
+                if not (1 <= n <= len(chunk)) or n in seen_indices or "ok" not in d:   # thiếu "ok" = chưa chấm → lọc chặt dự phòng, không mặc định loại
+                    continue
+                seen_indices.add(n)
+                it, kw = chunk[n - 1]
+                decision = truthy(d.get("ok"))
+                rat_text = _untrusted(d.get("r", ""), 240)
+                rat_key = _norm_rationale_key(rat_text)
+                if decision and is_fallback and rat_key:
+                    keep_rat_items.setdefault(rat_key, set()).add(str(it.get("id") or ""))
+                parsed_rows.append((it, kw, decision, rat_text, rat_key, d))
+
+            dup_keep_rationales = {rk for rk, item_ids in keep_rat_items.items() if len(item_ids) >= 2}
+            for it, kw, decision, rat_text, rat_key, d in parsed_rows:
+                confidence = str(d.get("c", "")).strip().lower()
+                if confidence not in ("hi", "lo"):
+                    confidence = "unknown"
+                key = (it["id"], kw)
+                _relevance_pending.discard(key)
+                _relevance_lowconf.discard(key)
+                _relevance_audit.pop(key, None)
+                try:
+                    score = max(1, min(5, int(d.get("s"))))
+                except (TypeError, ValueError):
+                    score = None
+                suspicious_fallback = bool(
+                    is_fallback and decision and (not rat_key or rat_key in dup_keep_rationales)
+                )
+                low_confidence = confidence != "hi" or score is None or score < 4 or suspicious_fallback
+                if low_confidence and decision:
+                    _relevance_pending.add(key)
+                    _relevance_cache.pop(key, None)
+                    _relevance_cache_provider.pop(key, None)
+                else:
+                    _relevance_cache[key] = decision
+                    _relevance_cache_provider[key] = provider
+                    if not is_fallback:
                         ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision)
-                    level = str(d.get("level", "")).strip().upper()
-                    if level not in ("A", "B", "C"):
-                        level = "A" if decision else "C"
-                    dom_cat = str(d.get("domain", "") or "").strip() or economic_audit.classify_domain_category(it)
-                    _relevance_audit[(it["id"], kw)] = {
-                        "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),
-                        "score": score,
-                        "confidence": confidence,
-                        "level": level,
-                        "domain_cat": dom_cat[:64],
-                        "rationale": _untrusted(d.get("r", ""), 240),
-                        "provider": str(ai_used.get("provider") or "untracked")[:24],
-                        "model": str(ai_used.get("model") or "")[:100],
-                        "provider_chain": [
-                            {"provider": str(call.get("provider") or "")[:24],
-                             "model": str(call.get("model") or "")[:100],
-                             "ok": bool(call.get("ok"))}
-                            for call in ai_calls
-                        ],
-                    }
-                    if low_confidence:
-                        _relevance_lowconf.add((it["id"], kw))
-                    desc_len = len(str(it.get("desc") or "").strip())
-                    if (
-                        it.get("link")
-                        and desc_len < 80
-                        and has_protected_news_signal(it)
-                        and (confidence == "lo" or (not decision and desc_len < 20 and confidence != "hi"))
-                    ):
-                        escalate.append((it, kw))
+                level = str(d.get("level", "")).strip().upper()
+                if level not in ("A", "B", "C"):
+                    level = "A" if decision else "C"
+                dom_cat = str(d.get("domain", "") or "").strip() or economic_audit.classify_domain_category(it)
+                _relevance_audit[key] = {
+                    "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),
+                    "score": score,
+                    "confidence": confidence,
+                    "level": level,
+                    "domain_cat": dom_cat[:64],
+                    "rationale": rat_text,
+                    "provider": provider,
+                    "model": str(ai_used.get("model") or "")[:100],
+                    "provider_chain": [
+                        {"provider": str(call.get("provider") or "")[:24],
+                         "model": str(call.get("model") or "")[:100],
+                         "ok": bool(call.get("ok"))}
+                        for call in ai_calls
+                    ],
+                }
+                if low_confidence:
+                    _relevance_lowconf.add(key)
+                desc_len = len(str(it.get("desc") or "").strip())
+                if (
+                    it.get("link")
+                    and desc_len < 80
+                    and has_protected_news_signal(it)
+                    and not suspicious_fallback
+                    and (confidence == "lo" or (not decision and desc_len < 20 and confidence != "hi"))
+                ):
+                    escalate.append((it, kw))
         except Exception as e:
             log.warning("AI lọc liên quan lỗi: %s", e)
         return escalate
@@ -4184,6 +4246,7 @@ def ai_relevant(pairs):
             if enriched:
                 for it_e, kw in enriched:
                     _relevance_cache.pop((it_e["id"], kw), None)
+                    _relevance_cache_provider.pop((it_e["id"], kw), None)
                 _run_chunk(enriched)
     ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), False)}
     unknown = {(it["id"], kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache}

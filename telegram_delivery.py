@@ -57,6 +57,8 @@ def render_telegram_item(
     if ts_val is None and it.get("published_at") is None:
         ts_val = it.get("first_discovered_at") or it.get("discovered_at")
     try:
+        if ts_val is None or isinstance(ts_val, bool):
+            raise TypeError("missing timestamp")
         ts_num = float(ts_val)
         _dt = datetime.fromtimestamp(ts_num, tz)
         published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago_fn(ts_num)})"
