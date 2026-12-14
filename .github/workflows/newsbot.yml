@@ -150,6 +150,7 @@ jobs:
           STATE_FILE: ${{ github.workspace }}/.newsbot-state/runtime-state/state.json
           NEWSBOT_EVENT_STORE_SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}   # rỗng = shadow TẮT
           NEWSBOT_INTELLIGENCE_DB: ${{ steps.intel_restore.outputs.db }}   # rỗng = OSINT DB TẮT
+          NEWSBOT_SCAN_MARKER: ${{ github.workspace }}/newsbot-scan-completed.marker
         run: python bot.py
 
       - name: Lưu sổ quyết định (artifact, giữ 7 ngày)
@@ -200,7 +201,7 @@ jobs:
           exit 1
 
       - name: Lưu snapshot shadow DB (PR219, không chặn bot)
-        if: always() && steps.shadow_restore.outputs.db != ''
+        if: always() && steps.shadow_restore.outputs.db != '' && hashFiles('newsbot-scan-completed.marker') != ''
         continue-on-error: true   # lỗi chỉ làm mất snapshot phiên này; snapshot cũ được giữ
         env:
           SHADOW_DB: ${{ steps.shadow_restore.outputs.db }}
@@ -215,7 +216,7 @@ jobs:
           --base "$SHADOW_BASE"
 
       - name: Lưu snapshot OSINT Intelligence DB (không chặn bot)
-        if: always() && steps.intel_restore.outputs.db != ''
+        if: always() && steps.intel_restore.outputs.db != '' && hashFiles('newsbot-scan-completed.marker') != ''
         continue-on-error: true
         env:
           INTEL_DB: ${{ steps.intel_restore.outputs.db }}
