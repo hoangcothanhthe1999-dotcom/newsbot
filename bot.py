@@ -4952,6 +4952,10 @@ def _is_last_tg_permanent_error():
     return getattr(_tg_error_ctx, "perm", None)
 
 
+def _is_last_tg_timeout():
+    return bool(getattr(_tg_error_ctx, "timeout", False))
+
+
 def _alert_permanent_tg_error(cid, perm):
     """Cảnh báo chủ bot qua chat riêng tối đa 1 lần/ngày cho mỗi chat hỏng; không tự đổi Secret."""
     if getattr(_tg_error_ctx, "alerting", False):
@@ -5007,6 +5011,7 @@ def _scrub_tg(x):
 def tg(method, **params):
     _last_tg_error[0] = ""
     _tg_error_ctx.perm = None
+    _tg_error_ctx.timeout = False
     for attempt in range(5):
         try:
             r = HTTP.post(API + method, json=params, timeout=40 if method == "getUpdates" else 20)
@@ -5014,6 +5019,7 @@ def tg(method, **params):
         except Exception as e:
             log.warning("Telegram %s lỗi mạng: %s", method, _scrub_tg(e))
             if method == "sendMessage" and isinstance(e, requests.exceptions.ReadTimeout):
+                _tg_error_ctx.timeout = True
                 return None
             time.sleep(2 + attempt * 2)
             continue
@@ -5251,6 +5257,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                 log.exception("Lỗi khi gửi nhóm tin cho chat %s", cid)
                 ok = False
             perm = False if ok else bool(_is_last_tg_permanent_error())
+            timed_out = False if ok else _is_last_tg_timeout()
             for pos, (it, tags) in enumerate(chunk, 1):
                 if ok:
                     complete_send_claim(cs, it, now)
@@ -5259,9 +5266,10 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                     cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                     lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                 else:
-                    unclaim_send(cs, it, count_failure=not perm)
+                    unclaim_send(cs, it, count_failure=not (perm or timed_out))
                     lat = {}
-                trace("send", "sent" if ok else "error", ok_reason if ok else err_reason, it,
+                reason = ok_reason if ok else ("send_error_timeout" if timed_out else err_reason)
+                trace("send", "sent" if ok else "error", reason, it,
                       chat=str(cid), tags=sorted(tags), pos=pos, of=len(chunk),
                       pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
                       **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
@@ -6618,10 +6626,11 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
                               **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
                 else:
                     perm = bool(_is_last_tg_permanent_error())
+                    timed_out = _is_last_tg_timeout()
                     for it, tags in chunk:
-                        if not unclaim_send(cs, it, count_failure=not perm):
+                        if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
                             cs["pending"].pop(str(it.get("id") or ""), None)
-                        trace("send", "error", "morning_queue_send_error", it,
+                        trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
                               chat=str(cid), tags=sorted(tags))
                     log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
     save_state()
@@ -6728,9 +6737,11 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             r = None
         if not r:
             perm = bool(_is_last_tg_permanent_error())
-            if not unclaim_send(cs, it, count_failure=not perm):
+            timed_out = _is_last_tg_timeout()
+            if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
                 log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, _sk(str(it.get("title", "")))[:80])
-            trace("send", "error", "send_error_permanent" if perm else "send_error", it, chat=str(cid), tags=sorted(tags))
+            err_kind = "send_error_permanent" if perm else ("send_error_timeout" if timed_out else "send_error")
+            trace("send", "error", err_kind, it, chat=str(cid), tags=sorted(tags))
             time.sleep(1.1)
             continue
         complete_send_claim(cs, it, now)

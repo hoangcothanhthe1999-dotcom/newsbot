@@ -234,3 +234,30 @@ def test_tg_send_message_still_retries_on_connection_error(bot_mod, monkeypatch)
     res = bot_mod.tg("sendMessage", chat_id="111", text="hello")
     assert res == {"message_id": 42}
     assert len(calls) == 3
+
+
+def test_three_consecutive_read_timeouts_do_not_mark_sent(bot_mod, monkeypatch):
+    """3 lần ReadTimeout liên tiếp cho cùng một tin thì tin KHÔNG nằm trong cs['sent'] và ghi trace send_error_timeout."""
+    now = 1_796_700_000.0
+    monkeypatch.setattr(bot_mod.time, "time", lambda: now)
+    traces = []
+    monkeypatch.setattr(bot_mod, "trace", lambda *args, **kwargs: traces.append((args, kwargs)))
+
+    def _fake_post(url, json=None, timeout=None):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(bot_mod.HTTP, "post", _fake_post)
+
+    cs = bot_mod.chat_state("111")
+    cs["topics"] = ["campuchia"]
+    cs["summary"] = False
+    item = _make_item("rt-1", "Cambodia port expansion", now - 30)
+
+    for _ in range(bot_mod.SEND_MAX_FAILS):
+        bot_mod.deliver("111", cs, {"summary": False}, [(item, {"campuchia"})], now)
+
+    assert "rt-1" not in cs["sent"]
+    assert bot_mod._send_fail.get(("111", "rt-1"), 0) == 0
+    assert "rt-1" in cs["translation_pending"]
+    timeout_traces = [args for args, _kw in traces if args[:3] == ("send", "error", "send_error_timeout")]
+    assert len(timeout_traces) == bot_mod.SEND_MAX_FAILS
