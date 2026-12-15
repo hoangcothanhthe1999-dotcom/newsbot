@@ -164,6 +164,7 @@ def env_int(name, default):
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_KEYS_EXTRA = os.environ.get("GEMINI_API_KEYS", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi Gemini hết lượt miễn phí
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
@@ -3958,14 +3959,33 @@ def gemini(prompt):
 # Danh sách model tự cập nhật: Google hay ngừng model cũ ("no longer available") -> bot tự đọc gợi ý trong
 # thông báo lỗi và tự tra danh sách model mới (ListModels), không cần sửa code.
 _models = {"list": [], "dead": set(), "discovered": False, "good": None}
+_gem_key_cool = {}   # api_key -> timestamp hết nghỉ riêng của từng key (hỗ trợ xoay vòng nhiều key miễn phí)
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/"
 
 
-def discover_models():
+def _gemini_keys():
+    """Trả về danh sách các Gemini API key đã cấu hình (hỗ trợ ngăn cách bởi dấu phẩy, chấm phẩy hoặc xuống dòng)."""
+    raw = []
+    for src in (GEMINI_KEY, GEMINI_KEYS_EXTRA):
+        if src:
+            raw.extend(part.strip() for part in re.split(r"[,;\r\n]+", str(src)) if part.strip())
+    return list(dict.fromkeys(raw))
+
+
+def _active_gemini_keys(now=None):
+    """Các Gemini key hiện không bị nghỉ riêng theo _gem_key_cool."""
+    ts_now = time.time() if now is None else now
+    return [k for k in _gemini_keys() if ts_now >= float(_gem_key_cool.get(k, 0.0))]
+
+
+def discover_models(api_key=None):
     """Hỏi Google các model 'flash' đang dùng được với key này, ưu tiên flash-lite (rẻ, nhanh, nhiều lượt free)."""
     _models["discovered"] = True
+    key = api_key or (_active_gemini_keys() or _gemini_keys() or [""])[0]
+    if not key:
+        return []
     try:
-        r = requests.get(GEMINI_API + "models", headers={"x-goog-api-key": GEMINI_KEY},
+        r = requests.get(GEMINI_API + "models", headers={"x-goog-api-key": key},
                          params={"pageSize": 200}, timeout=20)
         if r.status_code != 200:
             return []
@@ -3999,17 +4019,17 @@ def model_candidates():
 GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần giây cho phần Gemini của 1 lần gọi AI (giữ _ai_lock)
 
 
-def _gemini_call(prompt):
+def _gemini_call_with_key(prompt, api_key, deadline):
     key_errors = 0
-    deadline = time.time() + GEMINI_BUDGET   # hết trần thì trả None để gemini() chuyển ngay sang AI dự phòng
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
     rate_limited = False
+    last_cooldown = 300.0
     while True:
         models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"]:
-            _models["list"] = discover_models()
+            _models["list"] = discover_models(api_key=api_key)
             models = [m for m in model_candidates() if m not in tried]
         if not models:
             break
@@ -4020,33 +4040,30 @@ def _gemini_call(prompt):
             left = deadline - time.time()
             if left <= 1:
                 log.warning("Gemini quá trần %.0f giây cho một lần gọi – chuyển AI dự phòng", GEMINI_BUDGET)
-                return None
+                return None, "other", 0.0
             try:
-                r = requests.post(url, headers={"x-goog-api-key": GEMINI_KEY}, json=body, timeout=max(5.0, min(40.0, left)))
+                r = requests.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=max(5.0, min(40.0, left)))
             except Exception as e:
                 log.warning("Gemini lỗi mạng: %s", type(e).__name__)
                 ai_set(False, f"lỗi mạng: {type(e).__name__}")
                 if attempt == 0:
                     time.sleep(3)
                     continue
-                return None   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
+                return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
                 ai_set(True, f"hoạt động tốt ({model})")
                 _models["good"] = model
                 try:
-                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"], "ok", 0.0
                 except Exception:
-                    return None
+                    return None, "other", 0.0
             if r.status_code == 429:
                 ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
-                cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
-                _gem_cool[0] = max(_gem_cool[0], time.time() + cooldown)
+                last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
                 daily_quota = _is_daily_quota_error(r.text)
                 rate_limited = True
                 log.warning("Gemini %s; cooldown %.0f seconds",
-                            "daily quota exhausted" if daily_quota else "rate limited", cooldown)
-                # A 429 reset applies to this Gemini provider; do not rotate
-                # models and immediately hit the same provider again.
+                            "daily quota exhausted" if daily_quota else "rate limited", last_cooldown)
                 break
             if r.status_code in (500, 503):
                 ai_set(False, f"Gemini quá tải tạm thời (HTTP {r.status_code})")
@@ -4072,12 +4089,47 @@ def _gemini_call(prompt):
                                                      or r.status_code != 400):
                 key_errors += 1
             break  # 400/403 -> thử model khác
-        if rate_limited or len(tried) >= 6:
+        if rate_limited or key_errors or len(tried) >= 6:
             break
+    if rate_limited:
+        return None, "rate_limited", last_cooldown
     if key_errors:
-        # key sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian, tin vẫn gửi (không có tóm tắt AI)
-        ai_set(False, "API key Gemini bị từ chối – kiểm tra lại GEMINI_API_KEY trong file .env")
-        AI["disabled_until"] = time.time() + 3600
+        return None, "key_error", 3600.0
+    return None, "other", 0.0
+
+
+def _gemini_call(prompt):
+    keys = _active_gemini_keys()
+    if not keys:
+        return None
+    deadline = time.time() + GEMINI_BUDGET   # hết trần thì trả None để gemini() chuyển ngay sang AI dự phòng
+    saw_rate_limit = False
+    saw_key_error = False
+    for idx, key in enumerate(keys):
+        text, status, cooldown = _gemini_call_with_key(prompt, key, deadline)
+        if status == "ok":
+            return text
+        if status == "rate_limited":
+            saw_rate_limit = True
+            _gem_key_cool[key] = max(float(_gem_key_cool.get(key, 0.0)), time.time() + cooldown)
+            if idx + 1 < len(keys):
+                log.info("Gemini key #%d hết lượt – tự xoay sang key #%d", idx + 1, idx + 2)
+            continue
+        if status == "key_error":
+            saw_key_error = True
+            _gem_key_cool[key] = max(float(_gem_key_cool.get(key, 0.0)), time.time() + cooldown)
+            if idx + 1 < len(keys):
+                log.warning("Gemini key #%d bị từ chối – tự xoay sang key #%d", idx + 1, idx + 2)
+            continue
+        return None
+    if not _active_gemini_keys():
+        if saw_rate_limit:
+            all_keys = _gemini_keys()
+            _gem_cool[0] = max(_gem_cool[0], min(float(_gem_key_cool.get(k, 0.0)) for k in all_keys))
+        elif saw_key_error:
+            # Mọi key đều sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian
+            ai_set(False, "API key Gemini bị từ chối – kiểm tra lại GEMINI_API_KEY trong file .env")
+            AI["disabled_until"] = time.time() + 3600
     return None
 
 
