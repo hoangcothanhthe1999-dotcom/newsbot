@@ -63,6 +63,8 @@ jobs:
           ref: main
           token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
           path: .newsbot-state
+          # Giữ persist-credentials: true vì bước Chạy bot (đồng bộ 30p #373/#374), Lưu cuối phiên và Save snapshot
+          # đều dùng chung thông tin đăng nhập của checkout này; bỏ đi sẽ làm gãy đồng bộ giữa phiên (#12).
           persist-credentials: true
 
       - name: Kiểm tra marker cutover state
