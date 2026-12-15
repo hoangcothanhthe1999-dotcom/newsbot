@@ -126,7 +126,7 @@ def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
                                                          "fromtimestamp": staticmethod(datetime.fromtimestamp)}))
     text_a, text_b = bot.fmt_item(a, [], False), bot.fmt_item(b, [], False)
     assert bot._event_cache.get("a") is not None
-    assert "📅" not in text_a and "Thời gian đăng:" not in text_a
+    assert "📅 Diễn ra:" in text_a and "📅" not in text_b
     assert text_a.endswith("https://x.test/a")
     assert bot._event_cache.get("b") is None
     assert "📅" not in text_b and "Thời gian đăng:" not in text_b

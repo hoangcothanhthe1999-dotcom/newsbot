@@ -5395,13 +5395,13 @@ def annotate_events(items):
     opened = []
     for it, txt in zip(todo, texts):
         iid = it.get("id")
-        if iid in _event_cache or _item_pub_date(it) is None:
+        if iid in _event_cache:
             continue
-        if txt:
-            opened.append((it, txt))
-        else:
+        if not txt:
             _event_cache[iid] = None
             log.info("EVT|%s|%s", trace_id(it), event_time.result_log("skip", "no_fulltext", None))
+        elif _item_pub_date(it) is not None:
+            opened.append((it, txt))
     opened = opened[:EVENT_MAX_ITEMS]
     for i in range(0, len(opened), 6):
         chunk = opened[i:i + 6]

@@ -1,6 +1,13 @@
 from datetime import datetime
 
+import pytest
+
 import bot
+
+
+@pytest.fixture(autouse=True)
+def _disable_publisher_time(monkeypatch):
+    monkeypatch.setattr(bot, "PUBLISHER_TIME_ENABLED", 0)
 
 
 def _translate_for_test(items):
@@ -25,6 +32,7 @@ def test_is_night_item_bounds():
 
 def test_deliver_groups_night_items_into_one_list(monkeypatch):
     sent = []
+    monkeypatch.setattr(bot, "PUBLISHER_TIME_ENABLED", 0)
     monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append(text) or {"message_id": 1})
     monkeypatch.setattr(bot, "translate_titles", _translate_for_test)
     monkeypatch.setattr(

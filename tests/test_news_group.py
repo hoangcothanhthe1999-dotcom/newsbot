@@ -19,6 +19,7 @@ def load(monkeypatch, tmp_path):
         sys.modules.pop("bot", None)
         mod = importlib.import_module("bot")
         monkeypatch.setattr(mod, "save_state", lambda: None)
+        monkeypatch.setattr(mod, "PUBLISHER_TIME_ENABLED", 0)
         return mod
 
     return _load

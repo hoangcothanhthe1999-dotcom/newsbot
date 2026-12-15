@@ -228,6 +228,7 @@ def test_worker_shutdown_timeout_is_bounded_and_reports_not_stopped(bot):
 def test_delivery_counts_only_successes_and_sends_split_groups_independently(bot, monkeypatch, caplog):
     bot.MAX_PER_CYCLE = 1
     bot.SESSION_STATS["sent"] = 0
+    monkeypatch.setattr(bot, "PUBLISHER_TIME_ENABLED", 0)
     cs = {"_id": "c1", "titles": [], "sent": {}}
     monkeypatch.setattr(bot, "is_night_item", lambda _it: False)
     monkeypatch.setattr(bot, "prio_key", lambda it, _c: (it["id"],))
