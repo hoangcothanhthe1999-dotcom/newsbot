@@ -88,3 +88,22 @@ def test_end_time_vn_early_exit_after_16_15_preserved(bot_mod, monkeypatch):
     stopped_at, tg_calls = _run_main_with_clock(bot_mod, monkeypatch, start, run_minutes=350, end_time_vn="16:15")
     assert tg_calls == []
     assert stopped_at == start
+
+
+def test_night_start_vn_allows_night_session_after_quiet_gap(bot_mod, monkeypatch):
+    """Khi đặt NIGHT_START_VN='20:00', phiên sau 20:00 VN không bị END_TIME_VN='16:15' thoát sớm."""
+    start = dt.datetime(2026, 12, 15, 20, 5, 0, tzinfo=bot_mod.VN_TZ)
+    monkeypatch.setattr(bot_mod, "NIGHT_START_VN", "20:00")
+    stopped_at, tg_calls = _run_main_with_clock(bot_mod, monkeypatch, start, run_minutes=350, end_time_vn="16:15")
+    expected_stop = start + dt.timedelta(minutes=350)
+    assert "getMe" in tg_calls
+    assert expected_stop <= stopped_at < expected_stop + dt.timedelta(seconds=60)
+
+
+def test_night_start_vn_still_blocks_quiet_gap_before_20_00(bot_mod, monkeypatch):
+    """Trong khoảng nghỉ 16:15..19:59 VN, phiên vẫn thoát sớm dù đã đặt NIGHT_START_VN='20:00'."""
+    start = dt.datetime(2026, 12, 15, 17, 0, 0, tzinfo=bot_mod.VN_TZ)
+    monkeypatch.setattr(bot_mod, "NIGHT_START_VN", "20:00")
+    stopped_at, tg_calls = _run_main_with_clock(bot_mod, monkeypatch, start, run_minutes=350, end_time_vn="16:15")
+    assert tg_calls == []
+    assert stopped_at == start

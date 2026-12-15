@@ -196,16 +196,27 @@ CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đ
 FEED_LAG_HOURS = {"akp.gov.kh": 8}
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
+NIGHT_START_VN = os.environ.get("NIGHT_START_VN", "").strip()   # vd "20:00": từ mốc này (giờ VN) mở lại phiên quét đêm
 
 
-def end_ts_today():
-    """Mốc kết thúc trong ngày (giờ VN) theo END_TIME_VN, hoặc None nếu không đặt/sai định dạng."""
+def _vn_ts_today(spec: str):
+    """Đổi chuỗi 'HH:MM' sang timestamp hôm nay theo giờ VN, hoặc None nếu rỗng/sai định dạng."""
     try:
-        hh, mm = END_TIME_VN.split(":")
+        hh, mm = spec.split(":")
         now = datetime.now(VN_TZ)
         return now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0).timestamp()
     except Exception:
         return None
+
+
+def end_ts_today():
+    """Mốc kết thúc trong ngày (giờ VN) theo END_TIME_VN, hoặc None nếu không đặt/sai định dạng."""
+    return _vn_ts_today(END_TIME_VN)
+
+
+def night_start_ts_today():
+    """Mốc mở lại phiên đêm trong ngày (giờ VN) theo NIGHT_START_VN, hoặc None nếu không đặt."""
+    return _vn_ts_today(NIGHT_START_VN)
 INIT_COUNT = env_int("INIT_COUNT", 5)                # số tin gửi ngay khi vừa đăng ký chủ đề/từ khoá
 MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp phần dư thành 1 tin danh sách
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
@@ -5282,6 +5293,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
     parts = split_message(text)
     res = None
     all_ok = True
+    any_sent = False
     for i, part in enumerate(parts):
         params = {"chat_id": cid, "text": part, "parse_mode": "HTML",
                   "link_preview_options": {"is_disabled": not LINK_PREVIEW}}
@@ -5305,11 +5317,18 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
             params["text"] = plain   # gửi lại dạng chữ thường nhưng giữ nguyên link gốc
             res = tg("sendMessage", **params)
         if not res:
-            all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
             perm = _is_last_tg_permanent_error()
             if perm:
+                all_ok = False
                 _alert_permanent_tg_error(cid, perm)
                 break
+            if any_sent:
+                time.sleep(1)
+                res = tg("sendMessage", **params)
+        if res:
+            any_sent = True
+        else:
+            all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
     return res if all_ok else None
 
 
@@ -7614,7 +7633,9 @@ def main():
         sys.exit(2)
     _clear_scan_marker()
     _end = end_ts_today() if (RUN_MINUTES and END_TIME_VN) else None
-    if _end and datetime.now(VN_TZ).hour >= 12 and time.time() >= _end:
+    _night = night_start_ts_today() if (RUN_MINUTES and NIGHT_START_VN) else None
+    _now_ts = time.time()
+    if _end and datetime.now(VN_TZ).hour >= 12 and _now_ts >= _end and not (_night and _now_ts >= _night):
         log.info("Đã quá %s giờ VN – hết giờ làm việc, phiên này thoát ngay.", END_TIME_VN)
         return
     me = tg("getMe")
