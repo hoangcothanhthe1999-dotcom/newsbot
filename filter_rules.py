@@ -1033,6 +1033,25 @@ def is_clear_non_news_noise(it: dict) -> bool:
         and not any(marker in text for marker in ROUTINE_SYSTEM_SUBSTANCE_EXCEPTIONS)
     ):
         return True
+    if (
+        ("អាពាហ៍ពិពាហ៍" in text or "wedding" in text)
+        and any(marker in text for marker in ("មូលដ្ឋានកងទ័ព", "បន្ទាយទាហាន", "military base", "barracks"))
+        and not has_border_context
+        and not any(marker in text for marker in ("ព្រំដែន", "បទឈប់បាញ់", "សព្វាវុធ", "weapons"))
+    ):
+        return True
+    if (
+        "សារលិខិត" in text
+        and "អបអរសាទរ" in text
+        and not any(marker in text for marker in COURTESY_SUBSTANTIVE_MARKERS)
+    ):
+        return True
+    if (
+        any(marker in text for marker in ("ការបំផ្លាញដើមឈើ", "កាប់បំផ្លាញព្រៃឈើ", "ការពារព្រៃឈើ"))
+        and any(marker in text for marker in ("ក្រសួងបរិស្ថាន", "តំបន់ការពារធម្មជាតិ", "សេចក្តីណែនាំ"))
+        and not any(marker in text for marker in ("ព្រំដែន", "អន្តរជាតិ", "adb", "world bank", "imf", "export", "tariff", "sanction"))
+    ):
+        return True
     return (
         any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
         and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_CASE_MARKERS)
