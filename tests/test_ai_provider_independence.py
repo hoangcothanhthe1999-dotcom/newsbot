@@ -64,6 +64,10 @@ def test_keyword_translation_uses_fallback_provider_without_gemini(bot, monkeypa
         lambda _keyword: {"desc": "Hun Manet", "lang": "en"},
     )
     monkeypatch.setattr(
+        bot, "gemini",
+        lambda _prompt: '[{"i": 1, "km": ["ហ៊ុន ម៉ាណែត"]}]',
+    )
+    monkeypatch.setattr(
         bot, "ai_json",
         lambda _raw: [{"i": 1, "km": ["ហ៊ុន ម៉ាណែត"]}],
     )

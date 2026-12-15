@@ -325,6 +325,8 @@ def test_fetch_source_reports_rss_endpoint_failure_and_keeps_parent_cache(bot, m
     bot._feed_cache["src:" + home] = {"items": cached, "at": 0}
     bot.SESSION_STATS["src"].clear()
     bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "public_url_ok", lambda _u: True)
+    monkeypatch.setattr(bot, "robots_allows", lambda *_a, **_kw: True)
     monkeypatch.setattr(bot, "resolve_source", lambda *a, **k: {"type": "rss", "url": endpoint})
 
     def failed_feed(url):
