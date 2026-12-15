@@ -71,7 +71,7 @@ def test_bot_fetch_youtube_discovery_and_skips_youtube_fulltext(monkeypatch):
     monkeypatch.setattr(youtube_reader, "fetch_all_youtube_news", lambda *_a, **_k: sample)
     got = bot.fetch_youtube_discovery("youtube:cambodia")
     assert got == sample
-    assert bot.fetch_article_text_skipped_for_youtube(sample[0]) if hasattr(bot, "fetch_article_text_skipped_for_youtube") else bot._fetch_article_text(sample[0]) == ""
+    assert bot._fetch_article_text(sample[0]) == ""
 
 
 def test_global_discovery_includes_youtube_only_when_key_configured(monkeypatch):
