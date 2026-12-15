@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import html
 from datetime import datetime
+from urllib.parse import urlparse
 
+import event_time
 from ai_pipeline import (
     _CATEGORY_DEFAULT,
     _resolve_category,
@@ -23,6 +25,17 @@ def is_border_news_item(it: dict) -> bool:
     return any(a in text for a in _BORDER_A) and any(b in text for b in _BORDER_B)
 
 
+def _publisher_time_zone_label(it: dict) -> str:
+    host = (urlparse(str(it.get("real_link") or it.get("link") or "")).hostname or "").lower()
+    if host.endswith(".kh"):
+        return "giờ Campuchia"
+    if host.endswith(".th"):
+        return "giờ Thái Lan"
+    if host.endswith(".vn"):
+        return "giờ Việt Nam"
+    return "giờ VN"
+
+
 def render_telegram_item(
     it: dict,
     tags,
@@ -33,8 +46,10 @@ def render_telegram_item(
     short_ago_fn,
     is_border_fn,
     tz,
+    event_cache=None,
+    pub_date_fn=None,
 ) -> str:
-    """Render category, publication time, publisher, title, optional summary, and original link."""
+    """Render title, verified publisher-page source time, event time, summary, and original link."""
     e = html.escape
     info = item_info_fn(it)
     title = str(info.get("title_vi") or "").strip()
@@ -53,32 +68,46 @@ def render_telegram_item(
         if name and name.casefold() != source.casefold() and name not in merged_names:
             merged_names.append(name)
     source_display = f"{e(source)} (+ {', '.join(e(n) for n in merged_names[:4])})" if merged_names else e(source)
-    ts_val = it.get("ts")
-    if ts_val is None and it.get("published_at") is None:
-        ts_val = it.get("first_discovered_at") or it.get("discovered_at")
-    try:
-        if ts_val is None or isinstance(ts_val, bool):
-            raise TypeError("missing timestamp")
-        ts_num = float(ts_val)
-        _dt = datetime.fromtimestamp(ts_num, tz)
-        published = f"{_dt.hour}h{_dt.minute:02d} ({short_ago_fn(ts_num)})"
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
-        published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_fn(it) else ""
     sections = []
     category = _resolve_category(it, info)
     if category and category != _CATEGORY_DEFAULT:
         sections.append(e(category))
-    sections.append(f"{mark}{published} {source_display} đăng tin: {e(title)}")
+    sections.append(f"{mark}{e(title)}")
+    source_line = f"Nguồn: {source_display}"
+    publisher_time = it.get("publisher_published_at")
+    publisher_date = it.get("publisher_published_date")
+    if isinstance(publisher_time, (int, float)) and not isinstance(publisher_time, bool):
+        try:
+            dt = datetime.fromtimestamp(float(publisher_time), tz)
+            source_line += (
+                f" 🕒 Đăng tin: {dt:%d/%m/%Y}, {dt.hour:02d}:{dt.minute:02d} "
+                f"({_publisher_time_zone_label(it)})"
+            )
+        except (ValueError, OverflowError, OSError):
+            pass
+    elif publisher_date:
+        try:
+            day = datetime.fromisoformat(str(publisher_date)).date()
+            source_line += f" 🕒 Đăng tin: {day:%d/%m/%Y} (nguồn chỉ ghi ngày)"
+        except ValueError:
+            pass
+    sections.append(source_line)
+    if event_cache and pub_date_fn:
+        pub_date = pub_date_fn(it)
+        if pub_date and event_cache.get(it.get("id")):
+            event_line = event_time.format_line(event_cache[it["id"]], pub_date, datetime.now(tz).date())
+            if event_line:
+                sections.append(e(event_line))
     if want_summary:
         summary = str(info.get("summary") or "").strip()
         if summary:
-            sections.append(f"📰 Tóm tắt: {e(summary[:900])}")
+            sections.append(f"📝 Tóm tắt: {e(summary[:900])}")
         comment = str(info.get("comment") or "").strip()
         if comment:
             sections.append(f"💡 Nhận xét: {e(comment[:600])}")
     sections.append(e(link))
-    return "\n\n".join(sections)
+    return "\n".join(sections)
 
 
 def batch_telegram_items(

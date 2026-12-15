@@ -211,6 +211,8 @@ MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp p
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
 EVENT_TIME = env_int("EVENT_TIME", 1)                # 1 = thêm dòng 📅 thời điểm sự kiện khi bài nói rõ; 0 = tắt hẳn (rollback không cần revert)
 EVENT_MAX_ITEMS = env_int("EVENT_MAX_ITEMS", 24)     # trần số tin hỏi AI thời điểm sự kiện mỗi lần gửi (tiết kiệm hạn mức AI)
+PUBLISHER_TIME_ENABLED = env_int("PUBLISHER_TIME_ENABLED", 1)  # lấy giờ đăng từ trang gốc, độc lập với AI tóm tắt
+PUBLISHER_TIME_MAX_ITEMS = env_int("PUBLISHER_TIME_MAX_ITEMS", 60)  # trần mở trang để xác minh giờ đăng mỗi đợt
 LINK_PREVIEW = env_int("LINK_PREVIEW", 0)
 STATE_FILE = os.environ.get("STATE_FILE", "").strip() or os.path.join(BASE_DIR, "state.json")
 SCAN_MARKER_FILE = (
@@ -3390,11 +3392,36 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             return ""
         if r.status_code != 200:
             return ""
-        ctype = str(r.headers.get("Content-Type", "")).lower()
+        headers_obj = getattr(r, "headers", None) or {}
+        ctype = str(headers_obj.get("Content-Type", "")).lower()
         if url.lower().endswith(".pdf") or "application/pdf" in ctype:
             if len(r.content) <= 5_000_000:
                 return economic_audit.extract_pdf_summary(r.content, max_pages=2, max_chars=3000)
             return ""
+        # Chỉ lấy thời gian đăng từ metadata trên TRANG BÀI GỐC; không dùng timestamp RSS/Google News.
+        item["publisher_time_checked"] = True
+        item.pop("publisher_published_at", None)
+        item.pop("publisher_published_date", None)
+        try:
+            metadata = trafilatura.extract_metadata(r.text, default_url=url)
+            raw_published = getattr(metadata, "date", None) if metadata else None
+            item["publisher_time_raw"] = str(raw_published)[:120] if raw_published else None
+            if raw_published:
+                parsed_time = item_time.classify(raw_published)
+                if parsed_time.get("kind") == "exact" and "tz_assumed_utc" not in parsed_time.get("flags", []):
+                    item["publisher_published_at"] = float(parsed_time["ts"])
+                elif parsed_time.get("kind") == "date_only" and parsed_time.get("date"):
+                    item["publisher_published_date"] = str(parsed_time["date"])
+                elif parsed_time.get("kind") == "exact" and "tz_assumed_utc" in parsed_time.get("flags", []):
+                    # Metadata không ghi múi giờ: chỉ chấp nhận giờ địa phương khi domain xác định rõ Đông Dương.
+                    host = (urlparse(url).hostname or "").lower()
+                    if host.endswith((".kh", ".th", ".vn")):
+                        local_dt = datetime.fromisoformat(str(raw_published))
+                        if local_dt.tzinfo is None:
+                            local_dt = local_dt.replace(tzinfo=VN_TZ)
+                        item["publisher_published_at"] = float(local_dt.timestamp())
+        except Exception as meta_error:
+            log.debug("Không xác minh được thời gian đăng trên trang gốc %s: %s", dom, meta_error)
         txt = trafilatura.extract(r.text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
         if len(cleaned) < 80:
@@ -5329,26 +5356,31 @@ _event_cache = {}   # id -> {"start","end","prec"} nếu bài nói rõ thời đ
 
 
 def _item_pub_date(it):
+    """Ngày đăng trên trang bài gốc; tuyệt đối không lấy ngày RSS hoặc lúc bot phát hiện."""
     try:
-        return datetime.fromtimestamp(float(it["ts"]), VN_TZ).date()
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        if isinstance(it.get("publisher_published_at"), (int, float)):
+            return datetime.fromtimestamp(float(it["publisher_published_at"]), VN_TZ).date()
+        if it.get("publisher_published_date"):
+            return datetime.fromisoformat(str(it["publisher_published_date"])).date()
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
+    return None
 
 
 def annotate_events(items):
-    """Hỏi AI thời điểm diễn ra sự kiện của các tin SẮP GỬI (theo lô 6 bài). Chỉ giữ kết quả qua được kiểm tra
-    chặt (event_time.parse_entry); bài không nói rõ thì _event_cache[id] = None và tin gửi như cũ, không thêm chữ.
-    Mọi lỗi (AI hết lượt, mạng…) đều im lặng bỏ qua: không bao giờ làm mất hoặc chậm tin."""
-    if not EVENT_TIME or not ai_available():
+    """Mở bài gốc xác minh giờ đăng và hỏi AI thời điểm sự kiện của các tin SẮP GỬI (theo lô 6 bài)."""
+    if not PUBLISHER_TIME_ENABLED:
         return
     todo, seen = [], set()
     for it in items:
         iid = it.get("id")
-        if iid is None or iid in _event_cache or iid in seen or _item_pub_date(it) is None:
+        if iid is None or iid in seen:
+            continue
+        if it.get("publisher_time_checked") and (not EVENT_TIME or iid in _event_cache):
             continue
         seen.add(iid)
         todo.append(it)
-    todo = todo[:EVENT_MAX_ITEMS]
+    todo = todo[:PUBLISHER_TIME_MAX_ITEMS]
     if not todo:
         return
     try:
@@ -5357,14 +5389,20 @@ def annotate_events(items):
     except Exception as e:
         log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
         return
+    if not EVENT_TIME or not ai_available():
+        return
     # Boss 08/12: bot không mở được bài (báo chặn, robots cấm, lỗi mạng) thì KHÔNG ghi thời gian; không đoán từ tiêu đề/mô tả RSS.
     opened = []
     for it, txt in zip(todo, texts):
+        iid = it.get("id")
+        if iid in _event_cache or _item_pub_date(it) is None:
+            continue
         if txt:
             opened.append((it, txt))
         else:
-            _event_cache[it["id"]] = None
+            _event_cache[iid] = None
             log.info("EVT|%s|%s", trace_id(it), event_time.result_log("skip", "no_fulltext", None))
+    opened = opened[:EVENT_MAX_ITEMS]
     for i in range(0, len(opened), 6):
         chunk = opened[i:i + 6]
         entries, hay = [], {}
@@ -5423,7 +5461,7 @@ def is_border_news(it):
 
 
 def fmt_item(it, tags, want_summary):
-    """Render category, publication time, publisher, title, optional summary, and original link."""
+    """Render title, verified publisher-page source time, event time, summary, and original link."""
     return telegram_delivery.render_telegram_item(
         it,
         tags,
@@ -5433,6 +5471,8 @@ def fmt_item(it, tags, want_summary):
         short_ago_fn=short_ago,
         is_border_fn=is_border_news,
         tz=VN_TZ,
+        event_cache=_event_cache,
+        pub_date_fn=_item_pub_date,
     )
 
 

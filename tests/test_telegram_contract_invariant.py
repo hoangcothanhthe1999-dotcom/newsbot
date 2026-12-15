@@ -1,9 +1,7 @@
-"""Test bất biến hợp đồng Telegram của Boss: mỗi tin phải có LĨNH VỰC + GIỜ ĐĂNG + NGUỒN + TÓM TẮT + LINK.
+"""Test bất biến hợp đồng Telegram đã duyệt: tiêu đề, nguồn, giờ đăng trang gốc, sự kiện, tóm tắt, link.
 
-Hợp đồng mới:
-<LĨNH VỰC>\n\n[Biên giới] ?H h MM (Xp trước) <nguồn> đăng tin: <tiêu đề>[\n\nTóm tắt: <nội dung>]\n\n<link gốc>.
-Nguồn báo thường có tiền tố "Báo "; nguồn tier 1 (cơ quan chính thức) giữ tên gốc.
-Tin đêm (16:00–06:00) có thêm "🌙 " đầu dòng đầu tiên.
+Không hiển thị giờ tương đối từ ts/RSS như thể đó là giờ cơ quan đăng.
+Giờ đăng chỉ xuất hiện cạnh nguồn khi được xác minh từ metadata của trang bài gốc.
 """
 import importlib
 import os
@@ -26,7 +24,6 @@ def bot(monkeypatch, tmp_path):
     sys.modules.pop("bot", None)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "save_state", lambda: None)
-    monkeypatch.setattr(mod, "short_ago", lambda _ts: "3p trước")
     monkeypatch.setattr(mod, "item_info", lambda it: {"title_vi": f"Tiêu đề {it['id']}"})
     yield mod
     sys.path.remove(ROOT)
@@ -46,13 +43,14 @@ def _item(i, source="Fresh News"):
 
 
 @pytest.mark.parametrize("border", [False, True])
-def test_press_item_has_time_source_title_link(bot, monkeypatch, border):
+def test_press_item_has_title_source_and_original_link(bot, monkeypatch, border):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: border)
     text = bot.fmt_item(_item(1), {"campuchia"}, True)
     mark = "[Biên giới] " if border else ""
     assert text == (
-        f"{mark}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-1\n\n"
+        f"{mark}Tiêu đề inv-1\n"
+        "Nguồn: Báo Fresh News\n"
         "https://publisher.example/story/1"
     )
 
@@ -61,29 +59,45 @@ def test_official_source_keeps_its_name(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 1)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     text = bot.fmt_item(_item(2, "AKP"), {"campuchia"}, True)
-    assert text.startswith(
-        "5h30 (3p trước) AKP đăng tin: Tiêu đề inv-2\n\n"
-    )
+    assert text == "Tiêu đề inv-2\nNguồn: AKP\nhttps://publisher.example/story/2"
 
 
-def test_missing_time_does_not_crash(bot, monkeypatch):
+def test_missing_publisher_page_time_does_not_use_rss_or_discovery_time(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     it = _item(3)
-    del it["ts"]
-    assert "đăng tin: Tiêu đề inv-3" in bot.fmt_item(it, set(), True)
+    it["published_at"] = it["ts"]
+    it["published_raw"] = "2026-11-23T05:30:00+07:00"
+    text = bot.fmt_item(it, set(), True)
+    assert "🕒 Đăng tin:" not in text
+    assert "05h30" not in text and "ngày trước" not in text
+    assert "Nguồn: Báo Fresh News" in text
+
+
+def test_verified_publisher_time_is_rendered_next_to_source(bot, monkeypatch):
+    monkeypatch.setattr(bot, "item_tier", lambda _it: 1)
+    monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
+    it = _item(4, "AKP")
+    it["real_link"] = "https://akp.gov.kh/story/4"
+    it["publisher_published_at"] = datetime(2026, 11, 23, 13, 5, tzinfo=VN).timestamp()
+    text = bot.fmt_item(it, set(), False)
+    assert text.splitlines() == [
+        "Tiêu đề inv-4",
+        "Nguồn: AKP 🕒 Đăng tin: 23/11/2026, 13:05 (giờ Campuchia)",
+        "https://akp.gov.kh/story/4",
+    ]
 
 
 @pytest.mark.parametrize("night", [False, True])
-def test_batch_keeps_time_and_source_day_and_night(bot, monkeypatch, night):
+def test_batch_keeps_title_source_link_and_moon_rule(bot, monkeypatch, night):
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     chunks = bot.format_item_batch([(_item(1), set()), (_item(2), set())], night=night)
     assert len(chunks) == 1
     moon = "🌙 " if night else ""
-    expected = "\n\n".join(
-        f"{moon}5h30 (3p trước) Báo Fresh News đăng tin: Tiêu đề inv-{n}\n\n"
-        f"https://publisher.example/story/{n}"
-        for n in (1, 2)
-    )
-    assert chunks[0] == expected
+    for n, block in enumerate(chunks[0].split("\n\n"), 1):
+        assert block == (
+            f"{moon}Tiêu đề inv-{n}\n"
+            "Nguồn: Báo Fresh News\n"
+            f"https://publisher.example/story/{n}"
+        )
