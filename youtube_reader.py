@@ -1,0 +1,147 @@
+"""Đọc tin video mới từ các kênh YouTube Campuchia qua YouTube Data API v3 chính thức (tuân thủ robots.txt)."""
+from __future__ import annotations
+
+import hashlib
+import logging
+from datetime import datetime, timezone
+
+import requests
+
+log = logging.getLogger("newsbot")
+
+YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
+
+YOUTUBE_NEWS_CHANNELS: tuple[dict, ...] = (
+    {"handle": "@tvkcambodia", "name": "TVK Cambodia", "official": True, "lang": "km"},
+    {"handle": "@freshnewsvideo", "name": "Fresh News", "official": False, "lang": "km"},
+    {"handle": "@btvnewstv", "name": "BTV News Cambodia", "official": False, "lang": "km"},
+    {"handle": "@ThmeyThmeyMedia", "name": "ThmeyThmey Media", "official": False, "lang": "km"},
+    {"handle": "@cnctvcambodia", "name": "CNC TV Cambodia", "official": False, "lang": "km"},
+)
+
+_UPLOADS_PLAYLIST_CACHE: dict[str, str] = {}
+
+
+def _parse_iso_ts(value: str | None) -> float | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def resolve_uploads_playlist(handle: str, api_key: str, *, http_get=None, timeout: int = 15) -> str:
+    """Tra cứu và cache playlist ID chứa video mới nhất của kênh theo @handle (tốn 1 unit/kênh)."""
+    clean_handle = str(handle or "").strip()
+    if not clean_handle or not api_key:
+        return ""
+    cached = _UPLOADS_PLAYLIST_CACHE.get(clean_handle)
+    if cached:
+        return cached
+    getter = http_get or requests.get
+    r = getter(
+        f"{YOUTUBE_API_BASE}/channels",
+        params={"part": "contentDetails", "forHandle": clean_handle, "key": api_key},
+        timeout=timeout,
+    )
+    if getattr(r, "status_code", 0) != 200:
+        raise RuntimeError(f"YouTube channels HTTP {getattr(r, 'status_code', '?')}")
+    items = (r.json() or {}).get("items") or []
+    if not items:
+        return ""
+    uploads = ((items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads") or ""
+    if uploads:
+        _UPLOADS_PLAYLIST_CACHE[clean_handle] = str(uploads)
+    return str(uploads)
+
+
+def fetch_channel_videos(
+    channel: dict,
+    api_key: str,
+    *,
+    max_results: int = 10,
+    http_get=None,
+    timeout: int = 15,
+) -> list[dict]:
+    """Lấy danh sách video mới từ playlist uploads của một kênh YouTube (1 unit/kênh)."""
+    if not api_key:
+        return []
+    handle = str(channel.get("handle") or "").strip()
+    playlist_id = str(channel.get("uploads_playlist_id") or "").strip()
+    if not playlist_id:
+        playlist_id = resolve_uploads_playlist(handle, api_key, http_get=http_get, timeout=timeout)
+    if not playlist_id:
+        return []
+    getter = http_get or requests.get
+    r = getter(
+        f"{YOUTUBE_API_BASE}/playlistItems",
+        params={"part": "snippet", "playlistId": playlist_id, "maxResults": int(max_results), "key": api_key},
+        timeout=timeout,
+    )
+    if getattr(r, "status_code", 0) != 200:
+        raise RuntimeError(f"YouTube playlistItems HTTP {getattr(r, 'status_code', '?')}")
+
+    out: list[dict] = []
+    source_name = str(channel.get("name") or handle or "YouTube").strip()
+    official = bool(channel.get("official"))
+    lang = str(channel.get("lang") or "km")
+    for row in (r.json() or {}).get("items") or []:
+        snip = row.get("snippet") or {}
+        vid = str(((snip.get("resourceId") or {}).get("videoId")) or "").strip()
+        title = str(snip.get("title") or "").strip()
+        if not vid or not title or title in ("Private video", "Deleted video"):
+            continue
+        link = f"https://www.youtube.com/watch?v={vid}"
+        pub_raw = str(snip.get("publishedAt") or "").strip()
+        ts = _parse_iso_ts(pub_raw)
+        desc = " ".join(str(snip.get("description") or "").split())[:500]
+        item_id = hashlib.sha1(f"yt:{vid}".encode()).hexdigest()[:16]
+        out.append({
+            "id": item_id,
+            "title": title,
+            "desc": desc,
+            "link": link,
+            "real_link": link,
+            "source": source_name,
+            "domain": "youtube.com",
+            "published_raw": pub_raw,
+            "published_at": ts,
+            "ts": ts,
+            "lang": lang,
+            "official": official,
+            "gnews": False,
+            "vn": False,
+        })
+    return out
+
+
+def fetch_all_youtube_news(
+    api_key: str,
+    *,
+    channels: tuple[dict, ...] = YOUTUBE_NEWS_CHANNELS,
+    max_results: int = 8,
+    http_get=None,
+) -> list[dict]:
+    """Gom video mới từ các kênh YouTube Campuchia; lỗi từng kênh không làm rơi các kênh khác."""
+    if not str(api_key or "").strip():
+        return []
+    merged: list[dict] = []
+    seen: set[str] = set()
+    errors = 0
+    for ch in channels:
+        try:
+            for it in fetch_channel_videos(ch, api_key, max_results=max_results, http_get=http_get):
+                if it["link"] not in seen:
+                    seen.add(it["link"])
+                    merged.append(it)
+        except Exception as exc:
+            errors += 1
+            log.warning("YouTube API %s lỗi: %s", ch.get("handle") or ch.get("name"), type(exc).__name__)
+    if errors == len(channels) and channels:
+        raise RuntimeError("All YouTube channels failed")
+    return merged

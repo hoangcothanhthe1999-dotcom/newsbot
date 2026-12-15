@@ -46,6 +46,7 @@ import semantic_filter
 import silence_monitor
 import telegram_delivery
 import wb_news
+import youtube_reader
 from ai_pipeline import (  # noqa: F401
     _CATEGORY_ALIASES,
     _CATEGORY_DEFAULT,
@@ -172,6 +173,7 @@ CEREBRAS_KEY = os.environ.get("CEREBRAS_API_KEY", "").strip()   # AI dự phòng
 CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "").strip() or "gpt-oss-120b"
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng kế tiếp (chỉ dùng khi các tầng trước hết lượt)
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "").strip() or "nvidia/nemotron-3.5-super-vl:free"
+YOUTUBE_API_KEY = os.environ.get("YOUTUBE_API_KEY", "").strip()
 CF_ACCOUNT = os.environ.get("CF_ACCOUNT_ID", "").strip()      # AI dự phòng thứ tư: Cloudflare Workers AI (gói miễn phí theo ngày)
 CF_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
 CF_KEY = CF_TOKEN if (CF_ACCOUNT and CF_TOKEN) else ""
@@ -986,7 +988,7 @@ def mark_fail(url, err, retry_after=None):
             h["first_err_at"] = h["since"]
         # lùi dần: 5, 10, 20, 40 phút … tối đa 6 giờ – không gõ cửa liên tục khi bị từ chối
         cap = 6 * 3600
-        if _sk(url) == "gdelt:cambodia":
+        if _sk(url) in ("gdelt:cambodia", "youtube:cambodia"):
             cap = 7200 if _is_deliberate_block(h["err"]) else 1800
         elif _is_critical_source(url) and not _is_deliberate_block(h["err"]):
             cap = 1800   # nguồn chính thức lỗi tạm (timeout/5xx): thử lại ít nhất mỗi 30 phút
@@ -2321,6 +2323,28 @@ def fetch_global_discovery(key="gdelt:cambodia"):
         return cache.get("items", [])
 
 
+def fetch_youtube_discovery(key="youtube:cambodia"):
+    """Đọc video mới từ các kênh YouTube Campuchia qua YouTube Data API v3 (chỉ chạy khi có YOUTUBE_API_KEY)."""
+    if not YOUTUBE_API_KEY:
+        return []
+    cache = _feed_cache.get(key, {})
+    if cache and time.time() - cache.get("at", 0) < 900:
+        return cache.get("items", [])
+    if time.time() < health(key)["skip_until"]:
+        stat_src_skip(key, "cooldown_skip")
+        return cache.get("items", [])
+    try:
+        items = youtube_reader.fetch_all_youtube_news(YOUTUBE_API_KEY)
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        mark_ok(key, item_count=len(items))
+        stat_src(key, items=items)
+        return items
+    except Exception as exc:
+        mark_fail(key, f"YouTube API: {type(exc).__name__}: {exc}")
+        stat_src(key, err=exc)
+        return cache.get("items", [])
+
+
 def fetch_many(urls, prefer_cache=0):
     """prefer_cache = số giây: nguồn nào vòng quét nền vừa tải trong khoảng đó thì dùng luôn (tìm kiếm nhanh)."""
     urls = list(dict.fromkeys(urls))
@@ -2333,6 +2357,8 @@ def fetch_many(urls, prefer_cache=0):
         try:
             if u == "gdelt:cambodia":
                 return fetch_global_discovery(u)
+            if u == "youtube:cambodia":
+                return fetch_youtube_discovery(u)
             return fetch_feed(u)
         except Exception as exc:
             log.warning("Lỗi không mong muốn khi thu thập %s: %s", _sk(u), _redact(exc))
@@ -2789,7 +2815,10 @@ def global_discovery_urls(key):
     """Truy vấn phát hiện rộng đa ngôn ngữ; không dùng danh sách domain làm điều kiện."""
     if key != "campuchia":
         return []
-    return [news_search_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
+    urls = [news_search_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
+    if YOUTUBE_API_KEY:
+        urls.append("youtube:cambodia")
+    return urls
 
 
 def topic_urls(key, intl=True):
@@ -3448,7 +3477,7 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
         return ""
     url = item["real_link"]
     dom = domain_of(url)
-    if "news.google.com" in url or time.time() < _article_block.get(dom, 0):
+    if "news.google.com" in url or domain_in(dom, ("youtube.com", "youtu.be")) or time.time() < _article_block.get(dom, 0):
         return ""
     try:
         if not robots_allows(url):
