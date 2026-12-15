@@ -15,7 +15,7 @@ def test_gemini_rotates_to_second_key_on_429(monkeypatch):
     monkeypatch.setattr(bot.time, "sleep", lambda *_: None)
 
     def fake_post(url, headers=None, json=None, timeout=None):
-        key = headers["x-goog-api-key"]
+        key = (headers or {})["x-goog-api-key"]
         used_keys.append(key)
         if key == "key1":
             return SimpleNamespace(status_code=429, headers={}, text="Quota exceeded per day")
@@ -62,7 +62,7 @@ def test_gemini_rotates_on_invalid_first_key_without_disabling_valid_second_key(
     monkeypatch.setattr(bot.time, "sleep", lambda *_: None)
 
     def fake_post(url, headers=None, json=None, timeout=None):
-        key = headers["x-goog-api-key"]
+        key = (headers or {})["x-goog-api-key"]
         used_keys.append(key)
         if key == "bad-key":
             return SimpleNamespace(status_code=400, headers={}, text="API_KEY_INVALID")
