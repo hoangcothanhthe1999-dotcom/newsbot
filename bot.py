@@ -986,8 +986,10 @@ def mark_fail(url, err, retry_after=None):
             h["first_err_at"] = h["since"]
         # lùi dần: 5, 10, 20, 40 phút … tối đa 6 giờ – không gõ cửa liên tục khi bị từ chối
         cap = 6 * 3600
-        if (_is_critical_source(url) or _sk(url) == "gdelt:cambodia") and not _is_deliberate_block(h["err"]):
-            cap = 3600   # nguồn chính thức / discovery lỗi tạm (timeout/5xx): thử lại ít nhất mỗi giờ
+        if _sk(url) == "gdelt:cambodia":
+            cap = 7200 if _is_deliberate_block(h["err"]) else 1800
+        elif _is_critical_source(url) and not _is_deliberate_block(h["err"]):
+            cap = 1800   # nguồn chính thức lỗi tạm (timeout/5xx): thử lại ít nhất mỗi 30 phút
         wait = min(cap, 300 * 2 ** (h["fail"] - 1))
         if retry_after:
             wait = max(wait, retry_after)
@@ -1517,6 +1519,8 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                 query = cid.removeprefix("gnews:")
                 if query:
                     sub_items = fetch_feed(gnews_url(query, "en"))
+                    if not sub_items:
+                        sub_items = fetch_feed(bing_news_url(query, "en"))
             elif cid.startswith("src:"):
                 sub_items = fetch_source(cid[4:], allow_fallback=False)
             if sub_items:
