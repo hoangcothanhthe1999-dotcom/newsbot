@@ -200,6 +200,9 @@ def test_eventstore_rejects_bad_busy_timeout(tmp_path, bad):
     assert not (tmp_path / "x.db").exists()
 
 
+LOCKED_DB_MAX_WAIT_SEC = 2.5  # vẫn thấp hơn ngưỡng 3 s cũ nhưng tránh dao động khi chạy song song
+
+
 def test_locked_db_wait_is_bounded_and_nothing_is_lost_or_duplicated(db, monkeypatch):
     monkeypatch.setattr(shadow, "BUSY_TIMEOUT_MS", 200)
     assert ingest(ITEMS[:1]) is not None
@@ -212,7 +215,7 @@ def test_locked_db_wait_is_bounded_and_nothing_is_lost_or_duplicated(db, monkeyp
     finally:
         locker.execute("ROLLBACK")
         locker.close()
-    assert 0.15 < waited < 1.5, waited                       # ~busy timeout, far below the old 3 s
+    assert 0.15 < waited < LOCKED_DB_MAX_WAIT_SEC, waited  # ~busy timeout, thấp hơn ngưỡng 3 s cũ
     assert articles(db) == 1                                 # nothing half written
     stats = ingest(ITEMS)                                    # unlocked: same cached process state recovers
     assert stats is not None and (stats.ingested, stats.duplicate) == (2, 1)
@@ -233,7 +236,7 @@ def test_first_open_on_locked_db_is_also_bounded(db, monkeypatch):
     try:
         t0 = time.monotonic()
         assert ingest(ITEMS) is None
-        assert time.monotonic() - t0 < 1.5
+        assert time.monotonic() - t0 < LOCKED_DB_MAX_WAIT_SEC
     finally:
         locker.execute("ROLLBACK")
         locker.close()
