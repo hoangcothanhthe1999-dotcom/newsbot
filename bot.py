@@ -1511,6 +1511,51 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
     return collected
 
 
+def _fetch_wp_json_backup(home, name=""):
+    """Đường bù WordPress REST JSON cho en.kampucheathmey.com khi RSS lỗi; luôn kiểm tra robots.txt."""
+    if domain_of(home) != "en.kampucheathmey.com":
+        return []
+    wp_url = urljoin(home.rstrip("/") + "/", "wp-json/wp/v2/posts?per_page=15")
+    if not robots_allows(wp_url):
+        return []
+    with domain_slot(wp_url):
+        resp = robots_get(wp_url, timeout=15, headers={"Accept": "application/json"})
+    if getattr(resp, "status_code", 0) != 200:
+        return []
+    rows = json.loads(resp.text)
+    if not isinstance(rows, list):
+        return []
+    items = []
+    scan_now = time.time()
+    src_name = name or SRC_NAMES.get("src:" + home, "") or "Kampucheathmey Daily"
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        link = str(row.get("link") or "").strip()
+        raw_title = (row.get("title") or {}).get("rendered") if isinstance(row.get("title"), dict) else row.get("title")
+        title = html.unescape(strip_html(str(raw_title or ""))).strip()
+        if not link or not title:
+            continue
+        raw_excerpt = (row.get("excerpt") or {}).get("rendered") if isinstance(row.get("excerpt"), dict) else row.get("excerpt")
+        desc = html.unescape(strip_html(str(raw_excerpt or "")))[:600]
+        raw_time = row.get("date_gmt") or row.get("date")
+        it = {
+            "id": hashlib.sha1(link.encode()).hexdigest()[:16],
+            "title": title,
+            "link": link,
+            "desc": desc,
+            "source": src_name,
+            "domain": domain_of(link),
+            "gnews": False,
+            "vn": False,
+            "lang": "en",
+            "official": False,
+        }
+        stamp_feed_time(it, "wpjson:" + wp_url, str(raw_time) if raw_time else None, None, scan_now)
+        items.append(it)
+    return items
+
+
 def fetch_source(home, name="", allow_fallback=True):
     """Nguồn dạng 'src:<trang chủ>' (gói báo theo ngôn ngữ, nguồn người dùng thêm)."""
     key = "src:" + home
@@ -1596,6 +1641,17 @@ def fetch_source(home, name="", allow_fallback=True):
                 stat_src("rss:" + res["url"], err=endpoint_error)
                 if is_unhealthy(res["url"]):
                     resolve_source(home, force=True)
+                wp_items = []
+                if not items:
+                    try:
+                        wp_items = _fetch_wp_json_backup(home, name=name)
+                    except Exception:
+                        wp_items = []
+                if wp_items:
+                    mark_ok(key, item_count=len(wp_items), last_published_item=_latest_published_ts(wp_items))
+                    stat_src(key, items=wp_items)
+                    _feed_cache[key] = {"items": wp_items, "at": time.time()}
+                    return wp_items
                 mark_fail(key, "RSS endpoint lỗi: " + endpoint_error)
                 stat_src(key, err=endpoint_error)
                 items = cache.get("items", items)
@@ -1632,6 +1688,7 @@ SRC_NAMES.update({"src:https://www.khmertimeskh.com/": "Khmer Times", "src:https
                   "src:https://freshnews.com.kh/": "Fresh News", "src:https://cambodianess.com/": "Cambodianess", "src:https://cambojanews.com/": "CamboJA News",
                   "src:https://kiripost.com/": "Kiripost", "src:https://www.cc-times.com/": "柬中时报",
                   "src:https://jianhuadaily.com/": "柬华日报",
+                  "src:https://en.kampucheathmey.com/": "Kampucheathmey Daily",
                    "src:https://mowram.gov.kh/": "MOWRAM (search-only)",
                    "src:https://nacd.gov.kh/": "NACD (search-only)",
                    "src:https://www.nsc.go.th/en/": "Thailand NSC (search-only)"})
@@ -3070,7 +3127,7 @@ def cambodia_en_outlet(it):
     if domain_in(it.get("domain", ""), CAMBODIA_EN_OUTLETS):
         return True
     src = str(it.get("source") or "").casefold()
-    if any(name in src for name in ("cambodianess", "camboja news", "kiripost", "khmer times", "phnom penh post")):
+    if any(name in src for name in ("cambodianess", "camboja news", "kiripost", "khmer times", "phnom penh post", "kampucheathmey daily")):
         return True
     m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
     return bool(m and m.group(1).lower() in CAMBODIA_EN_CHANNELS)
