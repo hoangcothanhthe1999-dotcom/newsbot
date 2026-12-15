@@ -55,12 +55,12 @@ def test_newsbot_workflow_has_mid_session_30m_state_sync():
     assert 'wait "$SLEEP_PID"' in run_bot_script
     assert 'pkill -P "$SYNC_PID"' in run_bot_script
     assert "scripts/validate_private_state.py" in run_bot_script
-    assert 'git -C "$SYNC_REPO" fetch origin main && git -C "$SYNC_REPO" reset --hard origin/main' in run_bot_script
-    assert 'git -C "$SYNC_REPO" push origin HEAD:main' in run_bot_script
+    assert '_git_sync -C "$SYNC_REPO" fetch origin main && git -C "$SYNC_REPO" reset --hard origin/main' in run_bot_script
+    assert '_git_sync -C "$SYNC_REPO" push origin HEAD:main' in run_bot_script
     assert "rebase" not in run_bot_script
     assert "reset --soft" not in run_bot_script
     assert 'cp "$STATE_FILE" "$RUNNER_TEMP/state-end.json"' in run_bot_script
-    assert 'git -C .newsbot-state fetch origin main' in run_bot_script
+    assert '_git_sync -C .newsbot-state fetch origin main' in run_bot_script
     assert 'git -C .newsbot-state reset --hard origin/main' in run_bot_script
     assert 'cp "$RUNNER_TEMP/state-end.json" "$STATE_FILE"' in run_bot_script
     assert "::warning::" in run_bot_script
@@ -157,7 +157,7 @@ def test_git_simulation_two_consecutive_syncs_and_concurrent_other_file_preserve
 
     # Bot ghi state cuối phiên (offset=99), chạy khối reset --hard + restore cuối Chạy bot, rồi chạy bước lưu cuối phiên
     state_file.write_text(_valid_state(99), encoding="utf-8")
-    _run_bash(end_reset_block)
+    _run_bash(f"{sync_fn_block}\n{end_reset_block}")
     _run_bash(final_save_script)
 
     verify = tmp_path / "verify"
@@ -214,4 +214,94 @@ def test_git_simulation_inherits_checkout_includeif_credentials_into_sync_repo(t
     verify = tmp_path / "verify_cred"
     subprocess.run(["git", "clone", "-q", str(bare), str(verify)], check=True)
     assert json.loads((verify / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 42
+
+
+def test_newsbot_workflow_disables_persisted_credentials_and_hides_token_from_bot():
+    """#12: Không lưu persist-credentials trên đĩa; token được gỡ khỏi env của python bot.py và chỉ truyền trong bộ nhớ cho git."""
+    wf = WORKFLOW.read_text(encoding="utf-8")
+    assert "persist-credentials: true" not in wf
+    assert wf.count("persist-credentials: false") >= 2
+
+    run_bot_script = _extract_step_run("Chạy bot")
+    assert "unset NEWSBOT_STATE_TOKEN" in run_bot_script
+    assert run_bot_script.index("unset NEWSBOT_STATE_TOKEN") < run_bot_script.index("python bot.py")
+    assert "GIT_CONFIG_COUNT=1" in run_bot_script
+    assert "http.https://github.com/.extraheader" in run_bot_script
+
+    for step_name in (
+        "Khôi phục shadow DB (PR219, không chặn bot)",
+        "Khôi phục OSINT Intelligence DB (không chặn bot)",
+        "Lưu trạng thái vào kho riêng tư",
+        "Lưu snapshot shadow DB (PR219, không chặn bot)",
+        "Lưu snapshot OSINT Intelligence DB (không chặn bot)",
+    ):
+        step_run = _extract_step_run(step_name)
+        assert "GIT_CONFIG_COUNT=1" in step_run
+        assert "http.https://github.com/.extraheader" in step_run
+        assert "unset NEWSBOT_STATE_TOKEN" in step_run
+
+
+def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp_path: Path):
+    """Mô phỏng thực tế: NEWSBOT_STATE_TOKEN không nằm trên đĩa hay trong os.environ của bot.py, nhưng sync_state_once vẫn push được."""
+    import base64
+
+    bash_bin = _find_bash()
+    bare, work, _peer, runner_temp = _init_bare_and_clones(tmp_path)
+    state_repo = work / ".newsbot-state"
+    state_file = state_repo / "runtime-state" / "state.json"
+
+    git_log = tmp_path / "git_auth_log.txt"
+    git_spy_fn = (
+        "git() {\n"
+        f'  echo "CMD=$* COUNT=${{GIT_CONFIG_COUNT:-}} KEY0=${{GIT_CONFIG_KEY_0:-}} VAL0=${{GIT_CONFIG_VALUE_0:-}}" >> "{git_log.as_posix()}"\n'
+        '  command git "$@"\n'
+        "}\n"
+    )
+
+    run_bot_script = _extract_step_run("Chạy bot")
+    bot_probe = (
+        "python -c \"import json, os, subprocess, time; "
+        "assert 'NEWSBOT_STATE_TOKEN' not in os.environ; "
+        "assert '_SYNC_AUTH_HEADER' not in os.environ; "
+        "assert '_SYNC_AUTH_B64' not in os.environ; "
+        f"bare = {bare.as_posix()!r}; "
+        "deadline = time.time() + 15; "
+        "ok = False\n"
+        "while time.time() < deadline:\n"
+        "    raw = subprocess.check_output(['git', '--git-dir', bare, 'show', 'main:runtime-state/state.json'], text=True)\n"
+        "    if json.loads(raw).get('offset') == 77:\n"
+        "        ok = True; break\n"
+        "    time.sleep(0.2)\n"
+        "assert ok\""
+    )
+    script = git_spy_fn + run_bot_script.replace("sleep 1800 &", "sleep 0.2 &").replace("python bot.py", bot_probe)
+
+    env = os.environ.copy()
+    env["RUNNER_TEMP"] = runner_temp.as_posix()
+    env["STATE_FILE"] = state_file.as_posix()
+    env["NEWSBOT_STATE_TOKEN"] = "tok_test_should_not_leak"
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
+
+    state_file.write_text(_valid_state(77), encoding="utf-8")
+    subprocess.run([bash_bin, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True)
+
+    # Xác nhận token không bị ghi vào .git/config của .newsbot-state hay SYNC_REPO
+    assert "tok_test_should_not_leak" not in (state_repo / ".git" / "config").read_text(encoding="utf-8")
+    sync_cfg = runner_temp / "newsbot-state-sync" / ".git" / "config"
+    if sync_cfg.exists():
+        assert "tok_test_should_not_leak" not in sync_cfg.read_text(encoding="utf-8")
+
+    expected_b64 = base64.b64encode(b"x-access-token:tok_test_should_not_leak").decode("ascii")
+    log_lines = git_log.read_text(encoding="utf-8").splitlines()
+    assert any(
+        "push origin HEAD:main" in ln
+        and "COUNT=1" in ln
+        and "KEY0=http.https://github.com/.extraheader" in ln
+        and f"VAL0=AUTHORIZATION: basic {expected_b64}" in ln
+        for ln in log_lines
+    )
+
+    verify = tmp_path / "verify_no_disk_token"
+    subprocess.run(["git", "clone", "-q", str(bare), str(verify)], check=True)
+    assert json.loads((verify / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 77
 
