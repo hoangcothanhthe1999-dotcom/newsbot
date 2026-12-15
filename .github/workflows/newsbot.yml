@@ -113,6 +113,7 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -130,6 +131,7 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -169,6 +171,7 @@ jobs:
           _SYNC_AUTH_HEADER=""
           if [ -n "${NEWSBOT_STATE_TOKEN:-}" ]; then
             _SYNC_AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+            echo "::add-mask::$_SYNC_AUTH_HEADER"
           fi
           unset NEWSBOT_STATE_TOKEN
           SYNC_REPO="$RUNNER_TEMP/newsbot-state-sync"
@@ -264,6 +267,7 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           STATE_PATH=".newsbot-state/runtime-state/state.json"
           if [ ! -d .newsbot-state/.git ]; then
@@ -311,6 +315,7 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py save \
             --repo .newsbot-state \
@@ -331,6 +336,7 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py save \
             --repo .newsbot-state \

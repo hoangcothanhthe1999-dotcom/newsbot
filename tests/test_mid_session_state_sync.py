@@ -227,6 +227,7 @@ def test_newsbot_workflow_disables_persisted_credentials_and_hides_token_from_bo
     assert run_bot_script.index("unset NEWSBOT_STATE_TOKEN") < run_bot_script.index("python bot.py")
     assert "GIT_CONFIG_COUNT=1" in run_bot_script
     assert "http.https://github.com/.extraheader" in run_bot_script
+    assert 'echo "::add-mask::$_SYNC_AUTH_HEADER"' in run_bot_script
 
     for step_name in (
         "Khôi phục shadow DB (PR219, không chặn bot)",
@@ -239,6 +240,7 @@ def test_newsbot_workflow_disables_persisted_credentials_and_hides_token_from_bo
         assert "GIT_CONFIG_COUNT=1" in step_run
         assert "http.https://github.com/.extraheader" in step_run
         assert "unset NEWSBOT_STATE_TOKEN" in step_run
+        assert 'echo "::add-mask::$GIT_CONFIG_VALUE_0"' in step_run
 
 
 def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp_path: Path):
@@ -283,7 +285,7 @@ def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
 
     state_file.write_text(_valid_state(77), encoding="utf-8")
-    subprocess.run([bash_bin, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True)
+    proc = subprocess.run([bash_bin, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True, capture_output=True, text=True)
 
     # Xác nhận token không bị ghi vào .git/config của .newsbot-state hay SYNC_REPO
     assert "tok_test_should_not_leak" not in (state_repo / ".git" / "config").read_text(encoding="utf-8")
@@ -292,6 +294,7 @@ def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp
         assert "tok_test_should_not_leak" not in sync_cfg.read_text(encoding="utf-8")
 
     expected_b64 = base64.b64encode(b"x-access-token:tok_test_should_not_leak").decode("ascii")
+    assert f"::add-mask::AUTHORIZATION: basic {expected_b64}" in proc.stdout
     log_lines = git_log.read_text(encoding="utf-8").splitlines()
     assert any(
         "push origin HEAD:main" in ln
