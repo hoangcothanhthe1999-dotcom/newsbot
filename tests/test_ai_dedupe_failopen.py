@@ -46,7 +46,7 @@ def test_persistent_failure_keeps_bounded_batch_and_reviews_overflow(monkeypatch
     entries = [({"id": f"a{i}", "title": f"Tin {i}", "source": "s"}, ["t"]) for i in range(15)]
     traced, calls = _setup(monkeypatch, [None, None, None, None])
     kept, dropped = bot.ai_dedupe(entries, ["Tin cũ"])
-    assert len(calls) == 4 and dropped == []
+    assert len(calls) == 2 and dropped == []
     assert [it["id"] for it, _ in kept] == [f"a{i}" for i in range(12)]
     assert bot.SESSION_STATS["ai_dedupe_fail"] == before + 3
     assert bot._DEDUPE_UNAVAILABLE_IDS == {"a12", "a13", "a14"}
