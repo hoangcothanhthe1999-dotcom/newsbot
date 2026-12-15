@@ -2195,8 +2195,6 @@ def _fetch_feed(url):
     if cache.get("modified"):
         headers["If-Modified-Since"] = cache["modified"]
     try:
-        if not robots_allows(url):
-            raise PermissionError(f"robots.txt không cho phép tải {url}")
         with domain_slot(url):
             time.sleep(random.uniform(0.1, 0.6))
             r = robots_get(url, headers=headers, timeout=12)

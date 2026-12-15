@@ -300,9 +300,10 @@ def test_google_news_search_resumes_after_robots_cooldown(bot_module):
 
 def test_bing_feed_still_obeys_robots_txt(bot_module, monkeypatch):
     url = bing_news_url("Cambodia", "en")
+    monkeypatch.setattr(bot_module, "public_url_ok", lambda _url: True)
     monkeypatch.setattr(bot_module, "robots_allows", lambda _url: False)
     monkeypatch.setattr(
-        bot_module, "robots_get",
+        bot_module.HTTP, "get",
         lambda *_args, **_kwargs: pytest.fail("không được tải RSS khi robots cấm"),
     )
     bot_module._feed_cache.pop(url, None)
