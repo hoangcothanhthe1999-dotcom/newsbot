@@ -87,6 +87,7 @@ def test_three_tier_dedupe_prompt_and_stage_transition_preserve_new_developments
     prompt = ai_pipeline.build_dedupe_prompt("A1. Leaders arrive at ASEAN Summit", "B1. Cambodia and ADB sign $100M loan at ASEAN Summit")
     assert "Sự kiện lớn" in prompt and "Diễn biến mới" in prompt and "Cập nhật" in prompt
     assert "DIỄN BIẾN MỚI" in prompt and "chọn KHÔNG trùng" in prompt
+    assert "BÀI BÁO TRƯỚC" in prompt and "ផ្សាយបន្តផ្ទាល់" in prompt
 
     # Same stage ("launch" vs "begin") does NOT trigger stage transition bypass
     assert economic_audit.has_substantive_stage_transition(
