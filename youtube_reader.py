@@ -12,11 +12,21 @@ log = logging.getLogger("newsbot")
 YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 
 YOUTUBE_NEWS_CHANNELS: tuple[dict, ...] = (
+    # Cơ quan đầu não & lãnh đạo cấp cao Campuchia
+    {"handle": "@Dr.Hunmanetofcambodia", "name": "Samdech Thipadei Hun Manet", "official": True, "lang": "km"},
+    {"handle": "@hunsencambodia", "name": "Samdech Hun Sen", "official": True, "lang": "km"},
+    {"handle": "@informationcambodia", "name": "Ministry of Information Cambodia", "official": True, "lang": "km"},
+    {"handle": "@mfaiccambodia769", "name": "MFAIC Cambodia", "official": True, "lang": "km"},
+    {"handle": "@nationalbankofcambodia3967", "name": "National Bank of Cambodia", "official": True, "lang": "km"},
     {"handle": "@tvkcambodia", "name": "TVK Cambodia", "official": True, "lang": "km"},
+    # Báo / đài lớn Campuchia
     {"handle": "@freshnewsvideo", "name": "Fresh News", "official": False, "lang": "km"},
     {"handle": "@btvnewstv", "name": "BTV News Cambodia", "official": False, "lang": "km"},
     {"handle": "@ThmeyThmeyMedia", "name": "ThmeyThmey Media", "official": False, "lang": "km"},
     {"handle": "@cnctvcambodia", "name": "CNC TV Cambodia", "official": False, "lang": "km"},
+    # Đài công lập / nhà nước Thái Lan (tiếng Anh)
+    {"handle": "@NBTWorldOfficial", "name": "NBT World", "official": True, "lang": "en"},
+    {"handle": "@ThaiPBSWorld", "name": "Thai PBS World", "official": False, "lang": "en"},
 )
 
 _UPLOADS_PLAYLIST_CACHE: dict[str, str] = {}
