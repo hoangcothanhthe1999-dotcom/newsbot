@@ -7,6 +7,7 @@ NewsBot – Bot Telegram tự động săn tin tức mới nhất từ báo chí
 - Chạy liên tục (máy tính) hoặc theo phiên (GitHub Actions, biến RUN_MINUTES)
 """
 import calendar
+import copy
 import email.utils
 import hashlib
 import html
@@ -534,9 +535,11 @@ def load_state():
 STATE = load_state()
 
 
+_save_file_lock = threading.Lock()
+
+
 def save_state():
     with state_lock:
-        tmp = STATE_FILE + ".tmp"
         rep = new_scrub_report()
         clean = scrub_userinfo_obj(STATE, report=rep)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
         if rep["conflicts"] or rep["stats"]["conflicts_overflow"]:
@@ -544,7 +547,9 @@ def save_state():
             _accumulate_scrub_conflicts(STATE, rep)
             for k in ("scrub_conflicts", "scrub_conflicts_overflow"):
                 if k in STATE:
-                    clean[k] = STATE[k]
+                    clean[k] = copy.deepcopy(STATE[k])
+    with _save_file_lock:
+        tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, STATE_FILE)
@@ -5267,7 +5272,8 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                     complete_send_claim(cs, it, now)
                     SESSION_STATS["sent"] += 1
                     store_item(it, cid, tags)
-                    cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+                    with state_lock:
+                        cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                     lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                 else:
                     unclaim_send(cs, it, count_failure=not (perm or timed_out))
@@ -5892,7 +5898,8 @@ def _try_claim_send(cs, it):
     if claim_send(cs, it):
         return True
     if getattr(_claim_reject_reason, "reason", None) in _TERMINAL_CLAIM_REJECT_REASONS:
-        cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+        with state_lock:
+            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
     return False
 
 
@@ -6235,65 +6242,67 @@ def filter_new(cs, c, entries, now):
     if restored:
         log.info("Chat %s: khôi phục %d tin trùng vì bản được giữ bị loại lạc đề.", cs.get("_id", "?"), restored)
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
-    review_queue = cs.setdefault("ai_review", {})
-    review_ids = set()
-    for candidate in review_candidates:
-        it, tags, positive_low_confidence = unpack_review_candidate(candidate)
-        item_id = str(it.get("id") or "")
-        if not item_id:
-            continue
-        review_ids.add(item_id)
-        if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
-            oldest = min(
-                review_queue,
-                key=lambda key: (
-                    review_queue[key].get("queued_at", 0)
-                    if isinstance(review_queue[key], dict)
-                    and isinstance(review_queue[key].get("queued_at"), (int, float))
-                    else 0
+    with state_lock:
+        review_queue = cs.setdefault("ai_review", {})
+        review_ids = set()
+        for candidate in review_candidates:
+            it, tags, positive_low_confidence = unpack_review_candidate(candidate)
+            item_id = str(it.get("id") or "")
+            if not item_id:
+                continue
+            review_ids.add(item_id)
+            if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
+                oldest = min(
+                    review_queue,
+                    key=lambda key: (
+                        review_queue[key].get("queued_at", 0)
+                        if isinstance(review_queue[key], dict)
+                        and isinstance(review_queue[key].get("queued_at"), (int, float))
+                        else 0
+                    ),
+                )
+                review_queue.pop(oldest, None)
+            old_record = review_queue.get(item_id, {})
+            old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
+            old_attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+            if not isinstance(old_queued_at, (int, float)):
+                old_queued_at = now
+            if not isinstance(old_attempts, int) or old_attempts < 0:
+                old_attempts = 0
+            review_queue[item_id] = {
+                "item": dict(it),
+                "tags": sorted(set(tags)),
+                "queued_at": float(old_queued_at),
+                "last_attempt": float(now),
+                "attempts": old_attempts + 1,
+                "positive_low_confidence": bool(
+                    positive_low_confidence
+                    or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
                 ),
-            )
-            review_queue.pop(oldest, None)
-        old_record = review_queue.get(item_id, {})
-        old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
-        old_attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
-        if not isinstance(old_queued_at, (int, float)):
-            old_queued_at = now
-        if not isinstance(old_attempts, int) or old_attempts < 0:
-            old_attempts = 0
-        review_queue[item_id] = {
-            "item": dict(it),
-            "tags": sorted(set(tags)),
-            "queued_at": float(old_queued_at),
-            "last_attempt": float(now),
-            "attempts": old_attempts + 1,
-            "positive_low_confidence": bool(
-                positive_low_confidence
-                or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
-            ),
-        }
-    for item_id in input_ids - review_ids:
-        if item_id:
-            review_queue.pop(item_id, None)
+            }
+        for item_id in input_ids - review_ids:
+            if item_id:
+                review_queue.pop(item_id, None)
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
     out, dups = ai_dedupe(out, recent_titles(cs))
     if _DEDUPE_UNAVAILABLE_IDS:
-        review_queue = cs.setdefault("ai_review", {})
-        for it, tags in dedupe_input:
-            item_id = str(it.get("id") or "")
-            if item_id not in _DEDUPE_UNAVAILABLE_IDS:
-                continue
-            if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
-                continue
-            old_record = review_queue.get(item_id, {})
-            queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
-            attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
-            review_queue[item_id] = {
-                "item": dict(it), "tags": sorted(set(tags or [])),
-                "queued_at": float(queued_at), "last_attempt": float(now),
-                "attempts": int(attempts or 0) + 1,
-            }
+        with state_lock:
+            review_queue = cs.setdefault("ai_review", {})
+            for it, tags in dedupe_input:
+                item_id = str(it.get("id") or "")
+                if item_id not in _DEDUPE_UNAVAILABLE_IDS:
+                    continue
+                if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
+                    continue
+                old_record = review_queue.get(item_id, {})
+                queued_at = old_record.get("queued_at", now) if isinstance(old_record, dict) else now
+                attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
+                review_queue[item_id] = {
+                    "item": dict(it), "tags": sorted(set(tags or [])),
+                    "queued_at": float(queued_at), "last_attempt": float(now),
+                    "attempts": int(attempts or 0) + 1,
+                }
     with state_lock:
         for it in dropped + dups:
             cs["sent"][it["id"]] = now
@@ -6371,32 +6380,33 @@ def should_release_morning_queue(now):
 
 def queue_deferred_entries(cs, entries, now):
     """Lưu bền vững các tin đủ điều kiện được phát hiện ngoài khung gửi ban ngày."""
-    pending = cs.setdefault("pending", {})
     added = 0
-    for it, tags in entries:
-        item_id = str(it.get("id") or "")
-        if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
-            continue
-        queued_item = dict(it)
-        cached = _summary_cache.get(item_id, {}) or {}
-        stored = STATE.get("items", {}).get(item_id, {}) or {}
-        title_vi = cached.get("title_vi") or stored.get("title_vi")
-        if title_vi:
-            queued_item["title_vi"] = title_vi
-        summary = cached.get("summary") or stored.get("summary")
-        if summary:
-            queued_item["summary"] = str(summary)[:900]
-        if cached.get("hot") or stored.get("hot"):
-            queued_item["hot"] = cached.get("hot") or stored.get("hot")
-        category = _normalize_category(cached.get("category") or stored.get("category"))
-        if category:
-            queued_item["category"] = category
-        pending[item_id] = {
-            "item": queued_item,
-            "tags": sorted(set(tags or [])),
-            "queued_at": float(now),
-        }
-        added += 1
+    with state_lock:
+        pending = cs.setdefault("pending", {})
+        for it, tags in entries:
+            item_id = str(it.get("id") or "")
+            if not item_id or item_id in cs.get("sent", {}) or item_id in pending:
+                continue
+            queued_item = dict(it)
+            cached = _summary_cache.get(item_id, {}) or {}
+            stored = STATE.get("items", {}).get(item_id, {}) or {}
+            title_vi = cached.get("title_vi") or stored.get("title_vi")
+            if title_vi:
+                queued_item["title_vi"] = title_vi
+            summary = cached.get("summary") or stored.get("summary")
+            if summary:
+                queued_item["summary"] = str(summary)[:900]
+            if cached.get("hot") or stored.get("hot"):
+                queued_item["hot"] = cached.get("hot") or stored.get("hot")
+            category = _normalize_category(cached.get("category") or stored.get("category"))
+            if category:
+                queued_item["category"] = category
+            pending[item_id] = {
+                "item": queued_item,
+                "tags": sorted(set(tags or [])),
+                "queued_at": float(now),
+            }
+            added += 1
     return added
 
 
@@ -6407,74 +6417,76 @@ TRANSLATION_PENDING_MAX_PUB_HOURS = 48  # trần tuổi bài đăng trong hàng 
 def pending_entries(cs, now=None):
     """Đọc hàng đợi, bỏ bản ghi hỏng, tin đã được đánh dấu gửi, và tin nằm hàng đợi quá PENDING_MAX_HOURS."""
     now = None if now is None else float(now)      # không truyền now thì không xét hết hạn
-    pending = cs.setdefault("pending", {})
     entries = []
-    for item_id, record in list(pending.items()):
-        if item_id in cs.get("sent", {}):
-            pending.pop(item_id, None)
-            continue
-        if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
-            pending.pop(item_id, None)
-            continue
-        item = record["item"]
-        if str(item.get("id") or "") != str(item_id):
-            pending.pop(item_id, None)
-            continue
-        queued_at = record.get("queued_at")
-        if now is not None and (isinstance(queued_at, bool) or not isinstance(queued_at, (int, float))):
-            # thiếu/sai queued_at (dữ liệu cũ hoặc hỏng): bắt đầu đếm hạn từ giờ đăng của tin, không có thì từ bây giờ
-            ts = item.get("ts")
-            queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
-            record["queued_at"] = queued_at
-        if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
-            pending.pop(item_id, None)
-            cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
-            trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
-            continue
-        entries.append((item, set(record.get("tags") or [])))
+    with state_lock:
+        pending = cs.setdefault("pending", {})
+        for item_id, record in list(pending.items()):
+            if item_id in cs.get("sent", {}):
+                pending.pop(item_id, None)
+                continue
+            if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+                pending.pop(item_id, None)
+                continue
+            item = record["item"]
+            if str(item.get("id") or "") != str(item_id):
+                pending.pop(item_id, None)
+                continue
+            queued_at = record.get("queued_at")
+            if now is not None and (isinstance(queued_at, bool) or not isinstance(queued_at, (int, float))):
+                # thiếu/sai queued_at (dữ liệu cũ hoặc hỏng): bắt đầu đếm hạn từ giờ đăng của tin, không có thì từ bây giờ
+                ts = item.get("ts")
+                queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
+                record["queued_at"] = queued_at
+            if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
+                pending.pop(item_id, None)
+                cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
+                trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+                continue
+            entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
 
 
 def restore_translation_pending_entries(plan, active, now=None):
     """Khôi phục tin chưa gửi do thiếu bản dịch ở vòng quét trước; loại tin quá 24h chờ hoặc 48h từ giờ đăng."""
     now = time.time() if now is None else float(now)
-    for cid in active:
-        cs = chat_state(cid)
-        pending = cs.setdefault("pending", {})
-        translation_pending = cs.setdefault("translation_pending", {})
-        planned_ids = {str(it.get("id") or "") for it, _tags in plan.get(cid, [])}
-        for item_id, record in list(translation_pending.items()):
-            if item_id in cs.get("sent", {}) or item_id in pending:
-                translation_pending.pop(item_id, None)
-                continue
-            if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
-                translation_pending.pop(item_id, None)
-                continue
-            item = record["item"]
-            if str(item.get("id") or "") != str(item_id):
-                translation_pending.pop(item_id, None)
-                continue
-            queued_at = record.get("queued_at")
-            if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
-                ts = item.get("ts")
-                queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
-                record["queued_at"] = queued_at
-            if now - queued_at > PENDING_MAX_HOURS * 3600:
-                translation_pending.pop(item_id, None)
-                trace("queue", "dropped", "translation_pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
-                continue
-            pub_ts = effective_ts(item) if ("effective_published_at" in item or "ts" in item) else None
-            if (
-                isinstance(pub_ts, (int, float))
-                and not isinstance(pub_ts, bool)
-                and now - pub_ts > TRANSLATION_PENDING_MAX_PUB_HOURS * 3600
-            ):
-                translation_pending.pop(item_id, None)
-                trace("queue", "dropped", "translation_pending_too_old", item, age_h=round((now - pub_ts) / 3600, 1))
-                continue
-            if item_id not in planned_ids:
-                plan.setdefault(cid, []).append((item, set(record.get("tags") or [])))
-                planned_ids.add(item_id)
+    with state_lock:
+        for cid in active:
+            cs = chat_state(cid)
+            pending = cs.setdefault("pending", {})
+            translation_pending = cs.setdefault("translation_pending", {})
+            planned_ids = {str(it.get("id") or "") for it, _tags in plan.get(cid, [])}
+            for item_id, record in list(translation_pending.items()):
+                if item_id in cs.get("sent", {}) or item_id in pending:
+                    translation_pending.pop(item_id, None)
+                    continue
+                if not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+                    translation_pending.pop(item_id, None)
+                    continue
+                item = record["item"]
+                if str(item.get("id") or "") != str(item_id):
+                    translation_pending.pop(item_id, None)
+                    continue
+                queued_at = record.get("queued_at")
+                if isinstance(queued_at, bool) or not isinstance(queued_at, (int, float)):
+                    ts = item.get("ts")
+                    queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
+                    record["queued_at"] = queued_at
+                if now - queued_at > PENDING_MAX_HOURS * 3600:
+                    translation_pending.pop(item_id, None)
+                    trace("queue", "dropped", "translation_pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+                    continue
+                pub_ts = effective_ts(item) if ("effective_published_at" in item or "ts" in item) else None
+                if (
+                    isinstance(pub_ts, (int, float))
+                    and not isinstance(pub_ts, bool)
+                    and now - pub_ts > TRANSLATION_PENDING_MAX_PUB_HOURS * 3600
+                ):
+                    translation_pending.pop(item_id, None)
+                    trace("queue", "dropped", "translation_pending_too_old", item, age_h=round((now - pub_ts) / 3600, 1))
+                    continue
+                if item_id not in planned_ids:
+                    plan.setdefault(cid, []).append((item, set(record.get("tags") or [])))
+                    planned_ids.add(item_id)
     return plan
 
 def release_pending_queues(active, now):
@@ -6491,9 +6503,10 @@ def release_pending_queues(active, now):
 def include_pending_chats_for_morning_release(plan, active, now):
     """Bảo đảm hàng đợi được xả sau 06:00 kể cả khi vòng quét bắt đầu trước 06:00."""
     if should_release_morning_queue(now):
-        for cid in active:
-            if chat_state(cid).get("pending"):
-                plan.setdefault(cid, [])
+        with state_lock:
+            for cid in active:
+                if chat_state(cid).get("pending"):
+                    plan.setdefault(cid, [])
     return plan
 
 
@@ -6522,31 +6535,32 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
     entries, rejected = drop_irrelevant(entries, held)
     normalized_held = [unpack_review_candidate(candidate) for candidate in held]
     held_ids = {str(it.get("id") or "") for it, _tags, _positive_low_confidence in normalized_held}
-    review_queue = cs.setdefault("ai_review", {})
-    for it in rejected:
-        item_id = str(it.get("id") or "")
-        cs.setdefault("pending", {}).pop(item_id, None)
-        if item_id in held_ids:
-            if item_id and (item_id in review_queue or len(review_queue) < AI_REVIEW_QUEUE_MAX):
-                tags = next((t for h, t, _positive_low_confidence in normalized_held
-                             if str(h.get("id") or "") == item_id), set())
-                positive_low_confidence = next(
-                    (flag for h, _t, flag in normalized_held if str(h.get("id") or "") == item_id),
-                    False,
-                )
-                old_record = review_queue.get(item_id)
-                if isinstance(old_record, dict):
-                    old_record["positive_low_confidence"] = bool(
-                        old_record.get("positive_low_confidence") or positive_low_confidence
+    with state_lock:
+        review_queue = cs.setdefault("ai_review", {})
+        for it in rejected:
+            item_id = str(it.get("id") or "")
+            cs.setdefault("pending", {}).pop(item_id, None)
+            if item_id in held_ids:
+                if item_id and (item_id in review_queue or len(review_queue) < AI_REVIEW_QUEUE_MAX):
+                    tags = next((t for h, t, _positive_low_confidence in normalized_held
+                                 if str(h.get("id") or "") == item_id), set())
+                    positive_low_confidence = next(
+                        (flag for h, _t, flag in normalized_held if str(h.get("id") or "") == item_id),
+                        False,
                     )
-                else:
-                    review_queue[item_id] = {
-                        "item": dict(it), "tags": sorted(set(tags)),
-                        "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
-                        "positive_low_confidence": bool(positive_low_confidence),
-                    }
-        elif item_id:
-            cs.setdefault("sent", {})[item_id] = now
+                    old_record = review_queue.get(item_id)
+                    if isinstance(old_record, dict):
+                        old_record["positive_low_confidence"] = bool(
+                            old_record.get("positive_low_confidence") or positive_low_confidence
+                        )
+                    else:
+                        review_queue[item_id] = {
+                            "item": dict(it), "tags": sorted(set(tags)),
+                            "queued_at": float(now), "last_attempt": float(now), "attempts": 1,
+                            "positive_low_confidence": bool(positive_low_confidence),
+                        }
+            elif item_id:
+                cs.setdefault("sent", {})[item_id] = now
     if not entries:
         save_state()
         return
@@ -6560,7 +6574,8 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
         if claim_send(cs, it):
             sendable.append((it, tags))
         else:
-            cs["pending"].pop(str(it.get("id") or ""), None)
+            with state_lock:
+                cs.setdefault("pending", {}).pop(str(it.get("id") or ""), None)
 
     if not sendable:
         save_state()
@@ -6572,9 +6587,10 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
         for it, tags in sendable:
             item_id = str(it.get("id") or "")
             if item_id:
-                cs.setdefault("pending", {}).setdefault(item_id, {
-                    "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
-                })
+                with state_lock:
+                    cs.setdefault("pending", {}).setdefault(item_id, {
+                        "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
+                    })
             unclaim_send(cs, it, count_failure=False)
         save_state()
         return
@@ -6620,9 +6636,11 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
                 if result:
                     for pos, (it, tags) in enumerate(chunk, 1):
                         complete_send_claim(cs, it, now)
-                        cs["pending"].pop(str(it.get("id") or ""), None)
+                        with state_lock:
+                            cs["pending"].pop(str(it.get("id") or ""), None)
                         store_item(it, cid, tags)
-                        cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+                        with state_lock:
+                            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                         SESSION_STATS["sent"] += 1
                         lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                         trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
@@ -6633,7 +6651,8 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
                     timed_out = _is_last_tg_timeout()
                     for it, tags in chunk:
                         if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
-                            cs["pending"].pop(str(it.get("id") or ""), None)
+                            with state_lock:
+                                cs["pending"].pop(str(it.get("id") or ""), None)
                         trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
                               chat=str(cid), tags=sorted(tags))
                     log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
@@ -6674,20 +6693,22 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         return
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
-    translation_pending = cs.setdefault("translation_pending", {})
-    for it, tags in entries:
-        item_id = str(it.get("id") or "")
-        if item_id and item_id not in cs.get("sent", {}):
-            old = translation_pending.get(item_id, {})
-            queued_at = old.get("queued_at", time.time()) if isinstance(old, dict) else time.time()
-            translation_pending[item_id] = {
-                "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": queued_at
-            }
+    with state_lock:
+        translation_pending = cs.setdefault("translation_pending", {})
+        for it, tags in entries:
+            item_id = str(it.get("id") or "")
+            if item_id and item_id not in cs.get("sent", {}):
+                old = translation_pending.get(item_id, {})
+                queued_at = old.get("queued_at", time.time()) if isinstance(old, dict) else time.time()
+                translation_pending[item_id] = {
+                    "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": queued_at
+                }
     translated_ids = translate_titles([it for it, _tags in entries])
-    for it, _tags in entries:
-        item_id = str(it.get("id") or "")
-        if item_id in translation_pending:
-            translation_pending[item_id]["item"] = dict(it)
+    with state_lock:
+        for it, _tags in entries:
+            item_id = str(it.get("id") or "")
+            if item_id in translation_pending:
+                translation_pending[item_id]["item"] = dict(it)
     entries = [(it, tags) for it, tags in entries if str(it.get("id") or "") in translated_ids]
     if not entries:
         log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
@@ -6755,7 +6776,8 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
               **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
         SESSION_STATS["sent"] += 1
         store_item(it, cid, tags)
-        translation_pending.pop(str(it.get("id") or ""), None)
+        with state_lock:
+            translation_pending.pop(str(it.get("id") or ""), None)
         if r and c["summary"] and not _summary_cache.get(it["id"], {}).get("summary"):
             queue_summary(cid, r.get("message_id"), it, tags)
         if n % 10 == 9:
@@ -7420,30 +7442,36 @@ def main():
             timeout = 25
             if deadline:
                 timeout = max(1, min(25, int(deadline - time.time())))
-            updates = tg("getUpdates", offset=STATE["offset"], timeout=timeout,
-                         allowed_updates=["message", "callback_query"])
-            if updates is None:
-                time.sleep(3)
-                continue
-            for u in updates:
-                uid = u["update_id"]
-                try:
-                    if "message" in u:
-                        handle_message(u["message"])
-                    elif "callback_query" in u:
-                        handle_callback(u["callback_query"])
-                except Exception:
-                    log.exception("Lỗi xử lý tin nhắn")
-                    _update_failures[uid] = _update_failures.get(uid, 0) + 1
-                    if _update_failures[uid] < UPDATE_MAX_ATTEMPTS:
-                        time.sleep(1)
-                        break      # không tăng offset: Telegram gửi lại lệnh này ở vòng sau
-                    log.error("Bỏ update %s sau %d lần lỗi.", uid, UPDATE_MAX_ATTEMPTS)
-                _update_failures.pop(uid, None)
+            try:
                 with state_lock:
-                    STATE["offset"] = uid + 1
-            if updates:
-                save_state()
+                    offset = STATE["offset"]
+                updates = tg("getUpdates", offset=offset, timeout=timeout,
+                             allowed_updates=["message", "callback_query"])
+                if updates is None:
+                    time.sleep(3)
+                    continue
+                for u in updates:
+                    uid = u["update_id"]
+                    try:
+                        if "message" in u:
+                            handle_message(u["message"])
+                        elif "callback_query" in u:
+                            handle_callback(u["callback_query"])
+                    except Exception:
+                        log.exception("Lỗi xử lý tin nhắn")
+                        _update_failures[uid] = _update_failures.get(uid, 0) + 1
+                        if _update_failures[uid] < UPDATE_MAX_ATTEMPTS:
+                            time.sleep(1)
+                            break      # không tăng offset: Telegram gửi lại lệnh này ở vòng sau
+                        log.error("Bỏ update %s sau %d lần lỗi.", uid, UPDATE_MAX_ATTEMPTS)
+                    _update_failures.pop(uid, None)
+                    with state_lock:
+                        STATE["offset"] = uid + 1
+                if updates:
+                    save_state()
+            except Exception:
+                log.exception("Lỗi vòng lặp getUpdates; tiếp tục phiên.")
+                time.sleep(3)
     except KeyboardInterrupt:
         log.info("Đã dừng bằng Ctrl+C")
     finally:
