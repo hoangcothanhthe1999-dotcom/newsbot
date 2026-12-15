@@ -152,6 +152,7 @@ def test_bot_run_dynamic_watchlist_observes_without_touching_telegram(monkeypatc
 
     monkeypatch.setattr(bot, "public_url_ok", lambda _u: True)
     monkeypatch.setattr(bot, "robots_allows", lambda _u: True)
+    monkeypatch.setattr(bot.pdf_intelligence, "enrich_pdf_items", lambda _items, **_kw: 0)
     monkeypatch.setattr(
         bot,
         "_fetch_watchlist_html",

@@ -49,6 +49,7 @@ def _html(pairs):
 def page(monkeypatch):
     http = _Http()
     monkeypatch.setattr(bot, "HTTP", http)
+    monkeypatch.setattr(bot, "public_url_ok", lambda _u: True)
     monkeypatch.setattr(bot, "robots_allows", lambda _u: True)
     monkeypatch.setitem(bot.STATE, "pg", {})
     monkeypatch.setitem(bot.STATE, "pg_sig", {})
