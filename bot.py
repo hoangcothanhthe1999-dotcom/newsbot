@@ -97,6 +97,8 @@ try:
     from sources import (
         CAMBODIA_EN_CHANNELS,
         CAMBODIA_EN_OUTLETS,
+        CAMBODIA_KH_CHANNELS,
+        CAMBODIA_KH_OUTLETS,
         DEFAULT_CHANNELS,
         FOREIGN_OFFICIAL_DOMAINS,
         GLOSSARY,
@@ -117,6 +119,7 @@ except ImportError:
     TG_PRESET_SEARCHES, GLOSSARY = [], {}
     DEFAULT_CHANNELS = []
     CAMBODIA_EN_OUTLETS, CAMBODIA_EN_CHANNELS = [], []
+    CAMBODIA_KH_OUTLETS, CAMBODIA_KH_CHANNELS = [], []
 try:
     import tg_reader
 except Exception:
@@ -3150,7 +3153,18 @@ def cambodia_en_outlet(it):
     return bool(m and m.group(1).lower() in CAMBODIA_EN_CHANNELS)
 
 
-def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
+def cambodia_kh_outlet(it):
+    """Báo/kênh tiếng Khmer chuyên về Campuchia; chỉ mở cổng từ khóa khi phạm vi chat đã xác nhận."""
+    if it.get("vn") or it.get("lang") != "km":
+        return False
+    dom = str(it.get("domain", "")).lower()
+    if dom and not dom.startswith("en.") and domain_in(dom, CAMBODIA_KH_OUTLETS):
+        return True
+    m = _TG_CHANNEL_RE.match(str(it.get("link") or ""))
+    return bool(m and m.group(1).lower() in CAMBODIA_KH_CHANNELS)
+
+
+def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allow_khmer_outlets=False):
     res = []
     x = kw_expansion(kw)
     en = ", ".join(x["en"])
@@ -3165,6 +3179,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=()):
             text = it["title"] + " " + it["desc"]
             if (item_tier(it) == 1      # nguồn chính thức: không chặn bằng chữ, để AI (ai_relevant) quyết định
                     or (x.get("smart") and cambodia_en_outlet(it))   # báo Anh ngữ chuyên Campuchia: chỉ với từ khóa 'smart' (cụm chủ đề do AI mở rộng), từ khóa thường vẫn phải khớp chữ
+                    or (allow_khmer_outlets and "km" in langs and x.get("smart") and cambodia_kh_outlet(it))
                     or any(keyword_match(v, text) for v in vi_all)
                     or (not it["vn"] and en and keyword_match(en, text))
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))
@@ -3216,9 +3231,13 @@ def chat_subs(c, fetched, now, max_age=None):
     langs = c.get("langs", []) if c["scope"].get("intl", True) else []
     subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True)))
             for t in eff_topics(c) if t in TOPICS]
-    subs += [("k:" + kw, "🔎 " + kw, collect_keyword(kw, fetched, now, "1d", max_age, langs)) for kw in c["keywords"]]
+    subs += [("k:" + kw, "🔎 " + kw,
+              collect_keyword(kw, fetched, now, "1d", max_age, langs,
+                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate"))))
+             for kw in c["keywords"]]
     subs += [("w:" + topic, "👁 " + topic,
-              collect_keyword(topic, fetched, now, "1d", max_age, langs))
+              collect_keyword(topic, fetched, now, "1d", max_age, langs,
+                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate"))))
              for topic in c.get("watch_topics", [])]
     for src in c.get("sources", []):
         if src.get("disabled"):
