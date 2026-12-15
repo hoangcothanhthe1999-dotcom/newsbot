@@ -937,8 +937,10 @@ def mark_ok(url, item_count=None, last_published_item=None):
 
 
 def _is_deliberate_block(err):
-    """Lỗi do nguồn cố ý chặn (403/401/429, robots, chặn bot): giữ cooldown dài 6 giờ."""
+    """Lỗi do nguồn cố ý chặn (403/401/429, robots disallow, chặn bot): giữ cooldown dài 6 giờ."""
     e = str(err).lower()
+    if "không xác minh được" in e:
+        return any(k in e for k in ("403", "401", "429", "bị từ chối", "chặn", "forbidden"))
     return any(k in e for k in ("403", "401", "429", "robots", "bị từ chối", "chặn"))
 
 
@@ -1078,10 +1080,19 @@ _ATTR_RE = re.compile(r'\b(title|aria-label)\s*=\s*["\']([^"\']*)["\']', re.IGNO
 _IMG_ALT_RE = re.compile(r'<img\b[^>]*\balt\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
 
 
+_NON_ARTICLE_ASSET_EXTS = (
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif",
+    ".mp4", ".mp3", ".wav", ".avi", ".mov", ".woff", ".woff2", ".css", ".js", ".zip",
+)
+
+
 def _anchor_label(attrs, inner, full_url):
     """Nhãn của link bài. Ưu tiên chữ trong thẻ; trang chỉ có ảnh (vd CDC: ảnh + tiêu đề Khmer) thì lấy
     alt của ảnh, title/aria-label, cuối cùng là slug đường dẫn tin (chỉ khi đường dẫn có dạng /news/…, /post/…)."""
     best = strip_html(inner)
+    broken_attr = re.match(r'^[^<>"\n]{1,60}">\s*(.+)$', best)
+    if broken_attr:
+        best = broken_attr.group(1).strip()
     if len(compact(best)) >= 12:
         return best
     cands = [best]
@@ -1117,7 +1128,13 @@ def _page_links(text, base_url):
             continue
         if re.search(r"/(tag|tags|category|categories|author|page|search|login|contact|about)(/|$|\?)", full, re.IGNORECASE):
             continue
-        if re.search(r"/(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])(?:/(?:0?[1-9]|[12]\d|3[01]))?/?$", urlparse(full).path):
+        try:
+            parsed_path = urlparse(full).path
+        except ValueError:
+            continue
+        if parsed_path.lower().endswith(_NON_ARTICLE_ASSET_EXTS):
+            continue
+        if re.search(r"/(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])(?:/(?:0?[1-9]|[12]\d|3[01]))?/?$", parsed_path):
             continue
         if full not in links or len(label) > len(links[full]):
             links[full] = label
@@ -4198,6 +4215,15 @@ _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lư
 ai_pipeline.hydrate_ai_cache_from_state(STATE, _relevance_cache, _summary_cache)
 
 
+def _resolve_ai_attempt_provider():
+    """Trả về (provider, is_fallback, ai_used, ai_calls) từ nhật ký gọi AI của luồng hiện tại."""
+    ai_calls = list(getattr(_tls, "ai_attempts", []))
+    successful_calls = [call for call in ai_calls if call.get("ok")]
+    ai_used = successful_calls[-1] if successful_calls else (ai_calls[-1] if ai_calls else {})
+    provider = str(ai_used.get("provider") or "untracked")[:24]
+    return provider, provider in FALLBACK_AI_PROVIDERS, ai_used, ai_calls
+
+
 def _norm_rationale_key(text):
     """Chuẩn hóa lý do của AI để phát hiện trường hợp model dự phòng lặp nguyên văn qua nhiều bài khác nhau."""
     return re.sub(
@@ -4248,11 +4274,7 @@ def ai_relevant(pairs):
         )
         _tls.ai_attempts = []
         raw = gemini(prompt)
-        ai_calls = list(getattr(_tls, "ai_attempts", []))
-        successful_calls = [call for call in ai_calls if call.get("ok")]
-        ai_used = successful_calls[-1] if successful_calls else (ai_calls[-1] if ai_calls else {})
-        provider = str(ai_used.get("provider") or "untracked")[:24]
-        is_fallback = provider in FALLBACK_AI_PROVIDERS
+        provider, is_fallback, ai_used, ai_calls = _resolve_ai_attempt_provider()
         data = ai_json(raw)
         escalate = []
         try:
@@ -4848,6 +4870,85 @@ def _note_dedupe_unavailable(batch):
         trace("ai_dedupe", "skipped", "ai_dedupe_unavailable", _it)
 
 
+_KHMER_DIGITS_MAP = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
+_DEDUPE_STOP_ASCII = frozenset({
+    "cambodia", "cambodian", "cambodias", "thailand", "thai", "kingdom", "news",
+    "daily", "video", "watch", "official", "ministry", "minister", "government",
+    "national", "state", "general", "public", "new", "over", "says", "for",
+    "with", "from", "into", "that", "this", "will", "amid", "after", "near",
+    "more", "on", "in", "of", "to", "by", "at", "as", "and", "the",
+})
+_DEDUPE_CONCEPT_TERMS = {
+    "adb": ("adb", "asian development bank", "ធនាគារអភិវឌ្ឍន៍អាស៊ី", "亚行", "亚洲开发银行"),
+    "world_bank": ("world bank", "ធនាគារពិភពលោក", "世界银行"),
+    "imf": ("imf", "international monetary fund", "មូលនិធិរូបិយវត្ថុ", "国际货币基金"),
+    "un": ("un women", "unesco", "unclos", "undp", "uncdf", "unicef", "united nations", "អង្គការសហប្រជាជាតិ", "យូណេស្កូ", "ស្ត្រី"),
+    "water_infra": ("clean water", "water supply", "piped water", "wastewater", "irrigation", "ទឹកស្អាត", "ផ្គត់ផ្គង់ទឹក"),
+    "road48": ("road 48", "national road 48", "nr48", "ផ្លូវជាតិលេខ៤៨", "ផ្លូវជាតិលេខ ៤៨", "ផ្លូវជាតិលេខ48", "48号公路"),
+    "road4_kampot": ("kampot", "កំពត", "贡不"),
+    "kr_bridge": ("friendship bridge", "arey ksat", "ស្ពានមិត្តភាព", "អរិយក្សត្រ", "ស្ពានផ្សាររាត្រី", "友谊大桥"),
+    "korea": ("korea", "korean", "seoul", "កូរ៉េ", "韩国", "เกาหลี"),
+    "china": ("china", "chinese", "beijing", "ចិន", "中国", "จีน"),
+    "laos": ("laos", "lao", "vientiane", "ឡាវ", "老挝", "ลาว"),
+    "vietnam": ("vietnam", "vietnamese", "hanoi", "ho chi minh", "វៀតណាម", "越南", "เวียดนาม"),
+    "belarus": ("belarus", "minsk", "បេឡារុស", "白俄罗斯"),
+    "japan": ("japan", "japanese", "tokyo", "ជប៉ុន", "日本", "ญี่ปุ่น"),
+    "us": ("united states", "u.s.", "american", "washington", "អាមេរិក", "អាម៉េរិក", "សហរដ្ឋអាមេរិក", "美国", "สหรัฐ"),
+    "australia": ("australia", "australian", "canberra", "អូស្ត្រាលី", "澳大利亚"),
+    "indonesia": ("indonesia", "indonesian", "jakarta", "ឥណ្ឌូនេស៊ី", "印尼"),
+    "malaysia": ("malaysia", "malaysian", "ម៉ាឡេស៊ី", "马来西亚"),
+    "scam": ("scam", "scams", "cybercrime", "fraud", "trafficking", "ឆបោក", "ស្កេម", "អនឡាញ", "ជួញដូរមនុស្ស", "电诈", "诈骗", "สแกม"),
+    "demining": ("cmac", "cmaa", "mine", "mines", "landmine", "demining", "ottawa", "មីន", "បោសសម្អាតមីន", "排雷", "ทุ่นระเบิด"),
+    "border": ("border", "ceasefire", "displaced", "displacement", "chouk chey", "prey chan", "ព្រំដែន", "បទឈប់បាញ់", "ឈ្លានពាន", "ភៀសសឹក", "边境", "ชายแดน"),
+    "trade_gi": ("aeon", "geographical indication", "ម៉ាកសម្គាល់ភូមិសាស្ត្រ", "collective mark"),
+    "overload_truck": ("overload", "overloaded", "លើសទម្ងន់", "ដឹកជញ្ជូនលើស", "超载"),
+    "hun_manet": ("hun manet", "ហ៊ុន ម៉ាណែត", "洪玛奈", "ฮุน มาเนต"),
+    "hun_sen": ("hun sen", "ហ៊ុន សែន", "洪森", "ฮุน เซน"),
+    "ambassador": ("ambassador", "credentials", "ឯកអគ្គរដ្ឋទូត", "អគ្គរដ្ឋទូត", "大使"),
+    "dpm_leadership": (
+        "sar sokha", "sok soken", "sun chanthol", "dith tina", "tea seiha", "chhay rithisen",
+        "វង្សី វិស្សុត", "ស សុខា", "សុខ សូកេន", "ស៊ុន ចាន់ថុល", "ឌិត ទីណា", "ទៀ សីហា", "ឆាយ ឫទ្ធិសែន",
+    ),
+}
+_GENERIC_KHMER_RE = re.compile(r"កម្ពុជា|រាជរដ្ឋាភិបាល|ព័ត៌មានជាតិ|លោក|ឯកឧត្តម|ឯកឧត្ដម")
+
+
+def _dedupe_concepts(text):
+    """Trích xuất các nhóm thực thể/chủ đề chuẩn hóa đa ngôn ngữ để đối chiếu độ khớp sự kiện."""
+    norm_text = str(text or "").translate(_KHMER_DIGITS_MAP)
+    concepts = {key for key, terms in _DEDUPE_CONCEPT_TERMS.items() if any_match_ml(terms, norm_text)}
+    if re.search(r"(?:national\s+road\s*4|ផ្លូវជាតិលេខ\s*4)(?!\d)", norm_text, re.IGNORECASE):
+        concepts.add("road4_kampot")
+    return concepts
+
+
+def _dedupe_specific_tokens(text):
+    """Trích xuất token chữ Latin/số (>=2 ký tự, bỏ từ chung) và cụm chữ Hán để kiểm tra chồng khớp."""
+    norm_text = str(text or "").translate(_KHMER_DIGITS_MAP).casefold()
+    latin = {w for w in re.findall(r"[a-z0-9]{2,}", norm_text) if w not in _DEDUPE_STOP_ASCII}
+    cjk = set(re.findall(r"[\u4e00-\u9fff]{2,}", norm_text))
+    return latin | cjk
+
+
+def _dedupe_match_plausible(item, target_title, target_desc="", *, is_fallback=False, repeated_ref=False):
+    """Kiểm tra khớp trùng sự kiện có hợp lý không để chặn ảo giác gán nhầm 'of' khác hẳn chủ đề."""
+    cand_text = f"{item.get('title', '')} {str(item.get('desc') or '')[:240]}"
+    tgt_text = f"{target_title} {str(target_desc or '')[:240]}"
+    cand_concepts = _dedupe_concepts(cand_text)
+    tgt_concepts = _dedupe_concepts(tgt_text)
+    if cand_concepts & tgt_concepts:
+        return True
+    if _dedupe_specific_tokens(cand_text) & _dedupe_specific_tokens(tgt_text):
+        return True
+    cand_k = title_tokens(_GENERIC_KHMER_RE.sub(" ", str(cand_text).translate(_KHMER_DIGITS_MAP)))
+    tgt_k = title_tokens(_GENERIC_KHMER_RE.sub(" ", str(tgt_text).translate(_KHMER_DIGITS_MAP)))
+    if cand_k and tgt_k and (len(cand_k & tgt_k) / len(cand_k | tgt_k)) >= 0.18:
+        return True
+    if cand_concepts and tgt_concepts:
+        return False
+    return not (repeated_ref or is_fallback or is_priority_economic_item(item) or has_protected_news_signal(item))
+
+
 def ai_dedupe(entries, sent_titles):
     """AI loại tin TRÙNG SỰ KIỆN (khác báo, khác tiêu đề nhưng cùng 1 chuyện, không có gì mới).
     entries = [(item, tags)] đã sắp xếp cũ -> mới. sent_titles = tiêu đề đã gửi gần đây."""
@@ -4859,9 +4960,9 @@ def ai_dedupe(entries, sent_titles):
         return [], []
     kept, dropped = [], []
     dup_of = {}   # id tin bị loại -> tiêu đề tin mà AI cho là trùng (ghi sổ quyết định để truy vết)
-    prev = list(sent_titles[-50:])
-    batch_size = ai_fallback_batch_size(30)
-    history_limit = 24 if batch_size < 30 else 60
+    prev = list(sent_titles[-40:])
+    batch_size = ai_fallback_batch_size(15)
+    history_limit = 20 if batch_size < 15 else 40
     for i in range(0, len(entries), batch_size):
         chunk = entries[i:i + batch_size]
         a_list = prev[-history_limit:]
@@ -4873,8 +4974,11 @@ def ai_dedupe(entries, sent_titles):
         )
         prompt = ai_pipeline.build_dedupe_prompt(a, b)
         decisions = None
+        is_fallback = False
         for _attempt in range(2):
+            _tls.ai_attempts = []
             data = ai_json(gemini(prompt))
+            _, is_fallback, _, _ = _resolve_ai_attempt_provider()
             if not isinstance(data, list):
                 continue
             candidate = {}
@@ -4909,14 +5013,36 @@ def ai_dedupe(entries, sent_titles):
             _note_dedupe_unavailable(chunk)
             continue
 
+        ref_counts = {}
+        for is_duplicate, ref_kind, ref_index in decisions.values():
+            if is_duplicate:
+                ref_counts[(ref_kind, ref_index)] = ref_counts.get((ref_kind, ref_index), 0) + 1
+
         for n, (it, tags) in enumerate(chunk, 1):
             is_duplicate, ref_kind, ref_index = decisions[n]
             if is_duplicate:
                 if ref_kind == "A":
-                    dup_of[it["id"]] = a_list[ref_index - 1]
+                    target_title = a_list[ref_index - 1]
+                    target_desc = ""
                 else:
                     keeper_item = chunk[ref_index - 1][0]
-                    dup_of[it["id"]] = keeper_item["title"]
+                    target_title = keeper_item["title"]
+                    target_desc = str(keeper_item.get("desc") or "")
+                repeated_ref = ref_counts.get((ref_kind, ref_index), 0) >= 2
+                if not _dedupe_match_plausible(
+                    it,
+                    target_title,
+                    target_desc,
+                    is_fallback=is_fallback,
+                    repeated_ref=repeated_ref,
+                ):
+                    trace("ai_dedupe", "skipped", "implausible_duplicate_ref", it, of=str(target_title)[:120])
+                    kept.append((it, tags))
+                    prev.append(it["title"])
+                    continue
+                dup_of[it["id"]] = target_title
+                if ref_kind == "B":
+                    keeper_item = chunk[ref_index - 1][0]
                     merged = keeper_item.setdefault("_merged_sources", [])
                     src_name = str(it.get("source") or "").strip()
                     if (
