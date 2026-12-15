@@ -3915,8 +3915,34 @@ def _cerebras_call(prompt):
     )
 
 
+def _try_gemini_provider(prompt):
+    if not (GEMINI_KEY and time.time() >= AI["disabled_until"] and time.time() >= _gem_cool[0]):
+        return None
+    wait = _ai_last[0] + AI_GAP - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    _ai_last[0] = time.time()
+    out = ai_track("gemini", _gemini_call, prompt)
+    if not out and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY):
+        _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
+    return out or None
+
+
+def _try_fallback_providers(prompt):
+    out = None
+    if GROQ_KEY:
+        out = ai_track("groq", _groq_call, prompt)
+    if not out and CEREBRAS_KEY:
+        out = ai_track("cerebras", _cerebras_call, prompt)
+    if not out and OPENROUTER_KEY:
+        out = ai_track("openrouter", _openrouter_call, prompt)
+    if not out and CF_KEY:
+        out = ai_track("cloudflare", _cf_call, prompt)
+    return out or None
+
+
 def gemini(prompt):
-    """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare."""
+    """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare (hoặc ngược lại khi prefer_fallback)."""
     if not GEMINI_KEY and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
         return None
     if not getattr(_tls, "urgent", False):
@@ -3924,25 +3950,9 @@ def gemini(prompt):
         while _urgent[0] > 0 and time.time() - t0 < 120:   # nhường cho thao tác người dùng
             time.sleep(0.3)
     with _ai_lock:
-        out = None
-        if GEMINI_KEY and time.time() >= AI["disabled_until"] and time.time() >= _gem_cool[0]:
-            wait = _ai_last[0] + AI_GAP - time.time()
-            if wait > 0:
-                time.sleep(wait)
-            _ai_last[0] = time.time()
-            out = ai_track("gemini", _gemini_call, prompt)
-            if not out and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY):
-                _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
-        # Rỗng cũng coi là thất bại (trước 24/11: chuỗi rỗng chặn các tầng sau)
-        if not out and GROQ_KEY:
-            out = ai_track("groq", _groq_call, prompt)
-        if not out and CEREBRAS_KEY:
-            out = ai_track("cerebras", _cerebras_call, prompt)
-        if not out and OPENROUTER_KEY:
-            out = ai_track("openrouter", _openrouter_call, prompt)
-        if not out and CF_KEY:
-            out = ai_track("cloudflare", _cf_call, prompt)
-        return out or None
+        if getattr(_tls, "prefer_fallback", False):
+            return _try_fallback_providers(prompt) or _try_gemini_provider(prompt)
+        return _try_gemini_provider(prompt) or _try_fallback_providers(prompt)
 
 
 # Danh sách model tự cập nhật: Google hay ngừng model cũ ("no longer available") -> bot tự đọc gợi ý trong
@@ -4275,7 +4285,11 @@ def translate_titles(items):
             + 'Chỉ trả JSON dạng [{"i":1,"title_vi":"tiêu đề tiếng Việt"}, ...].\n\n'
             + "\n\n".join(rows)
         )
-        data = ai_json(gemini(prompt))
+        _tls.prefer_fallback = True
+        try:
+            data = ai_json(gemini(prompt))
+        finally:
+            _tls.prefer_fallback = False
         if not isinstance(data, list):
             log.warning("Dịch tiêu đề: AI không trả danh sách JSON hợp lệ cho %d mục (lượt %d).",
                         len(chunk), attempt + 1)
