@@ -67,6 +67,22 @@ def test_send_returns_last_result_when_all_parts_ok(monkeypatch):
     assert bot.send("1", "x") == {"message_id": 2}
 
 
+def test_send_retries_only_failed_later_part_after_part_1_sent(monkeypatch):
+    monkeypatch.setattr(bot, "split_message", lambda text: ["p1", "p2"])
+    monkeypatch.setattr(bot, "_last_tg_error", [None], raising=False)
+    monkeypatch.setattr(bot.time, "sleep", lambda *_: None)
+    calls = []
+    results = iter([{"message_id": 1}, None, {"message_id": 2}])
+
+    def fake_tg(method, **kwargs):
+        calls.append(kwargs.get("text"))
+        return next(results)
+
+    monkeypatch.setattr(bot, "tg", fake_tg)
+    assert bot.send("1", "x") == {"message_id": 2}
+    assert calls == ["p1", "p2", "p2"]
+
+
 def test_deliver_overflow_failure_only_retries_failed_batch(monkeypatch):
     monkeypatch.setattr(bot, "trace", lambda *a, **k: None)
     monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: "T" + it["id"] + "x" * 1500)

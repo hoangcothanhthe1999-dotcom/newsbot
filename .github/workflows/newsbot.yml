@@ -156,6 +156,7 @@ jobs:
           RUN_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}
           CHECK_INTERVAL: "60"
           END_TIME_VN: ${{ github.event_name == 'schedule' && '16:15' || '' }}
+          NIGHT_START_VN: ${{ github.event_name == 'schedule' && '20:00' || '' }}
           MAX_AGE_HOURS: "24"
           GDELT_MAX_AGE_HOURS: "24"
           FETCH_FULLTEXT: "1"       # Mở đọc toàn văn bài báo để tóm tắt chính xác và xác định thời điểm sự kiện
