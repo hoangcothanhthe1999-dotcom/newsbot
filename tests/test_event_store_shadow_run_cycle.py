@@ -101,6 +101,7 @@ class Run:
             self.deliver_calls.append((str(cid), [it["id"] for it, _ in entries]))
             return real_deliver(cid, cs, c, entries, now, **kwargs)
 
+        monkeypatch.setattr(bot, "PUBLISHER_TIME_ENABLED", 0)
         monkeypatch.setattr(bot, "shadow_observe", observe)
         monkeypatch.setattr(bot, "filter_new", filter_new)
         monkeypatch.setattr(bot, "deliver", deliver)
