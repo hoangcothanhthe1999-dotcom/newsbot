@@ -165,7 +165,8 @@ jobs:
           NIGHT_START_VN: ${{ github.event_name == 'schedule' && '20:00' || '' }}
           MAX_AGE_HOURS: "24"
           GDELT_MAX_AGE_HOURS: "24"
-          FETCH_FULLTEXT: "1"       # Mở đọc toàn văn bài báo để tóm tắt chính xác và xác định thời điểm sự kiện
+          FETCH_FULLTEXT: "1"       # Mở đọc toàn văn bài báo để tóm tắt chính xác
+          EVENT_TIME: "0"           # Tắt hỏi AI thời điểm sự kiện vì format Telegram hiện tại không hiển thị dòng 📅
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}
           APPS_PROXY_KEY: ${{ secrets.APPS_PROXY_KEY }}
           STATE_FILE: ${{ github.workspace }}/.newsbot-state/runtime-state/state.json
