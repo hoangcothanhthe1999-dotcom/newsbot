@@ -5597,6 +5597,12 @@ NOTIFY_NAMES = {"all": "🔔 Chuông: mọi tin", "hot": "🔔 Chuông: chỉ ti
 
 
 
+def _is_primary_news_chat(cid):
+    """True nếu cid là chat chủ bot hoặc nhóm nhận tin chính NEWS_CHAT_ID."""
+    s = str(cid)
+    return s == str(_owner_target()) or (bool(NEWS_CHAT_ID) and s == str(NEWS_CHAT_ID))
+
+
 def apply_cambodia_preset(cid):
     """Bật bộ chủ đề Campuchia; ưu tiên Khmer > Anh > Thái > Trung > Việt, không dùng báo chí Việt Nam."""
     c = chat_state(cid)
@@ -5608,6 +5614,8 @@ def apply_cambodia_preset(cid):
                 c["langs"].append(l)
         c["lang_order"] = ["km", "en", "th", "zh", "vi"]
         c["scope"].update(vn=True, intl=True)
+        if _is_primary_news_chat(cid) and "khmer_keyword_gate" not in c:
+            c["khmer_keyword_gate"] = True
         # Giữ nguyên trạng thái /tat; không tự bật lại bot khi bổ sung preset.
         save_state()
     WAKE.set()
@@ -5632,6 +5640,7 @@ def ensure_cambodia_preset(cid=None):
             "campuchia" not in c["topics"]
             or any(lang not in c["langs"] for lang in required_langs)
             or c.get("lang_order") != required_order
+            or (_is_primary_news_chat(chat_id) and "khmer_keyword_gate" not in c)
         )
         if preset_missing:
             apply_cambodia_preset(chat_id)

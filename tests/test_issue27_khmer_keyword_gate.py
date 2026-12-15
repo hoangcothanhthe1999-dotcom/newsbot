@@ -100,3 +100,13 @@ def test_khmer_outlet_never_bypasses_for_plain_keyword(bot_mod):
         "https://www.kampucheathmey.com/local-news/1",
     )
     assert bot_mod.collect_keyword(kw, {"src:kt": [kt_item]}, now, langs=("km",), allow_khmer_outlets=True) == []
+
+
+def test_ensure_cambodia_preset_enables_khmer_gate_only_for_owner_or_main_group(bot_mod, monkeypatch):
+    monkeypatch.setattr(bot_mod, "NEWS_CHAT_ID", "-100999")
+    bot_mod.STATE["owner"] = "111"
+    owner_c = bot_mod.chat_state("111")
+    other_c = bot_mod.chat_state("222")
+    bot_mod.ensure_cambodia_preset()
+    assert owner_c.get("khmer_keyword_gate") is True
+    assert not other_c.get("khmer_keyword_gate")
