@@ -164,3 +164,54 @@ def test_git_simulation_two_consecutive_syncs_and_concurrent_other_file_preserve
     subprocess.run(["git", "clone", "-q", str(bare), str(verify)], check=True)
     assert (verify / "DOI_CHIEU_TIN_HANG_NGAY.md").read_text(encoding="utf-8") == "v2\n"
     assert json.loads((verify / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 99
+
+
+def test_git_simulation_inherits_checkout_includeif_credentials_into_sync_repo(tmp_path: Path):
+    """Tái hiện cơ chế actions/checkout@v7: credentials nằm ở file ngoài qua includeIf.gitdir:.newsbot-state/.git.path.
+    SYNC_REPO sau cp -a phải nạp được file credentials đó mà không chạm vào .newsbot-state/runtime-state/state.json.
+    """
+    bash_bin = _find_bash()
+    bare, work, _peer, runner_temp = _init_bare_and_clones(tmp_path)
+
+    state_repo = work / ".newsbot-state"
+    cred_file = runner_temp / "git-credentials-test.config"
+    # Giả lập credentials/config chỉ nạp được khi includeIf khớp: đổi remote origin của .newsbot-state
+    # sang URL không tồn tại và chỉ cho phép phân giải về bare repo thông qua file ngoài cred_file.
+    cred_file.write_text(
+        f'[url "{bare.as_posix()}"]\n\tinsteadOf = https://blocked-auth-test.invalid/newsbot-ops\n',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "-C", str(state_repo), "remote", "set-url", "origin", "https://blocked-auth-test.invalid/newsbot-ops"],
+        check=True,
+    )
+    git_dir = (state_repo / ".git").as_posix()
+    subprocess.run(
+        ["git", "-C", str(state_repo), "config", "--local", f"includeIf.gitdir:{git_dir}.path", cred_file.as_posix()],
+        check=True,
+    )
+
+    run_bot_script = _extract_step_run("Chạy bot")
+    sync_fn_block = run_bot_script.split("(\n  SLEEP_PID")[0]
+    state_file = state_repo / "runtime-state" / "state.json"
+    orig_head = subprocess.check_output(["git", "-C", str(state_repo), "rev-parse", "HEAD"], text=True).strip()
+
+    env = os.environ.copy()
+    env["RUNNER_TEMP"] = runner_temp.as_posix()
+    env["STATE_FILE"] = state_file.as_posix()
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
+
+    state_file.write_text(_valid_state(42), encoding="utf-8")
+    subprocess.run(
+        [bash_bin, "-euo", "pipefail", "-c", f"{sync_fn_block}\nsync_state_once"],
+        cwd=work,
+        env=env,
+        check=True,
+    )
+    assert subprocess.check_output(["git", "-C", str(state_repo), "rev-parse", "HEAD"], text=True).strip() == orig_head
+    assert json.loads(state_file.read_text(encoding="utf-8"))["offset"] == 42
+
+    verify = tmp_path / "verify_cred"
+    subprocess.run(["git", "clone", "-q", str(bare), str(verify)], check=True)
+    assert json.loads((verify / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 42
+

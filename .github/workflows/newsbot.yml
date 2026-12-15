@@ -164,6 +164,13 @@ jobs:
               cp -a .newsbot-state "$SYNC_REPO" || return 1
               git -C "$SYNC_REPO" config user.name "newsbot"
               git -C "$SYNC_REPO" config user.email "newsbot@users.noreply.github.com"
+              while IFS= read -r cred_path; do
+                if [ -n "$cred_path" ] && [ -f "$cred_path" ]; then
+                  if ! git -C "$SYNC_REPO" config --local --get-all include.path 2>/dev/null | grep -qxF "$cred_path"; then
+                    git -C "$SYNC_REPO" config --local --add include.path "$cred_path"
+                  fi
+                fi
+              done < <(git -C "$SYNC_REPO" config --local --get-regexp '^includeif\..*\.path$' 2>/dev/null | sed 's/^[^ ]* //')
             fi
             for i in 1 2 3; do
               if git -C "$SYNC_REPO" fetch origin main && git -C "$SYNC_REPO" reset --hard origin/main; then
