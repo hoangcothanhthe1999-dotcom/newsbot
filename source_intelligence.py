@@ -166,6 +166,27 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
         {"source_id": "tgch:kiripostkhmer", "method": "telegram_web", "trust": "press", "note": "Kiripost Khmer Telegram"},
         {"source_id": "gnews:site:kiripost.com", "method": "search_fallback", "trust": "press", "note": "Google News domain query"},
     ],
+    "src:https://immigration.gov.kh/": [
+        {"source_id": "tgch:GDIOfficial", "method": "telegram_web", "trust": "official", "note": "Official GDI Telegram channel"},
+        {"source_id": "gnews:site:immigration.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://mptc.gov.kh/": [
+        {"source_id": "tgch:mptcgovkh", "method": "telegram_web", "trust": "official", "note": "Official MPTC Telegram channel"},
+        {"source_id": "gnews:site:mptc.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://www.mpwt.gov.kh/": [
+        {"source_id": "tgch:mpwtnews", "method": "telegram_web", "trust": "press", "note": "MPWT news Telegram channel"},
+        {"source_id": "gnews:site:mpwt.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://www.senate.gov.kh/": [
+        {"source_id": "gnews:site:senate.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://misti.gov.kh/": [
+        {"source_id": "gnews:site:misti.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://kh.usembassy.gov/": [
+        {"source_id": "gnews:site:kh.usembassy.gov", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
 }
 
 # Topic coverage definitions for evaluating source coverage gaps.
