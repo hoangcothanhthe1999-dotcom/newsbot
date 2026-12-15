@@ -12,19 +12,32 @@ log = logging.getLogger("newsbot")
 YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 
 YOUTUBE_NEWS_CHANNELS: tuple[dict, ...] = (
-    # Cơ quan đầu não & lãnh đạo cấp cao Campuchia
+    # Lãnh đạo cấp cao, Người phát ngôn & Quốc hội Campuchia
     {"handle": "@Dr.Hunmanetofcambodia", "name": "Samdech Thipadei Hun Manet", "official": True, "lang": "km"},
     {"handle": "@hunsencambodia", "name": "Samdech Hun Sen", "official": True, "lang": "km"},
-    {"handle": "@informationcambodia", "name": "Ministry of Information Cambodia", "official": True, "lang": "km"},
+    {"handle": "@cambodiaroyalgovernmentspo2555", "name": "RGC Spokesperson Unit", "official": True, "lang": "km"},
+    {"handle": "@SenateCambodia", "name": "Senate of Cambodia", "official": True, "lang": "km"},
+    {"handle": "@NationalAssemblyOfCambodia", "name": "National Assembly of Cambodia", "official": True, "lang": "km"},
+    # Quốc phòng, Nội vụ, Ngoại giao & Thông tin Campuchia
+    {"handle": "@modgovkhm", "name": "Ministry of National Defence Cambodia", "official": True, "lang": "km"},
+    {"handle": "@moi_news", "name": "Ministry of Interior Cambodia", "official": True, "lang": "km"},
     {"handle": "@mfaiccambodia769", "name": "MFAIC Cambodia", "official": True, "lang": "km"},
+    {"handle": "@informationcambodia", "name": "Ministry of Information Cambodia", "official": True, "lang": "km"},
+    # Kinh tế, Tài chính, Hải quan, Ngân hàng, Đầu tư & Thương mại Campuchia
+    {"handle": "@mef_cambodia", "name": "MEF Cambodia", "official": True, "lang": "km"},
+    {"handle": "@cambodiacustoms", "name": "GDCE Cambodia", "official": True, "lang": "km"},
     {"handle": "@nationalbankofcambodia3967", "name": "National Bank of Cambodia", "official": True, "lang": "km"},
+    {"handle": "@cdc.cambodia", "name": "CDC Cambodia", "official": True, "lang": "km"},
+    {"handle": "@MinistryofCommerceCambodia", "name": "Ministry of Commerce Cambodia", "official": True, "lang": "km"},
+    # Đài Quốc gia & Báo lớn Campuchia
     {"handle": "@tvkcambodia", "name": "TVK Cambodia", "official": True, "lang": "km"},
-    # Báo / đài lớn Campuchia
     {"handle": "@freshnewsvideo", "name": "Fresh News", "official": False, "lang": "km"},
     {"handle": "@btvnewstv", "name": "BTV News Cambodia", "official": False, "lang": "km"},
     {"handle": "@ThmeyThmeyMedia", "name": "ThmeyThmey Media", "official": False, "lang": "km"},
     {"handle": "@cnctvcambodia", "name": "CNC TV Cambodia", "official": False, "lang": "km"},
-    # Đài công lập / nhà nước Thái Lan (tiếng Anh)
+    # Cơ quan & Đài Thái Lan (Quân đội, Ngoại giao, Truyền thông nhà nước)
+    {"handle": "@royalthaiarmyRTA", "name": "Royal Thai Army", "official": True, "lang": "th"},
+    {"handle": "@MFAThailandChannel", "name": "MFA Thailand", "official": True, "lang": "th"},
     {"handle": "@NBTWorldOfficial", "name": "NBT World", "official": True, "lang": "en"},
     {"handle": "@ThaiPBSWorld", "name": "Thai PBS World", "official": False, "lang": "en"},
 )
