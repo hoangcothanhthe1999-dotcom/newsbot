@@ -750,6 +750,28 @@ def strip_html(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+_ANCHOR_TAG_RE = re.compile(r"<a\b[^>]*\bhref\s*=\s*([\"'])(.*?)\1[^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL)
+
+
+def html_to_plain_preserving_links(s):
+    """Chuyển HTML sang văn bản thuần nhưng giữ nguyên URL trong thẻ <a href=...> và xuống dòng."""
+    def _repl_anchor(m):
+        href = html.unescape(m.group(2) or "").strip()
+        inner = html.unescape(re.sub(r"<[^>]+>", "", m.group(3) or "")).strip()
+        if not href:
+            return inner
+        if not inner or href in inner:
+            return href if not inner else inner
+        return f"{inner} ({href})"
+
+    text = _ANCHOR_TAG_RE.sub(_repl_anchor, s or "")
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 def unaccent(s):
     s = unicodedata.normalize("NFD", s).replace("đ", "d").replace("Đ", "D")
     return unicodedata.normalize("NFC", "".join(ch for ch in s if unicodedata.category(ch) != "Mn"))
@@ -5055,9 +5077,17 @@ def split_message(text, limit=3800):
         if len(cur) + len(line) + 1 > limit and cur:
             parts.append(cur)
             cur = ""
-        while len(line) > limit:
-            parts.append(strip_html(line[:limit]))
-            line = line[limit:]
+        if len(line) > limit:
+            plain_line = html_to_plain_preserving_links(line)
+            while len(plain_line) > limit:
+                cut = plain_line.rfind(" ", 0, limit + 1)
+                if cut <= limit // 2:
+                    cut = limit
+                chunk = plain_line[:cut].rstrip()
+                if chunk:
+                    parts.append(chunk)
+                plain_line = plain_line[cut:].lstrip()
+            line = plain_line
         cur += line + "\n"
     if cur.strip():
         parts.append(cur)
@@ -5080,7 +5110,15 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
         res = tg("sendMessage", **params)
         if res is None and _last_tg_error[0] and "parse entities" in _last_tg_error[0]:
             params.pop("parse_mode")
-            params["text"] = html.unescape(strip_html(part))[:4096]   # gửi lại dạng chữ thường
+            plain = html_to_plain_preserving_links(part)
+            if len(plain) > 4096:
+                urls = re.findall(r"https?://\S+", plain)
+                tail = ("\n" + "\n".join(dict.fromkeys(urls))) if urls else ""
+                if tail and len(tail) < 4096:
+                    plain = plain[: 4096 - len(tail)].rstrip() + tail
+                else:
+                    plain = plain[:4096]
+            params["text"] = plain   # gửi lại dạng chữ thường nhưng giữ nguyên link gốc
             res = tg("sendMessage", **params)
         if not res:
             all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
