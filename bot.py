@@ -6242,6 +6242,8 @@ def filter_new(cs, c, entries, now):
     if restored:
         log.info("Chat %s: khôi phục %d tin trùng vì bản được giữ bị loại lạc đề.", cs.get("_id", "?"), restored)
     # Hàng đợi chỉ chứa tin AI chưa chấm được; không tự gửi khi chưa có kết luận.
+    evicted_ids = set()
+    evicted_traces = []
     with state_lock:
         review_queue = cs.setdefault("ai_review", {})
         review_ids = set()
@@ -6261,7 +6263,17 @@ def filter_new(cs, c, entries, now):
                         else 0
                     ),
                 )
-                review_queue.pop(oldest, None)
+                evicted = review_queue.pop(oldest, None)
+                cs.setdefault("sent", {}).pop(oldest, None)
+                evicted_ids.add(str(oldest))
+                log.warning(
+                    "Chat %s: hàng đợi ai_review đầy (%d), đẩy %s khỏi hàng đợi và bỏ khỏi sent để xét lại.",
+                    cs.get("_id", "?"),
+                    AI_REVIEW_QUEUE_MAX,
+                    oldest,
+                )
+                if isinstance(evicted, dict) and isinstance(evicted.get("item"), dict):
+                    evicted_traces.append(evicted["item"])
             old_record = review_queue.get(item_id, {})
             old_queued_at = old_record.get("queued_at") if isinstance(old_record, dict) else None
             old_attempts = old_record.get("attempts", 0) if isinstance(old_record, dict) else 0
@@ -6283,6 +6295,8 @@ def filter_new(cs, c, entries, now):
         for item_id in input_ids - review_ids:
             if item_id:
                 review_queue.pop(item_id, None)
+    for evicted_item in evicted_traces:
+        trace("ai_review", "dropped", "ai_review_queue_full_evicted", evicted_item, chat=str(cs.get("_id", "")))
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
     out, dups = ai_dedupe(out, recent_titles(cs))
@@ -6305,7 +6319,8 @@ def filter_new(cs, c, entries, now):
                 }
     with state_lock:
         for it in dropped + dups:
-            cs["sent"][it["id"]] = now
+            if str(it.get("id") or "") not in evicted_ids:
+                cs["sent"][it["id"]] = now
         log_dropped(cs, dropped, "lạc đề")
         log_dropped(cs, dups, "trùng sự kiện")
         log_dropped(cs, same, "trùng tiêu đề")
