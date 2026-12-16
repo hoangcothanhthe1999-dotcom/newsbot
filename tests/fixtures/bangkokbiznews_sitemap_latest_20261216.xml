@@ -1,0 +1,29 @@
+<?xml version = "1.0" encoding = "UTF-8" ?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
+  <url><loc>https://www.bangkokbiznews.com</loc><lastmod>2026-12-16</lastmod><changefreq>always</changefreq><priority>1</priority></url>
+  <url><loc>https://www.bangkokbiznews.com/category/news</loc><changefreq>hourly</changefreq><priority>0.9</priority></url>
+  <url>
+    <loc>https://www.bangkokbiznews.com/news/news-update/1265070</loc><lastmod>2026-12-16</lastmod><priority>0.8</priority>
+    <news:news>
+      <news:publication><news:name>Bangkokbiznews</news:name><news:language>th</news:language></news:publication>
+      <news:publication_date>2026-12-16T19:12:00+07:00</news:publication_date>
+      <news:title><![CDATA[ไขปมค่าจ้าง รปภ. ประกันสังคม ตั้งไว้ 24,600 บาท เปิดไส้ในต้นทุนจริง]]></news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.bangkokbiznews.com/news/royal/1265068</loc><lastmod>2026-12-16</lastmod><priority>0.8</priority>
+    <news:news>
+      <news:publication><news:name>Bangkokbiznews</news:name><news:language>th</news:language></news:publication>
+      <news:publication_date>2026-12-16T18:51:00+07:00</news:publication_date>
+      <news:title><![CDATA[ในหลวง-พระราชินี เสด็จฯ ไปในการพระราชพิธีถวายพระเพลิงพระบรมศพ ‘สมเด็จพระพันปีหลวง’]]></news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.bangkokbiznews.com/news/news-update/1265066</loc><lastmod>2026-12-16</lastmod><priority>0.8</priority>
+    <news:news>
+      <news:publication><news:name>Bangkokbiznews</news:name><news:language>th</news:language></news:publication>
+      <news:publication_date>2026-12-16T18:32:00+07:00</news:publication_date>
+      <news:title><![CDATA[กทม. เปิดลานคนเมือง ให้ประชาชนวางดอกไม้จันทน์ถวายความอาลัย]]></news:title>
+    </news:news>
+  </url>
+</urlset>
