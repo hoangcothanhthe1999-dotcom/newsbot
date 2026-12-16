@@ -269,7 +269,7 @@ LANG_SOURCES = {
         {"name": "Khaosod", "url": "https://www.khaosod.co.th/"},
         {"name": "Manager Online (MGR)", "url": "https://mgronline.com/"},
         {"name": "Naewna", "url": "https://www.naewna.com/"},
-        {"name": "Krungthep Turakij", "url": "https://www.bangkokbiznews.com/"},
+        {"name": "Krungthep Turakij", "url": "https://www.bangkokbiznews.com/sitemap/latest"},
         {"name": "The Standard", "url": "https://thestandard.co/"},
         {"name": "Bangkok Post", "url": "https://www.bangkokpost.com/"},
         {"name": "The Nation", "url": "https://www.nationthailand.com/"},

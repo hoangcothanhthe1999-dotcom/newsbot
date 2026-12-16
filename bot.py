@@ -32,6 +32,7 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import ai_pipeline
+import bangkokbiznews_sitemap
 import collectors
 import comtrade_stats
 import dynamic_watchlist
@@ -1689,6 +1690,19 @@ def fetch_source(home, name="", allow_fallback=True):
             items = comtrade_stats.fetch_items(robots_get, url=home, source_name=name or "UN Comtrade (Campuchia)")
             for it in items:
                 stamp_feed_time(it, key, it.get("published_raw"), None, time.time())
+            mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
+            stat_src(key, items=items)
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
+    if bangkokbiznews_sitemap.is_news_sitemap(home):
+        # trang chủ trả 403; news sitemap khai trong robots.txt có tiêu đề + giờ đăng chính xác
+        try:
+            items = bangkokbiznews_sitemap.fetch_items(robots_get, url=home, source_name=name or "Krungthep Turakij")
             mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
             stat_src(key, items=items)
         except Exception as e:
