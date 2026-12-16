@@ -138,10 +138,14 @@ def test_no_owner_claim_on_actions(bot, monkeypatch):
 
 
 def test_owner_claim_still_works_locally(bot, monkeypatch):
+    """Chạy local: chỉ /start trong chat riêng (claim=True) mới nhận quyền chủ; tin nhắn khác không tự nhận."""
     bot.STATE["owner"] = None
     monkeypatch.setattr(bot, "IS_ACTIONS", False)
     monkeypatch.setattr(bot, "ALLOWED_USERS", set())
-    assert bot.allowed(333) is True
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    assert bot.allowed(333) is False
+    assert bot.STATE["owner"] is None
+    assert bot.allowed(333, claim=True) is True
     assert bot.STATE["owner"] == "333"
 
 

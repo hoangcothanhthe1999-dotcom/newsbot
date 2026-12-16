@@ -114,7 +114,9 @@ def make_item(bot, iid, title, desc):
             "real_link": f"https://x.test/{iid}", "ts": ts, "domain": "x.test"}
 
 
-def test_annotate_adds_line_only_when_determinable(bot, monkeypatch):
+def test_annotate_caches_event_but_fmt_item_never_renders_line(bot, monkeypatch):
+    """annotate_events vẫn chấm được thời điểm, nhưng fmt_item không còn hiển thị dòng 📅 (tính năng đã tắt khỏi
+    đường gửi: deliver/deliver_deferred không gọi annotate_events nữa)."""
     a = make_item(bot, "a", "Cambodian PM visits Vietnam", "The visit took place on Monday, officials said.")
     b = make_item(bot, "b", "Cambodia exports rise", "Exports rose 12 percent this year.")
     monkeypatch.setattr(bot, "fetch_event_text", lambda it: it["desc"])
