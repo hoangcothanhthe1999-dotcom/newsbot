@@ -34,6 +34,7 @@ _TIME_RE = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])")
 _TZ_RE = re.compile(r"(?:^|[\s\d.])(Z|UTC|GMT|UT|[ECMP][SD]T|[+-]\d{2}:?\d{2})(?![A-Za-z])")
 _OFFSET_RE = re.compile(r"(?:^|[\s\d.])([+-])(\d{2}):?(\d{2})(?!\d)")
 _PM_RE = re.compile(r"\b([ap])\.?m\b", re.IGNORECASE)
+_CLOCK_AMPM_RE = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?\s*([ap])\.?m\b\.?", re.IGNORECASE)
 
 
 def _offset_seconds(tail):
@@ -54,10 +55,17 @@ def parse_raw_datetime(raw):
     if not s:
         return None
     try:
-        tup = email.utils.parsedate_tz(s)
+        # parsedate_tz bỏ qua AM/PM ("3:05 pm" -> 03:05) và còn coi "PM" là múi giờ, nuốt mất "+0700" phía sau:
+        # bỏ dấu AM/PM trước khi phân tích rồi tự đổi giờ sang 24h.
+        ampm = _CLOCK_AMPM_RE.search(s)
+        parse_s = s[:ampm.start(1)] + s[ampm.end():] if ampm else s
+        tup = email.utils.parsedate_tz(parse_s)
         if tup is not None and tup[0] >= 1970:
-            offset = tup[9] or 0
-            return int(email.utils.mktime_tz(tup[:9] + (offset,)))
+            hh = tup[3]
+            if ampm and 1 <= hh <= 12:
+                hh = hh % 12 + (12 if ampm.group(1).lower() == "p" else 0)
+            offset = tup[9] or 0   # thiếu múi giờ -> UTC như nhánh ISO bên dưới; classify() ghi cờ tz_assumed_utc
+            return int(email.utils.mktime_tz(tup[:3] + (hh,) + tup[4:9] + (offset,)))
     except (TypeError, ValueError, OverflowError, IndexError):
         pass
     try:

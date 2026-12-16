@@ -20,16 +20,20 @@ def ai_json(raw: str | None, key: str | None = None):
     try:
         data = json.loads(raw)
     except Exception:
-        m = re.search(r"[\[{].*[\]}]", raw, re.DOTALL)
+        # Đọc đúng một giá trị JSON từ dấu "[" hoặc "{" đầu tiên; phần chữ phía sau (kể cả có ngoặc) bị bỏ qua.
+        m = re.search(r"[\[{]", raw)
         if not m:
             return None
         try:
-            data = json.loads(m.group(0))
+            data, _end = json.JSONDecoder().raw_decode(raw, m.start())
         except Exception:
             return None
     if isinstance(data, dict):
         if key and key in data:
             return data[key]
+        if "i" in data:
+            # AI trả một đối tượng đơn lẻ {"i": 1, ...} thay vì danh sách.
+            return [data]
         data = next((v for v in data.values() if isinstance(v, list)), None)
     return data
 
@@ -121,39 +125,65 @@ _VI_UNIQUE_CHARS = set(
 )
 
 
-def _is_vietnamese_title(value: object) -> bool:
-    """Kiểm tra thận trọng tiêu đề có dấu hiệu là tiếng Việt; không chấp nhận nguyên văn Khmer/Thái/Anh."""
+_VI_FUNCTION_WORDS = {
+    "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
+    "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "tiêu", "đề", "tiếng",
+}
+# "cho" trùng họ/tên Hàn Quốc ("Cho Tae-yul"): không đủ làm bằng chứng tiếng Việt khi đứng một mình.
+_VI_AMBIGUOUS_WORDS = {"cho"}
+# Từ tiêu đề tiếng Anh phổ biến: tiêu đề Anh có tên riêng tiếng Việt ("Hun Manet meets Phạm Minh Chính") không được coi là đã dịch.
+_EN_HEADLINE_WORDS = {
+    "the", "and", "of", "for", "with", "from", "by", "on", "at", "as", "after", "amid", "over",
+    "into", "its", "is", "are", "was", "were", "has", "have", "will", "meet", "meets", "met",
+    "visit", "visits", "says", "said", "discuss", "discusses", "officials", "new",
+}
+
+
+def _vietnamese_title_level(value: object) -> int:
+    """0 = không phải tiếng Việt; 1 = có dấu tiếng Việt nhưng thiếu từ vựng xác nhận (chỉ nhận khi khác bản gốc);
+    2 = tiếng Việt."""
     text = str(value or "").strip()
     if not text:
-        return False
+        return 0
     for ch in text:
         cp = ord(ch)
         if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
                 or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
                 or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
-            return False
-    words = set(re.findall(r"[a-zà-ỹđ]+", text.lower()))
-    function_words = {
-        "và", "của", "trong", "tại", "với", "cho", "được", "là", "đã", "sẽ",
-        "khi", "sau", "trước", "từ", "đến", "về", "theo", "các", "một", "nhiều", "tiêu", "đề", "tiếng",
-    }
-    matches = words & _VI_TITLE_WORDS
-    if words & function_words:
-        return True
-    return len(matches) >= 2 and any(ch.lower() in _VI_UNIQUE_CHARS for ch in text)
+            return 0
+    low = text.lower()
+    words = set(re.findall(r"[a-zà-ỹđ]+", low))
+    function_hits = words & _VI_FUNCTION_WORDS
+    strong_function = function_hits - _VI_AMBIGUOUS_WORDS
+    if not any(ch in _VI_UNIQUE_CHARS for ch in low):
+        # Tiêu đề không dấu: cần ít nhất 2 hư từ tiếng Việt không mơ hồ.
+        return 2 if len(strong_function) >= 2 else 0
+    if strong_function:
+        return 2
+    if words & _EN_HEADLINE_WORDS:
+        return 0
+    if function_hits or words & _VI_TITLE_WORDS:
+        return 2
+    return 1
+
+
+def _is_vietnamese_title(value: object) -> bool:
+    """Kiểm tra thận trọng tiêu đề có dấu hiệu là tiếng Việt; không chấp nhận nguyên văn Khmer/Thái/Anh."""
+    return _vietnamese_title_level(value) == 2
 
 
 def _valid_vietnamese_translation(value: object, original: object = "") -> bool:
     """Chặn bản dịch rỗng, ngoại ngữ, hoặc tiêu đề nguồn được chép nguyên văn."""
     text = str(value or "").strip()
     orig = str(original or "").strip()
-    if not _is_vietnamese_title(text):
+    same_as_orig = bool(orig) and re.sub(r"\s+", " ", text).casefold() == re.sub(r"\s+", " ", orig).casefold()
+    level = _vietnamese_title_level(text)
+    if level == 0:
         return False
-    return not (
-        orig
-        and not _is_vietnamese_title(orig)
-        and re.sub(r"\s+", " ", text).casefold() == re.sub(r"\s+", " ", orig).casefold()
-    )
+    if level == 1:
+        # Bản dịch ngắn có dấu tiếng Việt ("Campuchia – Thái Lan: ngừng bắn") nhận được khi khác tiêu đề gốc.
+        return bool(orig) and not same_as_orig
+    return not (same_as_orig and not _is_vietnamese_title(orig))
 
 
 def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_context: str = "") -> str:

@@ -148,7 +148,11 @@ def _parse_decimal(raw: str) -> float | None:
     if not s:
         return None
     if "," in s and "." not in s:
-        s = s.replace(",", ".")
+        # "1,200" / "12,345,678": dấu phẩy ngăn cách hàng nghìn; "2,5" / "2,75": dấu phẩy thập phân
+        if re.fullmatch(r"[+\-]?\d{1,3}(?:,\d{3})+", s):
+            s = s.replace(",", "")
+        else:
+            s = s.replace(",", ".")
     elif "," in s and "." in s:
         s = s.replace(",", "")
     try:
@@ -162,7 +166,7 @@ def _extract_metrics(text: str) -> dict[str, float]:
     metrics: dict[str, float] = {}
 
     # GDCE / Comtrade structured trade values
-    m_ex = re.search(r"(?:xuất khẩu|exports?)\s*(?:đạt|reaches?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_ex = re.search(r"(?:xuất khẩu|exports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_ex:
         val = _parse_decimal(m_ex.group(1))
         if val is not None:
@@ -173,7 +177,7 @@ def _extract_metrics(text: str) -> dict[str, float]:
         if val is not None:
             metrics["exports_yoy_pct"] = val
 
-    m_im = re.search(r"(?:nhập khẩu|imports?)\s*(?:đạt|reaches?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_im = re.search(r"(?:nhập khẩu|imports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_im:
         val = _parse_decimal(m_im.group(1))
         if val is not None:
@@ -184,7 +188,7 @@ def _extract_metrics(text: str) -> dict[str, float]:
         if val is not None:
             metrics["imports_yoy_pct"] = val
 
-    m_tot = re.search(r"(?:tổng kim ngạch|total trade)\s*(?:đạt|reaches?)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_tot = re.search(r"(?:tổng kim ngạch|total trade)\s*(?:đạt|reach(?:es|ed)?)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_tot:
         val = _parse_decimal(m_tot.group(1))
         if val is not None:
