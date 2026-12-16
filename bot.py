@@ -10,6 +10,7 @@ import calendar
 import copy
 import email.utils
 import hashlib
+import hmac
 import html
 import json
 import logging
@@ -154,7 +155,8 @@ def _load_dotenv(path):
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-_load_dotenv(os.path.join(BASE_DIR, ".env"))
+if os.environ.get("NEWSBOT_DISABLE_DOTENV", "").strip() != "1":   # test đặt =1 để .env thật của máy không lọt vào phiên test
+    _load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 
 def env_int(name, default):
@@ -276,14 +278,23 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
                     datefmt="%H:%M:%S")
 for _h in logging.getLogger().handlers:
     _h.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
-try:  # ghi thêm nhật ký ra file newsbot.log để dễ kiểm tra lỗi về sau
-    from logging.handlers import RotatingFileHandler
-    _fh = RotatingFileHandler(os.path.join(BASE_DIR, "newsbot.log"), maxBytes=1_000_000, backupCount=1,
-                              encoding="utf-8")
-    _fh.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
-    logging.getLogger().addHandler(_fh)
-except Exception:
-    pass
+# ghi thêm nhật ký ra file newsbot.log để dễ kiểm tra lỗi về sau. NEWSBOT_LOG_FILE: không đặt -> mặc định cạnh bot.py;
+# đặt chuỗi rỗng -> không ghi file (test); đặt đường dẫn -> ghi vào đó.
+_LOG_FILE = os.environ.get("NEWSBOT_LOG_FILE")
+_LOG_FILE = os.path.join(BASE_DIR, "newsbot.log") if _LOG_FILE is None else _LOG_FILE.strip()
+if _LOG_FILE:
+    try:
+        from logging.handlers import RotatingFileHandler
+        _log_path = os.path.abspath(_LOG_FILE)
+        # import lại module (test import lại bot hàng chục lần): dùng lại handler cũ của cùng file, không gắn trùng
+        _fh = next((h for h in logging.getLogger().handlers
+                    if isinstance(h, RotatingFileHandler) and getattr(h, "baseFilename", "") == _log_path), None)
+        if _fh is None:
+            _fh = RotatingFileHandler(_log_path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+            logging.getLogger().addHandler(_fh)
+        _fh.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
+    except Exception:
+        pass
 log = logging.getLogger("newsbot")
 logging.getLogger("trafilatura").setLevel(logging.ERROR)
 logging.getLogger("urllib3").setLevel(logging.WARNING)   # DEBUG của urllib3 ghi nguyên đường dẫn (có mã URL/khóa) → không bao giờ để lọt vào log công khai
@@ -547,6 +558,7 @@ def load_state():
         record["seen_ids"] = [str(value) for value in record["seen_ids"] if value][:12]
     st.setdefault("pg", {})        # trang theo dõi không có RSS: link -> lần đầu thấy
     st.setdefault("pg_sig", {})    # trang có mã xoay vòng trong link: khóa ổn định -> [lần đầu thấy, lần cuối thấy]
+    st.setdefault("pg_last", {})   # trang theo dõi: link -> lần cuối còn thấy trên trang (để cắt sổ `pg` theo lần cuối thấy)
     st.setdefault("users", {})     # người được chủ bot duyệt: uid -> {name, ts}
     st["requests"] = {}  # (cũ) kho yêu cầu truy cập: không còn dùng, xoá dữ liệu cũ (state.json công khai)
     ai_pipeline.ensure_ai_cache_state(st)
@@ -564,10 +576,16 @@ STATE = load_state()
 
 
 _save_file_lock = threading.Lock()
+# Số thứ tự bản chụp state: bản chụp lấy dưới state_lock, ghi file dưới _save_file_lock. Bản chụp CŨ hơn bản đã ghi
+# thì bỏ, không ghi đè file mới bằng dữ liệu cũ. Không giữ _save_file_lock rồi mới xin state_lock: nhiều nơi gọi
+# save_state() khi đang giữ state_lock, khóa ngược thứ tự sẽ deadlock.
+_save_seq = {"taken": 0, "written": 0}
 
 
 def save_state():
     with state_lock:
+        _save_seq["taken"] += 1
+        seq = _save_seq["taken"]
         rep = new_scrub_report()
         clean = scrub_userinfo_obj(STATE, report=rep)   # bỏ user:pass@ trong cả khoá lẫn giá trị URL (GD13-D)
         if rep["conflicts"] or rep["stats"]["conflicts_overflow"]:
@@ -577,10 +595,13 @@ def save_state():
                 if k in STATE:
                     clean[k] = copy.deepcopy(STATE[k])
     with _save_file_lock:
+        if seq < _save_seq["written"]:
+            return   # luồng khác đã ghi bản chụp mới hơn
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(clean, f, ensure_ascii=False, indent=1)
         os.replace(tmp, STATE_FILE)
+        _save_seq["written"] = seq
 
 
 DISC_KEEP = 800   # số mốc "lần đầu bot phát hiện" giữ lại cho mỗi nguồn (cùng cỡ sổ link của trang theo dõi)
@@ -648,6 +669,54 @@ def chat_state(cid):
         return c
 
 
+SOURCE_REGISTRY_KEEP_DAYS = 30   # sổ dò nguồn / sổ link của nguồn không còn hoạt động quá N ngày thì bỏ
+
+
+def _max_ts(values):
+    nums = [float(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return max(nums) if nums else None
+
+
+def _prune_stale_source_registries(now):
+    """Bỏ `resolved`/`pg` của nguồn đã thôi hoạt động (gọi trong state_lock). Chỉ dựa trên mốc thời gian đã lưu;
+    bản ghi không có mốc thì giữ nguyên."""
+    horizon = SOURCE_REGISTRY_KEEP_DAYS * 86400
+    resolved = STATE.get("resolved")
+    if isinstance(resolved, dict):
+        # nguồn đang dùng được dò lại tối đa mỗi 7 ngày, nên "at" cũ hơn 30 ngày nghĩa là không còn đọc
+        STATE["resolved"] = {u: r for u, r in resolved.items()
+                             if not (isinstance(r, dict) and (at := _max_ts([r.get("at")])) is not None
+                                     and now - at > horizon)}
+    pg = STATE.get("pg")
+    if not isinstance(pg, dict):
+        return
+    last_seen = STATE.get("pg_last") if isinstance(STATE.get("pg_last"), dict) else {}
+    health_map = STATE.get("health", {}) if isinstance(STATE.get("health"), dict) else {}
+    kept = {}
+    for u, seen in pg.items():
+        if not isinstance(seen, dict):
+            kept[u] = seen
+            continue
+        marks = last_seen.get(u)
+        newest = _max_ts(list(seen.values()) + (list(marks.values()) if isinstance(marks, dict) else []))
+        if newest is None or now - newest <= horizon:
+            kept[u] = seen
+            continue
+        if str(u).startswith("disc:"):
+            # sổ "lần đầu phát hiện" không có mốc lần cuối thấy và không có cơ chế đọc-lần-đầu lùi giờ: chỉ bỏ khi
+            # nguồn cũng không được đọc trong cùng khoảng (bỏ sớm sẽ làm tin cũ không giờ thành tin mới)
+            h = health_map.get(str(u)[5:])
+            attempt = _max_ts([h.get("last_attempt")]) if isinstance(h, dict) else None
+            if attempt is not None and now - attempt <= horizon:
+                kept[u] = seen
+                continue
+        # trang/proxy: lần đọc lại sau khi bỏ sổ được lùi giờ 3 ngày như lần đọc đầu, không đổ lại tin cũ
+    STATE["pg"] = kept
+    if isinstance(STATE.get("pg_last"), dict):
+        STATE["pg_last"] = {u: {lk: ts for lk, ts in d.items() if lk in kept[u]}
+                            for u, d in STATE["pg_last"].items() if isinstance(d, dict) and isinstance(kept.get(u), dict)}
+
+
 def prune_state():
     now = time.time()
     with state_lock:
@@ -701,9 +770,10 @@ def prune_state():
             if isinstance(ts, (int, float)) and 0 <= now - ts < 3600
         ][-12:]
         # nguồn báo Việt Nam đã bỏ: xóa dấu vết cũ để bot không báo "nguồn lỗi" cho nguồn không còn đọc
-        for k in ("resolved", "pg"):
+        for k in ("resolved", "pg", "pg_last"):
             if isinstance(STATE.get(k), dict):
                 STATE[k] = {u: v for u, v in STATE[k].items() if not is_vn(domain_of(u))}
+        _prune_stale_source_registries(now)
         ai_pipeline.prune_ai_cache_in_state(STATE, now)
         econ_snaps = STATE.get("econ_snapshots")
         if isinstance(econ_snaps, dict):
@@ -930,7 +1000,22 @@ def gnews_url(query, lang="vi", when="1d"):
 _feed_cache = {}  # url -> {"etag","modified","items"}
 _domain_sem = {}
 _domain_sem_lock = threading.Lock()
-BLOCK_CODES = {401, 403, 406, 429, 451, 503}
+BLOCK_CODES = {401, 403, 406, 429, 451}   # nguồn CỐ Ý từ chối; 5xx (kể cả 503 quá tải) là lỗi tạm, xem source_unavailable_error
+
+
+def _retry_after_seconds(resp):
+    """Retry-After dạng số giây của phản hồi (None nếu không có/không đọc được)."""
+    ra = str((getattr(resp, "headers", None) or {}).get("Retry-After", "") or "").strip()
+    return int(ra) if ra.isdigit() else None
+
+
+class SourceTemporarilyUnavailable(RuntimeError):
+    """Máy chủ nguồn lỗi tạm thời (HTTP 5xx, vd 503 quá tải): KHÔNG phải cố ý chặn. Mang theo Retry-After cho mark_fail."""
+
+    def __init__(self, status, retry_after=None):
+        super().__init__(f"HTTP {status} (máy chủ lỗi tạm thời)")
+        self.status = status
+        self.retry_after = retry_after
 
 
 def domain_slot(url):
@@ -981,6 +1066,8 @@ def _is_critical_source(url):
 
 
 def mark_fail(url, err, retry_after=None):
+    if retry_after is None:
+        retry_after = getattr(err, "retry_after", None)   # SourceTemporarilyUnavailable từ fetch_page: vẫn tôn trọng Retry-After
     with state_lock:
         h = health(url)
         h["last_attempt"] = time.time()
@@ -1081,6 +1168,9 @@ def resolve_source(url, force=False):
                                 break
                     except Exception:
                         continue
+        else:
+            # trang chủ không trả 200: kết quả "page" chỉ là tạm, giữ ngắn hạn (ROBOTS_RETRY_TTL) để dò lại RSS sau
+            res["error"] = f"HTTP {resp.status_code}"
     except Exception as e:
         log.warning("Không dò được nguồn %s: %s", url, e)
         res["error"] = _sk(str(e))[:100]
@@ -1276,6 +1366,8 @@ def fetch_page(url, name=""):
             r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
             raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
+        if r.status_code >= 500:   # quá tải/lỗi tạm: không phải từ chối, vẫn được thử dịch vụ trung gian
+            raise SourceTemporarilyUnavailable(r.status_code, _retry_after_seconds(r))
         r.raise_for_status()
         text, dom = r.text, domain_of(r.url)
         links = _page_links(text, r.url)
@@ -1298,6 +1390,8 @@ def fetch_page(url, name=""):
     with state_lock:
         seen = STATE["pg"].setdefault(_sk(url), {})
         first = not seen
+        last = STATE.setdefault("pg_last", {}).setdefault(_sk(url), {})   # link -> lần cuối còn thấy trên trang
+        on_page = set()
         sigs = STATE.setdefault("pg_sig", {}).setdefault(_sk(url), {})
         # lần đầu có khóa ổn định trên trang đã theo dõi (và trang đã có link mang mã xoay vòng): không đổ lại bài đang hiển thị
         migrate = bool(seen) and not sigs and any(page_link_signature(k) is not None for k in seen)
@@ -1307,6 +1401,8 @@ def fetch_page(url, name=""):
             if rec is not None:
                 rec[1] = now
             lk = _sk(link)   # khoá lưu trong `seen` đã bỏ user:pass@ (link gốc vẫn dùng cho id bài và born_of)
+            on_page.add(lk)
+            last[lk] = int(now)
             if lk in seen:
                 if sig is not None and rec is None:
                     sigs[sig] = [seen[lk], now]
@@ -1326,8 +1422,13 @@ def fetch_page(url, name=""):
                 seen[lk] = born
             born_of[link] = seen[lk]
         if len(seen) > 800:
-            for k in sorted(seen, key=seen.get)[:len(seen) - 800]:
+            # cắt theo LẦN CUỐI còn thấy, không bao giờ cắt link đang hiện trên trang: link "thường trực" bị cắt rồi
+            # ghi lại với giờ mới sẽ thành tin mới (giá trị trong `seen` vẫn là lần đầu thấy, dùng cho độ mới của tin)
+            gone = sorted((k for k in seen if k not in on_page), key=lambda k: last.get(k, seen[k]))
+            for k in gone[:len(seen) - 800]:
                 seen.pop(k)
+        for k in [k for k in last if k not in seen]:
+            last.pop(k)
     source = name or page_title(text) or dom
     # Trang web không có giờ đăng: mốc tuổi = lần đầu bot thấy link (lưu bền trong sổ trang), không phải lúc quét hiện tại,
     # để cùng một link không "mới lại" mỗi vòng quét (T11). Giờ gốc của nguồn: không có -> published_at = None.
@@ -1522,6 +1623,8 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
     import source_intelligence
     with state_lock:
         health_copy = {k: dict(v) for k, v in STATE.get("health", {}).items()}
+        disabled_channels = {str(c.get("u", "")).casefold() for c in STATE.get("channels", [])
+                             if isinstance(c, dict) and c.get("disabled")}
     plan = source_intelligence.resolve_fallback_plan(primary_key, health_copy)
     if not plan:
         return []
@@ -1535,6 +1638,9 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
         method = cand.get("method", "")
         if cand.get("current_status") in ("BLOCKED", "FAILED"):
             skipped_ids.append(cid)
+            continue
+        if cid.startswith("tgch:") and cid[5:].casefold() in disabled_channels:
+            skipped_ids.append(cid)   # chủ bot đã tắt kênh: không đọc lại qua đường dự phòng
             continue
         attempted_ids.append(cid)
         try:
@@ -1837,7 +1943,8 @@ def fetch_channel(username):
         item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
                 "desc": re.sub(r"\s+", " ", desc_text).strip()[:900], "source": conf.get("title") or m["channel"],
                 "domain": domain_of(link), "gnews": False, "vn": False,
-                "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
+                # kênh không có trong cấu hình (vd tới từ chuỗi dự phòng) không được tự coi là nguồn chính thức
+                "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)) if conf else False,
                 "photo": m["photo"]}
         # Telegram cho giờ chính xác đến giây (có múi giờ): giữ nguyên làm giờ đăng. Chỉ khi thiếu/sai mới dùng lúc phát hiện.
         stamp_feed_time(item, key, m.get("published_raw"), m.get("ts"), tg_now, precise=True)
@@ -2267,9 +2374,13 @@ def _fetch_feed(url):
             cache["at"] = time.time()
             return cache.get("items", [])
         if r.status_code in BLOCK_CODES:
-            ra = r.headers.get("Retry-After", "")
-            mark_fail(url, f"HTTP {r.status_code} (bị từ chối)", int(ra) if ra.isdigit() else None)
+            mark_fail(url, f"HTTP {r.status_code} (bị từ chối)", _retry_after_seconds(r))
             log.warning("Nguồn từ chối %s: HTTP %s", _sk(url)[:90], r.status_code)
+            return cache.get("items", [])
+        if r.status_code >= 500:   # lỗi tạm (503 quá tải…): cooldown ngắn như lỗi mạng, vẫn tôn trọng Retry-After
+            err = SourceTemporarilyUnavailable(r.status_code, _retry_after_seconds(r))
+            mark_fail(url, err)
+            log.warning("Nguồn lỗi tạm thời %s: HTTP %s", _sk(url)[:90], r.status_code)
             return cache.get("items", [])
         r.raise_for_status()
     except Exception as e:
@@ -2421,6 +2532,21 @@ STALE_DROPPED = {"n": 0}
 # không lưu khóa, toàn văn bài, prompt hoặc phản hồi AI thô. Tệp chỉ là artifact của run, không commit vào repo.
 DECISIONS_FILE = os.environ.get("DECISIONS_FILE", "decisions.jsonl")
 _trace_seen = set()
+_trace_seen_day = [""]   # ngày VN của _trace_seen: sang ngày mới thì xóa, bot chạy liền nhiều ngày không phình bộ nhớ
+TRACE_SEEN_MAX = 200_000
+
+
+def trace_chat_ref(cid):
+    """Mã ngắn ổn định thay chat id thô trong sổ quyết định (artifact của repo công khai). Có token bot thì dùng HMAC
+    để không dò ngược được từ chat id; không có token (máy dev/test) thì dùng sha256."""
+    raw = str(cid if cid is not None else "")
+    if not raw:
+        return ""
+    if TOKEN:
+        digest = hmac.new(TOKEN.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+    else:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return "c:" + digest[:10]
 _trace_lock = threading.Lock()
 LEDGER_BUF = []   # bản cắt gọn các quyết định đáng chú ý (không gồm too_old/keyword_mismatch) để in vào log, tối đa LEDGER_MAX dòng
 LEDGER_MAX = 150
@@ -2470,6 +2596,10 @@ def trace(stage, status, reason, it, **extra):
         title_s = re.sub(r"[\u2028\u2029\u0085\r\n]+", " ", _sk(str(it.get("title", ""))))   # che TRƯỚC khi cắt ngắn: cắt giữa "user:pa|ss@" sẽ làm lọt một phần
         src_s = re.sub(r"[\u2028\u2029\u0085\r\n]+", " ", _sk(str(it.get("source") or it.get("domain") or "?")))
         with _trace_lock:
+            day = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+            if day != _trace_seen_day[0] or len(_trace_seen) >= TRACE_SEEN_MAX:
+                _trace_seen.clear()
+                _trace_seen_day[0] = day
             if key in _trace_seen:
                 return
             _trace_seen.add(key)
@@ -2493,6 +2623,8 @@ def trace(stage, status, reason, it, **extra):
                    "econ_cat": economic_audit.classify_economic_category(it),
                    "domain_cat": economic_audit.classify_domain_category(it)}
             rec.update(extra)
+            if "chat" in rec:
+                rec["chat"] = trace_chat_ref(rec["chat"])   # không ghi chat id Telegram thô ra artifact
             rec = scrub_userinfo_obj(rec, report=new_scrub_report())   # báo cáo riêng: luồng worker không đụng báo cáo của state
             with open(DECISIONS_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -2788,10 +2920,27 @@ def _fetch_watchlist_html(url):
     return r.text
 
 
-def _fetch_watchlist_bytes(url):
-    r = safe_get(url, timeout=20)
-    r.raise_for_status()
-    return r.content
+def _fetch_watchlist_bytes(url, max_bytes=None):
+    """Tải PDF theo luồng, dừng ngay khi vượt trần của pdf_intelligence (trả b"" -> bỏ qua), không tải trọn file lớn."""
+    limit = int(max_bytes or pdf_intelligence.MAX_PDF_BYTES)
+    r = safe_get(url, timeout=20, stream=True)
+    try:
+        r.raise_for_status()
+        try:
+            declared = int(r.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            declared = 0
+        if declared > limit:
+            return b""
+        buf = bytearray()
+        for chunk in r.iter_content(65536):
+            if chunk:
+                buf.extend(chunk)
+                if len(buf) > limit:
+                    return b""
+        return bytes(buf)
+    finally:
+        r.close()
 
 
 def _search_official_watchlist_urls(query):
@@ -3242,7 +3391,8 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
                     res.append(it)
                 else:
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
-    base = {gnews_url(q, lang) for q, lang in topic_gnews_queries(t, intl)}
+    # truy vấn gốc của chủ đề có thể đi qua Google hoặc Bing (news_search_url): khớp theo (truy vấn, ngôn ngữ) ở cả hai
+    base = {u for q, lang in topic_gnews_queries(t, intl) for u in (gnews_url(q, lang), bing_news_url(q, lang))}
     for u in topic_gnews(key, intl):
         for it in fetched.get(u, []):
             if flt and u not in base and not (key == "campuchia" and cambodia_en_outlet(it)) and not any_match_ml(flt, it["title"]):
@@ -3434,6 +3584,8 @@ def safe_get(url, hops=4, **kw):
         r = HTTP.get(url, allow_redirects=False, **kw)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
             url = urljoin(url, r.headers["Location"])
+            if kw.get("stream"):
+                r.close()   # tải theo luồng: trả kết nối của chặng chuyển hướng về pool
             continue
         return r
     raise RuntimeError("quá nhiều chuyển hướng")
@@ -3547,6 +3699,9 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
         if r.status_code in BLOCK_CODES:
             _article_block[dom] = time.time() + 6 * 3600
             log.info("Báo %s không cho đọc toàn văn (HTTP %s) – dùng mô tả RSS", dom, r.status_code)
+            return ""
+        if r.status_code == 503:   # quá tải tạm thời: nghỉ ngắn (hoặc theo Retry-After), không khóa 6 giờ như bị chặn
+            _article_block[dom] = time.time() + min(6 * 3600, max(1800, _retry_after_seconds(r) or 0))
             return ""
         if r.status_code != 200:
             return ""
@@ -3768,27 +3923,57 @@ def _is_daily_quota_error(body):
     ))
 
 
-def _rate_limit_cooldown(headers, default=60.0, body=None):
-    """Compute cooldown from provider reset headers; fail closed for daily quotas."""
-    # Daily quota wins over any short Retry-After / reset header: the provider is
-    # unusable until the daily window rolls over, so retrying sooner only wastes
-    # requests and invites more 429s.
+_TRY_AGAIN_RE = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)", re.IGNORECASE)
+
+
+def _retry_after_header_seconds(headers):
+    """Retry-After (số giây hoặc HTTP-date) -> số giây; None nếu không có/không đọc được."""
+    retry_after = (headers or {}).get("Retry-After") or (headers or {}).get("retry-after")
+    if not retry_after:
+        return None
+    try:
+        return float(retry_after)
+    except (TypeError, ValueError):
+        try:
+            retry_at = email.utils.parsedate_to_datetime(str(retry_after))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            return (retry_at - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _try_again_hint_seconds(body):
+    """'Please try again in 10m48.5s' (Groq/Cerebras, kiểu OpenAI) trong thân lỗi -> số giây; None nếu không có."""
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", "replace")
+    m = _TRY_AGAIN_RE.search(str(body or ""))
+    if not m:
+        return None
+    units = {"ms": 0.001, "h": 3600, "m": 60, "s": 1}
+    return sum(float(n) * units[u.lower()]
+               for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", m.group(1), re.IGNORECASE))
+
+
+def _rate_limit_cooldown(headers, default=60.0, body=None, trust_daily_hint=False):
+    """Compute cooldown from provider reset headers; fail closed for daily quotas.
+
+    trust_daily_hint=True (Groq/Cerebras: cửa sổ ngày trượt, gợi ý chờ là chính xác): hạn mức ngày vẫn ưu tiên
+    Retry-After hoặc "try again in XmYs" (trần 24 giờ); chỉ khi không có gợi ý nào mới nghỉ 24 giờ."""
+    # Daily quota wins over any short reset header for providers whose daily window
+    # resets at a fixed time (Gemini, Cloudflare…): retrying sooner only invites more 429s.
     if _is_daily_quota_error(body):
+        if trust_daily_hint:
+            hints = [h for h in (_retry_after_header_seconds(headers), _try_again_hint_seconds(body))
+                     if h is not None and h > 0]
+            if hints:
+                return min(max(max(hints), 1.0), 86400.0)
         return 86400.0
     candidates = []
     headers = headers or {}
-    retry_after = headers.get("Retry-After") or headers.get("retry-after")
-    if retry_after:
-        try:
-            candidates.append(float(retry_after))
-        except (TypeError, ValueError):
-            try:
-                retry_at = email.utils.parsedate_to_datetime(str(retry_after))
-                if retry_at.tzinfo is None:
-                    retry_at = retry_at.replace(tzinfo=UTC)
-                candidates.append((retry_at - datetime.now(UTC)).total_seconds())
-            except (TypeError, ValueError, OverflowError):
-                pass
+    retry_after = _retry_after_header_seconds(headers)
+    if retry_after is not None:
+        candidates.append(retry_after)
     for key in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
         value = str(headers.get(key) or "").strip().lower()
         if not value:
@@ -3947,7 +4132,7 @@ def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, pro
         ai_set(True, f"hoạt động tốt ({provider_label} dự phòng, {model})")
         return out
     if r.status_code == 429:
-        cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text)
+        cooldown = _rate_limit_cooldown(r.headers, default=900.0, body=r.text, trust_daily_hint=True)
         state["off_until"] = time.time() + cooldown
         log.warning("%s rate limit (HTTP 429), cooldown %.0f seconds", provider_label, cooldown)
     elif r.status_code in (401, 403):

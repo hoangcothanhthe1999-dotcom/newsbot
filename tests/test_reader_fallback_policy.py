@@ -32,7 +32,7 @@ def _resp(status, text="<html></html>", url="https://example.com/"):
     return SimpleNamespace(status_code=status, text=text, url=url, raise_for_status=raise_for_status)
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 451, 503])
+@pytest.mark.parametrize("status", [401, 403, 429, 451])   # 503 là lỗi tạm, xem test_audit_20261216_bot_fetch.py
 def test_blocked_status_does_not_use_reader(bot, monkeypatch, status):
     calls = []
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(status))
