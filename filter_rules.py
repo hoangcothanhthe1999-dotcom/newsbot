@@ -1052,6 +1052,19 @@ def is_clear_non_news_noise(it: dict) -> bool:
         and not any(marker in text for marker in ("ព្រំដែន", "អន្តរជាតិ", "adb", "world bank", "imf", "export", "tariff", "sanction"))
     ):
         return True
+    if (
+        not has_cambodia
+        and not has_border_context
+        and (
+            ("social media rules" in text and ("troops" in text or "defence" in text or "military" in text))
+            or ("mercenaries" in text and "russia" in text)
+            or ("war recruits" in text and ("moscow" in text or "russia" in text))
+            or (("tourist fee" in text or "entry fee" in text) and "thailand" in text)
+            or ("asian stocks" in text and ("tech rally" in text or "equities" in text or "stocks" in text))
+            or (("เวียดนาม" in text or "vietnam" in text) and ("ทรัมป์" in text or "trump" in text) and ("boeing" in text or "โบอิง" in text or "tariff" in text or "ภาษี" in text))
+        )
+    ):
+        return True
     return (
         any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_MARKERS)
         and any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_CASE_MARKERS)

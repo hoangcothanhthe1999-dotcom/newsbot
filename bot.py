@@ -4483,7 +4483,7 @@ def ai_relevant(pairs):
             "LỌC TIN THẬT KỸ cho bot theo dõi từ khoá/chủ đề: trên MỌI chủ đề, chỉ giữ tin QUAN TRỌNG, tác động vĩ mô/tầm quốc gia (chính sách, luật, kinh tế–TM, đối ngoại cấp cao, QP–AN, hạ tầng trọng điểm) HOẶC dự án/FDI lớn.\n"
             "TRUNG TÂM CAMPUCHIA: Không giữ chỉ vì nguồn Thái/TQ/ASEAN/chính phủ hay chứa từ Cambodia.\n"
             "- Cấp độ A (Trực tiếp: Campuchia là chủ thể/địa điểm/bên chính: biên giới, ADB/WB/GDP, QP) => GIỮ.\n"
-            "- Cấp độ B (Gián tiếp tác động Campuchia: Thái đổi chính sách biên giới, Mỹ áp thuế dệt may, TQ/ASEAN đổi đầu tư/thương mại ĐNA, quân sự Thái) => GIỮ.\n"
+            "- Cấp độ B (Gián tiếp tác động Campuchia: Thái đổi chính sách biên giới/an ninh biên giới với Campuchia, Mỹ áp thuế dệt may/xuất khẩu ảnh hưởng Campuchia, TQ/ASEAN đổi đầu tư/thương mại trực tiếp tác động Campuchia) => GIỮ. LOẠI tin nội bộ Thái Lan (quy định MXH quân đội, phí du lịch, lính đánh thuê sang Nga, so sánh thuế Thái–Việt) và tin nước thứ 3 (Mỹ–Việt Nam, Philippines–Nga) nếu không nêu tác động trực tiếp tới Campuchia.\n"
             "- Cấp độ C (Không liên quan: nội bộ nước khác: Ngày Trẻ em Thái, lễ hội, bổ nhiệm tỉnh, thể thao/đời sống) => LOẠI.\n"
             "PHÂN LOẠI 8 LĨNH VỰC: 1.Chính trị–đối ngoại | 2.QP–AN | 3.Kinh tế–tài chính–TM (ADB/WB/IMF/AIIB/JICA, vay/viện trợ, GDP/lạm phát/nợ công/ngân sách, XNK, MEF/GDCE/NBC/CDC, FDI/SEZ, thuế quan/trừng phạt — kể cả thiếu 'Cambodia') | 4.Xã hội–lao động–y tế (lao động nước ngoài, hồi hương, dịch lớn; loại đời sống nội địa) | 5.Pháp luật–tội phạm (luật Campuchia, xuyên quốc gia, scam, buôn người lớn, rửa tiền/FATF, trừng phạt) | 6.Hạ tầng–năng lượng–MT (Funan Techo, cảng, sân bay, đường sắt, điện, Mekong, thiên tai lớn) | 7.KHCN–CĐS (AI, viễn thông, ANM, công nghệ QP) | 8.Quốc tế–khu vực (Mỹ–Trung, Biển Đông, ASEAN, xung đột tác động Campuchia).\n"
             "QUY TẮC BẮT BUỘC (Tuyệt đối không suy diễn ngoài văn bản; hỗ trợ Khmer, Thái, Trung, Anh):\n"
@@ -4491,7 +4491,7 @@ def ai_relevant(pairs):
             "- Quốc vương, Thủ tướng, PTT, Chủ tịch TV/QH, Tổng tư lệnh: tên/chức vụ hoặc việc trực tiếp dự sự kiện KHÔNG đủ để giữ. Chỉ giữ khi phát biểu/chỉ đạo/ký kết/chuyến thăm có kết quả thực chất (kể cả Thủ tướng/Bộ trưởng Campuchia công bố mục tiêu kinh tế/xuất khẩu tại hội chợ, triển lãm quốc tế => CÓ); Chỉ dự/chủ trì nghi lễ, tưởng niệm/viếng, dâng lễ/tôn giáo, lễ hội/văn hoá, chúc mừng/sinh nhật, thông điệp ngày quốc tế (សារលិខិត / អបអរសាទរ), xã giao => KHÔNG. Bộ trưởng: giữ khi chỉ đạo thực chất; loại nếu chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất. Lãnh đạo tỉnh dự hội chợ/họp chung => KHÔNG.\n"
             "- Biên giới Campuchia–Thái, quân đội Thái Lan mua sắm vũ khí/triển khai quân/AN biên giới => CÓ (ƯU TIÊN hơn LOẠI); GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách; LOẠI hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính, nhân đạo/khám chữa bệnh (កម្មវិធីមនុស្សធម៌ / ពិនិត្យសុខភាព, kể cả khi diễn tập), quy định/cấm đám cưới trong doanh trại (អាពាហ៍ពិពាហ៍).\n"
             "- Tin nội bộ nước KHÁC (Lào, Thái, Myanmar, VN…) KHÔNG nhắc Campuchia/biên giới/QP (vd lộ trình xe điện của Lào) => KHÔNG. NGOẠI LỆ THÁI: bỏ phiếu tín nhiệm/bất tín nhiệm TTg, giải tán QH, tổng tuyển cử, từ chức/bổ nhiệm TTg, đổi liên minh/cải tổ nội các => CÓ khi xác nhận kết quả, dù bài không nhắc Campuchia.\n"
-            "- Tin quốc tế thuần túy (kể cả báo Campuchia .kh) ngoài khu vực (Mỹ, Cuba, Nga, Ukraine, Trung Đông, châu Âu) KHÔNG nhắc Campuchia/Thái/tác động ĐNA => KHÔNG.\n"
+            "- Tin quốc tế thuần túy (kể cả báo Campuchia .kh) ngoài khu vực (Mỹ, Cuba, Nga, Ukraine, Trung Đông, châu Âu, chứng khoán châu Á, ICC–EU) KHÔNG nhắc Campuchia/Thái/tác động ĐNA => KHÔNG. Loại livestream YouTube, trao danh hiệu học sinh, hoặc thông báo xin thông cảm làm đường địa phương.\n"
             "- RIÊNG với dòng có «chủ đề» (và du lịch): GIỮ lượng khách quốc tế TOÀN QUỐC theo kỳ; LOẠI khách 1 điểm (Angkor Wat), roadshow, y tế tư nhân, ra mắt sản phẩm xã giao, chia buồn/sách sử/án dân sự nước ngoài/phúc thẩm hay kết án nhà hoạt động nội địa không yếu tố xuyên quốc gia/cứu trợ tỉnh/chỉ thị bảo vệ rừng, chống chặt phá rừng nội địa/họp tiến độ không quyết định mới.\n"
             "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng, logistics, hạ tầng số); loại vừa/nhỏ. AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nêu Campuchia rủi ro rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước.\n"
             "- Scam/buôn người/ma túy/cảnh báo: GIỮ đột kích cơ sở scam thực tế có quy mô đáng kể (bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô) hay mạng lưới xuyên quốc gia có tổ chức và quy mô lớn; LOẠI vụ lẻ (việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ), buôn người đơn lẻ, bắt giữ / đột kích / thu giữ ma túy địa phương (kể cả số lượng lớn; không suy diễn chỉ từ số lượng ma túy hay chức vụ người phát biểu; chỉ giữ ma túy xuyên quốc gia/bảo kê cấp cao/chính sách QG), cảnh báo tuyển dụng chung.\n"
@@ -6951,7 +6951,10 @@ def format_item_batch_groups(entries, limit=3600):
     return groups
 
 
-def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
+MORNING_QUEUE_MAX_SEND = 25
+
+
+def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNING_QUEUE_MAX_SEND):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
         return
@@ -7005,6 +7008,26 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None):
     if not sendable:
         save_state()
         return
+    if max_send and len(sendable) > max_send:
+        sendable.sort(
+            key=lambda e: (
+                1 if item_tier(e[0]) == 1 else 0,
+                1 if is_border_news(e[0]) else 0,
+                1 if is_priority_economic_item(e[0]) else 0,
+                float(e[0].get("ts") or 0),
+            ),
+            reverse=True,
+        )
+        dropped_excess = sendable[max_send:]
+        sendable = sendable[:max_send]
+        for it, tags in dropped_excess:
+            release_send_claim(cs, it)
+            item_id = str(it.get("id") or "")
+            with state_lock:
+                cs.setdefault("pending", {}).pop(item_id, None)
+                if item_id:
+                    cs.setdefault("sent", {})[item_id] = now
+            trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
     translated_ids = translate_titles([it for it, _tags in sendable])
     expected_ids = {str(it.get("id") or "") for it, _tags in sendable}
     if not expected_ids.issubset(translated_ids):
