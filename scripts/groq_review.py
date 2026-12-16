@@ -5,12 +5,19 @@ import ast
 import json
 import os
 import re
-import shlex
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
+
+try:  # chạy trực tiếp: python scripts/groq_review.py
+    from build_review_diff import (  # type: ignore[import-not-found]
+        UnsafeDiffError,
+        diff_changed_paths,
+    )
+except ImportError:  # import trong test: scripts.groq_review
+    from scripts.build_review_diff import UnsafeDiffError, diff_changed_paths
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
@@ -391,31 +398,13 @@ def has_forbidden_paths(diff: str) -> bool:
             return True
         return name.startswith(".env") or name.endswith((".secret", ".secrets"))
 
-    for line in diff.splitlines():
-        raw_paths: list[str] = []
-        if line.startswith("diff --git "):
-            try:
-                header_paths = shlex.split(line[len("diff --git "):])
-            except ValueError:
-                return True
-            if len(header_paths) != 2:
-                return True
-            for item in header_paths:
-                if item.startswith(("a/", "b/")):
-                    raw_paths.append(item[2:])
-                else:
-                    return True
-        elif line.startswith(("+++ b/", "--- a/")):
-            raw_paths.append(line[6:].strip().strip('"'))
-        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
-            fields = line.split(" ", 2)
-            if len(fields) < 3:
-                return True
-            raw_paths.append(fields[2].strip().strip('"'))
-
-        if any(forbidden(raw_path) for raw_path in raw_paths):
-            return True
-    return False
+    # Dùng chung bộ trích đường dẫn với OpenRouter/Cloudflare/diff_safety_check (giải mã ngoặc kiểu C,
+    # đọc cả "Binary files"); header hỏng ⇒ chặn.
+    try:
+        raw_paths = diff_changed_paths(diff)
+    except UnsafeDiffError:
+        return True
+    return any(forbidden(raw_path) for raw_path in raw_paths if raw_path)
 
 def contains_secret(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)

@@ -1,5 +1,6 @@
 # Fail-closed verdict selection for the AI PR review workflow.
 import os
+import re
 import sys
 
 VALID_VERDICTS = {
@@ -272,6 +273,35 @@ def parse_verdict(summary: str) -> str:
     return lines[-1].split(": ", 1)[1]
 
 
+def gemini_error_code(raw: str) -> str:
+    """Rút lỗi thô của Gemini CLI về mã ngắn cố định (không chép nguyên văn vào artifact).
+
+    Lỗi thô có thể lẫn đoạn prompt, đường dẫn hoặc khóa; err.txt được tải lên làm artifact và
+    dán vào bình luận PR, nên chỉ ghi mã phân loại + mã HTTP như các provider khác.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    status = re.search(r"(?<!\d)(4\d\d|5\d\d)(?!\d)", text)
+    if "terminalquotaerror" in lowered or "quota" in lowered or "429" in text:
+        kind = "QUOTA_OR_RATE_LIMIT"
+    elif any(term in lowered for term in ("api key", "api_key", "unauthenticated", "permission", "401", "403")):
+        kind = "AUTH"
+    elif any(term in lowered for term in ("overloaded", "unavailable", "503")):
+        kind = "UNAVAILABLE"
+    elif any(term in lowered for term in ("timeout", "timed out", "deadline")):
+        kind = "TIMEOUT"
+    else:
+        kind = "ERROR"
+    return f"GEMINI_{kind}" + (f"_HTTP_{status.group(1)}" if status else "")
+
+
+def safe_error_code(raw: str, limit: int) -> str:
+    """Mã lỗi của Groq/OpenRouter/Cloudflare vốn đã là mã ngắn; vẫn lọc ký tự và cắt độ dài."""
+    return re.sub(r"[^A-Za-z0-9_:;,. -]", "_", raw or "")[:limit]
+
+
 def main() -> None:
     first_outcome = os.environ.get("GEMINI1_OUTCOME", "")
     second_outcome = os.environ.get("GEMINI2_OUTCOME", "")
@@ -376,16 +406,16 @@ def main() -> None:
     with open(result_path, "w", encoding="utf-8") as result_file:
         result_file.write(result_content)
 
-    errors = os.environ.get("GEMINI_ERRORS", "")
-    groq_errors = os.environ.get("FALLBACK_ERRORS", "")
-    openrouter_errors = os.environ.get("OPENROUTER_ERRORS", "")
-    cloudflare_errors = os.environ.get("CLOUDFLARE_ERRORS", "")
+    errors = gemini_error_code(os.environ.get("GEMINI_ERRORS", ""))
+    groq_errors = safe_error_code(os.environ.get("FALLBACK_ERRORS", ""), 800)
+    openrouter_errors = safe_error_code(os.environ.get("OPENROUTER_ERRORS", ""), 800)
+    cloudflare_errors = safe_error_code(os.environ.get("CLOUDFLARE_ERRORS", ""), 800)
     with open(os.path.join(result_dir, "err.txt"), "w", encoding="utf-8") as error_file:
         error_file.write(
             f"bước Gemini: {first_outcome}/{second_outcome}; Groq: {third_outcome}; OpenRouter: {fourth_outcome}; Cloudflare: {fifth_outcome}\n"
             f"Groq routing valid={groq_routing_valid}; OpenRouter routing valid={openrouter_routing_valid}; Cloudflare routing valid={cloudflare_routing_valid}; quota_exhausted={quota_exhausted}\n"
             f"summary validation={validation_error or 'valid'}; expected_sha={expected_sha or 'missing'}\n"
-            f"Gemini errors: {errors[:1200]}\nGroq errors: {groq_errors[:800]}\nOpenRouter errors: {openrouter_errors[:800]}\nCloudflare errors: {cloudflare_errors[:800]}"
+            f"Gemini errors: {errors}\nGroq errors: {groq_errors}\nOpenRouter errors: {openrouter_errors}\nCloudflare errors: {cloudflare_errors}"
         )
 
     output_path = os.environ.get("GITHUB_OUTPUT")

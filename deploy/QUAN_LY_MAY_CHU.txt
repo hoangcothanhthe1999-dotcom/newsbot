@@ -9,9 +9,21 @@ Rồi dùng các lệnh:
     systemctl stop 3x-bot            tắt bot
     journalctl -u 3x-bot -f          xem nhật ký trực tiếp (Ctrl+C để thoát)
     nano /opt/3x/.env                sửa token / API key (sửa xong: systemctl restart 3x-bot)
+                                     (file .env chỉ user newsbot đọc được, quyền 600; sửa bằng root vẫn được,
+                                      sửa xong chạy: chown newsbot:newsbot /opt/3x/.env && chmod 600 /opt/3x/.env)
+
+BẢO MẬT:
+    Bot chạy bằng user hệ thống riêng "newsbot" (không phải root), dịch vụ có NoNewPrivileges,
+    ProtectSystem=full, PrivateTmp. Thư mục /opt/3x thuộc user newsbot.
+    File .env và 3x_reader.session có quyền 600. Gói tải lên /tmp/3x_upload* trên máy chủ và
+    %TEMP%\3x_upload* trên máy tính được tự xoá sau mỗi lần đưa bot lên.
 
 CẬP NHẬT BOT (khi có bản mới):
     Chép file mới vào thư mục NewsBot trên máy tính, rồi nháy đúp DUA_LEN_MAY_CHU.bat lần nữa.
     Danh sách chủ đề / từ khoá / tin đã gửi trên máy chủ được GIỮ NGUYÊN.
 
 LƯU Ý: Chỉ chạy bot ở MỘT nơi. Khi bot đã chạy trên máy chủ thì KHÔNG mở run_windows.bat nữa.
+BẮT BUỘC: TẮT workflow NewsBot trên GitHub Actions TRƯỚC khi chạy bot trên máy chủ
+    (GitHub > repo newsbot > Actions > NewsBot > nút "..." > Disable workflow).
+    Hai nơi cùng chạy sẽ gửi tin trùng và Telegram báo lỗi 409 Conflict.
+    Muốn quay lại GitHub Actions: systemctl disable --now 3x-bot rồi mới Enable workflow.

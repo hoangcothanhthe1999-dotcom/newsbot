@@ -17,6 +17,15 @@ catch {
 }
 if (-not (Test-Path ".env")) { Write-Host "Khong thay file .env (token). Chay run_windows.bat mot lan truoc." -ForegroundColor Red; Read-Host; exit 1 }
 
+# Bot tren VPS va workflow NewsBot tren GitHub Actions KHONG duoc chay cung luc
+# (tin gui trung + Telegram bao loi 409 Conflict). Bat buoc xac nhan da tat workflow.
+Write-Host ""
+Write-Host "CANH BAO: Truoc khi chay bot tren may chu, phai TAT workflow NewsBot tren GitHub:" -ForegroundColor Yellow
+Write-Host "  GitHub > repo newsbot > Actions > NewsBot > nut '...' > Disable workflow" -ForegroundColor Yellow
+Write-Host "  Neu khong, hai noi cung chay se gui tin trung va Telegram bao loi 409." -ForegroundColor Yellow
+$confirm = Read-Host "Da TAT workflow NewsBot tren GitHub Actions chua? Go CO de tiep tuc"
+if ($confirm -ne "CO") { Write-Host "Da huy. Tat workflow NewsBot tren GitHub roi chay lai file nay." -ForegroundColor Red; Read-Host "Nhan Enter de thoat"; exit 1 }
+
 $ip = Read-Host "Nhap dia chi IP may chu (vd 103.12.34.56)"
 $user = Read-Host "Ten dang nhap (Enter = root)"
 if (-not $user) { $user = "root" }
@@ -24,18 +33,24 @@ $port = Read-Host "Cong SSH (Enter = 22)"
 if (-not $port) { $port = "22" }
 
 $tmp = Join-Path $env:TEMP "3x_upload"
+$pkg = Join-Path $env:TEMP "3x_upload.tgz"
+# Goi tam chua .env va phien Telegram: luon xoa ban tren may tinh khi ket thuc (ke ca khi loi).
+function Remove-LocalUpload {
+  Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item $pkg -Force -ErrorAction SilentlyContinue
+}
+try {
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory -Path $tmp | Out-Null
 Get-ChildItem -File -Filter "*.py" | Where-Object { $_.Name -notlike "test_*.py" } | ForEach-Object {
   Copy-Item $_.FullName $tmp
 }
-foreach ($f in @("requirements.txt","README.md",".env","state.json","3x_reader.session")) {
+foreach ($f in @("requirements.txt","constraints.txt","README.md",".env","state.json","3x_reader.session")) {
   if (Test-Path $f) { Copy-Item $f $tmp }
 }
 Copy-Item "scripts" $tmp -Recurse -ErrorAction SilentlyContinue
 Copy-Item "assets" $tmp -Recurse -ErrorAction SilentlyContinue
 Copy-Item "deploy" $tmp -Recurse
-$pkg = Join-Path $env:TEMP "3x_upload.tgz"
 if (Test-Path $pkg) { Remove-Item $pkg -Force }
 & tar -czf $pkg -C $tmp .
 if ($LASTEXITCODE -ne 0) { Write-Host "Khong dong goi duoc file." -ForegroundColor Red; Read-Host; exit 1 }
@@ -48,13 +63,17 @@ Pop-Location
 if ($LASTEXITCODE -ne 0) { Write-Host "Tai len that bai. Kiem tra IP / mat khau." -ForegroundColor Red; Read-Host; exit 1 }
 
 Write-Host "`n[2/2] Dang cai dat tren may chu (2-4 phut)... (nhap MAT KHAU lan nua)" -ForegroundColor Cyan
-$cmd = "rm -rf /tmp/3x_upload && mkdir -p /tmp/3x_upload && tar -xzf /tmp/3x_upload.tgz -C /tmp/3x_upload && bash /tmp/3x_upload/deploy/install_server.sh"
+# Nhay don: PowerShell khong thay $rc; may chu luon xoa /tmp/3x_upload* (ca khi cai loi).
+$cmd = 'rm -rf /tmp/3x_upload && mkdir -p /tmp/3x_upload && tar -xzf /tmp/3x_upload.tgz -C /tmp/3x_upload && bash /tmp/3x_upload/deploy/install_server.sh; rc=$?; rm -rf /tmp/3x_upload /tmp/3x_upload.tgz; exit $rc'
 & ssh -o StrictHostKeyChecking=accept-new -p $port "${user}@${ip}" $cmd
 if ($LASTEXITCODE -eq 0) {
   Set-Content -Path "deploy\may_chu.txt" -Value "$user@$ip port $port" -Encoding UTF8
   Write-Host "`nHOAN TAT! Bot 3X da chay 24/7 tren may chu. Ban co the tat may tinh." -ForegroundColor Green
-  Write-Host "KHONG chay run_windows.bat nua (se bi trung voi may chu)." -ForegroundColor Yellow
+  Write-Host "KHONG chay run_windows.bat nua va GIU workflow NewsBot tren GitHub o trang thai Disable (se bi trung voi may chu)." -ForegroundColor Yellow
 } else {
   Write-Host "`nCai dat gap loi - chup man hinh gui lai de duoc ho tro." -ForegroundColor Red
+}
+} finally {
+  Remove-LocalUpload
 }
 Read-Host "Nhan Enter de dong"

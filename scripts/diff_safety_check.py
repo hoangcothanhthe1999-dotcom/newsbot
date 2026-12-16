@@ -15,13 +15,13 @@ from scripts import build_review_diff, openrouter_review
 def find_diff_safety_violations(diff: str) -> list[str]:
     """Return a list of deterministic safety violations in a unified diff."""
     violations: list[str] = []
-    for line in diff.splitlines():
-        raw_path = None
-        if line.startswith(("+++ b/", "--- a/")):
-            raw_path = line[6:].strip().strip('"')
-        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
-            fields = line.split(" ", 2)
-            raw_path = fields[2].strip().strip('"') if len(fields) >= 3 else ""
+    # Bộ trích dùng chung: đọc cả diff --git, đường dẫn bọc ngoặc (tên không ASCII) và tệp nhị phân.
+    try:
+        raw_paths = build_review_diff.diff_changed_paths(diff)
+    except build_review_diff.UnsafeDiffError:
+        violations.append("malformed_diff_header")
+        raw_paths = []
+    for raw_path in raw_paths:
         if not raw_path or raw_path == "/dev/null":
             continue
         path = PurePosixPath(raw_path)
