@@ -36,6 +36,8 @@ _THAILAND_MARKERS = (
     "komchadluek",
 )
 
+_MAX_MATCHED = 120
+
 
 def classify_narrative_side(article: dict[str, Any]) -> str:
     """Classify an article into 'cambodia', 'thailand', or 'international'."""
@@ -61,32 +63,34 @@ def build_cross_side_diff(
     ts_now = float(now if now is not None else time.time())
     cutoff = ts_now - days * 86400.0
     q = (query or "").strip()
-
-    with db._lock:
-        rows = [
-            dict(r)
-            for r in db.conn.execute(
-                """
-                SELECT a.article_id, a.title, a.desc_text, a.canonical_url, a.domain,
-                       a.source_id, COALESCE(s.source_name, a.domain) AS source_name,
-                       COALESCE(a.published_at, a.discovered_at) AS effective_ts
-                FROM article a
-                LEFT JOIN source s ON s.source_id = a.source_id
-                WHERE COALESCE(a.published_at, a.discovered_at) >= ?
-                ORDER BY effective_ts DESC
-                LIMIT 120
-                """,
-                (cutoff,),
-            ).fetchall()
-        ]
-
     q_terms = [t.lower() for t in q.split() if len(t) >= 2]
     matched: list[dict[str, Any]] = []
-    for row in rows:
-        text_blob = f"{row.get('title') or ''} {row.get('desc_text') or ''}".lower()
-        if q_terms and not any(t in text_blob for t in q_terms):
-            continue
-        matched.append(row)
+
+    with db._lock:
+        cur = db.conn.execute(
+            """
+            SELECT a.article_id, a.title, a.desc_text, a.canonical_url, a.domain,
+                   a.source_id, COALESCE(s.source_name, a.domain) AS source_name,
+                   COALESCE(a.published_at, a.discovered_at) AS effective_ts
+            FROM article a
+            LEFT JOIN source s ON s.source_id = a.source_id
+            WHERE COALESCE(a.published_at, a.discovered_at) >= ?
+            ORDER BY effective_ts DESC
+            """,
+            (cutoff,),
+        )
+        try:
+            # Filter first, cap after: a SQL LIMIT before the keyword filter hid older matches
+            # inside the window. Python lower() keeps Unicode case-folding that SQLite LIKE lacks.
+            for r in cur:
+                text_blob = f"{r['title'] or ''} {r['desc_text'] or ''}".lower()
+                if q_terms and not any(t in text_blob for t in q_terms):
+                    continue
+                matched.append(dict(r))
+                if len(matched) >= _MAX_MATCHED:
+                    break
+        finally:
+            cur.close()
 
     sides: dict[str, list[dict[str, Any]]] = {
         "cambodia": [],

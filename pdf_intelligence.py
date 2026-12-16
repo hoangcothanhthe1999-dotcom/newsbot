@@ -1,6 +1,7 @@
 """Primary PDF text extraction and item enrichment for official/watchlist documents."""
 from __future__ import annotations
 
+import inspect
 import io
 import re
 from collections.abc import Callable
@@ -64,10 +65,23 @@ def extract_pdf_text(
     }
 
 
+def _accepts_max_bytes(fetch_bytes: Callable[..., bytes]) -> bool:
+    """True when the fetch callback takes an optional ``max_bytes`` keyword (so it can stop early)."""
+    try:
+        params = inspect.signature(fetch_bytes).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        or (p.name == "max_bytes" and p.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD))
+        for p in params
+    )
+
+
 def enrich_pdf_items(
     items: list[dict[str, Any]],
     *,
-    fetch_bytes: Callable[[str], bytes],
+    fetch_bytes: Callable[..., bytes],
     robots_check: Callable[[str], bool],
     public_check: Callable[[str], bool],
     max_items: int = 2,
@@ -75,6 +89,9 @@ def enrich_pdf_items(
 ) -> int:
     """Enrich PDF items with extracted primary-document text while respecting robots.txt."""
     enriched = 0
+    # Pass the size cap to callbacks that support it so oversized PDFs are not fully downloaded;
+    # plain fetch_bytes(url) callbacks keep working and are still checked after download.
+    pass_cap = _accepts_max_bytes(fetch_bytes)
     for item in items:
         if enriched >= max_items:
             break
@@ -88,7 +105,7 @@ def enrich_pdf_items(
         if not public_check(url) or not robots_check(url):
             continue
         try:
-            raw = fetch_bytes(url)
+            raw = fetch_bytes(url, max_bytes=max_bytes) if pass_cap else fetch_bytes(url)
         except Exception:
             continue
         if not raw or len(raw) > max_bytes:
