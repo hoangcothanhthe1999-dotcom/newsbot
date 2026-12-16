@@ -4304,7 +4304,9 @@ def _comment_history_context(chunk_items, max_items=12, days=45):
 
 def summarize(items):
     """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
-    todo = [it for it in items if it["id"] not in _summary_cache]
+    # translate_titles tạo sẵn mục cache chỉ có "title_vi": phải xét khóa "summary" (AI đã trả lời, kể cả rỗng)
+    # chứ không xét id có trong cache, nếu không việc tóm tắt bù (process_pending_summaries) không bao giờ chạy.
+    todo = [it for it in items if "summary" not in (_summary_cache.get(it["id"]) or {})]
     if not todo or not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -4367,6 +4369,9 @@ def summarize(items):
                     category = _normalize_category(d.get("category"))
                     if category:
                         entry["category"] = category
+                    old_title_vi = (_summary_cache.get(chunk[n - 1][0]["id"]) or {}).get("title_vi")
+                    if not entry["title_vi"] and old_title_vi:
+                        entry["title_vi"] = old_title_vi     # không xóa bản dịch tiêu đề đã có khi AI tóm tắt để trống
                     _summary_cache[chunk[n - 1][0]["id"]] = entry
                     ai_pipeline.record_sum_cache(STATE, chunk[n - 1][0]["id"], entry)
         except Exception as e:
@@ -5377,9 +5382,27 @@ def ai_dedupe(entries, sent_titles):
 API = f"https://api.telegram.org/bot{TOKEN}/"
 
 
-_last_tg_error = [""]
 _tg_error_ctx = threading.local()
+
+
+class _TgErrorSlot:
+    """Giữ cú pháp cũ `_last_tg_error[0]` nhưng lưu theo TỪNG LUỒNG trong _tg_error_ctx (luồng worker và luồng
+    getUpdates không còn đọc nhầm lỗi của nhau)."""
+
+    def __getitem__(self, idx):
+        if idx != 0:
+            raise IndexError(idx)
+        return getattr(_tg_error_ctx, "last_error", "")
+
+    def __setitem__(self, idx, value):
+        if idx != 0:
+            raise IndexError(idx)
+        _tg_error_ctx.last_error = value
+
+
+_last_tg_error = _TgErrorSlot()
 _PERM_TG_ALERT_TTL_SEC = 24 * 3600
+TG_RETRY_AFTER_CAP = 60   # giây: trần chờ mỗi lần Telegram trả 429 retry_after; lâu hơn thì bỏ lượt, vòng sau gửi lại
 
 
 def classify_tg_permanent_error(error_code=None, description="", parameters=None):
@@ -5413,6 +5436,36 @@ def _is_last_tg_permanent_error():
 
 def _is_last_tg_timeout():
     return bool(getattr(_tg_error_ctx, "timeout", False))
+
+
+def _is_last_tg_rate_limited():
+    return bool(getattr(_tg_error_ctx, "rate_limited", False))
+
+
+def _tg_send_maybe_delivered(exc):
+    """Lỗi mạng xảy ra khi yêu cầu có thể ĐÃ tới Telegram (quá hạn đọc phản hồi, mất kết nối giữa chừng):
+    gửi lại ngay rất dễ thành tin trùng. Lỗi lúc kết nối (chưa gửi đi) thì vẫn thử lại được."""
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(exc, (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError)):
+        return True
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        text = str(exc).lower()
+        return any(m in text for m in ("connection aborted", "remotedisconnected", "remote end closed",
+                                       "connection reset", "broken pipe", "read timed out"))
+    return False
+
+
+def _tg_wait(seconds):
+    """Ngủ theo bước nhỏ, dừng ngay khi STOP bật (tắt bot không bị kẹt sau retry_after). False nếu bị ngắt."""
+    remaining = max(0.0, float(seconds))
+    while remaining > 0:
+        if STOP.is_set():
+            return False
+        step = min(0.5, remaining)
+        time.sleep(step)
+        remaining -= step
+    return not STOP.is_set()
 
 
 def _alert_permanent_tg_error(cid, perm):
@@ -5471,23 +5524,35 @@ def tg(method, **params):
     _last_tg_error[0] = ""
     _tg_error_ctx.perm = None
     _tg_error_ctx.timeout = False
+    _tg_error_ctx.rate_limited = False
     for attempt in range(5):
         try:
             r = HTTP.post(API + method, json=params, timeout=40 if method == "getUpdates" else 20)
             data = r.json()
         except Exception as e:
             log.warning("Telegram %s lỗi mạng: %s", method, _scrub_tg(e))
-            if method == "sendMessage" and isinstance(e, requests.exceptions.ReadTimeout):
-                _tg_error_ctx.timeout = True
+            if method == "sendMessage" and _tg_send_maybe_delivered(e):
+                _tg_error_ctx.timeout = True     # có thể đã gửi: không tự gửi lại ở đây (tránh tin trùng)
                 return None
             time.sleep(2 + attempt * 2)
             continue
         if data.get("ok"):
             return data.get("result")
         retry = (data.get("parameters") or {}).get("retry_after")
-        if retry:
-            time.sleep(retry + 1)
+        try:
+            retry = float(retry) if retry is not None and not isinstance(retry, bool) else 0.0
+        except (TypeError, ValueError):
+            retry = 0.0
+        if retry > 0:
+            _tg_error_ctx.rate_limited = True
+            if retry > TG_RETRY_AFTER_CAP:
+                log.warning("Telegram %s giới hạn tốc độ %.0fs (quá trần %ds); bỏ lượt này, vòng sau gửi lại.",
+                            method, retry, TG_RETRY_AFTER_CAP)
+                return None
+            if not _tg_wait(retry + 1):
+                return None      # bot đang dừng: không chờ tiếp, coi như chưa gửi
             continue
+        _tg_error_ctx.rate_limited = False
         _last_tg_error[0] = str(data.get("description"))
         _tg_error_ctx.perm = classify_tg_permanent_error(
             data.get("error_code"), data.get("description"), data.get("parameters")
@@ -5527,6 +5592,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
     res = None
     all_ok = True
     any_sent = False
+    any_timeout = False
     for i, part in enumerate(parts):
         params = {"chat_id": cid, "text": part, "parse_mode": "HTML",
                   "link_preview_options": {"is_disabled": not LINK_PREVIEW}}
@@ -5555,13 +5621,19 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
                 all_ok = False
                 _alert_permanent_tg_error(cid, perm)
                 break
-            if any_sent:
+            if _is_last_tg_timeout():
+                any_timeout = True     # Telegram có thể đã nhận phần này: không gửi lại ngay (tránh tin trùng)
+            elif any_sent:
                 time.sleep(1)
                 res = tg("sendMessage", **params)
+                if not res and _is_last_tg_timeout():
+                    any_timeout = True
         if res:
             any_sent = True
         else:
             all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
+    if not all_ok and any_timeout and not _is_last_tg_permanent_error():
+        _tg_error_ctx.timeout = True   # báo nơi gọi: có phần có thể đã tới Telegram -> giới hạn số lần gửi lại
     return res if all_ok else None
 
 
@@ -5741,6 +5813,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                 ok = False
             perm = False if ok else bool(_is_last_tg_permanent_error())
             timed_out = False if ok else _is_last_tg_timeout()
+            rate_limited = False if ok else _is_last_tg_rate_limited()
             for pos, (it, tags) in enumerate(chunk, 1):
                 if ok:
                     complete_send_claim(cs, it, now)
@@ -5750,7 +5823,7 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                         cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                     lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
                 else:
-                    unclaim_send(cs, it, count_failure=not (perm or timed_out))
+                    unclaim_send(cs, it, count_failure=not (perm or timed_out or rate_limited), timed_out=timed_out)
                     lat = {}
                 reason = ok_reason if ok else ("send_error_timeout" if timed_out else err_reason)
                 trace("send", "sent" if ok else "error", reason, it,
@@ -5901,23 +5974,54 @@ TG_SETUP = ("📣 <b>Đọc kênh Telegram chính thức</b> cần 1 tài khoả
 
 
 
+def _valid_owner_id(value):
+    """ID người dùng Telegram dương dạng ASCII (cùng quy tắc watchdog.owner_id_from_env); loại '*', nhóm/kênh, chữ."""
+    if value is None or isinstance(value, bool):
+        return None
+    s = str(value).strip()
+    if not s or not s.isascii() or not s.isdigit() or s[0] == "0" or int(s) <= 0:
+        return None
+    return s
+
+
+def _env_owner_id():
+    """Chủ bot khai báo cứng qua biến môi trường TELEGRAM_OWNER_ID (nếu hợp lệ)."""
+    return _valid_owner_id(os.environ.get("TELEGRAM_OWNER_ID", ""))
+
+
+def _current_owner():
+    """Chủ bot dạng chuỗi: TELEGRAM_OWNER_ID nếu đặt, không thì chủ đã lưu trong state (có thể lưu dạng số)."""
+    return _env_owner_id() or _valid_owner_id(STATE.get("owner"))
+
+
 def can_use(user_id):
     """Ai được dùng bot: chủ bot, người chủ bot đã duyệt, hoặc có trong ALLOWED_USERS (* = mọi người)."""
     uid = str(user_id)
-    return ("*" in ALLOWED_USERS or uid in ALLOWED_USERS or uid == STATE.get("owner")
+    owner = _current_owner()
+    return ("*" in ALLOWED_USERS or uid in ALLOWED_USERS or (owner is not None and uid == owner)
             or uid in STATE.get("users", {}))
 
 
 
 
-def allowed(user_id):
+def claim_owner(user_id):
+    """Chỉ gọi khi người dùng gõ đúng /start trong chat riêng: nếu chưa có chủ (không chạy trên Actions, không đặt
+    TELEGRAM_OWNER_ID) thì người này được nhận làm chủ bot. Tin nhắn khác không bao giờ tự nhận quyền chủ."""
     uid = str(user_id)
     with state_lock:
-        if (STATE["owner"] is None and not IS_ACTIONS
-                and (not ALLOWED_USERS or uid in ALLOWED_USERS)):
+        if (STATE.get("owner") is None and _env_owner_id() is None and not IS_ACTIONS
+                and _valid_owner_id(uid) and (not ALLOWED_USERS or uid in ALLOWED_USERS)):
             STATE["owner"] = uid
             save_state()
-            log.info("Đã gán chủ bot: %s", uid)
+            log.info("Đã gán chủ bot: ***%s", uid[-3:])
+            return True
+    return False
+
+
+def allowed(user_id, claim=False):
+    uid = str(user_id)
+    with state_lock:
+        if claim and claim_owner(uid):
             return True
         return can_use(uid)
 
@@ -6067,7 +6171,8 @@ def _answer_from_state_items(cmd: str, arg: str) -> str:
             + f"TRUY VẤN: {_untrusted(arg, 300)}\n\nKHO TIN ĐÃ LƯU:\n"
             + "\n".join(ctx_lines)
         )
-        ans = str(gemini(prompt) or "").strip()
+        with urgent_ai():      # người dùng đang chờ: được ưu tiên AI trước vòng quét nền
+            ans = str(gemini(prompt) or "").strip()
         if ans:
             return f"{html.escape(ans)}\n\n{timeline_block}"[:3800]
     return timeline_block[:3800]
@@ -6082,6 +6187,8 @@ def handle_message(msg):
         return
     if msg.get("chat", {}).get("type") != "private":
         return   # chỉ phục vụ chat riêng tư (không phản hồi trong nhóm/kênh)
+    if text.partition(" ")[0].split("@")[0].lower() == "/start":
+        claim_owner(uid)      # chỉ /start trong chat riêng mới được nhận làm chủ bot
     if not allowed(uid):
         request_access(msg)
         return
@@ -6303,7 +6410,7 @@ def source_health_alert_message(newly):
 
 def check_alerts():
     """Báo cho chủ bot khi 1 nguồn bị chặn liên tục > 3 giờ (nguồn thường: 1 lần/sự cố; nguồn chính thức: nhắc lại mỗi 24h)."""
-    target = STATE.get("owner") or (min(ALLOWED_USERS) if ALLOWED_USERS else None)
+    target = _owner_target()
     if not target:
         return
     now = time.time()
@@ -6320,8 +6427,10 @@ def check_alerts():
                 newly.append(u)
     if (AI["ok"] is False and "API key" in AI["status"] and not AI["notified"]
             and STATE.get("ai_alerted_status") != AI["status"]
-            and send(target, "⚠️ <b>AI tóm tắt đang lỗi:</b> " + html.escape(AI["status"]) +
-                     "\nTin vẫn được gửi bình thường, chỉ thiếu phần tóm tắt. Lấy key mới tại aistudio.google.com/apikey")):
+            and send(target, "⚠️ <b>AI đang lỗi:</b> " + html.escape(AI["status"]) +
+                     "\nBot đang TẠM GIỮ tin mới, chưa gửi (thiếu AI thì không lọc trùng và dịch tiêu đề được); "
+                     "tin sẽ được gửi khi AI hoạt động lại, tin chờ quá 24 giờ bị bỏ. "
+                     "Lấy key mới tại aistudio.google.com/apikey")):
         AI["notified"] = True
         with state_lock:
             STATE["ai_alerted_status"] = AI["status"]
@@ -6440,28 +6549,44 @@ def complete_send_claim(cs, it, ts=None):
 
 SEND_MAX_FAILS = 3        # một tin gửi lỗi quá số lần này trong phiên thì bỏ (tránh lặp mãi một tin hỏng)
 _send_fail = {}           # (chat, id tin) -> số lần gửi lỗi trong phiên
+SEND_MAX_TIMEOUTS = 2     # sendMessage quá hạn phản hồi: Telegram thường ĐÃ nhận -> chỉ gửi lại 1 lần, lần 2 coi như đã gửi
+_send_timeouts = {}       # (chat, id tin) -> số lần sendMessage quá hạn phản hồi trong phiên
 
 
-def unclaim_send(cs, it, count_failure=True):
+def unclaim_send(cs, it, count_failure=True, timed_out=False):
     """Gỡ claim sau khi chưa phát hoặc phát thất bại.
-    Chỉ lỗi gửi Telegram mới tăng bộ đếm; lỗi dịch phải được thử lại mà không tính là lỗi gửi."""
+    Chỉ lỗi gửi Telegram mới tăng bộ đếm; lỗi dịch phải được thử lại mà không tính là lỗi gửi.
+    timed_out=True: lỗi quá hạn (có thể đã gửi) -> cho gửi lại tối đa 1 lần; lần quá hạn thứ 2 đánh dấu đã gửi
+    (không chắc chắn) để không phát trùng mãi. Trả về False nếu tin bị đánh dấu đã gửi/bỏ."""
     key = (str(cs.get("_id", "?")), it["id"])
+    uncertain = 0
     with _in_flight_lock:
         _in_flight.discard(_send_claim_key(cs, it))
         chat_id, title = _title_reservation(cs, it)
         _in_flight_titles.get(chat_id, set()).discard(title)
         with state_lock:
-            if count_failure:
-                _send_fail[key] = _send_fail.get(key, 0) + 1
-                if _send_fail[key] >= SEND_MAX_FAILS:
+            if timed_out:
+                _send_timeouts[key] = _send_timeouts.get(key, 0) + 1
+                if _send_timeouts[key] >= SEND_MAX_TIMEOUTS:
                     remember_sent(cs, it)
-                    return False
-            cs["sent"].pop(it["id"], None)
-            for i in range(len(cs["titles"]) - 1, -1, -1):
-                t = cs["titles"][i]
-                if len(t) > 2 and t[2] == it["title"]:
-                    del cs["titles"][i]
-                    break
+                    uncertain = _send_timeouts[key]
+            if not uncertain:
+                if count_failure:
+                    _send_fail[key] = _send_fail.get(key, 0) + 1
+                    if _send_fail[key] >= SEND_MAX_FAILS:
+                        remember_sent(cs, it)
+                        return False
+                cs["sent"].pop(it["id"], None)
+                for i in range(len(cs["titles"]) - 1, -1, -1):
+                    t = cs["titles"][i]
+                    if len(t) > 2 and t[2] == it["title"]:
+                        del cs["titles"][i]
+                        break
+    if uncertain:
+        log.warning("Telegram quá hạn phản hồi %d lần cho cùng một tin; coi như đã gửi (không chắc chắn), không gửi lại: %s",
+                    uncertain, _sk(str(it.get("title", "")))[:80])
+        trace("send", "uncertain", "uncertain_timeout", it, chat=key[0], timeouts=uncertain)
+        return False
     return True
 
 
@@ -6649,14 +6774,30 @@ def intelligence_shutdown(timeout=10.0):
 AI_REVIEW_QUEUE_MAX = 1500  # gần đủ 24h theo tải outage quan sát được (265 ứng viên/6h), có dư địa cho backlog.
 
 
+def _pending_titles(cs, exclude_ids=()):
+    """Tiêu đề các tin đang nằm hàng đợi đêm (chưa gửi nên chưa có trong cs['titles']). Gọi khi đang giữ state_lock."""
+    titles = []
+    for item_id, record in (cs.get("pending") or {}).items():
+        if item_id in exclude_ids or not isinstance(record, dict) or not isinstance(record.get("item"), dict):
+            continue
+        title = str(record["item"].get("title") or "").strip()
+        if title:
+            titles.append((record["item"].get("ts") or 0, title))
+    return [t for _ts, t in sorted(titles, key=lambda x: x[0] if isinstance(x[0], (int, float)) else 0)]
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
     with state_lock:
         recent = [set(t[0]) for t in cs["titles"]]
         recent_raw = [str(t[2] if len(t) > 2 else "") for t in cs["titles"]]
+        # Tin đã xếp hàng đợi đêm cũng là "lịch sử": bài cùng sự kiện đến sau không được xếp hàng lần nữa.
+        queued_titles = _pending_titles(cs, input_ids)
+    recent += [title_tokens(t) for t in queued_titles]
+    recent_raw += queued_titles
     out, same = [], []
-    event_titles = recent_titles(cs)
+    event_titles = recent_titles(cs) + queued_titles
     n_hist_tk, n_hist_ev = len(recent), len(event_titles)
     owner_tk, owner_ev = {}, {}    # chỉ số trong recent/event_titles -> id tin được giữ TRONG lượt này
     pending_same = []              # (tin trùng, id bản được giữ); ghi "đã xử lý" SAU khi AI chấm bản giữ
@@ -6782,7 +6923,7 @@ def filter_new(cs, c, entries, now):
         trace("ai_review", "dropped", "ai_review_queue_full_evicted", evicted_item, chat=str(cs.get("_id", "")))
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
-    out, dups = ai_dedupe(out, recent_titles(cs))
+    out, dups = ai_dedupe(out, recent_titles(cs) + queued_titles)
     if _DEDUPE_UNAVAILABLE_IDS:
         with state_lock:
             review_queue = cs.setdefault("ai_review", {})
@@ -6958,17 +7099,27 @@ def pending_entries(cs, now=None):
                 ts = item.get("ts")
                 queued_at = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else now
                 record["queued_at"] = queued_at
+            held = record.get("translation_held")
+            held = held if isinstance(held, int) and not isinstance(held, bool) and held > 0 else 0
             if now is not None and isinstance(queued_at, (int, float)) and now - queued_at > PENDING_MAX_HOURS * 3600:
                 pending.pop(item_id, None)
                 cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
-                trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+                trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1),
+                      **({"untranslated_holds": held} if held else {}))
+                if held:
+                    log.warning("Chat %s: bỏ tin hàng đợi hết hạn sau %d lần chưa dịch được tiêu đề: %s",
+                                cs.get("_id", "?"), held, _sk(str(item.get("title", "")))[:80])
                 continue
             expired_pub = _pending_pub_expiry(item, now)
             if expired_pub is not None:
                 age_h, limit_h = expired_pub
                 pending.pop(item_id, None)
                 cs.setdefault("sent", {})[item_id] = now
-                trace("queue", "dropped", "pending_too_old", item, age_h=age_h, limit_h=limit_h)
+                trace("queue", "dropped", "pending_too_old", item, age_h=age_h, limit_h=limit_h,
+                      **({"untranslated_holds": held} if held else {}))
+                if held:
+                    log.warning("Chat %s: bỏ tin hàng đợi quá tuổi sau %d lần chưa dịch được tiêu đề: %s",
+                                cs.get("_id", "?"), held, _sk(str(item.get("title", "")))[:80])
                 continue
             entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
@@ -7057,6 +7208,39 @@ def format_item_batch_groups(entries, limit=3600):
 MORNING_QUEUE_MAX_SEND = 25
 
 
+def _dedupe_morning_batch(cid, cs, entries, now):
+    """Hàng đợi đêm: hai bài cùng sự kiện (tiêu đề giống hoặc cùng khóa sự kiện xác định) xếp hàng ở các giờ khác
+    nhau chỉ phát bản đến trước; không gọi AI. Ngoại lệ cập nhật số liệu/giai đoạn giống filter_new."""
+    kept, kept_tokens, kept_titles = [], [], []
+    for it, tags in sorted(entries, key=lambda e: e[0].get("ts") or 0):
+        title = str(it.get("title") or "")
+        tk = title_tokens(title)
+        dup = next((t for t, o in zip(kept_titles, kept_tokens) if similar(tk, o)), None)
+        if dup is not None and (economic_audit.has_material_update_delta(it, dup)
+                                or economic_audit.has_substantive_stage_transition(it, dup)):
+            dup = None
+        if dup is None:
+            dup = next((t for t in kept_titles if same_event_rule(title, t)), None)
+            if dup is not None and (
+                (economic_audit.classify_economic_category(it) != "none"
+                 and economic_audit.has_material_update_delta(it, dup))
+                or economic_audit.has_substantive_stage_transition(it, dup)
+            ):
+                dup = None
+        if dup is not None:
+            item_id = str(it.get("id") or "")
+            with state_lock:
+                cs.setdefault("pending", {}).pop(item_id, None)
+                if item_id:
+                    cs.setdefault("sent", {})[item_id] = now
+            trace("event_dedupe", "dropped", "duplicate_morning_queue", it, chat=str(cid), of=dup[:120])
+            continue
+        kept.append((it, tags))
+        kept_tokens.append(tk)
+        kept_titles.append(title)
+    return kept
+
+
 def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNING_QUEUE_MAX_SEND):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
@@ -7112,6 +7296,7 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
     if not entries:
         save_state()
         return
+    entries = _dedupe_morning_batch(cid, cs, entries, now)
     to = news_target(cid)
     if not to:
         log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi hàng đợi buổi sáng vào chat cá nhân.", cid)
@@ -7149,19 +7334,28 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
                     cs.setdefault("sent", {})[item_id] = now
             trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
     translated_ids = translate_titles([it for it, _tags in sendable])
-    expected_ids = {str(it.get("id") or "") for it, _tags in sendable}
-    if not expected_ids.issubset(translated_ids):
-        log.warning("Hàng đợi sáng chat %s: còn tiêu đề chưa dịch; giữ toàn bộ %d tin để thử lại.", cid, len(sendable))
-        for it, tags in sendable:
+    untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
+    if untranslated:
+        # Chỉ giữ lại tin chưa dịch được (giữ nguyên queued_at gốc); tin đã dịch vẫn được gửi ngay.
+        log.warning("Hàng đợi sáng chat %s: %d/%d tiêu đề chưa dịch; gửi phần đã dịch, giữ phần còn lại để thử lại.",
+                    cid, len(untranslated), len(sendable))
+        for it, tags in untranslated:
             item_id = str(it.get("id") or "")
             if item_id:
                 with state_lock:
-                    cs.setdefault("pending", {}).setdefault(item_id, {
+                    record = cs.setdefault("pending", {}).setdefault(item_id, {
                         "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
                     })
+                    if isinstance(record, dict):
+                        held = record.get("translation_held")
+                        held = held if isinstance(held, int) and not isinstance(held, bool) and held > 0 else 0
+                        record["translation_held"] = held + 1
             unclaim_send(cs, it, count_failure=False)
-        save_state()
-        return
+            trace("queue", "held", "morning_queue_untranslated", it, chat=str(cid), tags=sorted(tags))
+        sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
+        if not sendable:
+            save_state()
+            return
 
     def current_entries(group):
         if dispatch_guard is None:
@@ -7173,7 +7367,6 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
                 release_send_claim(cs, it)
         return filtered if fresh is not None else []
 
-    annotate_events([it for it, _tags in sendable])
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
     night_part = [e for e in sendable if is_night_item(e[0])]
     day_part = [e for e in sendable if not is_night_item(e[0])]
@@ -7217,8 +7410,10 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
                 else:
                     perm = bool(_is_last_tg_permanent_error())
                     timed_out = _is_last_tg_timeout()
+                    rate_limited = _is_last_tg_rate_limited()
                     for it, tags in chunk:
-                        if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
+                        if not unclaim_send(cs, it, count_failure=not (perm or timed_out or rate_limited),
+                                            timed_out=timed_out):
                             with state_lock:
                                 cs["pending"].pop(str(it.get("id") or ""), None)
                         trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
@@ -7300,7 +7495,6 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     lst = [e for e in lst if not is_night_item(e[0])]
     night += [e for e in overflow if is_night_item(e[0])]     # tin đêm tràn cũng vào danh sách đêm
     overflow = [e for e in overflow if not is_night_item(e[0])]
-    annotate_events([e[0] for e in lst + night + overflow])
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error", current_entries)
@@ -7331,7 +7525,9 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         if not r:
             perm = bool(_is_last_tg_permanent_error())
             timed_out = _is_last_tg_timeout()
-            if not unclaim_send(cs, it, count_failure=not (perm or timed_out)):
+            rate_limited = _is_last_tg_rate_limited()
+            if not unclaim_send(cs, it, count_failure=not (perm or timed_out or rate_limited),
+                                timed_out=timed_out) and not timed_out:
                 log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, _sk(str(it.get("title", "")))[:80])
             err_kind = "send_error_permanent" if perm else ("send_error_timeout" if timed_out else "send_error")
             trace("send", "error", err_kind, it, chat=str(cid), tags=sorted(tags))
@@ -7536,7 +7732,13 @@ def revalidate_dispatch(cid, snapshot, entries, fetched, now):
 
 
 def _owner_target():
-    return STATE.get("owner") or (min(ALLOWED_USERS) if ALLOWED_USERS else None)
+    """Chat riêng của chủ bot: TELEGRAM_OWNER_ID / chủ trong state, không thì ID người dùng hợp lệ nhỏ nhất của
+    ALLOWED_USERS (bỏ '*' và giá trị không phải ID người dùng)."""
+    owner = _current_owner()
+    if owner:
+        return owner
+    candidates = [u for u in ALLOWED_USERS if _valid_owner_id(u)]
+    return min(candidates) if candidates else None
 
 
 def heartbeat():
@@ -7854,17 +8056,55 @@ def _mark_scan_completed():
         log.warning("Không ghi được scan marker: %s", e)
 
 
+_MEM_CACHE_LIMITS = {"relevance": 10000, "summary": 3000, "event": 3000, "send": 5000}
+
+
+def _cap_oldest(d, limit):
+    """Bỏ các mục chèn sớm nhất của dict (thứ tự chèn ~ cũ -> mới) cho tới khi còn `limit` mục."""
+    extra = len(d) - limit
+    if extra <= 0:
+        return 0
+    for k in [k for _n, k in zip(range(extra), d)]:
+        d.pop(k, None)
+    return extra
+
+
+def prune_memory_caches():
+    """Giới hạn các bộ nhớ đệm chỉ nằm trong RAM khi bot chạy lâu (gọi cuối mỗi vòng quét, trong luồng worker).
+    Mất một mục cache chỉ làm AI chấm lại, không làm mất tin."""
+    lim = _MEM_CACHE_LIMITS
+    rel_removed = _cap_oldest(_relevance_cache, lim["relevance"]) + _cap_oldest(_relevance_audit, lim["relevance"])
+    if rel_removed:
+        for k in [k for k in _relevance_cache_provider if k not in _relevance_cache]:
+            _relevance_cache_provider.pop(k, None)
+    if rel_removed or len(_relevance_lowconf) > lim["relevance"]:
+        _relevance_lowconf.intersection_update(set(_relevance_cache) | set(_relevance_audit) | _relevance_pending)
+    removed = rel_removed + _cap_oldest(_summary_cache, lim["summary"]) + _cap_oldest(_event_cache, lim["event"])
+    with _in_flight_lock:
+        removed += _cap_oldest(_send_fail, lim["send"]) + _cap_oldest(_send_timeouts, lim["send"])
+    if removed:
+        log.info("Dọn bộ nhớ đệm trong RAM: bỏ %d mục cũ nhất.", removed)
+    return removed
+
+
+def _run_aux_job(job):
+    """Tác vụ phụ (báo cáo, tóm tắt bù, cảnh báo, dọn cache) lỗi thì chỉ ghi log, không chặn vòng quét tin."""
+    try:
+        job()
+    except Exception:
+        log.exception("Lỗi tác vụ phụ %s", getattr(job, "__name__", job))
+
+
 def worker():
     fails = 0
     while not STOP.is_set():
+        for job in (heartbeat, health_report, daily_briefing):
+            _run_aux_job(job)
         try:
-            heartbeat()
-            health_report()
-            daily_briefing()
             run_cycle()
             _mark_scan_completed()
-            process_pending_summaries()
-            check_alerts()
+            for job in (process_pending_summaries, check_alerts, prune_memory_caches):
+                _run_aux_job(job)
             save_state()
             fails = 0
         except Exception:
