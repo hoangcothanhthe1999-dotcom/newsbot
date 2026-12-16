@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import os
 import subprocess
 import sys
 import time
@@ -11,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import scrub_secret_env
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,7 +22,7 @@ def bot_mod(monkeypatch, tmp_path):
     monkeypatch.setenv("DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     sys.path.insert(0, str(ROOT))
-    sys.modules.pop("bot", None)
+    monkeypatch.delitem(sys.modules, "bot", raising=False)   # sau test trả module bot cũ lại sys.modules
     mod = importlib.import_module("bot")
     yield mod
     sys.path.remove(str(ROOT))
@@ -81,7 +81,7 @@ def test_m1_ai_cache_persists_across_reload_and_respects_ttl(bot_mod, monkeypatc
     # Simulate cold start / new run: clear memory caches and reload state from disk
     bot_mod._relevance_cache.clear()
     bot_mod._summary_cache.clear()
-    bot_mod.STATE = bot_mod.load_state()
+    monkeypatch.setattr(bot_mod, "STATE", bot_mod.load_state())
     assert (it["id"], "campuchia") in bot_mod._relevance_cache
     assert it["id"] in bot_mod._summary_cache
 
@@ -212,7 +212,7 @@ def test_m3_eval_rnd108_live_dry_run_and_workflow_secrets():
     proc = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "eval_rnd108_live.py"), "--dry-run"],
         cwd=str(ROOT),
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        env=scrub_secret_env(PYTHONIOENCODING="utf-8"),  # không chuyển khoá/token thật cho tiến trình con
         capture_output=True,
         text=True,
         encoding="utf-8",

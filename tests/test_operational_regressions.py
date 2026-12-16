@@ -16,7 +16,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
+    monkeypatch.delitem(sys.modules, "bot", raising=False)   # nạp bot mới; sau test trả module cũ lại sys.modules
     mod = importlib.import_module("bot")
     mod._pending_sum.clear()
     mod._in_flight.clear()
@@ -28,10 +28,10 @@ def bot(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("payload", ["{broken", "[]", "null", '{"chats": []}', '{"pending_summaries": {}}'])
-def test_invalid_state_fails_closed_without_rewrite(bot, tmp_path, payload):
+def test_invalid_state_fails_closed_without_rewrite(bot, tmp_path, payload, monkeypatch):
     path = tmp_path / "state.json"
     path.write_text(payload, encoding="utf-8")
-    bot.STATE_FILE = str(path)
+    monkeypatch.setattr(bot, "STATE_FILE", str(path))
     with pytest.raises(RuntimeError):
         bot.load_state()
     assert path.read_text(encoding="utf-8") == payload
@@ -135,11 +135,11 @@ def test_changed_topic_config_filters_old_tags(bot, monkeypatch):
     assert out == []
 
 
-def test_pending_summaries_survive_state_serialization_and_reload(bot, tmp_path):
+def test_pending_summaries_survive_state_serialization_and_reload(bot, tmp_path, monkeypatch):
     path = tmp_path / "state.json"
-    bot.STATE_FILE = str(path)
-    bot.STATE["pending_summaries"] = []
-    bot._pending_sum = bot.STATE["pending_summaries"]
+    monkeypatch.setattr(bot, "STATE_FILE", str(path))
+    monkeypatch.setitem(bot.STATE, "pending_summaries", [])
+    monkeypatch.setattr(bot, "_pending_sum", bot.STATE["pending_summaries"])
     item = {"id": "story", "title": "Headline"}
     bot.queue_summary(10, 20, item, {"topic"})
     restored = bot.load_state()
@@ -148,10 +148,10 @@ def test_pending_summaries_survive_state_serialization_and_reload(bot, tmp_path)
 
 
 def test_pending_summary_retries_edit_failure_and_saves_removal_on_success(bot, monkeypatch, tmp_path):
-    bot.STATE_FILE = str(tmp_path / "state.json")
-    bot.STATE["pending_summaries"] = []
-    bot._pending_sum = bot.STATE["pending_summaries"]
-    bot.GEMINI_KEY = ""  # fallback summarizer remains eligible even without Gemini key
+    monkeypatch.setattr(bot, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setitem(bot.STATE, "pending_summaries", [])
+    monkeypatch.setattr(bot, "_pending_sum", bot.STATE["pending_summaries"])
+    monkeypatch.setattr(bot, "GEMINI_KEY", "")  # fallback summarizer remains eligible even without Gemini key
     monkeypatch.setattr(bot, "ai_available", lambda: True)
     item = {"id": "story-edit", "title": "Headline"}
     bot.queue_summary(10, 20, item, {"topic"})
@@ -172,8 +172,8 @@ def test_pending_summary_retries_edit_failure_and_saves_removal_on_success(bot, 
 
 def test_source_alert_flag_changes_only_after_success(bot, monkeypatch):
     url = "src:https://source.example/"
-    bot.STATE["owner"] = "1"
-    bot.STATE["health"] = {url: {"fail": 4, "since": bot.time.time() - 4 * 3600}}
+    monkeypatch.setitem(bot.STATE, "owner", "1")
+    monkeypatch.setitem(bot.STATE, "health", {url: {"fail": 4, "since": bot.time.time() - 4 * 3600}})
     monkeypatch.setattr(bot, "send", lambda *_a, **_k: None)
     bot.check_alerts()
     assert "alerted" not in bot.STATE["health"][url]
@@ -184,8 +184,9 @@ def test_source_alert_flag_changes_only_after_success(bot, monkeypatch):
 
 
 def test_ai_alert_notification_flag_changes_only_after_success(bot, monkeypatch):
-    bot.STATE["owner"] = "1"
-    bot.AI.update(ok=False, status="API key missing", notified=False)
+    monkeypatch.setitem(bot.STATE, "owner", "1")
+    for key, value in {"ok": False, "status": "API key missing", "notified": False}.items():
+        monkeypatch.setitem(bot.AI, key, value)
     monkeypatch.setattr(bot, "send", lambda *_a, **_k: None)
     bot.check_alerts()
     assert bot.AI["notified"] is False
@@ -226,8 +227,8 @@ def test_worker_shutdown_timeout_is_bounded_and_reports_not_stopped(bot):
 
 
 def test_delivery_counts_only_successes_and_sends_split_groups_independently(bot, monkeypatch, caplog):
-    bot.MAX_PER_CYCLE = 1
-    bot.SESSION_STATS["sent"] = 0
+    monkeypatch.setattr(bot, "MAX_PER_CYCLE", 1)
+    monkeypatch.setitem(bot.SESSION_STATS, "sent", 0)
     cs = {"_id": "c1", "titles": [], "sent": {}}
     monkeypatch.setattr(bot, "is_night_item", lambda _it: False)
     monkeypatch.setattr(bot, "prio_key", lambda it, _c: (it["id"],))

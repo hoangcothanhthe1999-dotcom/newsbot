@@ -1,8 +1,10 @@
-"""Canh gác: báo Telegram cho chủ bot khi bot im quá 4 giờ trong giờ chạy (06:00-16:15 VN).
+"""Canh gác: báo Telegram cho chủ bot khi bot im quá 4 giờ trong giờ chạy.
 
+Giờ chạy (giờ VN): phiên đêm 20:00-06:00 nối liền phiên ngày 06:00-16:15 (newsbot.yml đặt NIGHT_START_VN=20:00,
+END_TIME_VN=16:15; bot.py chỉ thoát ngay trong 16:15-20:00). Giờ nghỉ 16:15-20:00 không báo.
 Chạy bởi .github/workflows/watchdog.yml (mỗi giờ). Không chạm vào bot.py, không đọc/ghi state.
-Chỉ báo MỘT lần cho mỗi đợt im (cửa sổ 4h-5h05 so với lần chạy gần nhất), tránh báo lặp.
-Token/ID không bao giờ in ra log.
+Chỉ báo MỘT lần cho mỗi đợt im: dựa vào lần chạy watchdog THÀNH CÔNG gần nhất (prev_run), không dựa vào cửa sổ giờ cố định
+(cron GitHub có thể trễ/bỏ lượt). Token/ID không bao giờ in ra log.
 """
 from __future__ import annotations
 
@@ -14,30 +16,40 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 VN = timezone(timedelta(hours=7))
-START_H, END_MIN = 6, 16 * 60 + 15  # 06:00 - 16:15
+END_MIN = 16 * 60 + 15        # 16:15: phiên ngày dừng (END_TIME_VN)
+NIGHT_START_H = 20            # 20:00: mở lại phiên đêm (NIGHT_START_VN), chạy liền tới 16:15 hôm sau
 SILENT_AFTER = timedelta(hours=4)
-ALERT_UNTIL = timedelta(hours=5, minutes=30)   # chặn trên; chống báo lặp dựa vào lần chạy watchdog trước (prev_run)
-FAIL_WINDOW = timedelta(minutes=65)  # watchdog chạy mỗi giờ: chỉ báo run lỗi vừa kết thúc trong ~1 giờ qua (không báo lặp)
+FAIL_WINDOW = timedelta(minutes=65)  # chỉ dùng khi không biết lần watchdog thành công trước (prev_run=None)
+
+
+def active_since(now: datetime) -> datetime | None:
+    """Mốc 20:00 VN mở khoảng chạy hiện tại (20:00 -> 16:15 hôm sau), hoặc None nếu đang giờ nghỉ 16:15-20:00."""
+    n = now.astimezone(VN)
+    minutes = n.hour * 60 + n.minute
+    if END_MIN < minutes < NIGHT_START_H * 60:
+        return None
+    start = n.replace(hour=NIGHT_START_H, minute=0, second=0, microsecond=0)
+    return start if minutes >= NIGHT_START_H * 60 else start - timedelta(days=1)
 
 
 def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | None = None) -> str | None:
     """Trả về nội dung cảnh báo, hoặc None nếu không cần báo.
 
     last_activity = thời điểm gần nhất bot còn hoạt động (một phiên đang chạy, hoặc vừa kết thúc).
-    Mốc tính im lặng không sớm hơn 06:00 hôm nay (ban đêm bot nghỉ là bình thường).
+    prev_run = lúc bắt đầu lần chạy watchdog THÀNH CÔNG gần nhất trước lần này (None nếu không biết).
+    Mốc tính im lặng không sớm hơn 20:00 mở khoảng chạy hiện tại (16:15-20:00 bot nghỉ là bình thường).
     """
-    n = now.astimezone(VN)
-    minutes = n.hour * 60 + n.minute
-    if not (START_H * 60 <= minutes <= END_MIN):
+    start = active_since(now)
+    if start is None:
         return None
-    day_start = n.replace(hour=START_H, minute=0, second=0, microsecond=0)
-    ref = day_start if last_activity is None else max(last_activity.astimezone(VN), day_start)
+    n = now.astimezone(VN)
+    ref = start if last_activity is None else max(last_activity.astimezone(VN), start)
     gap = n - ref
     if prev_run is not None and prev_run - ref >= SILENT_AFTER:
-        return None   # lần chạy watchdog trước đã thấy bot im đủ lâu -> đã báo rồi, không báo lặp
-    if SILENT_AFTER <= gap < ALERT_UNTIL:
+        return None   # lần chạy watchdog thành công trước đã thấy bot im đủ lâu -> đã báo rồi, không báo lặp
+    if gap >= SILENT_AFTER:   # không chặn trên: cron trễ/bỏ lượt vẫn báo; chống lặp nhờ prev_run ở trên
         hrs = gap.total_seconds() / 3600
-        when = "chưa có phiên nào hôm nay" if last_activity is None or last_activity.astimezone(VN) < day_start \
+        when = f"chưa có phiên nào từ {start:%H:%M %d/%m}" if last_activity is None or last_activity.astimezone(VN) < start \
             else f"phiên gần nhất {last_activity.astimezone(VN):%H:%M}"
         return f"⚠️ Bot im khoảng {hrs:.1f} giờ trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
     return None
@@ -67,17 +79,22 @@ def last_activity_from_runs(runs: list[dict]) -> datetime | None:
 def failed_runs_alert(now: datetime, runs: list[dict], prev_run: datetime | None = None) -> str | None:
     """Báo run vừa kết thúc với conclusion=failure (vd. bước 'Lưu trạng thái' lỗi → run sau gửi trùng tin, 25/11).
 
-    Không phụ thuộc giờ trong ngày. Chỉ xét run kết thúc trong FAIL_WINDOW gần nhất.
+    Không phụ thuộc giờ trong ngày. Xét run kết thúc SAU lần watchdog thành công trước (prev_run), để cron trễ hay
+    một lần watchdog lỗi không làm sót run lỗi; không biết prev_run thì chỉ xét FAIL_WINDOW gần nhất (tránh báo lặp).
     """
     lines = []
     for r in runs:
         if r.get("status") != "completed" or r.get("conclusion") != "failure" or not r.get("updated_at"):
             continue
         t = datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
-        if prev_run is not None and t <= prev_run:
-            continue   # run lỗi này đã nằm trước lần watchdog trước: đã báo
-        if timedelta(0) <= now - t <= FAIL_WINDOW:
-            lines.append(f"#{r.get('run_number', '?')} lúc {t.astimezone(VN):%H:%M}: {r.get('html_url', '')}")
+        if t > now:
+            continue
+        if prev_run is not None:
+            if t <= prev_run:
+                continue   # run lỗi này đã nằm trước lần watchdog thành công trước: đã báo
+        elif now - t > FAIL_WINDOW:
+            continue
+        lines.append(f"#{r.get('run_number', '?')} lúc {t.astimezone(VN):%H:%M}: {r.get('html_url', '')}")
     if not lines:
         return None
     return ("❌ Run bot lỗi (xem log; nếu lỗi ở bước lưu state thì run kế tiếp có thể gửi trùng tin):\n"
@@ -100,10 +117,13 @@ def owner_id_from_env() -> str | None:
 
 
 def previous_run_time(runs: list[dict], current_run_id: str | None, now: datetime) -> datetime | None:
-    """Thời điểm bắt đầu của lần chạy watchdog gần nhất TRƯỚC lần này (bỏ qua chính run hiện tại)."""
+    """Thời điểm bắt đầu của lần chạy watchdog THÀNH CÔNG gần nhất TRƯỚC lần này (bỏ qua chính run hiện tại).
+
+    Lần watchdog lỗi (vd. gửi Telegram lỗi) chưa chắc đã báo: không tính, để lần sau báo lại.
+    """
     best = None
     for r in runs:
-        if str(r.get("id")) == str(current_run_id) or r.get("status") != "completed":
+        if str(r.get("id")) == str(current_run_id) or r.get("status") != "completed" or r.get("conclusion") != "success":
             continue
         ts = r.get("run_started_at") or r.get("created_at")
         if not ts:

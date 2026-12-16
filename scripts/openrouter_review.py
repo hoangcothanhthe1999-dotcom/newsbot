@@ -9,6 +9,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
 
+try:  # chạy trực tiếp: python scripts/openrouter_review.py
+    from build_review_diff import (  # type: ignore[import-not-found]
+        UnsafeDiffError,
+        diff_changed_paths,
+    )
+except ImportError:  # import trong test / từ diff_safety_check: scripts.openrouter_review
+    from scripts.build_review_diff import UnsafeDiffError, diff_changed_paths
+
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Pin a free model and require the provider response to identify that exact model.
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
@@ -61,15 +69,13 @@ def is_truncated_diff(diff: str) -> bool:
 
 
 def has_forbidden_paths(diff: str) -> bool:
-    for line in diff.splitlines():
-        raw_path = None
-        if line.startswith(("+++ b/", "--- a/")):
-            raw_path = line[6:].strip().strip('"')
-        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
-            fields = line.split(" ", 2)
-            if len(fields) < 3:
-                return True
-            raw_path = fields[2].strip().strip('"')
+    # Bộ trích dùng chung (build_review_diff.diff_changed_paths): đọc diff --git, ---/+++,
+    # rename/copy và "Binary files", kể cả đường dẫn bọc ngoặc kiểu C. Header hỏng ⇒ chặn.
+    try:
+        raw_paths = diff_changed_paths(diff)
+    except UnsafeDiffError:
+        return True
+    for raw_path in raw_paths:
         if not raw_path:
             continue
         path = PurePosixPath(raw_path)

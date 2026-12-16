@@ -11,6 +11,8 @@ from event_store_test_support import TEST_HUMAN, open_store, raw_ledger_batch
 from event_store import EventStore
 from event_store_transition import TransitionRegistry
 
+REPO_ROOT = Path(__file__).resolve().parents[1]   # tiến trình con import module repo: không phụ thuộc CWD
+
 _EXTERNAL_CONNECTIONS: dict[int, sqlite3.Connection] = {}
 
 
@@ -1971,7 +1973,7 @@ def test_t06_process_exit_before_commit_rolls_back_partial_evidence_write(tmp_pa
         "db.execute(\"INSERT INTO update_evidence(update_id,article_id,created_at,ledger_seq) VALUES ('UPD-CRASH-BASE','ART-C2','2026-12-04T12:00:00Z',?)\",(seq,)); "
         "os._exit(73)"
     )
-    crashed = subprocess.run([sys.executable, "-c", child_code, str(db_path)], check=False)
+    crashed = subprocess.run([sys.executable, "-c", child_code, str(db_path)], cwd=str(REPO_ROOT), check=False)
     assert crashed.returncode == 73
     with open_store(db_path) as reopened:
         rows = reopened.connection.execute(
@@ -2273,7 +2275,7 @@ except ValueError as exc:
             [sys.executable, "-c", worker, str(database), str(go_file),
              str(tmp_path / f"{review_id}.ready"), review_id,
              decision_id, update_id, article_id],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(REPO_ROOT),
         )
         for review_id, decision_id, update_id, article_id in (
             ("REV-PROC-1", "REVDEC-PROC-1", "UPD-PROC-1", "ART-C1"),

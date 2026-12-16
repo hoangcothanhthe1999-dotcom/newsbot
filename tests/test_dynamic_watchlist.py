@@ -160,7 +160,10 @@ def test_bot_run_dynamic_watchlist_observes_without_touching_telegram(monkeypatc
     )
     observed: list = []
     monkeypatch.setattr(bot, "intelligence_observe", lambda entries: observed.extend(entries))
-    bot.STATE["dynamic_watchlist"] = {}
+    telegram_calls: list = []   # gián điệp: bất kỳ lời gọi Telegram nào cũng bị ghi lại (và không ra mạng)
+    monkeypatch.setattr(bot, "tg", lambda method, **params: telegram_calls.append(("tg", method)) or {})
+    monkeypatch.setattr(bot, "send", lambda *a, **k: telegram_calls.append(("send", a[:1])) or {})
+    monkeypatch.setitem(bot.STATE, "dynamic_watchlist", {})
 
     now = time.time()
     new_items = bot.run_dynamic_watchlist(
@@ -177,6 +180,7 @@ def test_bot_run_dynamic_watchlist_observes_without_touching_telegram(monkeypatc
     assert any(it["link"].endswith("unclos-hearing-2026.pdf") for it in new_items)
     assert len(observed) == len(new_items)
     assert "https://www.un.org/depts/los/index.htm" in bot.STATE["dynamic_watchlist"]
+    assert telegram_calls == []
 
 
 def test_extract_event_window_and_broad_institution_gating():

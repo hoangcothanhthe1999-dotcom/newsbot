@@ -162,8 +162,8 @@ def test_page_links_skips_image_assets_and_strips_malformed_attr_prefix(bot):
     assert "https://www.bangkokpost.com/business/investment" not in bp_links
 
 
-def test_robots_unverifiable_network_error_is_not_deliberate_block(bot):
-    bot.STATE["health"].clear()
+def test_robots_unverifiable_network_error_is_not_deliberate_block(bot, monkeypatch):
+    monkeypatch.setitem(bot.STATE, "health", {})
     err_conn = "robots.txt không xác minh được (ConnectionError)"
     assert bot._is_deliberate_block(err_conn) is False
 
@@ -172,7 +172,10 @@ def test_robots_unverifiable_network_error_is_not_deliberate_block(bot):
     # Repeat fails on critical source should cap at 1h (3600s), not 6h deliberate block cap
     for _ in range(5):
         bot.mark_fail("https://www.mod.go.th/", err_conn)
-    assert h["skip_until"] - time.time() <= 3605
+    remaining = h["skip_until"] - time.time()
+    # Cận dưới: thật sự có cooldown (skip_until=0 sẽ trượt) — 6 lần lỗi => lùi 300·2^5 s, chặn ở trần 30 phút của
+    # nguồn trọng yếu lỗi tạm; cận trên giữ như cũ: không bị áp trần 6 giờ của chặn chủ đích.
+    assert 1800 - 5 <= remaining <= 3605
 
     assert bot._is_deliberate_block("robots.txt không cho phép theo dõi") is True
     assert bot._is_deliberate_block("robots.txt không xác minh được (HTTP 403)") is True

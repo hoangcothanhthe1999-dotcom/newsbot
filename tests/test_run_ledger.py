@@ -16,7 +16,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("DECISIONS_FILE", str(tmp_path / "d.jsonl"))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
+    monkeypatch.delitem(sys.modules, "bot", raising=False)   # sau test trả module bot cũ lại sys.modules
     mod = importlib.import_module("bot")
     mod.LEDGER_BUF.clear()
     mod.TRACE_COUNTS.clear()
@@ -97,9 +97,9 @@ def test_check_run_day_lists_lowconf():
 
 
 def test_ai_relevant_records_lowconf(bot, monkeypatch):
-    bot.GEMINI_KEY = "x"
-    bot._relevance_cache.clear()
-    bot._relevance_lowconf.clear()
+    monkeypatch.setattr(bot, "GEMINI_KEY", "x")
+    monkeypatch.setattr(bot, "_relevance_cache", {})
+    monkeypatch.setattr(bot, "_relevance_lowconf", set())
     monkeypatch.setattr(bot, "gemini", lambda p: '[{"i":1,"ok":false,"c":"lo","s":2},{"i":2,"ok":true,"c":"hi","s":5}]')
     a = {"id": "a1", "title": "A", "desc": "", "domain": "x.com"}
     b = {"id": "b1", "title": "B", "desc": "", "domain": "x.com"}

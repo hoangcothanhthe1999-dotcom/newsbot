@@ -205,10 +205,17 @@ def is_protected_timely_report(item: dict) -> bool:
     )
     if not has_kh:
         return False
+    # Bỏ chuỗi trần "stat" (khớp nhầm "statement", "station", "United States", "estate");
+    # thống kê và các mốc ngắn dễ trùng chuỗi con ("prakash", "new lawsuit") khớp theo ranh giới từ.
+    if re.search(
+        r"(?<![a-z0-9])(?:statistics|statistical|prakas|new laws?)(?![a-z0-9])",
+        text,
+    ):
+        return True
     return any(w in text for w in (
-        "royal decree", "sub-decree", "prakas", "policy", "new law", "legislation",
+        "royal decree", "sub-decree", "policy", "legislation",
         "official report", "monthly report", "quarterly report", "annual report",
-        "statistics", "stat", "economic update", "economic outlook", "ceasefire",
+        "economic update", "economic outlook", "ceasefire",
         "ព្រះរាជក្រឹត្យ", "អនុក្រឹត្យ", "របាយការណ៍", "ស្ថិតិ", "គោលនយោបាយ",
     ))
 
@@ -398,13 +405,20 @@ TRAFFICKING_SYSTEMIC_EXCEPTIONS = (
 )
 
 
+# Quy mô lớn: từ 20 người trở lên, kể cả số có dấu phân cách hàng nghìn ("1,000", "1.200"),
+# và danh từ chỉ nhóm người nước ngoài ("300 Chinese nationals", "1,200 foreigners").
+_LARGE_COUNT_PREFIX = r"\b(?:\d{1,3}(?:[,.]\d{3})+|[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}"
+_LARGE_GROUP_NOUNS = "victims|people|workers|persons|nationals|foreigners|individuals|migrants|citizens"
+_LARGE_GROUP_RE = re.compile(_LARGE_COUNT_PREFIX + rf"(?:{_LARGE_GROUP_NOUNS})\b")
+_LARGE_SCAM_GROUP_RE = re.compile(_LARGE_COUNT_PREFIX + rf"(?:suspects|{_LARGE_GROUP_NOUNS})\b")
+
+
 def is_routine_trafficking_rescue(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
     has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
-    systemic = systemic or bool(re.search(
-        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b", text))
+    systemic = systemic or bool(_LARGE_GROUP_RE.search(text))
     return has_case and has_rescue and not systemic
 
 
@@ -451,10 +465,7 @@ def is_routine_scam_enforcement(it: dict) -> bool:
     if re.search(r"\b(?:fbi|interpol|europol|homeland security|national crime agency)\b", text):
         return False
     significant = any(w in text for w in SCAM_SCALE_OR_SYSTEMIC_MARKERS)
-    significant = significant or bool(re.search(
-        r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:suspects|people|workers|victims|persons)\b",
-        text,
-    ))
+    significant = significant or bool(_LARGE_SCAM_GROUP_RE.search(text))
     return has_case and has_action and not significant
 
 
@@ -584,6 +595,22 @@ COURTESY_SUBSTANTIVE_MARKERS = (
     "biên giới", "phân giới", "thuế", "khoản vay", "vay vốn", "an ninh",
     "thỏa thuận", "hiệp định", "chính sách", "hỗ trợ", "hợp tác",
 )
+
+
+
+def _courtesy_marker_pattern(marker: str) -> re.Pattern[str]:
+    """Mốc ASCII ngắn (≤3 ký tự: tax, law, aid) khớp theo ranh giới từ để không trúng "taxi", "lawn", "said"."""
+    if marker.isascii() and len(marker) <= 3:
+        return re.compile(r"(?<![a-z0-9])" + re.escape(marker) + r"(?:s|es)?(?![a-z0-9])")
+    return re.compile(re.escape(marker))
+
+
+COURTESY_SUBSTANTIVE_PATTERNS = tuple(_courtesy_marker_pattern(m) for m in COURTESY_SUBSTANTIVE_MARKERS)
+
+
+def _has_courtesy_substantive(text: str) -> bool:
+    return any(p.search(text) for p in COURTESY_SUBSTANTIVE_PATTERNS)
+
 
 RED_CROSS_MARKERS = ("red cross", "international committee of the red cross", "icrc", "កាកបាទក្រហម", "កាកបាទក្រហមកម្ពុជា")
 RED_CROSS_ROUTINE_ACTIONS = (
@@ -763,7 +790,9 @@ FALLBACK_MACROECONOMIC_MARKERS = (
 )
 FALLBACK_FINANCE_AMOUNT_RE = re.compile(
     r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
-    r"(?:million|billion|mn|bn|m|b|triệu|tỷ|លាន|ពាន់លាន|ล้าน|พันล้าน|百万|亿)\b|"
+    r"(?:million|billion|mn|bn|m|b|triệu|tỷ)\b|"
+    # Khmer/Thái/Trung viết liền chữ, "\b" không khớp ("១០០ លានដុល្លារ", "10 ล้านบาท", "贷款5亿美元"): dùng lookaround.
+    r"(?<![a-z0-9០-៩])(?:[0-9][0-9,.]*|[០-៩]+)\s*(?:ពាន់លាន|លាន|พันล้าน|ล้าน|百万|亿)|"
     r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
     re.IGNORECASE,
 )
@@ -790,6 +819,20 @@ FALLBACK_ROUTINE_ADMIN_WORDS = (
     "monthly tax guide", "routine tax procedure", "hướng dẫn kê khai thuế",
     "kê khai thuế điện tử", "hướng dẫn nộp thuế", "thủ tục kê khai thuế",
 )
+
+
+def has_fallback_routine_admin_word(text: str) -> bool:
+    """Mốc hành chính thường kỳ theo ranh giới từ bên trái: "culture" không khớp "agriculture",
+    "sports" không khớp "transports"/"passports"; vẫn nhận dạng số nhiều ("students", "workshops")."""
+    for marker in FALLBACK_ROUTINE_ADMIN_WORDS:
+        if marker.isascii():
+            if re.search(r"(?<![a-z0-9])" + re.escape(marker), text):
+                return True
+        elif marker in text:
+            return True
+    return False
+
+
 FALLBACK_PRIORITY_WORDS = (
     "new policy", "policy change", "new law", "draft law", "legislation",
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
@@ -834,9 +877,7 @@ STRONG_SIGNAL_RE = re.compile(
     r"\b(?:ceasefire|cease-fire|pows?|prisoners? of war|missing soldiers?|detained soldiers?|troops?|tanks?|artillery)\b"
     r"|បទឈប់បាញ់|หยุดยิง|เชลยศึก|停火|战俘"
 )
-LARGE_RESCUE_RE = re.compile(
-    r"\b(?:[2-9]\d|[1-9]\d{2,})\s+(?:\w+\s+){0,2}(?:victims|people|workers|persons)\b"
-)
+LARGE_RESCUE_RE = _LARGE_GROUP_RE
 
 
 # ---------------------------------------------------------------------------
@@ -856,7 +897,8 @@ def has_positive_marker(text: str, markers) -> bool:
     )
     for clause in clauses:
         for marker in markers:
-            for match in re.finditer(re.escape(marker), clause):
+            matches = marker.finditer(clause) if isinstance(marker, re.Pattern) else re.finditer(re.escape(marker), clause)
+            for match in matches:
                 prefix = clause[:match.start()].replace("not only", "")
                 suffix = clause[match.end():match.end() + 80]
                 if prefix_negation.search(prefix) or suffix_negation.search(suffix):
@@ -881,7 +923,7 @@ def is_out_of_scope_cambo_content(it: dict) -> bool:
         and not foreign_assistance
     ):
         return True
-    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance and not has_positive_marker(text, COURTESY_SUBSTANTIVE_MARKERS):
+    if any(w in title for w in CULTURE_EVENT_TITLE_MARKERS) and not foreign_assistance and not has_positive_marker(text, COURTESY_SUBSTANTIVE_PATTERNS):
         return True
     if any(w in text for w in ("wedding parties", "private wedding", "military barracks")) and not STRONG_SIGNAL_RE.search(text) and not has_positive_marker(text, ("border", "weapon", "weapons", "deployment", "exercise", "procurement")):
         return True
@@ -977,7 +1019,7 @@ def is_pure_courtesy_title(it: dict) -> bool:
     if not has_courtesy:
         return False
     evidence_text = title + " " + unicodedata.normalize("NFKC", str(it.get("desc", ""))[:300]).casefold()
-    if has_positive_marker(evidence_text, COURTESY_SUBSTANTIVE_MARKERS):
+    if has_positive_marker(evidence_text, COURTESY_SUBSTANTIVE_PATTERNS):
         return False
     return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
         phrase in title for phrase in COURTESY_PHRASES
@@ -1016,10 +1058,22 @@ def is_clear_non_news_noise(it: dict) -> bool:
         "cambodia-thailand", "thai-cambodian border", "border dispute",
         "border clash", "ceasefire", "ព្រំដែន", "ជម្លោះព្រំដែន",
     ))
+    # Tin biên giới Thái – Campuchia (lính Thái tử vong do mìn gần Sisaket...) không phải "vụ án nước ngoài"
+    # dù phần mô tả nhắc Nhật/Mỹ: xét cả tiêu đề lẫn mô tả.
+    thai_border_context = bool(
+        re.search(r"(?<![a-z])thai(?:land|s)?(?![a-z])|ไทย|ថៃ", text)
+        and re.search(
+            r"(?<![a-z])(?:border|landmines?|land mines?|sisaket|si sa ket|surin|buriram|ubon ratchathani|"
+            r"sa kaeo|oddar meanchey|preah vihear|banteay meanchey|pailin|ta muen thom|ta moan thom|ta krabey)(?![a-z])"
+            r"|ชายแดน|ทุ่นระเบิด|ព្រំដែន",
+            text,
+        )
+    )
     if (
         any(country in text for country in FOREIGN_INCIDENT_COUNTRIES)
         and any(marker in text for marker in FOREIGN_INCIDENT_CRIME_MARKERS)
         and not has_cambodia and not has_border_context
+        and not thai_border_context and not PROTECTED_SIGNAL_RE.search(text)
     ):
         return True
     if (
@@ -1055,7 +1109,7 @@ def is_clear_non_news_noise(it: dict) -> bool:
     if (
         "សារលិខិត" in text
         and "អបអរសាទរ" in text
-        and not any(marker in text for marker in COURTESY_SUBSTANTIVE_MARKERS)
+        and not _has_courtesy_substantive(text)
     ):
         return True
     if (
@@ -1109,7 +1163,7 @@ def is_ceremonial_leader_item(it: dict) -> bool:
     if not CEREMONIAL_LEADER_RE.search(title):
         return False
     evidence = title + " " + str(it.get("desc", ""))[:300].casefold()
-    return not any(m in evidence for m in COURTESY_SUBSTANTIVE_MARKERS)
+    return not _has_courtesy_substantive(evidence)
 
 
 def is_calendar_only_title(it: dict) -> bool:

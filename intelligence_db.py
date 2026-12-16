@@ -8,13 +8,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Self
 
+from userinfo_scrub import scrub_userinfo_obj
+
+log = logging.getLogger("newsbot.intelligence_db")
+
 SCHEMA_VERSION = 9
+VN_TZ = timezone(timedelta(hours=7))
+_V8_WATERMARK_PREFIX = "event_store_v8_watermark:"
 
 _DDL = """
 PRAGMA journal_mode = WAL;
@@ -232,6 +240,21 @@ def stable_id(prefix: str, *parts: Any) -> str:
     return f"{prefix}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:16]}"
 
 
+def item_vn_date(item: dict[str, Any]) -> str | None:
+    """Ngày YYYY-MM-DD (giờ VN, UTC+7) từ epoch đã parse của tin ("published_at", không có thì "ts"); None nếu không có.
+
+    Không cắt chuỗi ``published_raw`` (RSS "Wed, 09 Dec ..." sẽ thành "Wed, 09 De")."""
+    for key in ("published_at", "ts"):
+        val = item.get(key)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+            continue
+        try:
+            return datetime.fromtimestamp(float(val), VN_TZ).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            continue
+    return None
+
+
 class IntelligenceDB:
     """Thread-safe SQLite WAL + FTS5 persistent store for Cambodia OSINT Intelligence."""
 
@@ -243,15 +266,46 @@ class IntelligenceDB:
         self.conn.row_factory = sqlite3.Row
         with self._lock:
             self.conn.executescript(_DDL)
-            self.conn.execute(
-                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
-            self.conn.commit()
+            # Chỉ ghi phiên bản khi chưa có: không ghi mỗi lần mở (lệnh chỉ đọc) và không dán nhãn mới cho DB cũ.
+            row = self.conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+            if row is None:
+                self.conn.execute(
+                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+                self.conn.commit()
+            elif str(row["value"]) != str(SCHEMA_VERSION):
+                log.warning(
+                    "IntelligenceDB schema_version=%s khác phiên bản mã %s; chưa có migration, giữ nguyên dữ liệu",
+                    row["value"], SCHEMA_VERSION,
+                )
 
     def close(self) -> None:
         with self._lock:
             self.conn.close()
+
+    def rollback(self) -> None:
+        """Huỷ giao dịch dở dang (nếu có) để kết nối dùng lâu không giữ khoá ghi."""
+        with self._lock:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+
+    def _get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM schema_meta WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row else None
+
+    def _set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            try:
+                self.conn.execute(
+                    "INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
+                self.conn.commit()
+            except BaseException:
+                self.rollback()
+                raise
 
     def __enter__(self) -> Self:
         return self
@@ -303,6 +357,8 @@ class IntelligenceDB:
         now: float | None = None,
     ) -> dict[str, str]:
         """Persist an article, its source, and a primary Evidence record atomically."""
+        # Phòng thủ: không bao giờ ghi 'user:pass@' xuống đĩa (canonical_url, provenance_json, raw_json).
+        item = scrub_userinfo_obj(item)
         ts_now = float(now if now is not None else time.time())
         url = str(item.get("real_link") or item.get("link") or "").strip()
         title = str(item.get("title") or "").strip()
@@ -322,44 +378,50 @@ class IntelligenceDB:
             source_type = "official"
 
         with self._lock:
-            self.conn.execute(
-                """
-                INSERT INTO source(source_id, source_name, domain, source_type, independence_group, trust_score, country, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source_id) DO NOTHING
-                """,
-                (src_id, src_name, domain, source_type, grp, int(trust_score), country, ts_now),
-            )
-            cur = self.conn.execute("SELECT 1 FROM article WHERE article_id = ?", (art_id,)).fetchone()
-            if cur is None:
-                prov = {"url": url, "source": src_name, "published_raw": item.get("published_raw")}
+            try:
                 self.conn.execute(
                     """
-                    INSERT INTO article(article_id, canonical_url, title, desc_text, source_id, domain, language,
-                                        published_at, discovered_at, content_hash, provenance_json, raw_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO source(source_id, source_name, domain, source_type, independence_group, trust_score, country, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(source_id) DO NOTHING
                     """,
-                    (
-                        art_id, url, title, desc, src_id, domain, lang,
-                        float(pub_at) if isinstance(pub_at, (int, float)) else None,
-                        disc_at, chash,
-                        json.dumps(prov, ensure_ascii=False),
-                        json.dumps(item, ensure_ascii=False, default=str),
-                    ),
+                    (src_id, src_name, domain, source_type, grp, int(trust_score), country, ts_now),
                 )
+                cur = self.conn.execute("SELECT 1 FROM article WHERE article_id = ?", (art_id,)).fetchone()
+                if cur is None:
+                    prov = {"url": url, "source": src_name, "published_raw": item.get("published_raw")}
+                    self.conn.execute(
+                        """
+                        INSERT INTO article(article_id, canonical_url, title, desc_text, source_id, domain, language,
+                                            published_at, discovered_at, content_hash, provenance_json, raw_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            art_id, url, title, desc, src_id, domain, lang,
+                            float(pub_at) if isinstance(pub_at, (int, float)) else None,
+                            disc_at, chash,
+                            json.dumps(prov, ensure_ascii=False),
+                            json.dumps(item, ensure_ascii=False, default=str),
+                        ),
+                    )
+                    self.conn.execute(
+                        "INSERT INTO article_fts(article_id, title, desc_text, domain) VALUES (?, ?, ?, ?)",
+                        (art_id, title, desc, domain),
+                    )
+                ev_id = stable_id("evd", art_id, src_id)
                 self.conn.execute(
-                    "INSERT INTO article_fts(article_id, title, desc_text, domain) VALUES (?, ?, ?, ?)",
-                    (art_id, title, desc, domain),
+                    """
+                    INSERT OR IGNORE INTO evidence(evidence_id, article_id, source_id, independence_group, excerpt, captured_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (ev_id, art_id, src_id, grp, f"{title}. {desc}"[:500], ts_now),
                 )
-            ev_id = stable_id("evd", art_id, src_id)
-            self.conn.execute(
-                """
-                INSERT OR IGNORE INTO evidence(evidence_id, article_id, source_id, independence_group, excerpt, captured_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (ev_id, art_id, src_id, grp, f"{title}. {desc}"[:500], ts_now),
-            )
-            self.conn.commit()
+                self.conn.commit()
+            except BaseException:
+                # Lỗi giữa chừng: rollback để kết nối dùng lâu không kẹt in_transaction
+                # ("database is locked") và không commit dòng mồ côi cùng lần ghi sau.
+                self.conn.rollback()
+                raise
         return {"article_id": art_id, "source_id": src_id, "evidence_id": ev_id}
 
     def search_articles_fts(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
@@ -389,14 +451,28 @@ class IntelligenceDB:
         p = Path(shadow_db_path)
         if not p.exists():
             return 0
+        # Watermark (ingested_at, article_id) theo từng file nguồn: lần gọi sau chỉ nhập dòng mới hơn,
+        # không nhập lại mãi 1000 dòng cũ nhất. So sánh và ORDER BY cùng một thứ tự nên không bỏ sót dòng.
+        wm_key = _V8_WATERMARK_PREFIX + str(p.resolve())
+        wm_at, wm_id = "", ""
+        raw_wm = self._get_meta(wm_key)
+        if raw_wm:
+            try:
+                wm = json.loads(raw_wm)
+                wm_at, wm_id = str(wm.get("ingested_at") or ""), str(wm.get("article_id") or "")
+            except (ValueError, AttributeError):
+                wm_at, wm_id = "", ""
         src = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True, timeout=2.0)
         src.row_factory = sqlite3.Row
         imported = 0
+        last: tuple[str, str] | None = None
         try:
             rows = src.execute(
                 "SELECT article_id, canonical_url, original_url, title_original, source_id, source_name, "
-                "source_family, language, published_at, first_seen_at FROM article ORDER BY ingested_at ASC LIMIT ?",
-                (int(limit),),
+                "source_family, language, published_at, first_seen_at, ingested_at FROM article "
+                "WHERE ingested_at > ? OR (ingested_at = ? AND article_id > ?) "
+                "ORDER BY ingested_at ASC, article_id ASC LIMIT ?",
+                (wm_at, wm_at, wm_id, int(limit)),
             ).fetchall()
             for r in rows:
                 url = str(r["canonical_url"] or r["original_url"] or "")
@@ -414,10 +490,13 @@ class IntelligenceDB:
                     independence_group=str(r["source_family"] or ""),
                 )
                 imported += 1
-        except sqlite3.Error:
-            return imported
+                last = (str(r["ingested_at"]), str(r["article_id"]))
+        except sqlite3.Error as exc:
+            log.warning("sync_from_event_store_v8: dừng sau %d dòng (%s)", imported, type(exc).__name__)
         finally:
             src.close()
+        if last is not None:
+            self._set_meta(wm_key, json.dumps({"ingested_at": last[0], "article_id": last[1]}))
         return imported
 
     def verify_provenance_integrity(self) -> list[str]:

@@ -34,7 +34,7 @@ jobs:
           cache: pip
 
       - name: Install test dependencies
-        run: pip install -r requirements.txt pytest==9.1.1
+        run: pip install -r requirements.txt -c constraints.txt pytest==9.1.1
 
       - name: Validate Golden fixtures offline
         run: |

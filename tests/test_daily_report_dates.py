@@ -9,11 +9,11 @@ import daily_alert
 
 def test_list_day_run_ids_only_includes_newsbot_and_skips_incomplete_records():
     runs = [
-        {"id": 3, "name": "NewsBot", "created_at": "2026-11-28T10:00:00Z"},
-        {"id": 1, "name": "DailyReport", "created_at": "2026-11-28T10:00:00Z"},
-        {"id": 2, "name": "CI", "created_at": "2026-11-28T10:00:00Z"},
-        {"id": 4, "name": "Watchdog", "created_at": "2026-11-28T10:00:00Z"},
-        {"name": "NewsBot", "created_at": "2026-11-28T10:00:00Z"},
+        {"id": 3, "name": "NewsBot", "created_at": "2026-11-28T08:00:00Z"},
+        {"id": 1, "name": "DailyReport", "created_at": "2026-11-28T08:00:00Z"},
+        {"id": 2, "name": "CI", "created_at": "2026-11-28T08:00:00Z"},
+        {"id": 4, "name": "Watchdog", "created_at": "2026-11-28T08:00:00Z"},
+        {"name": "NewsBot", "created_at": "2026-11-28T08:00:00Z"},
         {"id": 5, "name": "NewsBot"},
     ]
     result = type("Result", (), {"stdout": json.dumps({"workflow_runs": runs}).encode()})()
@@ -55,8 +55,8 @@ def test_list_day_run_ids_skips_non_dict_and_invalid_payload_records():
         None,
         "not-a-run",
         {"id": 6, "name": "NewsBot", "created_at": 123},
-        {"id": None, "name": "NewsBot", "created_at": "2026-11-28T10:00:00Z"},
-        {"id": 7, "name": "NewsBot", "created_at": "2026-11-28T10:00:00Z"},
+        {"id": None, "name": "NewsBot", "created_at": "2026-11-28T08:00:00Z"},
+        {"id": 7, "name": "NewsBot", "created_at": "2026-11-28T08:00:00Z"},
     ]
     result = type("Result", (), {"stdout": json.dumps({"workflow_runs": runs}).encode()})()
     with patch.object(check_run.subprocess, "run", return_value=result):

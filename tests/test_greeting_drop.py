@@ -1,7 +1,11 @@
 import os
 
+_PREV_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:test")
 import bot
+
+if _PREV_TOKEN is None:   # token giả chỉ cần lúc import bot: không để lọt sang các module test khác
+    os.environ.pop("TELEGRAM_BOT_TOKEN", None)
 
 
 def item(title):

@@ -5,16 +5,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import economic_audit
 import economic_intelligence
 from intelligence_db import IntelligenceDB, stable_id
+
+log = logging.getLogger("newsbot.event_intelligence")
 
 _LIFECYCLE_STAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("completed", ("disburse", "disburses", "disbursed", "disbursement", "completed", "concluded", "ended", "giải ngân", "hoàn thành")),
@@ -136,8 +141,20 @@ def synthesize_event_timelines(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _iso_epoch(value: Any) -> float:
+    try:
+        dt = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return dt.timestamp() if dt.tzinfo is not None else 0.0
+
+
 def read_shadow_articles(db_path: str | Path, *, limit: int = 500) -> list[dict[str, Any]]:
-    """Read-only query of ingested articles from ``NEWSBOT_EVENT_STORE_SHADOW_DB``."""
+    """Read-only query of ingested articles from ``NEWSBOT_EVENT_STORE_SHADOW_DB``.
+
+    Dùng đúng cột của bảng ``article`` EventStore v8 (title_original, source_name, ingested_at...): lấy ``limit``
+    tin mới nhất theo ingested_at rồi trả theo thứ tự thời gian (cũ → mới) cho replay. Lỗi SQLite được ghi log
+    thay vì lặng lẽ trả [] (trước đây truy vấn sai cột nên replay luôn rỗng)."""
     p = Path(db_path)
     if not p.exists():
         return []
@@ -145,23 +162,29 @@ def read_shadow_articles(db_path: str | Path, *, limit: int = 500) -> list[dict[
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            "SELECT article_id, canonical_url, title, source_domain, published_at, fetched_at "
-            "FROM article ORDER BY fetched_at ASC LIMIT ?",
+            "SELECT article_id, canonical_url, original_url, title_original, source_name, published_at, ingested_at "
+            "FROM article ORDER BY ingested_at DESC, article_id DESC LIMIT ?",
             (int(limit),),
         ).fetchall()
-        return [
-            {
+        out: list[dict[str, Any]] = []
+        for r in reversed(rows):
+            url = str(r["canonical_url"] or r["original_url"] or "")
+            try:
+                dom = (urlsplit(url).hostname or "").lower().removeprefix("www.") if "://" in url else ""
+            except ValueError:
+                dom = ""
+            out.append({
                 "id": str(r["article_id"]),
-                "title": str(r["title"] or ""),
-                "link": str(r["canonical_url"] or ""),
-                "domain": str(r["source_domain"] or ""),
-                "source": str(r["source_domain"] or ""),
+                "title": str(r["title_original"] or ""),
+                "link": url,
+                "domain": dom,
+                "source": str(r["source_name"] or dom),
                 "published_raw": r["published_at"],
-                "ts": 0.0,
-            }
-            for r in rows
-        ]
-    except sqlite3.Error:
+                "ts": _iso_epoch(r["ingested_at"]),
+            })
+        return out
+    except sqlite3.Error as exc:
+        log.warning("read_shadow_articles: không đọc được shadow DB (%s)", type(exc).__name__)
         return []
     finally:
         conn.close()

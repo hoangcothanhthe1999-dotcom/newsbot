@@ -24,10 +24,16 @@ def test_workflows_use_node24_compatible_action_majors_or_verified_pins():
         "actions/upload-artifact": ("actions/upload-artifact@v7", "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"),
         "actions/download-artifact": ("actions/download-artifact@v7", "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131"),
     }
-    content = "\n".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml"))
-    for action, accepted_pins in expected.items():
-        if action in content:
-            assert any(pin in content for pin in accepted_pins), action
+    # Kiểm TỪNG dòng "uses:" (trước đây chỉ cần một dòng bất kỳ trong mọi workflow khớp).
+    for workflow in WORKFLOWS.glob("*.yml"):
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip().removeprefix("- ")
+            if not stripped.startswith("uses:"):
+                continue
+            ref = stripped[len("uses:"):].split("#", 1)[0].strip()
+            action = ref.split("@", 1)[0]
+            if action in expected:
+                assert ref in expected[action], f"{workflow.name}: {ref}"
 
 
 
@@ -40,11 +46,13 @@ def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
 
 def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
     content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
-    assert 'cron: "*/5 * * * *"' in content
+    # Audit 16/12: bỏ khung nghỉ 09:15–12:55 UTC; phiên 330 phút để còn thời gian lưu state trước mốc 6 giờ.
+    assert 'cron: "*/5 0-8,13-23 * * *"' in content
+    assert 'cron: "0,5,10 9 * * *"' in content
     assert "timeout-minutes: 360" in content
-    assert "github.event_name == 'schedule' && '350' || '55'" in content
+    assert "github.event_name == 'schedule' && '330' || '55'" in content
     assert 'CHECK_INTERVAL: "60"' in content
     assert 'MAX_AGE_HOURS: "24"' in content
     assert 'GDELT_MAX_AGE_HOURS: "24"' in content
-    assert 'retention-days: 7' in content
+    assert 'retention-days: 3' in content
     assert "cancel-in-progress: false" in content

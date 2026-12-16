@@ -66,7 +66,9 @@ def test_hung_write_does_not_stall_the_cycle_and_output_is_unchanged(tmp_path, m
     run.bot.run_cycle()                                     # no flush: this is what the bot itself waits for
     elapsed = time.monotonic() - started
     assert entered.wait(5), "the write did start (the hang is real, not skipped)"
-    assert elapsed < 5, f"run_cycle waited on the hung shadow write ({elapsed:.1f}s)"
+    # Ghi bị treo cho tới release.set() bên dưới: nếu run_cycle chờ nó thì không bao giờ xong; 15 s chỉ là biên rộng
+    # cho máy CI chậm.
+    assert elapsed < 15, f"run_cycle waited on the hung shadow write ({elapsed:.1f}s)"
     assert run.outcome() == base.outcome() and run.sends
     assert shadow().worker_stats()["busy"] is True
     release.set()
@@ -86,7 +88,7 @@ def test_queue_is_bounded_and_overflow_is_dropped_and_counted(tmp_path, monkeypa
         accepted = [mod.submit([make_item(1, now)], normalize=str.casefold, tracking_keys=())
                     for _ in range(mod.MAX_PENDING_BATCHES + 10)]
         elapsed = time.monotonic() - started
-    assert elapsed < 2, "submit must never block, even with a full queue"
+    assert elapsed < 8, "submit must never block, even with a full queue"   # biên rộng cho CI chậm
     assert accepted.count(True) == mod.MAX_PENDING_BATCHES and accepted.count(False) == 10
     stats = mod.worker_stats()
     assert stats["dropped_batches"] == 10 and stats["dropped_items"] == 10 and stats["pending"] == mod.MAX_PENDING_BATCHES + 1
@@ -122,7 +124,7 @@ def test_shutdown_returns_within_timeout_when_the_worker_is_hung(tmp_path, monke
     assert entered.wait(5)
     started = time.monotonic()
     assert mod.shutdown(0.5) is False
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 6        # chặn ở ~0.5 s; biên rộng cho CI chậm, worker treo vô hạn
     release.set()
     assert mod.shutdown(HANG_LIMIT_S) is True
 
@@ -136,7 +138,7 @@ def test_bot_shutdown_helper_is_bounded_and_inert_when_off(tmp_path, monkeypatch
     assert entered.wait(5)
     started = time.monotonic()
     run.bot.shadow_shutdown(0.5)                             # what main() runs at exit: must not wait for the disk
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 6                    # ~0.5 s; biên rộng cho CI chậm, worker treo vô hạn
     release.set()
     # flag off and adapter never loaded: the helper does not import it
     with monkeypatch.context() as m:

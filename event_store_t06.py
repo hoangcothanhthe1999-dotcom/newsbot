@@ -162,6 +162,23 @@ class T06Ledger:
             end=start
         return start.astimezone(timezone.utc),end.astimezone(timezone.utc)
 
+    @staticmethod
+    def _canonical_effective_time(value: str | None, precision: str | None) -> str | None:
+        """Precision 'instant': cùng một thời điểm luôn lưu cùng một chuỗi UTC dạng 'Z'.
+
+        ...03:00:00Z, ...03:00:00+00:00 và ...10:00:00+07:00 là một instant; so sánh chuỗi (truy vấn exact-match
+        ở đây và trigger t06_one_valid_identity) trước đây coi là ba update khác nhau. Giá trị không parse được
+        giữ nguyên để kiểm tra hợp lệ hiện có báo lỗi như cũ; precision hour/day không đổi."""
+        if precision != "instant" or not isinstance(value, str):
+            return value
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return value
+        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
     @_coordinated_batch
     def record_candidate(
         self, *, update_id: str, review_id: str, event_id: str, update_type: str,
@@ -181,6 +198,7 @@ class T06Ledger:
         if update_type not in {"substantive_update","correction","retraction"}:
             raise ValueError("Unsupported update_type")
         candidate_interval=self._time_interval(effective_time,time_precision,source_timezone)
+        effective_time = self._canonical_effective_time(effective_time, time_precision) or effective_time
         if transition_classification=="transition":
             if not transition_family_key or not transition_state_key:
                 return self._route_candidate_to_review(
@@ -533,6 +551,7 @@ class T06Ledger:
     ) -> str:
         if not review_reason.strip():
             raise ValueError("review_reason is mandatory")
+        effective_time = self._canonical_effective_time(effective_time, time_precision)
         # Candidate/review identity is always tied to canonical fact content, not caller metadata.
         normalized_fact_delta_hash = self._normalized_fact_delta_hash(fact_delta)
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
@@ -649,6 +668,7 @@ class T06Ledger:
             raise ValueError("Review decision rationale is mandatory")
         if outcome not in {"approved_new","merged_into_existing","rejected","needs_more_evidence"}:
             raise ValueError("Invalid review outcome")
+        resolved_effective_time = self._canonical_effective_time(resolved_effective_time, resolved_time_precision)
         self._begin()
         try:
             review=self.db.execute("SELECT * FROM event_update_review WHERE review_id=?",(review_id,)).fetchone()

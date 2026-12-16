@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 newsbot.log*
 3x_reader.session*
-decisions.jsonl
+decisions.jsonl*
 
 state.json
 state.json.tmp
@@ -16,3 +16,11 @@ state.json.tmp
 *-wal
 *-shm
 *-journal
+
+# Tệp sinh ra khi chạy bot/workflow/công cụ (không commit)
+*.pre-restore-*
+deploy/may_chu.txt
+.newsbot-state/
+.gemini-review/
+newsbot-scan-completed.marker
+.ruff_cache/

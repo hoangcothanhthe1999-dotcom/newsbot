@@ -30,7 +30,7 @@ def quiet(monkeypatch):
     monkeypatch.setattr(bot.time, "sleep", lambda s: None)
     monkeypatch.setattr(bot, "save_state", lambda: None)
     monkeypatch.setattr(bot, "trace", lambda *a, **k: None)
-    bot._send_fail.clear()
+    monkeypatch.setattr(bot, "_send_fail", {})   # bản rỗng riêng cho test; monkeypatch tự khôi phục
 
 
 def _deliver_env(monkeypatch, send):
@@ -91,8 +91,10 @@ def test_openrouter_empty_falls_through_to_cf(monkeypatch, quiet):
     monkeypatch.setattr(bot, "GROQ_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "k")
     monkeypatch.setattr(bot, "CF_KEY", "t")
-    bot._orr.update(off_until=0.0, last=0.0)
-    bot._cf.update(off_until=0.0, last=0.0)
+    monkeypatch.setitem(bot._orr, "off_until", 0.0)
+    monkeypatch.setitem(bot._orr, "last", 0.0)
+    monkeypatch.setitem(bot._cf, "off_until", 0.0)
+    monkeypatch.setitem(bot._cf, "last", 0.0)
     calls = []
 
     def post(url, **kw):
@@ -112,7 +114,8 @@ def test_all_empty_returns_none(monkeypatch, quiet):
     monkeypatch.setattr(bot, "GROQ_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "k")
     monkeypatch.setattr(bot, "CF_KEY", "")
-    bot._orr.update(off_until=0.0, last=0.0)
+    monkeypatch.setitem(bot._orr, "off_until", 0.0)
+    monkeypatch.setitem(bot._orr, "last", 0.0)
     monkeypatch.setattr(bot.requests, "post", lambda url, **kw: FakeResp(200, {"choices": [{"message": {"content": None}}]}))
     assert bot.gemini("x") is None
 
@@ -159,7 +162,7 @@ def test_ai_dedupe_records_dup_of_and_runs_without_gemini(monkeypatch, quiet):
 def test_ai_relevant_missing_ok_is_unknown(monkeypatch, quiet):
     monkeypatch.setattr(bot, "GROQ_KEY", "k")
     monkeypatch.setattr(bot, "gemini", lambda p: '[{"i": 1, "c": "hi"}, {"i": 2, "ok": false}]')
-    bot._relevance_cache.clear()
+    monkeypatch.setattr(bot, "_relevance_cache", {})
     it1 = {"id": "r1", "title": "a", "desc": "", "domain": "x.com"}
     it2 = {"id": "r2", "title": "b", "desc": "", "domain": "x.com"}
     ok, unknown = bot.ai_relevant([(it1, "kw"), (it2, "kw")])

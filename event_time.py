@@ -147,8 +147,13 @@ def format_line(ev, pub, today):
         lag = (pub - end).days
         if lag >= 1:
             note = f"đã qua, báo đăng trễ ~{lag} ngày"
-        else:
+        elif lag == 0:
             note = "đã qua, báo đăng cùng ngày"
+        elif pub < start:
+            # bài báo đăng TRƯỚC ngày diễn ra (tin báo trước), sự kiện nay đã qua
+            note = f"đã qua, báo đăng trước ~{(start - pub).days} ngày"
+        else:
+            note = "đã qua, báo đăng khi đang diễn ra"
         return f"📅 Diễn ra: {when} ({note})"
     if start == end == today:
         return f"📅 Diễn ra: hôm nay ({when})"

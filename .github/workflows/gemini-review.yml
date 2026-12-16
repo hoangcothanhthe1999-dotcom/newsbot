@@ -13,6 +13,7 @@ on:
     paths:
       - '**/*.py'
       - 'requirements.txt'
+      - 'constraints.txt'
       - 'GEMINI.md'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -91,6 +92,8 @@ jobs:
         run: |
           find .pr-head -type l -delete
           rm -rf .pr-head/.gemini .pr-head/GEMINI.md
+          # Gemini CLI nạp cả GEMINI.md/.gemini ở thư mục con: xoá mọi bản do PR cung cấp, ở mọi độ sâu.
+          find .pr-head \( -name GEMINI.md -o -name .gemini \) -prune -exec rm -rf {} +
 
       # Root workspace luôn là base branch đáng tin cậy (pull_request_target).
       - name: Ghim SHA của base checkout đáng tin cậy
@@ -213,7 +216,7 @@ jobs:
         id: groq
         if: steps.gemini_route.outputs.run == 'true'
         continue-on-error: true
-        # Preserve time for the OpenRouter fallback within the 15-minute job limit.
+        # Chừa thời gian cho OpenRouter/Cloudflare dự phòng trong giới hạn 20 phút của job.
         timeout-minutes: 13
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

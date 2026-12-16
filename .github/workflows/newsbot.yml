@@ -2,10 +2,14 @@ name: NewsBot
 
 on:
   workflow_dispatch:          # cho phép bấm "Run workflow" để chạy tay
-  # GitHub-hosted runner tối đa 6 giờ: giữ bot chạy 350 phút/phiên.
+  # GitHub-hosted runner tối đa 6 giờ: giữ bot chạy 330 phút/phiên, chừa ~30 phút cho cài đặt và lưu state cuối phiên.
   # Cron 5 phút duy trì một phiên kế tiếp đang chờ; concurrency không cho hai bot chạy đồng thời.
+  # Bỏ khung nghỉ 16:15–20:00 giờ VN (09:15–12:55 UTC): bot.py main() thoát ngay trong khung này
+  # (END_TIME_VN=16:15, NIGHT_START_VN=20:00), nên không xếp ~45 phiên rỗng mỗi ngày.
+  # 09:00/09:05/09:10 UTC vẫn chạy (phiên dừng đúng 16:15 VN); 13:00 UTC (20:00 VN) mở lại phiên đêm.
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/5 0-8,13-23 * * *"
+    - cron: "0,5,10 9 * * *"
 
 concurrency:
   group: newsbot              # chỉ 1 phiên chạy cùng lúc, phiên sau xếp hàng nối tiếp
@@ -100,7 +104,7 @@ jobs:
           STATE_PATH=".newsbot-state/runtime-state/state.json"
           python scripts/validate_private_state.py --state "$STATE_PATH"
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -c constraints.txt
 
       - name: Xác minh đích nhận tin Telegram là nhóm
         env:
@@ -160,7 +164,7 @@ jobs:
           CF_AI_MODEL: ${{ (vars.CF_AI_MODEL != '@cf/meta/infire-llama-3.1-8b-instruct' && vars.CF_AI_MODEL) || '@cf/openai/gpt-oss-20b' }}
           ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
-          RUN_MINUTES: ${{ github.event_name == 'schedule' && '350' || '55' }}
+          RUN_MINUTES: ${{ github.event_name == 'schedule' && '330' || '55' }}
           CHECK_INTERVAL: "60"
           END_TIME_VN: ${{ github.event_name == 'schedule' && '16:15' || '' }}
           NIGHT_START_VN: ${{ github.event_name == 'schedule' && '20:00' || '' }}
@@ -177,6 +181,23 @@ jobs:
           NEWSBOT_STATE_TOKEN: ${{ secrets.NEWSBOT_STATE_TOKEN }}
         shell: bash
         run: |
+          # Che ID Telegram (ALLOWED_USERS, owner, NEWS_CHAT_ID) trong log công khai; không in ra ở đâu khác.
+          _mask_ids() {
+            local raw="$1" id
+            local -a ids
+            IFS=', ' read -r -a ids <<< "$raw"
+            for id in "${ids[@]}"; do
+              id="${id//[[:space:]]/}"
+              if [ -n "$id" ] && [ "$id" != "*" ]; then
+                echo "::add-mask::$id"
+              fi
+            done
+          }
+          _mask_ids "${ALLOWED_USERS:-}"
+          _mask_ids "${NEWS_CHAT_ID:-}"
+          _OWNER_ID="$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("owner") or "")' "$STATE_FILE" 2>/dev/null || true)"
+          _mask_ids "$_OWNER_ID"
+          unset _OWNER_ID
           _SYNC_AUTH_HEADER=""
           if [ -n "${NEWSBOT_STATE_TOKEN:-}" ]; then
             _SYNC_AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
@@ -249,21 +270,23 @@ jobs:
           pkill -P "$SYNC_PID" 2>/dev/null || true
           kill "$SYNC_PID" 2>/dev/null || true
           wait "$SYNC_PID" 2>/dev/null || true
-          if [ -d .newsbot-state/.git ] && [ -f "$STATE_FILE" ]; then
-            cp "$STATE_FILE" "$RUNNER_TEMP/state-end.json" && \
-            _git_sync -C .newsbot-state fetch origin main && \
-            git -C .newsbot-state reset --hard origin/main && \
-            cp "$RUNNER_TEMP/state-end.json" "$STATE_FILE" || true
+          # Chụp state cuối phiên; bước "Lưu trạng thái vào kho riêng tư" sẽ fetch → reset → chép → kiểm → push.
+          if [ -f "$STATE_FILE" ]; then
+            if ! cp "$STATE_FILE" "$RUNNER_TEMP/state-end.json"; then
+              echo "::error::Không chụp được state cuối phiên."
+              exit 1
+            fi
           fi
           exit $BOT_RC
 
-      - name: Lưu sổ quyết định (artifact, giữ 7 ngày)
+      # Repo công khai: ai cũng tải được artifact. Giữ ngắn 3 ngày để giảm phơi lộ.
+      - name: Lưu sổ quyết định (artifact, giữ 3 ngày)
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: decisions-${{ github.run_id }}
           path: decisions.jsonl
-          retention-days: 7
+          retention-days: 3
           if-no-files-found: ignore
 
       - name: Lưu trạng thái vào kho riêng tư
@@ -279,32 +302,42 @@ jobs:
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
           unset NEWSBOT_STATE_TOKEN
           STATE_PATH=".newsbot-state/runtime-state/state.json"
+          END_STATE="${RUNNER_TEMP:-/tmp}/state-end.json"
           if [ ! -d .newsbot-state/.git ]; then
             echo "::error::Không có private repository checkout hợp lệ."
             exit 1
           fi
-          python scripts/validate_private_state.py --state "$STATE_PATH"
+          if [ ! -s "$END_STATE" ]; then
+            # Bước Chạy bot không chụp được state cuối (bot chưa chạy hoặc bị huỷ giữa chừng).
+            # Chỉ lưu khi bot đã ghi state khác bản checkout; không thì có thể đè state mới hơn trên origin.
+            if git -C .newsbot-state diff --quiet HEAD -- runtime-state/state.json; then
+              echo "Bot không ghi state mới trong phiên này; không lưu."
+              exit 0
+            fi
+            cp "$STATE_PATH" "$END_STATE"
+          fi
+          python scripts/validate_private_state.py --state "$END_STATE"
           git -C .newsbot-state config user.name "newsbot"
           git -C .newsbot-state config user.email "newsbot@users.noreply.github.com"
-          git -C .newsbot-state add -- runtime-state/state.json
-          if git -C .newsbot-state diff --cached --quiet; then
-            echo "Private state không thay đổi."
-            exit 0
-          fi
-          git -C .newsbot-state commit -m "cập nhật NewsBot runtime state [skip ci]"
+          # Giống đồng bộ giữa phiên: mỗi lần thử đều fetch → reset --hard origin/main → chép state cuối →
+          # kiểm lại → commit → push. Không rebase, không nuốt lỗi.
           for i in 1 2 3 4 5 6 7; do
-            if git -C .newsbot-state pull --rebase origin main; then
+            if git -C .newsbot-state fetch origin main && git -C .newsbot-state reset --hard origin/main; then
+              cp "$END_STATE" "$STATE_PATH"
+              python scripts/validate_private_state.py --state "$STATE_PATH"
+              git -C .newsbot-state add -- runtime-state/state.json
+              if git -C .newsbot-state diff --cached --quiet; then
+                echo "Private state không thay đổi."
+                exit 0
+              fi
+              git -C .newsbot-state commit -m "cập nhật NewsBot runtime state [skip ci]"
               if git -C .newsbot-state push origin HEAD:main; then
                 echo "Đã lưu private state thành công (lần $i)."
                 exit 0
               fi
               echo "::warning::Push private state thất bại lần $i."
-            elif [ -d .newsbot-state/.git/rebase-merge ] || [ -d .newsbot-state/.git/rebase-apply ]; then
-              git -C .newsbot-state rebase --abort || true
-              echo "::error::Xung đột private state; dừng để bảo toàn dữ liệu."
-              exit 1
             else
-              echo "::warning::Không cập nhật được private state lần $i."
+              echo "::warning::Không lấy được private state mới nhất lần $i."
             fi
             sleep $((i * 10 > 60 ? 60 : i * 10))
           done

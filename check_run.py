@@ -4,7 +4,8 @@ Cách dùng:
   python check_run.py RUN_ID            # lấy log qua gh (cần gh đã đăng nhập), repo mặc định hoangcothanhthe1999-dotcom/newsbot
   python check_run.py --file log.txt    # đọc log đã có sẵn
   Thêm --all để in cả các dòng LEDGER của bài đã gửi.
-  python check_run.py --day [YYYY-MM-DD]  # gom MỌI phiên đã xong của ngày (giờ VN, mặc định hôm nay) thành ~30 dòng
+  python check_run.py --day [YYYY-MM-DD]  # gom MỌI phiên đã xong của cửa sổ 16:15 hôm trước -> 16:15 ngày đó
+                                         # (giờ VN, mặc định hôm nay; gồm cả phiên đêm từ 20:00) thành ~30 dòng
 """
 import io
 import json
@@ -220,9 +221,13 @@ def list_newsbot_runs(start_utc, end_utc):
 
 
 def list_day_run_ids(day):
-    """Run đã xong của ngày `day` (YYYY-MM-DD, giờ VN) theo created_at UTC."""
-    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone(timedelta(hours=7)))
-    return list_newsbot_runs(start, start + timedelta(days=1))
+    """Run đã xong của `day` (YYYY-MM-DD) theo created_at: cửa sổ 16:15 hôm trước -> 16:15 ngày đó, giờ VN.
+
+    Cùng cửa sổ với daily_table.window(): báo cáo chạy 16:35 nên lấy theo ngày lịch 00:00-24:00 sẽ làm phiên đêm
+    (tạo sau 16:35, từ 20:00) không lọt vào báo cáo nào."""
+    import daily_table  # nhập muộn: daily_table nhập check_run ở đầu tệp
+    start, end = daily_table.window(day)
+    return list_newsbot_runs(start, end)
 
 
 def main(argv):

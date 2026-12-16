@@ -4,9 +4,17 @@ import json
 import bot
 
 
-def item(title, desc="", domain="khmertimeskh.com", source="Khmer Times"):
+def _fresh_relevance_caches(monkeypatch):
+    """Bộ đệm relevance là biến module dùng chung: thay bằng bản rỗng (monkeypatch tự khôi phục) để assert
+    `key in bot._relevance_pending` chỉ đúng khi CHÍNH test này đưa tin vào hàng chờ."""
+    monkeypatch.setattr(bot, "_relevance_cache", {})
+    monkeypatch.setattr(bot, "_relevance_cache_provider", {})
+    monkeypatch.setattr(bot, "_relevance_pending", set())
+
+
+def item(title, desc="", domain="khmertimeskh.com", source="Khmer Times", item_id="fallback-gate-regression"):
     return {
-        "id": "fallback-gate-regression",
+        "id": item_id,
         "title": title,
         "desc": desc,
         "domain": domain,
@@ -74,7 +82,8 @@ def test_official_border_headline_still_uses_hard_bypass():
 
 
 def test_high_confidence_positive_with_low_score_is_held_for_review(monkeypatch):
-    story = item("Cambodia announces new investment policy", "")
+    _fresh_relevance_caches(monkeypatch)
+    story = item("Cambodia announces new investment policy", "", item_id="fallback-gate-low-score")
     criterion = bot.tag_criterion(bot.CAMBO_TAG)
     key = (story["id"], criterion)
     response = json.dumps([{"i": 1, "ok": True, "c": "hi", "s": 3, "r": "Low evidence."}])
@@ -94,7 +103,8 @@ def test_high_confidence_positive_with_low_score_is_held_for_review(monkeypatch)
 
 
 def test_high_confidence_positive_without_score_is_held_for_review(monkeypatch):
-    story = item("Cambodia announces new investment policy", "")
+    _fresh_relevance_caches(monkeypatch)
+    story = item("Cambodia announces new investment policy", "", item_id="fallback-gate-no-score")
     criterion = bot.tag_criterion(bot.CAMBO_TAG)
     key = (story["id"], criterion)
     response = json.dumps([{"i": 1, "ok": True, "c": "hi", "r": "Score missing."}])

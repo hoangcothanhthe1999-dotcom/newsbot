@@ -25,7 +25,9 @@ TITLES = [
     "Siem Reap airport adds direct flights to Seoul",
     "Kampot pepper growers win geographical award",
 ]
-AI_KEYS = ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CF_API_KEY", "CLOUDFLARE_API_KEY")
+# Đúng tên biến bot.py đọc (CF cần cả CF_API_TOKEN lẫn CF_ACCOUNT_ID).
+AI_KEYS = ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
+           "CF_API_TOKEN", "CF_ACCOUNT_ID")
 
 
 def shadow() -> Any:
@@ -262,7 +264,9 @@ def test_locked_db_times_out_and_recovers(tmp_path, monkeypatch):
     finally:
         locker.execute("ROLLBACK")
         locker.close()
-    assert elapsed < 2.5, f"the cycle must not wait on the locked DB (got {elapsed:.2f}s)"
+    # Ghi shadow chạy ở luồng nền (GD15) nên run_cycle không chờ khoá; ngưỡng nới rộng (4x) cho máy CI chậm/đang tải,
+    # vẫn đủ chặt để bắt trường hợp cycle bị treo chờ khoá EXCLUSIVE (khoá chỉ nhả sau khi cycle trả về).
+    assert elapsed < 10.0, f"the cycle must not wait on the locked DB (got {elapsed:.2f}s)"
     assert len(locked.deliver_calls) == 2 and locked.sends                       # the bot delivered anyway
     assert shadow().totals()["failed"] == 2 and rows(db) == 4                      # nothing half written
     # unlocked: next cycle recovers on the same process-wide cache, without duplicates

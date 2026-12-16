@@ -1,10 +1,7 @@
-import os
-import tempfile
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("STATE_FILE", os.path.join(tempfile.gettempdir(), "newsbot-title-guard-test-state.json"))
-import bot
+import bot  # STATE_FILE đã trỏ vào thư mục tạm riêng của phiên test (tests/conftest.py), không dùng tệp /tmp cố định
 
 
 def make_item(item_id="foreign-1", title="Cambodia launches a digital health platform"):
@@ -123,9 +120,14 @@ class TelegramTitleGuardTests(unittest.TestCase):
         self.assertIn(item["id"], chat["pending"])
         self.assertNotIn(key, bot._send_fail)
 
-    def test_morning_delivery_does_not_send_partial_untranslated_batch(self):
-        first, second = make_item("ready"), make_item("untranslated")
-        chat = {"sent": {}, "pending": {"ready": {"item": first}, "untranslated": {"item": second}}}
+    def test_morning_delivery_sends_translated_and_holds_only_untranslated(self):
+        # Audit 16/12: trước đây một tiêu đề chưa dịch giữ lại CẢ lô (rồi hết hạn -> mất cả lô). Nay chỉ giữ tin
+        # chưa dịch; tin đã dịch vẫn gửi, và không bao giờ gửi nguyên văn tiêu đề ngoại ngữ.
+        first = make_item("ready")
+        second = make_item("untranslated", "Thailand reopens Poipet border checkpoint for trade")
+        first["title_vi"] = "Campuchia ra mắt nền tảng y tế số"
+        chat = {"_id": "123", "sent": {}, "titles": [],
+                "pending": {"ready": {"item": first}, "untranslated": {"item": second}}}
         with patch.object(bot, "drop_irrelevant", return_value=([(first, set()), (second, set())], [])), \
              patch.object(bot, "claim_send", return_value=True), \
              patch.object(bot, "unclaim_send", return_value=True), \
@@ -134,8 +136,12 @@ class TelegramTitleGuardTests(unittest.TestCase):
             sent = []
             with patch.object(bot, "send", side_effect=lambda *a, **k: sent.append(a) or {"message_id": 1}):
                 bot.deliver_deferred("123", chat, [(first, set()), (second, set())], 1796641080)
-        self.assertEqual(sent, [])
-        self.assertEqual(chat["sent"], {})
+        self.assertEqual(len(sent), 1)
+        self.assertIn("example.com/ready", sent[0][1])
+        self.assertNotIn("example.com/untranslated", sent[0][1])
+        self.assertIn("ready", chat["sent"])
+        self.assertNotIn("untranslated", chat["sent"])
+        self.assertIn("untranslated", chat["pending"])
 
 
 if __name__ == "__main__":

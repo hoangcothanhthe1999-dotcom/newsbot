@@ -22,7 +22,9 @@ MAX_TTL_SECONDS = 30 * 86400
 POST_EVENT_GRACE_SECONDS = 7 * 86400
 MAX_WATCHLIST_ENTRIES = 15
 MAX_CHECKS_PER_CYCLE = 2
-MAX_SEEN_LINKS = 60
+# Must cover a whole page of relevant links: a smaller cap made old links reappear as "new" on every poll.
+MAX_SEEN_LINKS = 500
+MAX_TWO_HOP_PER_PARENT = 3
 BLOCKED_RETRY_SECONDS = 7 * 86400
 MAX_ERROR_BACKOFF_SECONDS = 86400
 
@@ -548,8 +550,10 @@ def register_watchlist_candidates(
             continue
         if canon in watchlist:
             rec = watchlist[canon]
-            rec["last_signal_at"] = ts_now
-            rec["expires_at"] = max(float(rec.get("expires_at") or 0), ts_now + ttl)
+            # A parent re-poll is not a new signal: renewing two-hop children kept them forever.
+            if not cand.get("is_two_hop"):
+                rec["last_signal_at"] = ts_now
+                rec["expires_at"] = max(float(rec.get("expires_at") or 0), ts_now + ttl)
             if rec.get("event_start_ts") is None and cand.get("event_start_ts") is not None:
                 rec["event_start_ts"] = cand.get("event_start_ts")
             if rec.get("event_end_ts") is None and cand.get("event_end_ts") is not None:
@@ -557,6 +561,14 @@ def register_watchlist_candidates(
             continue
         if len(watchlist) >= max_entries:
             break
+        if cand.get("is_two_hop"):
+            parent_url = str(cand.get("parent_url") or "")
+            children = sum(
+                1 for r in watchlist.values()
+                if r.get("is_two_hop") and r.get("parent_url") == parent_url
+            )
+            if children >= MAX_TWO_HOP_PER_PARENT:
+                continue  # keep slots free for new article-driven candidates
         watchlist[canon] = {
             "url": canon,
             "domain": str(cand.get("domain") or _strip_www(urlparse(canon).hostname or "")),
@@ -666,17 +678,23 @@ def diff_page_links(
     *,
     now: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Return newly discovered links as normalized NewsBot items and update seen_links."""
+    """Return newly discovered links as normalized NewsBot items and update seen_links.
+
+    seen_links keeps every link of the current page (first MAX_SEEN_LINKS) plus older history, so a
+    page with many relevant links never re-emits old links as new.
+    """
     ts_now = float(now if now is not None else time.time())
-    seen_set = set(rec.get("seen_links") or [])
+    prev_seen = [str(x) for x in (rec.get("seen_links") or []) if x]
+    seen_set = set(prev_seen)
     is_initial = len(seen_set) == 0 and float(rec.get("last_checked_at") or 0) == 0
 
-    new_links = [entry for entry in links if entry["url"] not in seen_set]
-    updated_seen = list(rec.get("seen_links") or [])
-    for entry in new_links:
-        if entry["url"] not in seen_set:
-            updated_seen.append(entry["url"])
-    rec["seen_links"] = updated_seen[-MAX_SEEN_LINKS:]
+    page_links = links[:MAX_SEEN_LINKS]
+    new_links = [entry for entry in page_links if entry["url"] not in seen_set]
+    page_urls = list(dict.fromkeys(entry["url"] for entry in page_links))
+    page_set = set(page_urls)
+    # Current page last, so trimming only drops old history, never links still on the page.
+    history = [u for u in prev_seen if u not in page_set]
+    rec["seen_links"] = (history + page_urls)[-MAX_SEEN_LINKS:]
 
     # On initial baseline crawl, emit at most 3 latest relevant links so we don't flood.
     emit = new_links[:3] if is_initial else new_links
@@ -730,10 +748,11 @@ def poll_watchlist_due(
     prune_expired_watchlist(state, now=ts_now)
     watchlist = ensure_watchlist_state(state)
 
+    # Blocked entries are retried once next_check_at (BLOCKED_RETRY_SECONDS) passes: robots_check
+    # also returns False on transient robots.txt timeouts/5xx, so a block must not be permanent.
     due = [
         rec for rec in watchlist.values()
-        if rec.get("status") in ("shadow", "active")
-        and not rec.get("robots_blocked")
+        if rec.get("status") in ("shadow", "active", "blocked")
         and float(rec.get("next_check_at") or 0) <= ts_now
     ]
     due.sort(key=lambda r: float(r.get("next_check_at") or 0))
@@ -748,11 +767,16 @@ def poll_watchlist_due(
             rec["next_check_at"] = ts_now + compute_poll_interval(rec, now=ts_now)
             continue
         if not robots_check(url):
+            if rec.get("status") != "blocked":
+                rec["status_before_block"] = rec.get("status") or "shadow"
             rec["robots_blocked"] = True
             rec["status"] = "blocked"
             rec["last_checked_at"] = ts_now
             rec["next_check_at"] = ts_now + BLOCKED_RETRY_SECONDS
             continue
+        if rec.get("robots_blocked") or rec.get("status") == "blocked":
+            rec["robots_blocked"] = False
+            rec["status"] = rec.pop("status_before_block", None) or "shadow"
 
         try:
             html_text = fetch_html(url)

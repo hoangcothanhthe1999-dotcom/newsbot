@@ -1,26 +1,31 @@
 name: Proxy-Auth-Test (kiểm tra khóa Apps Script, KHÔNG gửi Telegram)
-# Chỉ chạy tay. Cần 2 Secret: APPS_PROXY_URL (URL deployment THỬ) và APPS_PROXY_KEY. Không in khóa/URL ra log.
+# Chỉ chạy tay (Run workflow). Dùng Secret APPS_PROXY_URL / APPS_PROXY_KEY của bot thật. Không in khóa/URL ra log.
+# Không còn tự chạy khi push nhánh: secret production không được lộ cho mọi lần đẩy mã.
 on:
-  push:
-    branches: ["feat/proxy-key"]   # file chưa nằm trên main nên không bấm 'Run workflow' được; push lên nhánh này (hoặc Re-run) để chạy
   workflow_dispatch:
 permissions:
   contents: read
+# shell bash của GitHub có -eo pipefail: lỗi python trước "| tee" làm bước thất bại thay vì đạt giả.
+defaults:
+  run:
+    shell: bash
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -c constraints.txt
       - name: Kiểm tra xác thực (chỉ in kết quả, không in khóa/URL)
         env:
           URL: ${{ secrets.APPS_PROXY_URL }}
           KEY: ${{ secrets.APPS_PROXY_KEY }}
         run: |
-          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Chưa có Secret APPS_PROXY_URL/APPS_PROXY_KEY → bỏ qua kiểm tra (đạt giả, chờ Boss thêm Secret rồi Re-run)"; exit 0; fi
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "::error::Chưa có Secret APPS_PROXY_URL/APPS_PROXY_KEY: không kiểm tra được (không báo đạt giả)."; exit 1; fi
           show() { jq -r 'if type=="array" then "DANH SÁCH \(length) mục (\([.[]|select(.link and (.error|not))]|length) hợp lệ)" else "JSON: \(.error // "?")" end' 2>/dev/null || echo "KHÔNG PHẢI JSON"; }
           echo -n "T1 POST khóa đúng : "; curl -sL --max-time 120 --data-urlencode "k=$KEY" "$URL" | show
           echo -n "T2 POST thiếu khóa: "; curl -sL --max-time 120 -d "x=1" "$URL" | show
@@ -37,7 +42,7 @@ jobs:
           STATE_FILE: /tmp/state_proxytest.json
           FETCH_FULLTEXT: "0"
         run: |
-          if [ -z "$APPS_PROXY_URL" ] || [ -z "$APPS_PROXY_KEY" ]; then echo "Chưa có Secret → bỏ qua"; exit 0; fi
+          if [ -z "$APPS_PROXY_URL" ] || [ -z "$APPS_PROXY_KEY" ]; then echo "::error::Chưa có Secret APPS_PROXY_URL/APPS_PROXY_KEY."; exit 1; fi
           echo '{}' > /tmp/state_proxytest.json
           python - 2>&1 <<'PY' | tee proxytest.log
           import bot

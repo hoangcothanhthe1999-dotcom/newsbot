@@ -12,6 +12,7 @@ import sys
 from urllib.parse import urlparse
 
 import pytest
+from conftest import scrub_secret_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 USER = "fakeuser"
@@ -223,7 +224,7 @@ def test_real_process_log_and_exception_output_has_no_credentials(tmp_path):
         "    bot.log.exception('hỏng %s', u)\n"
         "print('DONE', file=sys.stderr)\n"
     )
-    env = dict(os.environ, TELEGRAM_BOT_TOKEN="123456:FAKE-TOKEN_abcDEF", PYTHONPATH=ROOT,
+    env = scrub_secret_env(TELEGRAM_BOT_TOKEN="123456:FAKE-TOKEN_abcDEF", PYTHONPATH=ROOT,
                STATE_FILE=str(tmp_path / "s.json"), DECISIONS_FILE=str(tmp_path / "d.jsonl"))
     env.pop("GITHUB_ACTIONS", None)
     r = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", f"import sys; sys.path.insert(0, {ROOT!r})\n{code}"],
