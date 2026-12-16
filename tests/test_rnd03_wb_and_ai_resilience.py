@@ -6,7 +6,7 @@ import pytest
 
 @pytest.fixture
 def bot(monkeypatch, tmp_path):
-    os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:test")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", os.environ.get("TELEGRAM_BOT_TOKEN", "0:test"))
     import bot as bot_mod
 
     monkeypatch.setattr(bot_mod, "STATE_FILE", str(tmp_path / "state.json"))
@@ -55,8 +55,8 @@ def test_bot_fetch_source_handles_wb_api_and_records_health(bot, monkeypatch):
             }
         }
     }
-    bot._feed_cache.clear()
-    bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "_feed_cache", {})
+    monkeypatch.setitem(bot.STATE, "health", {})
     monkeypatch.setattr(
         bot,
         "robots_get",
@@ -82,7 +82,7 @@ def test_drop_irrelevant_holds_official_priority_economic_lowconf_in_review(bot,
         "official": True,
     }
     monkeypatch.setattr(bot, "ai_relevant", lambda pairs: (set(), set()))
-    bot._relevance_lowconf.clear()
+    monkeypatch.setattr(bot, "_relevance_lowconf", set())
     bot._relevance_lowconf.add((it["id"], bot.tag_criterion(bot.CAMBO_TAG)))
     review_candidates = []
     kept, dropped = bot.drop_irrelevant([(it, {bot.CAMBO_TAG})], review_candidates=review_candidates)

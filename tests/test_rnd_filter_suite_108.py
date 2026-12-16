@@ -177,13 +177,17 @@ def test_no_false_drops_across_all_108_cases_before_ai(bot_mod, monkeypatch):
         assert bot_mod.fallback_decision(it) != "KEEP", f"Junk auto-kept by fallback_decision: {row['id']} {row['title']}"
 
 
-def test_mandatory_8_cases_end_to_end_with_ai_filter(bot_mod, monkeypatch):
-    """Run Mandatory Cases M01-M08 through pre_decide + ai_relevant and assert 0 false positives / 0 false negatives."""
+def test_mandatory_8_cases_wiring_through_ai_filter(bot_mod, monkeypatch):
+    """Kiểm tra ĐẤU NỐI (wiring) M01-M08 qua drop_irrelevant: prompt có đủ thang A/B/C + 8 lĩnh vực, mỗi tin đi tới
+    AI với đúng số thứ tự, và phán quyết AI được áp đúng vào kept/dropped.
+
+    KHÔNG đo chất lượng lọc: AI giả trả đúng `expected_keep` của từng ca, nên test này không chứng minh 0 FP/FN.
+    Chất lượng lọc thật cần AI thật (scripts/eval_rnd108_live.py)."""
     cases = {c["id"]: c for c in _load_cases() if c.get("mandatory")}
     now = time.time()
     items = [_make_item(cases[k], now) for k in sorted(cases)]
 
-    # Simulate realistic semantic AI verdicts following the new Level A/B/C prompt
+    # AI giả trả về đúng nhãn mong đợi (chỉ để kiểm tra đấu nối, không phải chất lượng phán quyết)
     expected_map = {k: cases[k]["expected_keep"] for k in cases}
     prompts = []
 
@@ -191,8 +195,6 @@ def test_mandatory_8_cases_end_to_end_with_ai_filter(bot_mod, monkeypatch):
         prompts.append(prompt)
         # Determine order in prompt by checking item titles
         out = []
-        for idx, line in enumerate(prompt.splitlines(), 1):
-            pass
         # Match chunk items by reading numbered item lines
         import re as _re
         numbered = [ln for ln in prompt.splitlines() if _re.match(r"^\d+\.\s+Theo dõi:", ln)]

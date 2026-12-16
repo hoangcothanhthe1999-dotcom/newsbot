@@ -17,6 +17,8 @@ from scripts.gemini_review_gate import (
     write_openrouter_route,
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[1]   # không phụ thuộc CWD khi chạy pytest
+
 
 def _valid_summary(sha="a" * 40, verdict="PASS"):
     return "\n".join((
@@ -595,7 +597,7 @@ def test_external_actions_are_pinned_to_verified_commit_shas():
 
 
 def test_gemini_cli_settings_use_nested_read_only_allowlist():
-    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    workflow = (REPO_ROOT / ".github" / "workflows" / "gemini-review.yml").read_text(encoding="utf-8")
     marker = "settings: |-"
     settings_blocks = []
     search_from = 0
@@ -627,7 +629,7 @@ def test_gemini_cli_settings_use_nested_read_only_allowlist():
 
 
 def test_pull_request_target_is_scoped_to_main():
-    workflow = Path(".github/workflows/gemini-review.yml").read_text(encoding="utf-8")
+    workflow = (REPO_ROOT / ".github" / "workflows" / "gemini-review.yml").read_text(encoding="utf-8")
     trigger = workflow.split("pull_request_target:", 1)[1].split("permissions:", 1)[0]
     assert "branches: [main]" in trigger
     for path in ("pyproject.toml", "uv.lock", "requirements*.txt", "Dockerfile"):

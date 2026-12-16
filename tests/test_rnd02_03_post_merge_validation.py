@@ -7,7 +7,7 @@ import pytest
 
 @pytest.fixture
 def bot(monkeypatch, tmp_path):
-    os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:test")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", os.environ.get("TELEGRAM_BOT_TOKEN", "0:test"))
     import bot as bot_mod
 
     monkeypatch.setattr(bot_mod, "STATE_FILE", str(tmp_path / "state.json"))
@@ -16,8 +16,8 @@ def bot(monkeypatch, tmp_path):
 
 
 def test_automatic_source_fallback_switches_on_block_and_recovers_on_primary(bot, monkeypatch, caplog):
-    bot._feed_cache.clear()
-    bot.STATE["health"].clear()
+    monkeypatch.setattr(bot, "_feed_cache", {})
+    monkeypatch.setitem(bot.STATE, "health", {})
     primary = "https://mef.gov.kh/"
     fallback_item = {
         "id": "mef-tg-1",
@@ -57,10 +57,11 @@ def test_automatic_source_fallback_switches_on_block_and_recovers_on_primary(bot
 
 
 def test_health_report_persists_si_history(bot, monkeypatch):
-    bot.STATE["health"].clear()
-    bot.STATE["si_history"] = []
-    bot.STATE["hr_day"] = ""
-    bot.STATE["owner"] = 12345
+    # monkeypatch.setitem: trả STATE dùng chung về như cũ sau test (không rò owner/health sang test khác)
+    monkeypatch.setitem(bot.STATE, "health", {})
+    monkeypatch.setitem(bot.STATE, "si_history", [])
+    monkeypatch.setitem(bot.STATE, "hr_day", "")
+    monkeypatch.setitem(bot.STATE, "owner", 12345)
     bot.mark_ok("src:https://akp.gov.kh/", item_count=5, last_published_item=1_700_000_000.0)
     sent_msgs = []
     monkeypatch.setattr(bot, "send", lambda target, text, silent=True: sent_msgs.append(text) or True)
@@ -79,10 +80,16 @@ def test_health_report_persists_si_history(bot, monkeypatch):
 
 
 def test_wb_api_and_wb_html_dedupe_by_canonical_link(bot, monkeypatch):
+    """Bản API (link http://) và bản HTML (link https://) của cùng bài WB phải ra CÙNG id chuẩn hoá.
+
+    Khử trùng canonical trong production nằm ở run_cycle(): ứng viên gom theo id (`cand[item_id]`), id = sha1 của
+    link đã chuẩn hoá. filter_new() KHÔNG khử trùng theo id/link trong cùng một lượt (chỉ theo tiêu đề/sự kiện), nên
+    test cũ (cùng tiêu đề, gọi thẳng filter_new) chỉ đậu nhờ khử trùng tiêu đề. Ở đây tiêu đề khác hẳn nhau và id
+    của bản HTML được tính độc lập từ link của chính nó, đúng cách bot tạo id cho tin trang web."""
+    import hashlib
+
     import wb_news
 
-    monkeypatch.setattr(bot, "ai_relevant", lambda pairs: ({(it["id"], kw) for it, kw in pairs}, set()))
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, sent_titles: (entries, []))
     payload = {
         "documents": {
             "d1": {
@@ -96,20 +103,15 @@ def test_wb_api_and_wb_html_dedupe_by_canonical_link(bot, monkeypatch):
         }
     }
     api_items = wb_news.parse_documents(payload)
+    html_link = "https://www.worldbank.org/en/news/press-release/2026/12/13/energy"
     html_item = {
-        "id": api_items[0]["id"],
-        "title": "Cambodia Energy Efficiency Project",
-        "link": "https://www.worldbank.org/en/news/press-release/2026/12/13/energy",
-        "desc": "",
-        "source": "World Bank",
-        "domain": "worldbank.org",
-        "ts": time.time(),
-        "official": True,
+        "id": hashlib.sha1(html_link.encode()).hexdigest()[:16],   # bot tạo id tin trang web = sha1(link)[:16]
+        "title": "World Bank backs power savings programme in Phnom Penh",
+        "link": html_link,
     }
-    cs = {"_id": "1", "sent": {}, "titles": []}
-    c = {"topics": ["campuchia"], "keywords": [], "watch_topics": [], "sources": [], "langs": [], "scope": {"vn": False, "intl": True}}
-    out = bot.filter_new(cs, c, [(api_items[0], {"campuchia"}), (html_item, {"campuchia"})], time.time())
-    assert len(out) == 1
+    assert api_items[0]["link"] == html_link                      # http:// -> https:// (canonical)
+    assert api_items[0]["title"] != html_item["title"]            # không thể nhờ khử trùng tiêu đề
+    assert api_items[0]["id"] == html_item["id"]                  # => run_cycle gộp làm một ứng viên
 
 
 def test_ai_cascade_six_scenarios_and_recovery(bot, monkeypatch):
@@ -118,8 +120,8 @@ def test_ai_cascade_six_scenarios_and_recovery(bot, monkeypatch):
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "o-key")
     monkeypatch.setattr(bot, "CF_KEY", "c-key")
     monkeypatch.setattr(bot, "AI_GAP", 0)
-    bot.AI["disabled_until"] = 0
-    bot._gem_cool[0] = 0
+    monkeypatch.setitem(bot.AI, "disabled_until", 0)
+    monkeypatch.setattr(bot, "_gem_cool", [0.0])
 
     calls = []
     state = {"gem": None, "groq": "groq-ok", "or": "or-ok", "cf": "cf-ok"}
@@ -180,7 +182,12 @@ def test_ai_cascade_six_scenarios_and_recovery(bot, monkeypatch):
     }
     review_candidates = []
     kept, _dropped = bot.drop_irrelevant([(important_item, {bot.CAMBO_TAG})], review_candidates=review_candidates)
-    assert len(review_candidates) == 1 or len(kept) == 1
+    # Đường production thực tế: tin AKP chính thức về đàm phán biên giới được pre_decide() giữ tất định
+    # ("pre_decide_keep") nên không cần AI và KHÔNG vào review_candidates — tức là giữ tin độc lập với AI,
+    # không phải giữ chờ duyệt. Assert đúng một nhánh để phát hiện nếu hành vi đổi.
+    assert bot.pre_decide(bot.CAMBO_TAG, important_item) is True
+    assert [it["id"] for it, _ in kept] == ["imp-1"]
+    assert review_candidates == []
 
     # 6. AI recovers -> Gemini works again
     calls.clear()

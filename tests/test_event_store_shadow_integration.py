@@ -6,7 +6,6 @@ links, written to a temporary local SQLite store. Not production data, not the l
 from __future__ import annotations
 
 import ast
-import os
 import signal
 import sqlite3
 import subprocess
@@ -15,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import scrub_secret_env
 from event_store_shadow import (
     ROOT,
     URL_NORMALIZATION,
@@ -188,7 +188,7 @@ def test_sigkill_in_the_middle_of_a_run_then_resume_equals_an_uninterrupted_run(
     reference.close()
 
     victim = tmp_path / "victim.db"
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = scrub_secret_env(PYTHONDONTWRITEBYTECODE="1")  # không chuyển khoá/token thật
     worker = subprocess.Popen([sys.executable, SHADOW_WORKER, str(victim), str(synthetic)], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True, cwd=str(tmp_path), env=env)
     try:

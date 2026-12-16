@@ -1,6 +1,5 @@
 """Regression checks for private runtime-state storage and one-time cutover."""
 import json
-import os
 import re
 import subprocess
 import sys
@@ -8,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from conftest import scrub_secret_env
 
 from scripts.validate_private_state import StateValidationError, validate_state
 
@@ -167,7 +167,7 @@ def _run_watchdog_owner_export(tmp_path, owner):
     state_path.parent.mkdir(parents=True)
     state_path.write_text(json.dumps(state), encoding="utf-8")
     output = tmp_path / "github-output.txt"
-    env = os.environ.copy()
+    env = scrub_secret_env()  # không chuyển khoá/token thật cho tiến trình con
     env["GITHUB_OUTPUT"] = str(output)
     result = subprocess.run(
         [sys.executable, "-c", _watchdog_owner_export_script()],
