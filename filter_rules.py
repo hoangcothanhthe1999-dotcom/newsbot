@@ -20,6 +20,7 @@ _KH_WORDS = [
     "campuchia", "កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨",
 ]
 _TG_CHANNEL_RE = re.compile(r"^https?://t\.me/(?:s/)?([A-Za-z0-9_]+)/", re.IGNORECASE)
+_KHMER_DIGITS_MAP = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
 
 
 def _item_text(it: dict, key: str) -> str:
@@ -33,6 +34,8 @@ def _item_text(it: dict, key: str) -> str:
 def domain_of(url: str) -> str:
     try:
         d = urlparse(url).netloc.lower()
+        # Normalize default HTTP/HTTPS ports so redirects like :443 retain official domain status.
+        d = re.sub(r":(?:80|443)$", "", d)
         return d.removeprefix("www.")
     except Exception:
         return ""
@@ -62,8 +65,13 @@ def _strip_publisher_suffix(title: str) -> str:
 
 def is_priority_economic_item(item: dict) -> bool:
     """Tin kinh tế Campuchia có giá trị kéo dài: 5 nhóm (tài chính QT, XNK, thương mại, vĩ mô, đầu tư)."""
-    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
-    domain = str(item.get("domain") or "").casefold().removeprefix("www.")
+    text = (
+        " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link"))
+        .translate(_KHMER_DIGITS_MAP)
+        .casefold()
+    )
+    raw_dom = str(item.get("domain") or "").strip().lower()
+    domain = re.sub(r":(?:80|443)$", "", raw_dom).removeprefix("www.") if raw_dom else domain_of(str(item.get("link") or ""))
     has_cambodia = (
         bool(re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text))
         or any(marker in text for marker in ("កម្ពុជា", "กัมพูชา", "เขมร", "柬埔寨"))
@@ -143,8 +151,12 @@ def is_priority_economic_item(item: dict) -> bool:
             "ពាណិជ្ជកម្ម", "ការនាំចេញ", "ការនាំចូល",
         ))
     )
+    has_major_usd = bool(
+        re.search(r"(?:\$|\b)\d+(?:[.,]\d+)?\s*(?:million|billion|mn|bn)\b", text)
+        or re.search(r"\d+(?:[.,]\d+)?\s*(?:ពាន់លាន|លាន)\s*(?:ដុល្លារ|usd)", text)
+    )
     return (is_official_economic_source and (has_trade_update or has_investment_or_trade or has_macro_update)) or (
-        has_investment_or_trade and bool(re.search(r"(?:\$|\b)\d+(?:[.,]\d+)?\s*(?:million|billion|mn|bn)\b", text))
+        (has_investment_or_trade or has_trade_update) and has_major_usd
     )
 
 
