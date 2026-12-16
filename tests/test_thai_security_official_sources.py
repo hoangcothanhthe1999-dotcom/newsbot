@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = [
     ("nsc.go.th", "https://www.nsc.go.th/"),
     ("dsi.go.th", "https://www.dsi.go.th/en"),
-    ("amlo.go.th", "https://www.amlo.go.th/index.php/en/"),
+    ("amlo.go.th", "https://www.amlo.go.th/index.php/th/news"),
     ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
     ("oncb.go.th", "https://www.oncb.go.th/information-news"),
 ]
@@ -49,7 +49,7 @@ def item(title, domain):
 
 
 DIRECT_SOURCES = [
-    ("amlo.go.th", "https://www.amlo.go.th/index.php/en/"),
+    ("amlo.go.th", "https://www.amlo.go.th/index.php/th/news"),
     ("royalthaipolice.go.th", "https://royalthaipolice.go.th/th/main"),
     ("oncb.go.th", "https://www.oncb.go.th/information-news"),
 ]

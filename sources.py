@@ -325,8 +325,8 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Ngân hàng Trung ương Thái Lan (BOT)", "url": "https://www.bot.or.th/"},
     # Danh mục tin và thông cáo của BOT, thay vì chỉ poll trang chủ JS.
     {"name": "Ngân hàng Trung ương Thái Lan – tin tức", "url": "https://www.bot.or.th/th/news-and-media/news.html"},
-    # Direct polling đã kiểm tra robots + HTML parser ngày 29/11/2026.
-    {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/en/"},
+    # Danh mục tin tiếng Thái (kiểm tra robots + parser 16/12/2026). Trang /en/ cũ quảng cáo RSS Joomla rỗng.
+    {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/th/news", "no_rss_redirect": True},
     {"name": "Cảnh sát Hoàng gia Thái Lan", "url": "https://royalthaipolice.go.th/th/main"},
     {"name": "Ủy ban Kiểm soát Ma túy Thái Lan (ONCB)", "url": "https://www.oncb.go.th/information-news"},
     {"name": "Văn phòng Thủ tướng Thái Lan", "url": "https://www.thaigov.go.th/"},
