@@ -14,7 +14,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_abcDEF")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
+    monkeypatch.delitem(sys.modules, "bot", raising=False)   # sau test trả module bot cũ lại sys.modules
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mod, "DECISIONS_FILE", str(tmp_path / "decisions.jsonl"))
@@ -50,8 +50,8 @@ def test_relevance_decision_records_input_model_score_confidence_and_rationale(
     monkeypatch.setattr(bot, "GROQ_KEY", "test-groq-key")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "")
-    bot._models["good"] = "test-gemini-model"
-    bot.GROQ_MODEL = "test-groq-model"
+    monkeypatch.setitem(bot._models, "good", "test-gemini-model")
+    monkeypatch.setattr(bot, "GROQ_MODEL", "test-groq-model")
 
     story = {
         "id": f"relevance-audit-{decision}-{confidence}",

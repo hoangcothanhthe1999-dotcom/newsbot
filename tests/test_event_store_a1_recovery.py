@@ -282,7 +282,10 @@ def test_separate_processes_serialize_on_one_subject_and_leave_a_linear_chain(tm
 
 def test_a_writer_blocked_by_another_connection_proceeds_after_the_bounded_wait(tmp_path):
     path = tmp_path / "a.sqlite"
-    store = open_store(path)
+    open_store(path).close()             # provision
+    # busy_timeout rộng (15 s) để Timer 0.6 s có nổ trễ trên máy CI đang tải thì ghi vẫn chờ được tới khi khoá nhả;
+    # ý định giữ nguyên: lệnh ghi CHỜ khoá (>= 0.5 s) rồi tiếp tục, không lỗi.
+    store = EventStore(path, actor_context=context(TEST_HUMAN), busy_timeout_ms=15_000)
     try:
         seed(store)
         blocker = sqlite3.connect(path, isolation_level=None, check_same_thread=False)

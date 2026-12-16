@@ -1,10 +1,7 @@
-import os
-import tempfile
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("STATE_FILE", os.path.join(tempfile.gettempdir(), "newsbot-title-guard-test-state.json"))
-import bot
+import bot  # STATE_FILE đã trỏ vào thư mục tạm riêng của phiên test (tests/conftest.py), không dùng tệp /tmp cố định
 
 
 def make_item(item_id="foreign-1", title="Cambodia launches a digital health platform"):

@@ -16,7 +16,7 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
+    monkeypatch.delitem(sys.modules, "bot", raising=False)   # sau test trả module bot cũ lại sys.modules
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mod, "save_state", lambda: None)
@@ -383,7 +383,7 @@ def test_source_health_alert_keeps_html_escaping_and_limits_displayed_sources(bo
     assert "… và 2 nguồn nữa" in message
     assert message.count("• ") == 16
 
-def test_akp_channel_migrates_into_legacy_state_without_seeded_ch(bot, tmp_path):
+def test_akp_channel_migrates_into_legacy_state_without_seeded_ch(bot, tmp_path, monkeypatch):
     legacy_state = {
         "channels": [
             {"u": "existing_official", "title": "Existing channel", "official": True}
@@ -392,7 +392,7 @@ def test_akp_channel_migrates_into_legacy_state_without_seeded_ch(bot, tmp_path)
     }
     state_file = tmp_path / "legacy-state.json"
     state_file.write_text(json.dumps(legacy_state), encoding="utf-8")
-    bot.STATE_FILE = str(state_file)
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_file))
 
     migrated = bot.load_state()
 
@@ -410,7 +410,7 @@ def test_akp_channel_migrates_into_legacy_state_without_seeded_ch(bot, tmp_path)
     assert sum(c.get("u", "").lower() == "theakp" for c in reloaded["channels"]) == 1
 
 
-def test_akp_channel_migration_does_not_duplicate_existing_case_insensitive_channel(bot, tmp_path):
+def test_akp_channel_migration_does_not_duplicate_existing_case_insensitive_channel(bot, tmp_path, monkeypatch):
     legacy_state = {
         "channels": [
             {"u": "theakp", "title": "AKP already configured", "official": True}
@@ -419,7 +419,7 @@ def test_akp_channel_migration_does_not_duplicate_existing_case_insensitive_chan
     }
     state_file = tmp_path / "legacy-state-existing-akp.json"
     state_file.write_text(json.dumps(legacy_state), encoding="utf-8")
-    bot.STATE_FILE = str(state_file)
+    monkeypatch.setattr(bot, "STATE_FILE", str(state_file))
 
     migrated = bot.load_state()
 

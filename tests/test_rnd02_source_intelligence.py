@@ -6,7 +6,7 @@ import pytest
 
 @pytest.fixture
 def bot(monkeypatch, tmp_path):
-    os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:test")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", os.environ.get("TELEGRAM_BOT_TOKEN", "0:test"))
     import bot as bot_mod
 
     monkeypatch.setattr(bot_mod, "STATE_FILE", str(tmp_path / "state.json"))

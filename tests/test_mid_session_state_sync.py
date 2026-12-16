@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from conftest import scrub_secret_env
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "newsbot.yml"
 
@@ -126,7 +128,7 @@ def test_git_simulation_two_consecutive_syncs_and_concurrent_other_file_preserve
     final_save_script = _extract_step_run("Lưu trạng thái vào kho riêng tư")
 
     state_file = work / ".newsbot-state" / "runtime-state" / "state.json"
-    env = os.environ.copy()
+    env = scrub_secret_env()  # không chuyển khoá/token thật cho tiến trình con
     env["RUNNER_TEMP"] = runner_temp.as_posix()
     env["STATE_FILE"] = state_file.as_posix()
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
@@ -195,7 +197,7 @@ def test_git_simulation_inherits_checkout_includeif_credentials_into_sync_repo(t
     state_file = state_repo / "runtime-state" / "state.json"
     orig_head = subprocess.check_output(["git", "-C", str(state_repo), "rev-parse", "HEAD"], text=True).strip()
 
-    env = os.environ.copy()
+    env = scrub_secret_env()  # không chuyển khoá/token thật cho tiến trình con
     env["RUNNER_TEMP"] = runner_temp.as_posix()
     env["STATE_FILE"] = state_file.as_posix()
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
@@ -277,7 +279,7 @@ def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp
     )
     script = git_spy_fn + run_bot_script.replace("sleep 1800 &", "sleep 0.2 &").replace("python bot.py", bot_probe)
 
-    env = os.environ.copy()
+    env = scrub_secret_env()  # không chuyển khoá/token thật cho tiến trình con
     env["RUNNER_TEMP"] = runner_temp.as_posix()
     env["STATE_FILE"] = state_file.as_posix()
     env["NEWSBOT_STATE_TOKEN"] = "tok_test_should_not_leak"

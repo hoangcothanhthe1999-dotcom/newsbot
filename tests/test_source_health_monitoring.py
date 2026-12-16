@@ -23,7 +23,9 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("ALLOWED_USERS", raising=False)
     sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
+    # Nạp bot mới cho mỗi test; monkeypatch trả module cũ lại sys.modules sau test, nên các phép gán trực tiếp
+    # (bot.ALL_FEEDS = …, STATE[…]) chỉ sống trên bản riêng của test này, không rò sang test khác.
+    monkeypatch.delitem(sys.modules, "bot", raising=False)
     mod = importlib.import_module("bot")
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mod, "robots_allows", lambda _url: True)

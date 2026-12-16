@@ -5,14 +5,14 @@ import bot
 def test_critical_source_and_gdelt_cooldown_caps(monkeypatch):
     now = 1_700_000_000.0
     monkeypatch.setattr(bot.time, "time", lambda: now)
-    bot.STATE["health"].clear()
+    monkeypatch.setitem(bot.STATE, "health", {})   # STATE dùng chung: monkeypatch trả lại bản cũ sau test
 
     mef = "src:https://mef.gov.kh/"
     for _ in range(8):
         bot.mark_fail(mef, "Read timed out")
     assert bot.health(mef)["skip_until"] - now <= 1800
 
-    bot.STATE["health"].clear()
+    monkeypatch.setitem(bot.STATE, "health", {})   # STATE dùng chung: monkeypatch trả lại bản cũ sau test
     for _ in range(8):
         bot.mark_fail("gdelt:cambodia", "HTTP 429 Too Many Requests")
     assert bot.health("gdelt:cambodia")["skip_until"] - now <= 7200
