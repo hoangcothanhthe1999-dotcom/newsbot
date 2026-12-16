@@ -244,7 +244,39 @@ def ensure_ai_cache_state(st: dict) -> dict:
     return cache
 
 
-def hydrate_ai_cache_from_state(st: dict, rel_cache: dict, sum_cache: dict, now: float | None = None) -> None:
+_REL_AUDIT_STR_LIMITS: tuple[tuple[str, int], ...] = (
+    ("decision", 24),
+    ("confidence", 16),
+    ("level", 8),
+    ("domain_cat", 64),
+    ("rationale", 240),
+    ("provider", 24),
+    ("model", 100),
+)
+
+
+def _compact_rel_audit(audit: dict | None) -> dict:
+    """Keep only lightweight, sanitized provenance fields safe for state persistence."""
+    if not isinstance(audit, dict):
+        return {}
+    compact: dict = {}
+    for field, limit in _REL_AUDIT_STR_LIMITS:
+        val = audit.get(field)
+        if isinstance(val, str) and val:
+            compact[field] = val[:limit]
+    score = audit.get("score")
+    if isinstance(score, int) and not isinstance(score, bool):
+        compact["score"] = score
+    return compact
+
+
+def hydrate_ai_cache_from_state(
+    st: dict,
+    rel_cache: dict,
+    sum_cache: dict,
+    now: float | None = None,
+    rel_audit: dict | None = None,
+) -> None:
     """Warm in-memory AI caches from persisted `state['ai_cache']` within TTL."""
     ts_now = float(now if now is not None else time.time())
     cache = ensure_ai_cache_state(st)
@@ -257,6 +289,10 @@ def hydrate_ai_cache_from_state(st: dict, rel_cache: dict, sum_cache: dict, now:
         crit = row.get("crit") or crits.get(crit_hash)
         if isinstance(crit, str) and crit and isinstance(ts, (int, float)) and ts_now - ts < AI_CACHE_TTL_SEC:
             rel_cache.setdefault((item_id, crit), bool(row.get("ok")))
+            if rel_audit is not None:
+                compact_audit = _compact_rel_audit(row.get("audit"))
+                if compact_audit:
+                    rel_audit.setdefault((item_id, crit), {**compact_audit, "cached": True})
     for k, row in list(cache["sum"].items()):
         if not isinstance(row, dict):
             continue
@@ -267,13 +303,24 @@ def hydrate_ai_cache_from_state(st: dict, rel_cache: dict, sum_cache: dict, now:
                 sum_cache.setdefault(str(k), entry)
 
 
-def record_rel_cache(st: dict, item_id: str, criterion: str, decision: bool, now: float | None = None) -> None:
+def record_rel_cache(
+    st: dict,
+    item_id: str,
+    criterion: str,
+    decision: bool,
+    now: float | None = None,
+    audit: dict | None = None,
+) -> None:
     cache = ensure_ai_cache_state(st)
     crit_str = str(criterion or "")
     crit_hash = hashlib.sha1(crit_str.encode("utf-8", "ignore")).hexdigest()[:10]
     if crit_str:
         cache["crits"].setdefault(crit_hash, crit_str)
-    cache["rel"][f"{item_id}::{crit_hash}"] = {"ok": bool(decision), "ts": int(now or time.time())}
+    row: dict = {"ok": bool(decision), "ts": int(now or time.time())}
+    compact_audit = _compact_rel_audit(audit)
+    if compact_audit:
+        row["audit"] = compact_audit
+    cache["rel"][f"{item_id}::{crit_hash}"] = row
 
 
 def lookup_persisted_rel(st: dict, item_id: str, criterion: str, now: float | None = None) -> bool | None:

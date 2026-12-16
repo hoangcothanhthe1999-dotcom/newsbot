@@ -550,7 +550,12 @@ def load_state():
     st["requests"] = {}  # (cũ) kho yêu cầu truy cập: không còn dùng, xoá dữ liệu cũ (state.json công khai)
     ai_pipeline.ensure_ai_cache_state(st)
     if "_relevance_cache" in globals() and "_summary_cache" in globals():
-        ai_pipeline.hydrate_ai_cache_from_state(st, _relevance_cache, _summary_cache)
+        ai_pipeline.hydrate_ai_cache_from_state(
+            st,
+            _relevance_cache,
+            _summary_cache,
+            rel_audit=globals().get("_relevance_audit"),
+        )
     return st
 
 
@@ -1136,21 +1141,44 @@ def _anchor_label(attrs, inner, full_url):
     return best
 
 
+_NON_ARTICLE_PATH_RE = re.compile(
+    r"/(?:tag|tags|category|categories|author|page|search|login|contact|about|"
+    r"cdn-cgi/l/email-protection|graphics|presentation-templates|stock-video|sound-effects|audio)(?:/|$|\?)"
+    r"|/+compatible-with-",
+    re.IGNORECASE,
+)
+_NON_ARTICLE_LABEL_RE = re.compile(
+    r"^(?:navigate to\s+|\[email(?:\s|&#160;)?(?:protected|obfuscated)\])",
+    re.IGNORECASE,
+)
+
+
+def _host_without_port(host: str) -> str:
+    """Strip optional :port suffix so default-port redirects still match host rules."""
+    h = str(host or "").strip().lower()
+    if h.startswith("[") and "]" in h:
+        return h[: h.index("]") + 1]
+    return h.rsplit(":", 1)[0] if ":" in h else h
+
+
 def _page_links(text, base_url):
     """Lấy các link bài viết (cùng tên miền) từ HTML của trang chủ."""
-    dom = domain_of(base_url)
+    dom = _host_without_port(domain_of(base_url))
     links = {}
     for m in re.finditer(r'<a\s([^>]*href=["\']([^"\'#]+)["\'][^>]*)>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
         href, label = m.group(2), _anchor_label(m.group(1), m.group(3), urljoin(base_url, m.group(2)))
         full = urljoin(base_url, href)
-        if domain_of(full).split(".")[-_dom_labels(dom):] != dom.split(".")[-_dom_labels(dom):]:
+        full_dom = _host_without_port(domain_of(full))
+        if full_dom.split(".")[-_dom_labels(dom):] != dom.split(".")[-_dom_labels(dom):]:
             continue
-        if _MENU_ONLY_DOMAINS.get(dom.removeprefix("www.")) and not re.search(_MENU_ONLY_DOMAINS[dom.removeprefix("www.")], full):
+        menu_pattern = _MENU_ONLY_DOMAINS.get(dom.removeprefix("www."))
+        if menu_pattern and not re.search(menu_pattern, full):
             continue   # trang chủ cơ quan trộn menu với bài: chỉ nhận link đúng dạng bài viết
-        n = len(compact(label))
+        clean_label = compact(label)
+        n = len(clean_label)
         if n < 12 or n > 300 or full.rstrip("/") == base_url.rstrip("/"):
             continue
-        if re.search(r"/(tag|tags|category|categories|author|page|search|login|contact|about)(/|$|\?)", full, re.IGNORECASE):
+        if _NON_ARTICLE_PATH_RE.search(full) or _NON_ARTICLE_LABEL_RE.match(clean_label):
             continue
         try:
             parsed_path = urlparse(full).path
@@ -2390,15 +2418,26 @@ LEDGER_SKIP = {"too_old", "keyword_mismatch", "duplicate_title"}
 TRACE_COUNTS = {}   # (bước, trạng thái, lý do) -> số bài, để in 1 dòng tóm tắt vào log (đọc được mà không cần tải artifact)
 
 
+_TRACE_YT_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"})
+_TRACE_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
+
+
 def _trace_url(u):
-    """Chỉ giữ máy chủ + đường dẫn (bỏ tham số truy vấn, có thể chứa mã theo dõi)."""
+    """Chỉ giữ máy chủ + đường dẫn (giữ riêng mã video ?v= của YouTube, bỏ mọi tham số theo dõi khác)."""
     try:
         raw = str(u or "")
         clean = strip_userinfo_text(raw)   # che TRƯỚC khi cắt ngắn; có/không scheme (GD13-E1)
         if clean != raw and "://" not in clean:
             clean = "//" + clean           # đã bỏ userinfo không scheme: "host:8443/p" không bị urlparse hiểu nhầm "host" là scheme
         p = urlparse(clean)
-        return (p.netloc + p.path)[:160]
+        suffix = ""
+        host = (p.hostname or "").lower()
+        if host in _TRACE_YT_HOSTS and p.path == "/watch" and p.query:
+            for k, v in parse_qsl(p.query, keep_blank_values=False):
+                if k == "v" and _TRACE_YT_ID_RE.match(v):
+                    suffix = f"?v={v}"
+                    break
+        return (p.netloc + p.path + suffix)[:160]
     except Exception:
         return ""
 
@@ -4440,7 +4479,7 @@ _relevance_cache_provider = {}  # (id, kw) -> provider used for in-session fallb
 _relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại
 _relevance_lowconf = set()  # (id, kw) AI trả thiếu hoặc độ tin cậy thấp; không tự động gửi
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
-ai_pipeline.hydrate_ai_cache_from_state(STATE, _relevance_cache, _summary_cache)
+ai_pipeline.hydrate_ai_cache_from_state(STATE, _relevance_cache, _summary_cache, rel_audit=_relevance_audit)
 
 
 def _resolve_ai_attempt_provider():
@@ -4548,20 +4587,11 @@ def ai_relevant(pairs):
                     is_fallback and decision and (not rat_key or rat_key in dup_keep_rationales)
                 )
                 low_confidence = confidence != "hi" or score is None or score < 4 or suspicious_fallback
-                if low_confidence and decision:
-                    _relevance_pending.add(key)
-                    _relevance_cache.pop(key, None)
-                    _relevance_cache_provider.pop(key, None)
-                else:
-                    _relevance_cache[key] = decision
-                    _relevance_cache_provider[key] = provider
-                    if not is_fallback:
-                        ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision)
                 level = str(d.get("level", "")).strip().upper()
                 if level not in ("A", "B", "C"):
                     level = "A" if decision else "C"
                 dom_cat = str(d.get("domain", "") or "").strip() or economic_audit.classify_domain_category(it)
-                _relevance_audit[key] = {
+                audit_row = {
                     "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),
                     "score": score,
                     "confidence": confidence,
@@ -4577,6 +4607,16 @@ def ai_relevant(pairs):
                         for call in ai_calls
                     ],
                 }
+                _relevance_audit[key] = audit_row
+                if low_confidence and decision:
+                    _relevance_pending.add(key)
+                    _relevance_cache.pop(key, None)
+                    _relevance_cache_provider.pop(key, None)
+                else:
+                    _relevance_cache[key] = decision
+                    _relevance_cache_provider[key] = provider
+                    if not is_fallback:
+                        ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision, audit=audit_row)
                 if low_confidence:
                     _relevance_lowconf.add(key)
                 desc_len = len(str(it.get("desc") or "").strip())
@@ -5041,6 +5081,15 @@ def drop_irrelevant(entries, review_candidates=None):
                     "route_reason": route_reason,
                     **audit,
                 })
+            elif criterion and route_reason in ("pre_decide_keep", "strong_keyword_match", "hard_word_official_bypass"):
+                review_rows.append({
+                    "criterion": _untrusted(criterion, 120),
+                    "route_reason": route_reason,
+                    "decision": "keep",
+                    "confidence": "hi",
+                    "provider": "deterministic",
+                    "model": route_reason,
+                })
         audit_extra = {}
         if review_rows:
             audit_extra = {
@@ -5058,6 +5107,11 @@ def drop_irrelevant(entries, review_candidates=None):
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
+            fallback_rejected = any(
+                (_relevance_audit.get((it["id"], tag_criterion(tag))) or {}).get("provider") in FALLBACK_AI_PROVIDERS
+                for tag in tags
+                if tag_criterion(tag)
+            )
             if review_candidates is not None and (
                 any(
                     reason in ("ai_unavailable_strict_drop", "ai_unavailable_review_hold",
@@ -5067,7 +5121,11 @@ def drop_irrelevant(entries, review_candidates=None):
                 or (
                     why[it["id"]] == "ai_irrelevant_lowconf"
                     and is_priority_economic_item(it)
-                    and (it.get("official") or domain_in(it.get("domain") or domain_of(it.get("link", "")), OFFICIAL_SOURCE_DOMAINS))
+                    and (
+                        it.get("official")
+                        or domain_in(it.get("domain") or domain_of(it.get("link", "")), OFFICIAL_SOURCE_DOMAINS)
+                        or fallback_rejected
+                    )
                 )
             ):
                 positive_low_confidence = any(
@@ -6839,8 +6897,31 @@ PENDING_MAX_HOURS = 24      # tin nằm hàng đợi quá số giờ này (bot n
 TRANSLATION_PENDING_MAX_PUB_HOURS = 48  # trần tuổi bài đăng trong hàng chờ dịch tính từ effective_ts
 
 
+def _pending_pub_limit_hours(item):
+    """Trần tuổi bài đăng cho hàng đợi buổi sáng theo từng nhóm tin."""
+    if is_priority_economic_item(item):
+        return ECONOMIC_PRIORITY_MAX_AGE_HOURS + feed_lag_hours(item)
+    if is_protected_timely_report(item):
+        return 72 + feed_lag_hours(item)
+    return PENDING_MAX_HOURS + feed_lag_hours(item)
+
+
+def _pending_pub_expiry(item, now):
+    """Trả về (age_h, limit_h) nếu tuổi bài viết vượt ngưỡng hàng đợi sáng, ngược lại None."""
+    if now is None or isinstance(now, bool):
+        return None
+    pub_ts = effective_ts(item) if ("effective_published_at" in item or "ts" in item) else None
+    if not isinstance(pub_ts, (int, float)) or isinstance(pub_ts, bool):
+        return None
+    limit_h = _pending_pub_limit_hours(item)
+    age_s = float(now) - float(pub_ts)
+    if age_s > limit_h * 3600:
+        return round(age_s / 3600, 1), round(limit_h, 1)
+    return None
+
+
 def pending_entries(cs, now=None):
-    """Đọc hàng đợi, bỏ bản ghi hỏng, tin đã được đánh dấu gửi, và tin nằm hàng đợi quá PENDING_MAX_HOURS."""
+    """Đọc hàng đợi, bỏ bản ghi hỏng, tin đã đánh dấu gửi, tin chờ >PENDING_MAX_HOURS hoặc quá trần tuổi bài."""
     now = None if now is None else float(now)      # không truyền now thì không xét hết hạn
     entries = []
     with state_lock:
@@ -6866,6 +6947,13 @@ def pending_entries(cs, now=None):
                 pending.pop(item_id, None)
                 cs.setdefault("sent", {})[item_id] = now      # đã hết hạn: không đưa lại vào hàng đợi
                 trace("queue", "dropped", "pending_expired", item, age_h=round((now - queued_at) / 3600, 1))
+                continue
+            expired_pub = _pending_pub_expiry(item, now)
+            if expired_pub is not None:
+                age_h, limit_h = expired_pub
+                pending.pop(item_id, None)
+                cs.setdefault("sent", {})[item_id] = now
+                trace("queue", "dropped", "pending_too_old", item, age_h=age_h, limit_h=limit_h)
                 continue
             entries.append((item, set(record.get("tags") or [])))
     return sorted(entries, key=lambda entry: entry[0].get("ts") or 0)
@@ -6957,6 +7045,23 @@ MORNING_QUEUE_MAX_SEND = 25
 def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNING_QUEUE_MAX_SEND):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
+        return
+    fresh_entries = []
+    for it, tags in entries:
+        expired_pub = _pending_pub_expiry(it, now)
+        if expired_pub is not None:
+            age_h, limit_h = expired_pub
+            item_id = str(it.get("id") or "")
+            with state_lock:
+                cs.setdefault("pending", {}).pop(item_id, None)
+                if item_id:
+                    cs.setdefault("sent", {})[item_id] = now
+            trace("queue", "dropped", "pending_too_old", it, age_h=age_h, limit_h=limit_h)
+            continue
+        fresh_entries.append((it, tags))
+    entries = fresh_entries
+    if not entries:
+        save_state()
         return
     # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
     held = []
