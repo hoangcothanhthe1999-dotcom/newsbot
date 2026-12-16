@@ -1095,6 +1095,7 @@ READER_FALLBACK = os.environ.get("READER_FALLBACK", "1") != "0"   # trang chặn
 _MENU_ONLY_DOMAINS = {
     "tax.gov.kh": r"/article\?key=",
     "nbc.gov.kh": r"/news/articles/",
+    "amlo.go.th": r"/news(?:-en)?/detail/\d+",
 }   # trang chủ cơ quan: menu (e-service, thống kê tĩnh…) bị lấy nhầm làm tin
 
 
