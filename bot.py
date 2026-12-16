@@ -5049,7 +5049,7 @@ def fallback_ok(it):
             "thailand", "thai ", "laos", "vietnam", "myanmar", "burma", "malaysia", "indonesia", "singapore", "philippines",
         )))
     )
-    routine_admin = any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)
+    routine_admin = has_fallback_routine_admin_word(text)
 
     # Tin quân sự Thái có thể xuất hiện trên báo chí khu vực, không chỉ domain quân đội.
     # Chỉ giữ khi có chủ thể quân sự Thái rõ ràng và tín hiệu vũ khí/lực lượng/triển khai.
@@ -5197,7 +5197,7 @@ def fallback_decision(it):
 
     # Các thông báo thường kỳ vẫn bị loại, trừ khi có tín hiệu mạnh hoặc nội dung ưu tiên
     # như chính sách, đầu tư, ngoại giao, thương mại, an ninh.
-    if any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS) and not STRONG_SIGNAL_RE.search(text):
+    if has_fallback_routine_admin_word(text) and not STRONG_SIGNAL_RE.search(text):
         return "DROP"
 
     # Chỉ dùng dấu hiệu Campuchia xuất hiện trong TIÊU ĐỀ để tránh boilerplate của nhà xuất bản

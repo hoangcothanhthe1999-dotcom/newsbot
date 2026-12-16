@@ -176,3 +176,12 @@ def test_parse_decimal_thousands_comma():
 def test_trade_metrics_reach_forms(verb):
     m = ei._extract_metrics(f"Exports {verb} 12.5 billion USD; imports {verb} 10 billion USD; total trade {verb} 22.5 billion USD")
     assert m["exports_bn"] == 12.5 and m["imports_bn"] == 10.0 and m["total_trade_bn"] == 22.5
+
+
+def test_bot_dung_helper_ranh_gioi_tu_cho_tu_khoa_hanh_chinh():
+    """bot.py phải dùng has_fallback_routine_admin_word, không so khớp chuỗi con (agriculture ≠ culture)."""
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    assert "any(w in text for w in FALLBACK_ROUTINE_ADMIN_WORDS)" not in src
+    assert src.count("has_fallback_routine_admin_word(text)") >= 2
