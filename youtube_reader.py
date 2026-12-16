@@ -101,15 +101,39 @@ _YT_GENERIC_AGENCY_TITLES = frozenset({
     "tvk cambodia",
 })
 
+_YT_IMPORTANT_LIVESTREAM_MARKERS = (
+    "ហ៊ុន ម៉ាណែត",
+    "ហ៊ុន សែន",
+    "hun manet",
+    "hun sen",
+    "ព្រំដែន",
+    "border",
+    "ceasefire",
+    "ក្រសួងការពារជាតិ",
+    "កងទ័ព",
+    "military",
+    "សេដ្ឋកិច្ច",
+    "economy",
+    "gdp",
+    "adb",
+    "world bank",
+    "imf",
+    "tariff",
+    "ពន្ធ",
+    "គយ",
+)
 
-def _is_noise_youtube_title(title: str, source_name: str) -> bool:
-    """Loại video livestream hoặc tiêu đề cụt chỉ có tên kênh/cơ quan."""
+
+def _is_noise_youtube_title(title: str, source_name: str, *, official: bool = False) -> bool:
+    """Loại tiêu đề cụt chỉ có tên kênh/cơ quan và livestream thường (giữ livestream chính thức/trọng yếu)."""
     norm = " ".join(title.split()).casefold()
     if not norm or norm in ("private video", "deleted video"):
         return True
     if norm == source_name.casefold() or norm in _YT_GENERIC_AGENCY_TITLES:
         return True
-    return any(marker in norm for marker in _YT_LIVESTREAM_MARKERS)
+    if any(marker in norm for marker in _YT_LIVESTREAM_MARKERS):
+        return not (official or any(sig in norm for sig in _YT_IMPORTANT_LIVESTREAM_MARKERS))
+    return False
 
 
 def fetch_channel_videos(
@@ -146,7 +170,7 @@ def fetch_channel_videos(
         snip = row.get("snippet") or {}
         vid = str(((snip.get("resourceId") or {}).get("videoId")) or "").strip()
         title = str(snip.get("title") or "").strip()
-        if not vid or _is_noise_youtube_title(title, source_name):
+        if not vid or _is_noise_youtube_title(title, source_name, official=official):
             continue
         link = f"https://www.youtube.com/watch?v={vid}"
         pub_raw = str(snip.get("publishedAt") or "").strip()

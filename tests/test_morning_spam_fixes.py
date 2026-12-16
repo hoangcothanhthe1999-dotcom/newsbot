@@ -16,10 +16,18 @@ def test_youtube_reader_drops_livestreams_and_generic_agency_titles():
                 "items": [
                     {
                         "snippet": {
-                            "title": "ទូរទស្សន៍ព័ត៌មាន Fresh News ផ្សាយផ្ទាល់៖ សម្តេចមហាបវរធិបតី ហ៊ុន ម៉ាណែត",
+                            "title": "ទូរទស្សន៍ព័ត៌មាន Fresh News ផ្សាយផ្ទាល់៖ កម្មវិធីសិល្បៈ និងកីឡា",
                             "description": "Live stream",
                             "publishedAt": "2026-12-16T00:00:00Z",
                             "resourceId": {"videoId": "live1"},
+                        }
+                    },
+                    {
+                        "snippet": {
+                            "title": "ទូរទស្សន៍ព័ត៌មាន Fresh News ផ្សាយផ្ទាល់៖ សម្តេចមហាបវរធិបតី ហ៊ុន ម៉ាណែត ថ្លែងសុន្ទរកថាបើកសន្និសីទសេដ្ឋកិច្ច",
+                            "description": "Important PM speech live stream",
+                            "publishedAt": "2026-12-16T00:00:00Z",
+                            "resourceId": {"videoId": "live_important"},
                         }
                     },
                     {
@@ -51,8 +59,19 @@ def test_youtube_reader_drops_livestreams_and_generic_agency_titles():
     }
     items = youtube_reader.fetch_channel_videos(ch, "fake-key", http_get=fake_get)
     assert [it["title"] for it in items] == [
-        "ADB backs $74 million climate-resilient road project in Cambodia"
+        "ទូរទស្សន៍ព័ត៌មាន Fresh News ផ្សាយផ្ទាល់៖ សម្តេចមហាបវរធិបតី ហ៊ុន ម៉ាណែត ថ្លែងសុន្ទរកថាបើកសន្និសីទសេដ្ឋកិច្ច",
+        "ADB backs $74 million climate-resilient road project in Cambodia",
     ]
+
+    official_ch = {
+        "handle": "@Dr.Hunmanetofcambodia",
+        "name": "Samdech Thipadei Hun Manet",
+        "uploads_playlist_id": "UU_TEST_2",
+        "official": True,
+        "lang": "km",
+    }
+    official_items = youtube_reader.fetch_channel_videos(official_ch, "fake-key", http_get=fake_get)
+    assert any(it["link"].endswith("live1") for it in official_items)
 
 
 def test_youtube_non_cambodia_gov_channels_are_not_marked_official():
