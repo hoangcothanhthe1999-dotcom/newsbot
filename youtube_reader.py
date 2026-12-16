@@ -30,15 +30,15 @@ YOUTUBE_NEWS_CHANNELS: tuple[dict, ...] = (
     {"handle": "@cdc.cambodia", "name": "CDC Cambodia", "official": True, "lang": "km"},
     {"handle": "@MinistryofCommerceCambodia", "name": "Ministry of Commerce Cambodia", "official": True, "lang": "km"},
     # Đài Quốc gia & Báo lớn Campuchia
-    {"handle": "@tvkcambodia", "name": "TVK Cambodia", "official": True, "lang": "km"},
+    {"handle": "@tvkcambodia", "name": "TVK Cambodia", "official": False, "lang": "km"},
     {"handle": "@freshnewsvideo", "name": "Fresh News", "official": False, "lang": "km"},
     {"handle": "@btvnewstv", "name": "BTV News Cambodia", "official": False, "lang": "km"},
     {"handle": "@ThmeyThmeyMedia", "name": "ThmeyThmey Media", "official": False, "lang": "km"},
     {"handle": "@cnctvcambodia", "name": "CNC TV Cambodia", "official": False, "lang": "km"},
     # Cơ quan & Đài Thái Lan (Quân đội, Ngoại giao, Truyền thông nhà nước)
-    {"handle": "@royalthaiarmyRTA", "name": "Royal Thai Army", "official": True, "lang": "th"},
-    {"handle": "@MFAThailandChannel", "name": "MFA Thailand", "official": True, "lang": "th"},
-    {"handle": "@NBTWorldOfficial", "name": "NBT World", "official": True, "lang": "en"},
+    {"handle": "@royalthaiarmyRTA", "name": "Royal Thai Army", "official": False, "lang": "th"},
+    {"handle": "@MFAThailandChannel", "name": "MFA Thailand", "official": False, "lang": "th"},
+    {"handle": "@NBTWorldOfficial", "name": "NBT World", "official": False, "lang": "en"},
     {"handle": "@ThaiPBSWorld", "name": "Thai PBS World", "official": False, "lang": "en"},
 )
 
@@ -83,6 +83,35 @@ def resolve_uploads_playlist(handle: str, api_key: str, *, http_get=None, timeou
     return str(uploads)
 
 
+_YT_LIVESTREAM_MARKERS = (
+    "ផ្សាយផ្ទាល់",
+    "ផ្សាយបន្តផ្ទាល់",
+    "livestream",
+    "live stream",
+    "watch live",
+    "[live]",
+    "(live)",
+    "🔴 live",
+)
+
+_YT_GENERIC_AGENCY_TITLES = frozenset({
+    "អ្នកនាំពាក្យរាជរដ្ឋាភិបាល",
+    "rgc spokesperson unit",
+    "fresh news",
+    "tvk cambodia",
+})
+
+
+def _is_noise_youtube_title(title: str, source_name: str) -> bool:
+    """Loại video livestream hoặc tiêu đề cụt chỉ có tên kênh/cơ quan."""
+    norm = " ".join(title.split()).casefold()
+    if not norm or norm in ("private video", "deleted video"):
+        return True
+    if norm == source_name.casefold() or norm in _YT_GENERIC_AGENCY_TITLES:
+        return True
+    return any(marker in norm for marker in _YT_LIVESTREAM_MARKERS)
+
+
 def fetch_channel_videos(
     channel: dict,
     api_key: str,
@@ -117,7 +146,7 @@ def fetch_channel_videos(
         snip = row.get("snippet") or {}
         vid = str(((snip.get("resourceId") or {}).get("videoId")) or "").strip()
         title = str(snip.get("title") or "").strip()
-        if not vid or not title or title in ("Private video", "Deleted video"):
+        if not vid or _is_noise_youtube_title(title, source_name):
             continue
         link = f"https://www.youtube.com/watch?v={vid}"
         pub_raw = str(snip.get("publishedAt") or "").strip()
