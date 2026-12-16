@@ -1,0 +1,9 @@
+# Ghim đúng phiên bản CI đang cài (16/12/2026) để bản phát hành mới không tự lọt vào CI/bot.
+# Dùng: pip install -r requirements.txt -c constraints.txt. Nâng cấp qua PR (Dependabot đề xuất hằng tuần).
+requests==2.34.2
+feedparser==6.0.14
+trafilatura==2.4.0
+googlenewsdecoder==0.2.2
+openpyxl==3.1.5
+telethon==1.46.0
+pypdf==7.4.0

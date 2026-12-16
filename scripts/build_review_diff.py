@@ -60,6 +60,147 @@ def validate_state_changes(changes: list[tuple[str, tuple[str, ...]]]) -> bool:
     return True
 
 
+_C_ESCAPES = {
+    "a": 0x07, "b": 0x08, "t": 0x09, "n": 0x0A, "v": 0x0B, "f": 0x0C, "r": 0x0D,
+    '"': 0x22, "\\": 0x5C,
+}
+
+
+def _unquote_c_path(text: str, start: int = 0) -> tuple[str, int]:
+    """Giải mã đường dẫn git bọc ngoặc kép kiểu C (vd "b/golden/holdout_m\\341\\273\\233i.jsonl").
+
+    Trả về (đường dẫn, vị trí ngay sau dấu ngoặc đóng). Sai cú pháp ⇒ UnsafeDiffError.
+    """
+    if not text.startswith('"', start):
+        raise UnsafeDiffError("quoted diff path expected")
+    raw = bytearray()
+    index = start + 1
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            return raw.decode("utf-8", errors="replace"), index + 1
+        if char == "\\":
+            index += 1
+            if index >= len(text):
+                break
+            escape = text[index]
+            if escape in "01234567":
+                end = index
+                while end < len(text) and end < index + 3 and text[end] in "01234567":
+                    end += 1
+                value = int(text[index:end], 8)
+                if value > 0xFF:
+                    raise UnsafeDiffError("invalid octal escape in diff path")
+                raw.append(value)
+                index = end
+                continue
+            if escape not in _C_ESCAPES:
+                raise UnsafeDiffError("unknown escape in diff path")
+            raw.append(_C_ESCAPES[escape])
+            index += 1
+            continue
+        raw.extend(char.encode("utf-8", errors="replace"))
+        index += 1
+    raise UnsafeDiffError("unterminated quoted diff path")
+
+
+def _whole_path_token(text: str) -> str:
+    """Một token đường dẫn chiếm hết phần còn lại: có ngoặc thì phải đóng đúng ở cuối."""
+    if text.startswith('"'):
+        value, end = _unquote_c_path(text)
+        if text[end:]:
+            raise UnsafeDiffError("trailing data after quoted diff path")
+        return value
+    return text
+
+
+def _path_pairs(text: str, separator: str) -> list[tuple[str, str]]:
+    """Mọi cách tách hợp lệ 'A<sep>B' (A, B có thể bọc ngoặc). Đường dẫn chưa bọc có thể chứa
+    dấu cách nên trả về TẤT CẢ cách hiểu; bên gọi kiểm mọi cách (thà chặn nhầm còn hơn lọt)."""
+    if text.startswith('"'):
+        left, end = _unquote_c_path(text)
+        rest = text[end:]
+        if not rest.startswith(separator):
+            raise UnsafeDiffError("malformed diff path header")
+        return [(left, _whole_path_token(rest[len(separator):]))]
+    pairs: list[tuple[str, str]] = []
+    position = text.find(separator)
+    while position >= 0:
+        try:
+            pairs.append((text[:position], _whole_path_token(text[position + len(separator):])))
+        except UnsafeDiffError:
+            pass
+        position = text.find(separator, position + 1)
+    return pairs
+
+
+def _strip_side_prefix(path: str, prefixes: tuple[str, ...]) -> str | None:
+    if path == "/dev/null" and "/dev/null" in prefixes:
+        return ""
+    for prefix in prefixes:
+        if prefix != "/dev/null" and path.startswith(prefix):
+            return path[len(prefix):]
+    return None
+
+
+def diff_changed_paths(diff: str) -> list[str]:
+    """Bộ trích đường dẫn DÙNG CHUNG cho mọi cổng soát (diff_safety_check, OpenRouter, Cloudflare, Groq).
+
+    Đọc header `diff --git`, `---`/`+++`, `rename/copy from/to` và `Binary files A and B differ`,
+    kể cả đường dẫn bọc ngoặc kiểu C (git bọc tên không phải ASCII bằng mã bát phân). Tệp nhị phân
+    và tệp rỗng không có dòng ---/+++ nên header `diff --git` là bắt buộc phải đọc.
+    Header thật mà không phân tích được ⇒ UnsafeDiffError (bên gọi phải chặn).
+    Dòng ---/+++ có thể chỉ là nội dung ("-- x" bị xoá) nên dòng không khớp mẫu thì bỏ qua.
+    """
+    paths: list[str] = []
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            pairs = [
+                (left[2:], right[2:])
+                for left, right in _path_pairs(line[len("diff --git "):], " ")
+                if left.startswith("a/") and right.startswith("b/")
+            ]
+            if not pairs:
+                raise UnsafeDiffError("malformed diff --git header")
+            for left, right in pairs:
+                paths.extend((left, right))
+        elif line.startswith(("--- ", "+++ ")):
+            rest = line[4:]
+            try:
+                if rest.startswith('"'):
+                    value, end = _unquote_c_path(rest)
+                    if rest[end:] not in {"", "\t"}:
+                        continue
+                else:
+                    value = rest.removesuffix("\t")
+            except UnsafeDiffError:
+                continue
+            stripped = _strip_side_prefix(value, ("a/", "b/", "/dev/null"))
+            if stripped:
+                paths.append(stripped)
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            rest = line.split(" ", 2)[2]
+            value = _whole_path_token(rest)
+            if not value:
+                raise UnsafeDiffError("empty rename/copy path")
+            paths.append(value)
+        elif line.startswith("Binary files "):
+            body = line[len("Binary files "):]
+            if not body.endswith(" differ"):
+                raise UnsafeDiffError("malformed binary diff line")
+            found = False
+            for left, right in _path_pairs(body[: -len(" differ")], " and "):
+                old = _strip_side_prefix(left, ("a/", "/dev/null"))
+                new = _strip_side_prefix(right, ("b/", "/dev/null"))
+                if old is None or new is None:
+                    continue
+                found = True
+                paths.extend(path for path in (old, new) if path)
+            if not found:
+                raise UnsafeDiffError("malformed binary diff line")
+    return paths
+
+
 def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> str:
     if len(base) != 40 or len(head) != 40:
         raise UnsafeDiffError("base and head must be full commit SHAs")

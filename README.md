@@ -59,17 +59,20 @@ Cập nhật bản mới: chép file mới vào thư mục rồi chạy lại `D
 
 1. Tạo tài khoản tại **https://github.com** (nếu chưa có).
 2. Bấm **New repository** → đặt tên `newsbot` → chọn **Public** → **Create repository**.
-   *(Phải để Public thì mới được chạy không giới hạn phút miễn phí. Token và API key của bạn vẫn được giấu an toàn trong Secrets, người khác không xem được.)*
+   *(Repo Public được chạy GitHub Actions không giới hạn phút miễn phí; token và API key vẫn được giấu trong Secrets. Tuy vậy, với repo Public thì **ai cũng xem được log và tải được artifact** của các lần chạy: sổ quyết định `decisions.jsonl` và log có thể chứa ID chat/nhóm Telegram. Workflow đã che ID trong log và chỉ giữ artifact 3 ngày, nhưng **khuyên dùng repo Private** nếu hạn mức phút miễn phí của tài khoản đủ dùng — phiên chạy liên tục tốn rất nhiều phút.)*
 3. Trong trang repo vừa tạo, bấm **uploading an existing file** → giải nén `NewsBot.zip` rồi **kéo toàn bộ nội dung** (gồm cả thư mục `.github`) vào → **Commit changes**.
-4. Vào **Settings → Secrets and variables → Actions → New repository secret**, tạo 2 secret:
+4. Vào **Settings → Secrets and variables → Actions → New repository secret**, tạo các secret bắt buộc:
    - `TELEGRAM_BOT_TOKEN` = token ở Bước 1
    - `GEMINI_API_KEY` = key ở Bước 2
+   - `NEWS_CHAT_ID` = ID nhóm Telegram nhận tin (workflow dừng nếu thiếu, để không gửi nhầm vào chat cá nhân)
+   - `NEWSBOT_STATE_TOKEN` = token GitHub (fine-grained) chỉ cấp cho repo riêng tư `newsbot-ops`, quyền **Contents: Read and write** (xem lưu ý bên dưới)
+   - Tuỳ chọn: `ALLOWED_USERS`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `YOUTUBE_API_KEY`, `APPS_PROXY_URL`, `APPS_PROXY_KEY`
 5. Vào tab **Actions** → bấm nút bật Actions nếu được hỏi → chọn **NewsBot** ở cột trái → **Run workflow**.
 6. Mở Telegram, tìm bot của bạn → bấm **Start** → chọn chủ đề. Xong!
 
-Từ giờ GitHub tự khởi động bot mỗi 20 phút, mỗi phiên chạy 55 phút nối tiếp nhau, nên bot gần như luôn trực. Lúc chuyển phiên có thể trễ 1–2 phút; lệnh bạn gõ lúc đó sẽ được xử lý ngay khi phiên mới bắt đầu.
+Từ giờ GitHub cứ 5 phút xếp sẵn một phiên kế tiếp; mỗi phiên chạy tối đa 330 phút (chạy tay: 55 phút) nối tiếp nhau, chỉ một phiên chạy cùng lúc. Bot nghỉ từ 16:15 đến 20:00 giờ VN (trong khung này lịch không khởi động phiên), 20:00 mở lại phiên quét đêm. Lúc chuyển phiên có thể trễ vài phút; lệnh bạn gõ lúc đó sẽ được xử lý ngay khi phiên mới bắt đầu.
 
-> Lưu ý: với GitHub Actions, trạng thái vận hành được lưu trong repository riêng tư `newsbot-ops`, không lưu trong repository mã nguồn công khai. Cần cấu hình Actions secret `NEWSBOT_STATE_TOKEN` có quyền Contents Read/Write trên repository riêng tư này trước khi bật workflow. Với VPS, file state vẫn được lưu cục bộ trên máy chủ.
+> Lưu ý: với GitHub Actions, trạng thái vận hành được lưu trong repository riêng tư `newsbot-ops`, không lưu trong repository mã nguồn công khai. Cần cấu hình Actions secret `NEWSBOT_STATE_TOKEN` có quyền Contents Read/Write trên repository riêng tư này trước khi bật workflow. Chỉ dùng **một** token Read/Write này cho mọi workflow: NewsBot cần ghi để lưu state; các workflow kiểm tra (Private state access check, Watchdog, DailyReport) dùng cùng secret nhưng chỉ đọc. Giới hạn token đúng một repo `newsbot-ops` và đặt hạn dùng. Với VPS, file state vẫn được lưu cục bộ trên máy chủ.
 
 ### Cách B: Chạy trên máy tính Windows
 

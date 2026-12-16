@@ -23,6 +23,8 @@ ALL_PROVIDER_KEYS = (
     "CF_API_TOKEN",
 )
 EXPECTED = "NEWSBOT_PROVIDER_SMOKE_OK"
+# Trùng mặc định của bot.py khi biến repo OPENROUTER_MODEL bỏ trống.
+DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 
 
 def main() -> int:
@@ -54,7 +56,8 @@ def main() -> int:
             os.environ[name] = ""
 
     if provider == "openrouter":
-        model = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3.5-super-vl:free").strip()
+        # Workflow truyền ${{ vars.OPENROUTER_MODEL }}: biến chưa đặt ⇒ chuỗi rỗng, phải dùng mặc định.
+        model = (os.environ.get("OPENROUTER_MODEL") or "").strip() or DEFAULT_OPENROUTER_MODEL
         if not model.endswith(":free"):
             print("BLOCKED: OpenRouter smoke test permits only a model ending in :free.")
             return 2

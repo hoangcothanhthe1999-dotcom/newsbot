@@ -33,7 +33,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest==9.1.1
+        run: pip install -r requirements.txt -c constraints.txt pytest==9.1.1
 
       - name: Validate 108-case R&D suite offline
         run: |

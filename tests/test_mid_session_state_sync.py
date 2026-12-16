@@ -60,9 +60,8 @@ def test_newsbot_workflow_has_mid_session_30m_state_sync():
     assert "rebase" not in run_bot_script
     assert "reset --soft" not in run_bot_script
     assert 'cp "$STATE_FILE" "$RUNNER_TEMP/state-end.json"' in run_bot_script
-    assert '_git_sync -C .newsbot-state fetch origin main' in run_bot_script
-    assert 'git -C .newsbot-state reset --hard origin/main' in run_bot_script
-    assert 'cp "$RUNNER_TEMP/state-end.json" "$STATE_FILE"' in run_bot_script
+    # Audit 16/12: cuối phiên chỉ chụp state; không còn "reset ... || true" che lỗi trong bước Chạy bot.
+    assert "|| true\n          fi\n          exit $BOT_RC" not in run_bot_script
     assert "::warning::" in run_bot_script
 
 
@@ -123,7 +122,7 @@ def test_git_simulation_two_consecutive_syncs_and_concurrent_other_file_preserve
 
     run_bot_script = _extract_step_run("Chạy bot")
     sync_fn_block = run_bot_script.split("          (\n")[0] if "          (\n" in run_bot_script else run_bot_script.split("(\n  SLEEP_PID")[0]
-    end_reset_block = run_bot_script[run_bot_script.index("if [ -d .newsbot-state/.git ]") : run_bot_script.rindex("exit $BOT_RC")]
+    end_reset_block = run_bot_script[run_bot_script.index("# Chụp state cuối phiên") : run_bot_script.rindex("exit $BOT_RC")]
     final_save_script = _extract_step_run("Lưu trạng thái vào kho riêng tư")
 
     state_file = work / ".newsbot-state" / "runtime-state" / "state.json"
@@ -155,7 +154,7 @@ def test_git_simulation_two_consecutive_syncs_and_concurrent_other_file_preserve
     subprocess.run(["git", "-C", str(peer), "commit", "-q", "-m", "update DOI v2"], check=True)
     subprocess.run(["git", "-C", str(peer), "push", "-q", "origin", "main"], check=True)
 
-    # Bot ghi state cuối phiên (offset=99), chạy khối reset --hard + restore cuối Chạy bot, rồi chạy bước lưu cuối phiên
+    # Bot ghi state cuối phiên (offset=99), chạy khối chụp state cuối Chạy bot, rồi bước lưu cuối phiên (fetch → reset → chép → kiểm → push)
     state_file.write_text(_valid_state(99), encoding="utf-8")
     _run_bash(f"{sync_fn_block}\n{end_reset_block}")
     _run_bash(final_save_script)

@@ -1,7 +1,7 @@
-requests>=2.31
-feedparser>=6.0
-trafilatura>=1.8
-googlenewsdecoder>=0.1.7
-openpyxl>=3.1
-telethon>=1.36
-pypdf>=4.0
+requests>=2.31,<3
+feedparser>=6.0,<7
+trafilatura>=1.8,<3
+googlenewsdecoder>=0.1.7,<0.3
+openpyxl>=3.1,<4
+telethon>=1.36,<2
+pypdf>=4.0,<8

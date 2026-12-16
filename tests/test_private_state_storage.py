@@ -78,9 +78,12 @@ def test_one_time_migration_uses_exact_pre_cutover_commit_and_private_backup():
     workflow = (
         ROOT / ".github" / "workflows" / "state-migration.yml"
     ).read_text(encoding="utf-8")
-    assert "branches: [main]" in workflow
-    assert 'paths:\n      - "state.json"' in workflow
-    assert "ref: ${{ github.event.before }}" in workflow
+    # Audit 16/12: migration một lần đã xong ⇒ chỉ chạy tay từ main, SHA nguồn nhập qua input.
+    assert re.search(r"(?m)^  push\s*:", workflow) is None
+    assert "workflow_dispatch:" in workflow
+    assert "if: github.ref == 'refs/heads/main'" in workflow
+    assert "ref: ${{ inputs.source_sha }}" in workflow
+    assert "persist-credentials: true" not in workflow
     assert "PUBLIC_CURRENT_SHA" in workflow
     assert "git cat-file -e \"$PUBLIC_CURRENT_SHA:state.json\"" in workflow
     assert "backup/pre-cutover-" in workflow

@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           if [ -z "$NEWSBOT_STATE_TOKEN" ]; then
-            echo "::error::Configure Actions secret NEWSBOT_STATE_TOKEN with read-only access to newsbot-ops."
+            echo "::error::Configure Actions secret NEWSBOT_STATE_TOKEN (the single Contents read/write token for newsbot-ops used by NewsBot; this check only reads)."
             exit 1
           fi
 

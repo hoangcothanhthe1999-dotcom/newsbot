@@ -1,10 +1,13 @@
 name: One-time NewsBot state cutover
 
+# Cutover đã hoàn tất (newsbot.yml bắt buộc có migration-v1.json). Chỉ chạy tay từ main, không tự chạy khi push.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "state.json"
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "SHA commit public cuối cùng còn chứa state.json (trước cutover)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,9 +20,20 @@ concurrency:
 
 jobs:
   migrate:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Kiểm tra SHA nguồn nhập tay
+        env:
+          PUBLIC_SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          if ! [[ "$PUBLIC_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_sha phải là SHA commit đầy đủ 40 ký tự."
+            exit 1
+          fi
+
       - name: Checkout current public commit
         uses: actions/checkout@v7
         with:
@@ -30,7 +44,7 @@ jobs:
       - name: Checkout exact public state snapshot before cutover
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.before }}
+          ref: ${{ inputs.source_sha }}
           path: .public-state-source
           fetch-depth: 1
           persist-credentials: false
@@ -43,17 +57,18 @@ jobs:
           token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
           path: .newsbot-state
           fetch-depth: 0
-          persist-credentials: true
+          # Không lưu token vào .git/config; chỉ bước backup/push nhận token qua biến môi trường.
+          persist-credentials: false
 
       - name: Validate source and current private state
         env:
-          PUBLIC_SOURCE_SHA: ${{ github.event.before }}
+          PUBLIC_SOURCE_SHA: ${{ inputs.source_sha }}
           PUBLIC_CURRENT_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
           if ! [[ "$PUBLIC_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$PUBLIC_CURRENT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Push event has no valid pre-cutover/current commit SHA."
+            echo "::error::No valid pre-cutover/current commit SHA."
             exit 1
           fi
           if git cat-file -e "$PUBLIC_CURRENT_SHA:state.json" 2>/dev/null; then
@@ -75,7 +90,8 @@ jobs:
 
       - name: Back up private state and apply one-time cutover snapshot
         env:
-          PUBLIC_SOURCE_SHA: ${{ github.event.before }}
+          NEWSBOT_STATE_TOKEN: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          PUBLIC_SOURCE_SHA: ${{ inputs.source_sha }}
           BACKUP_BRANCH: backup/pre-cutover-${{ github.run_id }}-${{ github.run_attempt }}
           STATE_SOURCE: .public-state-source/state.json
           STATE_TARGET: .newsbot-state/runtime-state/state.json
@@ -83,6 +99,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Bước này phải push (nhánh backup + commit cutover): token chỉ sống trong bước này, qua header tạm.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          unset NEWSBOT_STATE_TOKEN
 
           if [ -e "$MARKER_TARGET" ]; then
             python - <<'PY'
