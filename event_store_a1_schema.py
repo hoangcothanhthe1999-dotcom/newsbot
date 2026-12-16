@@ -293,6 +293,8 @@ def _attr(name: str, snapshot: str, *, scalar: bool) -> str:
     )
 
 
+# last_updated_at = thời điểm muộn nhất (julianday), không phải chuỗi lớn nhất: decided_at giữ offset nguồn
+# (khớp event_store_projection). CREATE VIEW IF NOT EXISTS: DB đã có view cũ cần event_store.py tạo lại view.
 A1_EVENT_VIEW_SQL = f"""
 CREATE VIEW IF NOT EXISTS event AS
 SELECT i.event_id,
@@ -301,11 +303,12 @@ SELECT i.event_id,
  {_attr('event_type', 'i.event_type', scalar=True)} AS event_type,
  {_attr('status', 'i.initial_status', scalar=True)} AS status,
  i.first_seen_at,
- (SELECT MAX(decided_at) FROM (
+ (SELECT decided_at FROM (
    SELECT a.decided_at FROM event_attribute_decision a JOIN decision_effective e ON e.decision_id=a.decision_id WHERE a.event_id=i.event_id
    UNION ALL
    SELECT u.decided_at FROM update_decision u JOIN decision_effective e ON e.decision_id=u.decision_id
-     JOIN event_update ev ON ev.update_id=u.update_id WHERE ev.event_id=i.event_id AND u.publication_status='published')) AS last_updated_at,
+     JOIN event_update ev ON ev.update_id=u.update_id WHERE ev.event_id=i.event_id AND u.publication_status='published')
+   ORDER BY julianday(decided_at) DESC, decided_at DESC LIMIT 1) AS last_updated_at,
  {_attr('primary_actor_ids_json', 'i.primary_actor_ids_json', scalar=False)} AS primary_actor_ids_json,
  {_attr('location_ids_json', 'i.location_ids_json', scalar=False)} AS location_ids_json,
  (SELECT assessment_id FROM assessment WHERE event_id=i.event_id ORDER BY ledger_seq DESC LIMIT 1) AS current_assessment_id

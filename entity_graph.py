@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from typing import Any
 
-from intelligence_db import IntelligenceDB, stable_id
+from intelligence_db import IntelligenceDB, item_vn_date, stable_id
 
 SEED_ENTITIES: tuple[dict[str, Any], ...] = (
     {
@@ -124,6 +125,45 @@ def _norm_alias(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "").strip().lower())
 
 
+# Ngữ cảnh Campuchia bắt buộc cho từ viết tắt ngắn (CDC, NBC, MOD...) vốn trùng tên tổ chức nước khác.
+_KH_CONTEXT_RE = re.compile(
+    r"cambodia|cambodian|campuchia|khmer|kampuchea|phnom penh|\.kh(?![a-z0-9])|[\u1780-\u17ff]|กัมพูชา|柬埔寨|金边"
+)
+# Tiền tố/hậu tố chỉ rõ tổ chức khác: "US CDC", "China CDC", "UK MOD", "NBC News".
+_FOREIGN_ACRONYM_PREFIX_RE = re.compile(
+    r"(?<![a-z0-9])(?:u\.?s\.?a?|u\.?k\.?|american|british|thai|thailand|china|chinese|africa|african|"
+    r"europe|european|india|indian|nigeria|taiwan)\.?['’]?s?[\s-]*$"
+)
+_FOREIGN_ACRONYM_SUFFIX_RE = re.compile(r"^[\s-]*(?:news|universal|sports|nightly)(?![a-z0-9])")
+
+
+def _is_latin_alias(anorm: str) -> bool:
+    return all(ch.isascii() or not ch.isalpha() or "LATIN" in unicodedata.name(ch, "") for ch in anorm)
+
+
+def _alias_position(anorm: str, low: str, has_kh_context: bool) -> int:
+    """Vị trí đầu tiên alias khớp hợp lệ trong ``low`` (đã lower), -1 nếu không khớp.
+
+    Alias chữ Latin (mọi độ dài) phải khớp trọn từ ("Indochina" không khớp "China"); từ viết tắt ASCII <=4 ký tự
+    còn cần ngữ cảnh Campuchia và bị loại khi có tiền tố/hậu tố chỉ tổ chức nước khác. Alias chữ Khmer/Thái/Hán
+    (không có khoảng trắng giữa từ) giữ cách tìm chuỗi con."""
+    if not anorm:
+        return -1
+    if not _is_latin_alias(anorm):
+        return low.find(anorm)
+    acronym = len(anorm) <= 4 and anorm.isascii() and anorm.isalnum()
+    if acronym and not has_kh_context:
+        return -1
+    for m in re.finditer(rf"(?<!\w){re.escape(anorm)}(?!\w)", low):
+        if acronym and (
+            _FOREIGN_ACRONYM_PREFIX_RE.search(low[max(0, m.start() - 24):m.start()])
+            or _FOREIGN_ACRONYM_SUFFIX_RE.match(low[m.end():m.end() + 16])
+        ):
+            continue
+        return m.start()
+    return -1
+
+
 def ensure_seed_entities(db: IntelligenceDB, *, now: float | None = None) -> int:
     ts = float(now if now is not None else time.time())
     added = 0
@@ -223,15 +263,13 @@ def extract_entities_and_relations(
             """
         ).fetchall()
 
+    ctx = " ".join(str(item.get(k) or "") for k in ("domain", "link", "real_link", "source")).lower()
+    has_kh_context = bool(_KH_CONTEXT_RE.search(low) or _KH_CONTEXT_RE.search(ctx))
     matched: dict[str, dict[str, Any]] = {}
     first_pos: dict[str, int] = {}
     for r in alias_rows:
         anorm = str(r["alias_normalized"])
-        if len(anorm) <= 4 and anorm.isascii() and anorm.isalnum():
-            m = re.search(rf"(?<![a-z0-9]){re.escape(anorm)}(?![a-z0-9])", low)
-            pos = m.start() if m else -1
-        else:
-            pos = low.find(anorm)
+        pos = _alias_position(anorm, low, has_kh_context)
         if pos >= 0:
             eid = str(r["entity_id"])
             matched[eid] = {
@@ -246,7 +284,7 @@ def extract_entities_and_relations(
     relations_created: list[dict[str, str]] = []
 
     if len(ordered_ids) >= 2:
-        valid_from = str(item.get("published_raw") or "")[:10] or None
+        valid_from = item_vn_date(item)   # YYYY-MM-DD theo giờ VN từ epoch, không cắt chuỗi published_raw
         for predicate, pat in _EXPLICIT_RELATION_RULES:
             if not pat.search(text):
                 continue

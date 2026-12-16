@@ -489,14 +489,53 @@ def replace_guard_sql(connection: sqlite3.Connection, table: str) -> str | None:
 
 
 def install_replace_guards(connection: sqlite3.Connection) -> list[str]:
-    """Create <table>_no_replace on every append-only table; return the guarded table names."""
+    """Create <table>_no_replace on every append-only table; return the guarded table names.
+
+    Same additive, idempotent setup hook (run by EventStore on every open, after all DDL) also creates the
+    ledger_seq lookup indexes, see ``install_ledger_seq_indexes``."""
     guarded = []
     for table in append_only_tables(connection):
         statement = replace_guard_sql(connection, table)
         if statement is not None:
             connection.execute(statement)
             guarded.append(table)
+    install_ledger_seq_indexes(connection)
     return guarded
+
+
+LEDGER_SEQ_INDEX_SUFFIX = "_ledger_seq_idx"
+
+
+def install_ledger_seq_indexes(connection: sqlite3.Connection) -> list[str]:
+    """CREATE INDEX IF NOT EXISTS <table>_ledger_seq_idx on every table with a ledger_seq column whose existing
+    indexes do not already start with ledger_seq. Every batch reads its own rows back with
+    ``WHERE ledger_seq=?`` (derive_created_objects / verify_decisions / compute_payload_hash); without an index that
+    is a full scan per table per batch, so the per-write cost grew with the database. Additive and idempotent;
+    non-unique, so it does not change any REPLACE guard."""
+    created: list[str] = []
+    tables = [str(row[0]) for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).fetchall()]
+    for table in tables:
+        qtable = quote_identifier(table)
+        info = connection.execute(f"PRAGMA table_info({qtable})").fetchall()
+        if "ledger_seq" not in {str(row[1]) for row in info}:
+            continue
+        pk = [str(row[1]) for row in sorted(info, key=lambda row: int(row[5])) if int(row[5])]
+        if pk and pk[0] == "ledger_seq":
+            continue  # PRIMARY KEY (or its rowid alias) already starts with ledger_seq
+        leading = False
+        for index in connection.execute(f"PRAGMA index_list({qtable})").fetchall():
+            first = connection.execute(f"PRAGMA index_info({quote_identifier(str(index[1]))})").fetchone()
+            if first is not None and str(first[2]) == "ledger_seq" and not int(index[4]):
+                leading = True
+                break
+        if leading:
+            continue
+        name = table + LEDGER_SEQ_INDEX_SUFFIX
+        connection.execute(f"CREATE INDEX IF NOT EXISTS {quote_identifier(name)} ON {qtable}(ledger_seq)")
+        created.append(name)
+    return created
 
 
 def missing_replace_guards(connection: sqlite3.Connection) -> list[str]:
@@ -920,7 +959,23 @@ def finalize_entry(
         objects=objects, decision_snapshots=decision_snapshots,
     )
     connection.execute("UPDATE ledger_entry SET payload_hash=? WHERE ledger_seq=?", (payload_hash, seq))
-    if connection.execute("PRAGMA foreign_key_check").fetchall():
+    # Chỉ kiểm FK các bảng batch này ghi (không quét cả DB mỗi batch: chi phí tăng theo kích thước DB).
+    # Bảng append-only: chèn thêm không thể làm hỏng FK của bảng khác. Object thiếu "table" → kiểm cả DB.
+    tables: set[str] | None = {"ledger_entry", "ledger_entry_object"}
+    for item in objects:
+        table = item.get("table")
+        if not isinstance(table, str) or not table:
+            tables = None
+            break
+        assert tables is not None
+        tables.add(table)
+    if tables is not None:
+        for snapshot in decision_snapshots:
+            tables |= {"decision_record", "decision_subject_seq", str(snapshot["decision_table"])}
+    checks = ["PRAGMA foreign_key_check"] if tables is None else [
+        f"PRAGMA foreign_key_check({quote_identifier(table)})" for table in sorted(tables)
+    ]
+    if any(connection.execute(check).fetchall() for check in checks):
         raise sqlite3.IntegrityError("ledger batch foreign-key check failed")
     return BatchResult(seq, batch_id, payload_hash)
 
@@ -974,6 +1029,7 @@ def initialize_ledger(connection: sqlite3.Connection) -> None:
     try:
         for statement in statements(LEDGER_META_SCHEMA + LEDGER_SCHEMA):
             connection.execute(statement)
+        install_ledger_seq_indexes(connection)
         clock_rows = connection.execute("SELECT clock_id,last_ledger_seq FROM ledger_clock").fetchall()
         if len(clock_rows) != 1 or int(clock_rows[0][0]) != 1 or int(clock_rows[0][1]) < 0:
             raise sqlite3.IntegrityError("ledger clock singleton is malformed")

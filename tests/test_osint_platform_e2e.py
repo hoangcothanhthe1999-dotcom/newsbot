@@ -160,7 +160,7 @@ def test_entity_graph_requires_evidence_and_builds_agency_profile(tmp_path):
         ing_fin = db.ingest_article(
             {
                 "id": "fin1",
-                "title": "ADB approves $30 million concessional loan for MEF water supply project",
+                "title": "ADB approves $30 million concessional loan for Cambodia's MEF water supply project",
                 "link": "https://adb.org/loan/1",
                 "domain": "adb.org",
                 "official": True,
@@ -170,7 +170,7 @@ def test_entity_graph_requires_evidence_and_builds_agency_profile(tmp_path):
         fin_res = entity_graph.extract_entities_and_relations(
             db,
             {
-                "title": "ADB approves $30 million concessional loan for MEF water supply project",
+                "title": "ADB approves $30 million concessional loan for Cambodia's MEF water supply project",
                 "published_raw": "2026-12-10",
             },
             article_id=ing_fin["article_id"],

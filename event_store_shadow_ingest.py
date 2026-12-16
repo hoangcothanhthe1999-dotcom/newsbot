@@ -20,6 +20,11 @@ filesystem that stops answering therefore stalls only that thread: the bot keeps
 While the worker is stuck, new batches fill the queue (``MAX_PENDING_BATCHES``) and further batches are dropped and
 counted (``worker_stats()["dropped_batches"]``): shadow is observation only, so losing observations is the safe failure.
 ``flush`` / ``shutdown`` wait for the queue with a timeout and never wait for a hung write.
+
+Connections are ``sqlite3`` objects bound to the thread that opened them (``check_same_thread``): a cached session
+is closed only by its own thread. ``close_all`` / ``shutdown`` therefore hand the worker a close job that the worker
+runs itself, and close the calling thread's own sessions directly. The store uses SQLite's default rollback
+journal (no WAL), so closing releases the file handles; there is no WAL to checkpoint.
 """
 from __future__ import annotations
 
@@ -47,6 +52,7 @@ CONTENT_NORMALIZATION = "shadow-content-v1"
 
 _lock = threading.Lock()
 _open: dict[str, tuple[Any, Any]] = {}
+_owners: dict[str, int] = {}   # path -> threading.get_ident() of the thread that opened the cached session
 _stats_lock = threading.Lock()
 _totals: dict[str, int] = {"ingested": 0, "duplicate": 0, "skipped": 0, "failed": 0}
 _last_failure: dict[str, Any] | None = None
@@ -243,6 +249,7 @@ def _evict(path: str) -> None:
     is rolled back), so a repeated failure does not leak descriptors (GD11 finding F2).
     """
     session = _open.pop(path, None)
+    _owners.pop(path, None)
     if session is not None:
         try:
             session[0].close()
@@ -267,17 +274,40 @@ def _session(path: str, now: str) -> tuple[Any, Any]:
         store.close()
         raise
     _open[path] = session
+    _owners[path] = threading.get_ident()
     return session
 
 
-def close_all() -> None:
-    with _lock:
-        for store, _ in _open.values():
-            try:
-                store.close()
-            except Exception:
-                pass
-        _open.clear()
+def _close_owned() -> None:
+    """Close, in this thread, every cached session this thread opened (caller holds ``_lock``)."""
+    me = threading.get_ident()
+    for path in [p for p in _open if _owners.get(p) == me]:
+        _evict(path)
+
+
+def close_all(timeout: float = 10.0) -> bool:
+    """Close every cached session in the thread that opened it, then empty the cache.
+
+    The worker's sessions are closed by the worker itself (a close job on its queue); the calling thread's own
+    sessions directly. Sessions of any other thread cannot be closed from here (``check_same_thread``) and are
+    only dropped. False, leaving the worker's sessions untouched, if the worker did not reach the close job
+    within ``timeout`` (hung write or full queue)."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    worker = _worker
+    worker_ok = True
+    if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+        worker_ok = _close_in_worker(timeout)
+    if not _lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        return False
+    try:
+        _close_owned()
+        worker_ident = worker.ident if worker is not None else None
+        for path in list(_open):
+            if worker_ok or _owners.get(path) != worker_ident:
+                _evict(path)
+    finally:
+        _lock.release()
+    return worker_ok
 
 
 def shadow_ingest(
@@ -348,6 +378,8 @@ _ITEM_FIELDS = ("link", "title", "desc", "source", "lang")   # everything build_
 
 _queue: queue.Queue[tuple[str, list[dict[str, Any]], Callable[[str], str], tuple[str, ...]]] = \
     queue.Queue(maxsize=MAX_PENDING_BATCHES)
+# Close job: the worker closes the sessions it opened, in its own thread (identity-compared, never written).
+_CLOSE_JOB: tuple[str, list[dict[str, Any]], Callable[[str], str], tuple[str, ...]] = ("", [], str, ())
 _worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
 _pending_cv = threading.Condition()   # guards _pending, _busy_since and _wstats
@@ -383,15 +415,32 @@ def _run() -> None:
         with _pending_cv:
             _busy_since = _clock()
         try:
-            _process(job)
+            if job is _CLOSE_JOB:
+                with _lock:
+                    _close_owned()
+            else:
+                _process(job)
         except BaseException as exc:          # shadow_ingest never raises; this guards the loop itself
             _note("worker", _error_name(exc), failure=True)
         finally:
             with _pending_cv:
                 _busy_since = None
                 _pending -= 1
-                _wstats["batches_done"] += 1
+                if job is not _CLOSE_JOB:
+                    _wstats["batches_done"] += 1
                 _pending_cv.notify_all()
+
+
+def _close_in_worker(timeout: float) -> bool:
+    """Queue the close job and wait (bounded) until the worker has run it and everything queued before it."""
+    global _pending
+    with _pending_cv:
+        try:
+            _queue.put_nowait(_CLOSE_JOB)
+        except queue.Full:
+            return False
+        _pending += 1
+    return flush(timeout)
 
 
 def _ensure_worker() -> None:
@@ -455,20 +504,10 @@ def flush(timeout: float) -> bool:
 
 
 def shutdown(timeout: float) -> bool:
-    """Bounded exit path: flush, then close cached connections (checkpoints the WAL). False, with nothing
-    closed, if the worker is still stuck when ``timeout`` runs out; the daemon thread then dies with the process."""
+    """Bounded exit path: flush, then close the cached connections, each in the thread that opened it (the
+    worker closes its own; see ``close_all``). False, with nothing closed, if the worker is still stuck when
+    ``timeout`` runs out; the daemon thread then dies with the process."""
     deadline = time.monotonic() + max(0.0, timeout)
     if not flush(timeout):
         return False
-    if not _lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
-        return False
-    try:
-        for store, _ in _open.values():
-            try:
-                store.close()
-            except Exception:
-                pass
-        _open.clear()
-    finally:
-        _lock.release()
-    return True
+    return close_all(max(0.0, deadline - time.monotonic()))
