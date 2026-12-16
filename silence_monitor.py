@@ -47,7 +47,8 @@ def detect_silent_sources(
             continue
         last_ok = float(rec.get("last_ok") or 0)
         last_status = str(rec.get("last_status") or "")
-        errs = int(rec.get("err_streak") or rec.get("consecutive_errors") or 0)
+        # bot.py health records count consecutive failures under "fail" (reset by mark_ok).
+        errs = int(rec.get("err_streak") or rec.get("consecutive_errors") or rec.get("fail") or 0)
         if last_ok <= 0:
             if errs < 3:
                 continue

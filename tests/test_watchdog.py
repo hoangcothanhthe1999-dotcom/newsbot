@@ -9,9 +9,11 @@ def t(h, m=0):
     return datetime(2026, 11, 24, h, m, tzinfo=VN)
 
 
-def test_quiet_overnight_and_after_end():
-    assert watchdog.decide(t(3), None) is None
+def test_quiet_only_between_end_and_night_start():
+    # 16:15-20:00 bot nghỉ: không báo. Ban đêm (từ 20:00) đã có phiên đêm nên KHÔNG còn im lặng hợp lệ.
     assert watchdog.decide(t(17), t(9)) is None
+    assert watchdog.decide(t(19, 50), None) is None
+    assert watchdog.decide(t(3), None) is not None
 
 
 def test_no_alert_when_recent():
@@ -20,12 +22,18 @@ def test_no_alert_when_recent():
 
 def test_alert_after_4h_once_window():
     assert watchdog.decide(t(14, 10), t(10, 0)) is not None
-    assert watchdog.decide(t(15, 40), t(10, 0)) is None  # quá cửa sổ: không báo lặp
+    # không còn chặn trên cố định: chống báo lặp nhờ lần watchdog thành công trước (prev_run)
+    assert watchdog.decide(t(15, 40), t(10, 0), prev_run=t(14, 40)) is None
+    assert watchdog.decide(t(15, 40), t(10, 0)) is not None
 
 
-def test_morning_reference_is_6am_not_last_night():
-    assert watchdog.decide(t(8), t(23, 0) - timedelta(days=1)) is None
-    assert watchdog.decide(t(10, 10), t(23, 0) - timedelta(days=1)) is not None
+def test_reference_is_night_start_not_before():
+    # mốc không sớm hơn 20:00 mở khoảng chạy: 16:15-20:00 nghỉ không bị tính là im
+    assert watchdog.decide(t(23), t(16, 15)) is None
+    assert watchdog.decide(t(0, 10) + timedelta(days=1), t(16, 15)) is not None
+    # phiên đêm còn chạy lúc 23:00 hôm trước: sáng hôm sau tính tiếp từ 23:00 (không reset lúc 06:00)
+    assert watchdog.decide(t(2, 50), t(23, 0) - timedelta(days=1)) is None
+    assert watchdog.decide(t(3, 10), t(23, 0) - timedelta(days=1)) is not None
 
 
 def test_runs_parse():

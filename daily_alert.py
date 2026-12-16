@@ -1,5 +1,7 @@
 """Báo cáo cuối ngày tự động (không gọi AI): chạy check_run.py --day, chỉ gửi Telegram khi có điều bất thường.
 
+Mỗi báo cáo gom 24 giờ 16:15 hôm trước -> 16:15 hôm nay (giờ VN), gồm cả phiên đêm từ 20:00 hôm trước.
+
 Chạy bởi .github/workflows/daily-report.yml. Token/ID không bao giờ in ra log.
 Bất thường = dòng 🔴 (Traceback, gửi trùng, gửi quá nhiều), dòng 🚩 (cờ RUNSUM), hoặc ngày gửi 0 tin.
 Nguồn lỗi kéo dài (🟡) KHÔNG gửi Telegram: chỉ nằm trong báo cáo để C xử lý, tránh ồn.
@@ -21,7 +23,10 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def report_day(now: datetime | None = None) -> str:
-    """Report date in Vietnam time; naive datetimes are interpreted as VN wall time."""
+    """Ngày của cửa sổ báo cáo vừa khép (16:15 hôm trước -> 16:15 ngày đó, giờ VN, xem daily_table.window).
+
+    Trước 16:15 thì cửa sổ hôm nay chưa khép nên lấy hôm qua. Datetime không múi giờ được hiểu là giờ VN.
+    """
     if now is None:
         now = datetime.now(timezone.utc)
     local_now = now.replace(tzinfo=VN_TZ) if now.tzinfo is None else now.astimezone(VN_TZ)

@@ -156,7 +156,9 @@ def fetch_channel_videos(
     getter = http_get or requests.get
     r = getter(
         f"{YOUTUBE_API_BASE}/playlistItems",
-        params={"part": "snippet", "playlistId": playlist_id, "maxResults": int(max_results), "key": api_key},
+        # contentDetails không tốn thêm quota (playlistItems.list vẫn 1 unit), cho giờ đăng thật của video
+        params={"part": "snippet,contentDetails", "playlistId": playlist_id, "maxResults": int(max_results),
+                "key": api_key},
         timeout=timeout,
     )
     if getattr(r, "status_code", 0) != 200:
@@ -173,7 +175,9 @@ def fetch_channel_videos(
         if not vid or _is_noise_youtube_title(title, source_name, official=official):
             continue
         link = f"https://www.youtube.com/watch?v={vid}"
-        pub_raw = str(snip.get("publishedAt") or "").strip()
+        # snippet.publishedAt là lúc video được THÊM vào playlist; giờ đăng video nằm ở contentDetails.videoPublishedAt
+        details = row.get("contentDetails") or {}
+        pub_raw = str(details.get("videoPublishedAt") or snip.get("publishedAt") or "").strip()
         ts = _parse_iso_ts(pub_raw)
         desc = " ".join(str(snip.get("description") or "").split())[:500]
         item_id = hashlib.sha1(f"yt:{vid}".encode()).hexdigest()[:16]
