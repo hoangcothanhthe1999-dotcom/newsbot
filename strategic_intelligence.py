@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 import entity_graph
-from intelligence_db import IntelligenceDB, stable_id
+from intelligence_db import IntelligenceDB, item_vn_date, stable_id
 
 _STANCE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("denies", ("denies", "denied", "rejects", "rejected", "refutes", "bác bỏ", "phủ nhận", "បដិសេធ", "ปฏิเสธ", "否认")),
@@ -63,10 +63,10 @@ def extract_and_store_claim(
 
     attribution = str(item.get("source") or item.get("domain") or subj_name)
     claim_id = stable_id("clm", article_id, subj_name, predicate, stance)
-    valid_from = str(item.get("published_raw") or "")[:10] or None
+    valid_from = item_vn_date(item)   # YYYY-MM-DD theo giờ VN từ epoch, không cắt chuỗi published_raw
 
     with db._lock:
-        db.conn.execute(
+        cur = db.conn.execute(
             """
             INSERT OR IGNORE INTO claim(
                 claim_id, event_id, article_id, evidence_id, subject_entity_id,
@@ -81,10 +81,11 @@ def extract_and_store_claim(
                 ts, valid_from,
             ),
         )
-        db.conn.execute(
-            "INSERT INTO claim_fts(claim_id, subject_name, predicate, object_value, attribution) VALUES (?, ?, ?, ?, ?)",
-            (claim_id, subj_name, predicate, title[:300], attribution),
-        )
+        if cur.rowcount == 1:   # chỉ index FTS khi claim thực sự được thêm (tránh dòng FTS trùng khi nạp lại)
+            db.conn.execute(
+                "INSERT INTO claim_fts(claim_id, subject_name, predicate, object_value, attribution) VALUES (?, ?, ?, ?, ?)",
+                (claim_id, subj_name, predicate, title[:300], attribution),
+            )
         db.conn.commit()
     return {
         "claim_id": claim_id,

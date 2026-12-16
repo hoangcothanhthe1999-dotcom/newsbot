@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -78,24 +77,25 @@ def test_event_timeline_synthesis_preserves_four_stage_adb_lifecycle(bot_mod):
 
 
 def test_read_shadow_articles_queries_sqlite_readonly(tmp_path):
+    # Dùng schema THẬT của EventStore v8 (qua đường ghi thật của shadow ingest), không dựng bảng giả:
+    # bảng giả từng che lỗi truy vấn sai cột (title/source_domain/fetched_at) khiến replay luôn rỗng.
     import event_intelligence as ei
+    import event_store_shadow_ingest as shadow
 
     db = tmp_path / "shadow.db"
-    conn = sqlite3.connect(db)
-    conn.execute(
-        "CREATE TABLE article (article_id TEXT, canonical_url TEXT, title TEXT, source_domain TEXT, published_at TEXT, fetched_at TEXT)"
+    stats = shadow.shadow_ingest(
+        [{"link": "https://akp.gov.kh/1", "title": "Cambodia exports grow", "source": "AKP"}],
+        normalize=str.casefold, tracking_keys=(), path=str(db),
     )
-    conn.execute(
-        "INSERT INTO article VALUES (?, ?, ?, ?, ?, ?)",
-        ("a1", "https://akp.gov.kh/1", "Cambodia exports grow", "akp.gov.kh", "2026-12-13T01:00:00Z", "2026-12-13T01:05:00Z"),
-    )
-    conn.commit()
-    conn.close()
+    shadow.close_all()
+    assert stats is not None and stats.ingested == 1
 
     rows = ei.read_shadow_articles(db)
     assert len(rows) == 1
-    assert rows[0]["id"] == "a1"
+    assert rows[0]["id"].startswith("ART-")
+    assert rows[0]["title"] == "Cambodia exports grow"
     assert rows[0]["domain"] == "akp.gov.kh"
+    assert rows[0]["source"] == "AKP"
 
 
 def test_autonomous_quality_audit_and_safe_rollback_flag(bot_mod, monkeypatch, tmp_path):

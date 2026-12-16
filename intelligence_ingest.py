@@ -14,6 +14,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from userinfo_scrub import scrub_userinfo_obj
+
 log = logging.getLogger("newsbot.intelligence_ingest")
 
 ENV_DB = "NEWSBOT_INTELLIGENCE_DB"
@@ -48,7 +50,15 @@ def _copy_item(it: dict[str, Any]) -> dict[str, Any]:
         "discovered_at", "time_basis", "period_type", "data_period",
         "monthly_status", "retrieved_at", "discovery", "gnews",
     )
-    return {k: it[k] for k in keys if k in it}
+    # Bỏ 'user:pass@' khỏi mọi chuỗi (kể cả lồng nhau) trước khi bản sao rời bot và được ghi xuống đĩa.
+    return scrub_userinfo_obj({k: it[k] for k in keys if k in it})
+
+
+def _rollback(pipe: Any) -> None:
+    try:
+        pipe.db.rollback()
+    except Exception as exc:
+        log.warning("intelligence_ingest: rollback lỗi (%s)", type(exc).__name__)
 
 
 def _run_worker() -> None:
@@ -76,6 +86,9 @@ def _run_worker() -> None:
                         pipe.ingest_item(item)
                         ok_count += 1
                     except Exception as exc:
+                        # Lỗi giữa chừng: huỷ giao dịch dở dang để không giữ khoá DB và không commit
+                        # các dòng mồ côi cùng tin kế tiếp.
+                        _rollback(pipe)
                         with _state_lock:
                             _totals["failed"] += 1
                             global _last_error
@@ -85,6 +98,9 @@ def _run_worker() -> None:
                         _totals["ingested"] += ok_count
                     pipe.run_early_warnings()
             except Exception as exc:
+                p = pipes.get(db_path)
+                if p is not None:
+                    _rollback(p)
                 with _state_lock:
                     _totals["failed"] += len(batch)
                     _last_error = type(exc).__name__
