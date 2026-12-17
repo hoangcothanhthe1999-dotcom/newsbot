@@ -207,11 +207,13 @@ def _extract_metrics(text: str) -> dict[str, float]:
 
     # Headline percentage (GDP forecast, inflation, public debt ratio, policy rate)
     if "exports_yoy_pct" not in metrics and "imports_yoy_pct" not in metrics:
-        m_pct = re.search(r"(?<![+\-\d])(\d+(?:[.,]\d+)?)\s*%", low)
+        m_pct = re.search(r"(?<![\d.,])([+\-]?)(\d+(?:[.,]\d+)?)\s*%", low)
         if m_pct:
-            val = _parse_decimal(m_pct.group(1))
+            # dấu '-' sau chữ số là khoảng ("5-6%"), không phải số âm
+            negative = m_pct.group(1) == "-" and not low[:m_pct.start()].rstrip()[-1:].isdigit()
+            val = _parse_decimal(m_pct.group(2))
             if val is not None:
-                metrics["pct_value"] = val
+                metrics["pct_value"] = -val if negative else val
 
     return metrics
 
@@ -503,8 +505,16 @@ class EconomicIntelligencePlatform:
             )
             self.db.conn.commit()
 
-        prev_metrics = json.loads(prev_row["metrics_json"]) if prev_row else {}
-        deltas = _compute_deltas(prev_metrics, obs["metrics"]) if prev_row else {}
+        deltas = {}
+        if prev_row:
+            try:
+                prev_metrics = json.loads(prev_row["metrics_json"] or "{}")
+                curr_metrics = dict(obs["metrics"])
+                if obs["indicator"] == "macro_general":   # % ở bucket này là các đại lượng khác nhau
+                    curr_metrics.pop("pct_value", None)
+                deltas = _compute_deltas(prev_metrics, curr_metrics)
+            except (ValueError, TypeError):
+                deltas = {}
         return {
             "obs_id": obs_id,
             "agency": obs["agency"],

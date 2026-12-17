@@ -7,6 +7,7 @@ hybrid retrieval and citation-enforced Q&A synthesis.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Self
@@ -112,7 +113,7 @@ class OSINTAssistant:
         cutoff = ts_now - days * 86400.0
         q_low = str(query or "").lower()
 
-        articles = self.db.search_articles_fts(_expand_cross_lingual_query(query), limit=15)
+        articles = self.db.search_articles_fts(_expand_cross_lingual_query(query), limit=15, since=cutoff)
         # Fallback keyword/window scan for short/multi-word OSINT queries
         if not articles:
             with self.db._lock:
@@ -145,7 +146,7 @@ class OSINTAssistant:
             aliases = self.db.conn.execute("SELECT alias, alias_normalized, entity_id FROM entity_alias").fetchall()
         seen_eids: set[str] = set()
         for al in aliases:
-            if len(al["alias_normalized"]) >= 3 and al["alias_normalized"] in q_low and al["entity_id"] not in seen_eids:
+            if len(al["alias_normalized"]) >= 3 and re.search(rf"(?<!\w){re.escape(al['alias_normalized'])}(?!\w)", q_low) and al["entity_id"] not in seen_eids:
                 seen_eids.add(al["entity_id"])
                 prof = entity_graph.query_entity_profile(self.db, al["alias"])
                 if prof:
@@ -154,7 +155,16 @@ class OSINTAssistant:
         # Strategic axis & contradictions
         axis_terms = [w for w in ("border", "biên giới", "thailand", "thái", "adb", "economic", "kinh tế", "cambodia", "campuchia") if w in q_low]
         cross_events = strategic_intelligence.analyze_cross_event_axis(self.db, axis_terms, days=days, now=ts_now)
-        contradictions = strategic_intelligence.detect_contradictions(self.db)
+        q_terms = [t for t in _expand_cross_lingual_query(query).lower().split() if len(t) >= 3]
+
+        def _on_topic(*parts: Any) -> bool:
+            blob = " ".join(str(x or "") for x in parts).lower()
+            return not q_terms or any(t in blob for t in q_terms)
+
+        contradictions = [
+            c for c in strategic_intelligence.detect_contradictions(self.db, since=cutoff, now=ts_now)
+            if _on_topic(c.get("predicate"), c.get("actor"), c["claim_a"].get("title"), c["claim_b"].get("title"))
+        ]
 
         # Economic observations
         with self.db._lock:
@@ -174,8 +184,10 @@ class OSINTAssistant:
             warnings = [
                 dict(r)
                 for r in self.db.conn.execute(
-                    "SELECT * FROM early_warning_alert ORDER BY created_at DESC LIMIT 10"
+                    "SELECT * FROM early_warning_alert WHERE created_at >= ? ORDER BY created_at DESC LIMIT 10",
+                    (cutoff,),
                 ).fetchall()
+                if _on_topic(r["title"], r["topic"], r["rationale"])
             ]
 
         return {

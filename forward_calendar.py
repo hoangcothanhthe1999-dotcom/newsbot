@@ -16,7 +16,7 @@ def _recurring_cambodia_milestones(now_dt: datetime, horizon_days: int) -> list[
         year = now_dt.year + (now_dt.month - 1 + month_offset) // 12
         month = (now_dt.month - 1 + month_offset) % 12 + 1
         gdce_dt = datetime(year, month, 12, 9, 0, tzinfo=UTC)
-        if now_dt <= gdce_dt <= end_dt:
+        if gdce_dt <= end_dt and now_dt <= gdce_dt + timedelta(days=3):   # gồm cửa sổ đang diễn ra
             milestones.append({
                 "title": f"GDCE Monthly Trade Statistics ({year}-{month:02d} window)",
                 "institution_id": "KH_GDCE",

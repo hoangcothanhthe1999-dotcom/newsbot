@@ -42,7 +42,7 @@ def load(paths):
 
 def search(query, recs):
     q = query.lower()
-    hits = [r for r in recs if r.get("stage") != "source_stats"
+    hits = [r for r in recs if isinstance(r, dict) and r.get("stage") != "source_stats"
             and (q in str(r.get("title", "")).lower() or q in str(r.get("url", "")).lower() or q == r.get("tid"))]
     hits.sort(key=lambda r: r.get("ts", ""))
     return hits
@@ -51,8 +51,8 @@ def search(query, recs):
 def stats(recs):
     rows = {}
     for r in recs:
-        if r.get("stage") == "source_stats":
-            d = rows.setdefault(r["src"], {"n": 0, "ok": 0, "fail": 0, "kw": 0})
+        if isinstance(r, dict) and r.get("stage") == "source_stats":
+            d = rows.setdefault(str(r.get("src") or "?"), {"n": 0, "ok": 0, "fail": 0, "kw": 0})
             d["n"] += r.get("n", 0)
             d["ok"] += r.get("ok", 0)
             d["fail"] += r.get("fail", 0)
@@ -73,9 +73,10 @@ def main(argv):
         print("Không thấy bài nào khớp. Có thể: nguồn không đọc được (xem --stats), bài không tới được bước ghi sổ, hoặc artifact hết hạn.")
         return 1
     for r in hits:
-        why = WHY.get(r.get("reason"), r.get("reason"))
+        why = WHY.get(str(r.get("reason")), r.get("reason"))
         extra = f" (tuổi {r['age_h']}h, giới hạn {r['limit_h']}h)" if "age_h" in r else ""
-        print(f"{r['ts']} | {r['tid']} | {r['src']} | {r['stage']} -> {r['status']}: {why}{extra}\n    {r['title']}\n    {r.get('url', '')}")
+        g = {k: r.get(k, "?") for k in ("ts", "tid", "src", "stage", "status", "title")}
+        print(f"{g['ts']} | {g['tid']} | {g['src']} | {g['stage']} -> {g['status']}: {why}{extra}\n    {g['title']}\n    {r.get('url', '')}")
     return 0
 
 
