@@ -108,18 +108,15 @@ def test_still_rejects_what_it_rejected_before():
         rows(None)  # type: ignore[arg-type]
 
 
-# ----------------------------------------------------- token in query string: current behaviour, NOT changed
-def test_query_string_tokens_are_not_altered_by_gd13a_pending_boss_decision():
-    # GD13-A deliberately leaves canonicalization alone. These pins document today's behaviour so any later
-    # change is a visible, reviewed decision (URL_NORMALIZATION / article_id), not a side effect.
+# ------------------------- token in query string: dropped from everything stored (Boss approved 2026-12-17)
+def test_query_string_tokens_are_not_stored():
     a, ids = rows("https://example.com/news?token=FAKE-TOKEN-123&id=7")
-    assert a["article_id"] == "ART-746a81fb85c4b4b4"
-    assert a["canonical_url"] == "https://example.com/news?id=7&token=FAKE-TOKEN-123"
-    assert a["original_url"] == "https://example.com/news?token=FAKE-TOKEN-123&id=7"
+    assert a["canonical_url"] == "https://example.com/news?id=7"
+    assert a["original_url"] == "https://example.com/news?id=7"
     assert ids[0]["identity_value"] == a["canonical_url"]
+    assert a["article_id"] == rows("https://example.com/news?id=7")[0]["article_id"]
     b, _ = rows("https://example.com:8443/p?access_token=FAKE-ACCESS-456")
-    assert (b["article_id"], b["canonical_url"]) == ("ART-08b4703d00dee568",
-                                                    "https://example.com:8443/p?access_token=FAKE-ACCESS-456")
+    assert (b["canonical_url"], b["original_url"]) == ("https://example.com:8443/p", "https://example.com:8443/p")
 
 
 # --------------------------------------------------------------- real ingest into a temporary DB, full scan
