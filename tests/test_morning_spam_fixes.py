@@ -120,7 +120,8 @@ def test_clear_non_news_noise_blocks_morning_spam_without_blocking_cambodia_news
         assert filter_rules.is_clear_non_news_noise(it) is False, f"Must keep: {it['title']}"
 
 
-def test_morning_queue_caps_release_batch(monkeypatch):
+def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
+    """Chủ repo chốt 17/12/2026: quá trần thì phần dư gửi dạng gọn, không bỏ âm thầm (trước đây bỏ 10/35 tin)."""
     monkeypatch.setattr(bot, "save_state", lambda: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
@@ -141,12 +142,13 @@ def test_morning_queue_caps_release_batch(monkeypatch):
     monkeypatch.setattr(
         bot,
         "format_item_batch_groups_marked",
-        lambda entries, **_k: [("msg", list(entries))] if entries else [],
+        lambda entries, want_summary=False, **_k: [("day du" if want_summary else "gon", list(entries))] if entries else [],
     )
+    messages = []
     monkeypatch.setattr(
         bot,
         "send",
-        lambda _to, _msg, **_k: {"message_id": 1},
+        lambda _to, msg, **kwargs: messages.append((msg, kwargs.get("silent"))) or {"message_id": 1},
     )
     orig_complete = bot.complete_send_claim
     monkeypatch.setattr(
@@ -171,6 +173,8 @@ def test_morning_queue_caps_release_batch(monkeypatch):
         cs["pending"][it["id"]] = {"item": it, "tags": ["campuchia"], "queued_at": 1_700_000_000.0}
 
     bot.deliver_deferred("123", cs, entries, 1_700_010_000.0)
-    assert len(sent_items) <= bot.MORNING_QUEUE_MAX_SEND
-    assert len(sent_items) == bot.MORNING_QUEUE_MAX_SEND
+    assert messages == [("day du", True), ("gon", True)]
+    assert len(sent_items) == len(set(sent_items)) == 35
+    # tin ưu tiên (ở đây: mới nhất) nằm trong phần đầy đủ, phần dư đi sau
+    assert set(sent_items[bot.MORNING_QUEUE_MAX_SEND:]) == {f"q-{i}" for i in range(10)}
     assert cs["pending"] == {}

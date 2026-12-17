@@ -8050,6 +8050,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if not sendable:
         save_state()
         return
+    compact_ids = set()
     if max_send and len(sendable) > max_send:
         sendable.sort(
             key=lambda e: (
@@ -8060,16 +8061,9 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
             ),
             reverse=True,
         )
-        dropped_excess = sendable[max_send:]
-        sendable = sendable[:max_send]
-        for it, tags in dropped_excess:
-            release_send_claim(cs, it)
-            item_id = str(it.get("id") or "")
-            with state_lock:
-                cs.setdefault("pending", {}).pop(item_id, None)
-                if item_id:
-                    cs.setdefault("sent", {})[item_id] = now
-            trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
+        # Phần dư không bị bỏ: gửi sau cùng thành danh sách gọn (tiêu đề + link, không tóm tắt).
+        compact_ids = {str(it.get("id") or "") for it, _tags in sendable[max_send:]}
+        log.info("Hàng đợi sáng chat %s: %d tin đầy đủ, %d tin dạng danh sách gọn.", cid, max_send, len(compact_ids))
     translated_ids = translate_titles([it for it, _tags in sendable])
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     if untranslated:
@@ -8115,11 +8109,15 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         return filtered if fresh is not None else []
 
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
-    night_part = [e for e in sendable if is_night_item(e[0])]
-    day_part = [e for e in sendable if not is_night_item(e[0])]
-    want_summary = bool(cs.get("summary", True))
+    full_part = [e for e in sendable if str(e[0].get("id") or "") not in compact_ids]
+    compact_part = [e for e in sendable if str(e[0].get("id") or "") in compact_ids]
+    night_part = [e for e in full_part if is_night_item(e[0])]
+    day_part = [e for e in full_part if not is_night_item(e[0])]
+    full_summary = bool(cs.get("summary", True))
     halted = False      # Telegram giới hạn tốc độ (429 vượt trần): không gửi tiếp chat này trong vòng này
-    for part, _is_night in ((night_part, True), (day_part, False)):
+    for part, want_summary, sent_reason in ((night_part, full_summary, "sent_morning_queue"),
+                                            (day_part, full_summary, "sent_morning_queue"),
+                                            (compact_part, False, "sent_morning_compact")):
         # Mọi tin xả từ hàng đợi trong đợt 06:00 đều phải có ký hiệu 🌙.
         for _message, original_group in format_item_batch_groups_marked(
                 part, night=True, want_summary=want_summary):
@@ -8152,7 +8150,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                             cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
                         SESSION_STATS["sent"] += 1
                         lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
-                        trace("send", "sent", "sent_morning_queue", it, chat=str(cid),
+                        trace("send", "sent", sent_reason, it, chat=str(cid),
                               tags=sorted(tags), pos=pos, of=len(chunk),
                               **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
                 else:
