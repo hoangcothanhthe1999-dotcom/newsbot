@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import html
+import logging
+import re
 from datetime import datetime
 
 from ai_pipeline import (
@@ -12,15 +14,19 @@ from ai_pipeline import (
 
 _BORDER_A = ("biên giới", "border", "ព្រំដែន", "ชายแดน", "边境", "边界", "frontière", "frontera")
 _BORDER_B = (
-    "thái", "thai", "ថៃ", "ไทย", "泰国", "泰國", "thailand", "siam",
+    "thai", "ថៃ", "ไทย", "泰国", "泰國", "thailand", "siam",
     "campuchia", "cambodia", "កម្ពុជា", "柬埔寨",
 )
+
+
+# "Thái" (nước/quân Thái) theo ranh giới từ, không tính "thái độ", "sinh thái", "trạng thái"…
+_THAI_VI_RE = re.compile(r"(?<!\w)(?<!sinh )(?<!trạng )(?<!hình )(?<!động )thái(?!\w)(?! độ)")
 
 
 def is_border_news_item(it: dict) -> bool:
     """Tin biên giới Campuchia–Thái: có từ 'biên giới' (mọi ngôn ngữ) và nhắc tới Thái hoặc Campuchia."""
     text = (str(it.get("title", "")) + " " + str(it.get("desc", ""))[:300]).lower()
-    return any(a in text for a in _BORDER_A) and any(b in text for b in _BORDER_B)
+    return any(a in text for a in _BORDER_A) and (any(b in text for b in _BORDER_B) or bool(_THAI_VI_RE.search(text)))
 
 
 def render_telegram_item(
@@ -40,7 +46,11 @@ def render_telegram_item(
     title = str(info.get("title_vi") or "").strip()
     if not _valid_vietnamese_translation(title, it.get("title", "")):
         raise ValueError(f"Chặn gửi tin chưa có tiêu đề tiếng Việt hợp lệ: {it.get('id', '')}")
+    if len(title) > 600:
+        title = title[:599] + "…"
     link = it.get("real_link") or it["link"]
+    if len(link) > 1200:   # link quá dài: bỏ query/fragment, còn dài thì cắt
+        link = re.split(r"[?#]", link, maxsplit=1)[0][:1200]
     source = str(it.get("source") or it.get("domain") or "Nguồn không xác định").strip()
     prefixes = ("Báo ", "Hãng tin ", "News agency ")
     if item_tier_fn(it) != 1 and not source.casefold().startswith(tuple(p.casefold() for p in prefixes)):
@@ -94,7 +104,11 @@ def batch_telegram_items(
     current_entries: list = []
     current = ""
     for it, tags in entries:
-        item_text = fmt_fn(it, tags, want_summary)
+        try:
+            item_text = fmt_fn(it, tags, want_summary)
+        except Exception as exc:
+            logging.getLogger("newsbot").warning("Bỏ một tin không định dạng được (%s): %s", it.get("id", ""), type(exc).__name__)
+            continue
         if night:
             header, sep, link = item_text.partition("\n")
             item_text = f"\U0001f319 {header}\n{link}" if sep else f"\U0001f319 {header}"

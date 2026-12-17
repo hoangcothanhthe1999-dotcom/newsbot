@@ -37,6 +37,14 @@ _PM_RE = re.compile(r"\b([ap])\.?m\b", re.IGNORECASE)
 _CLOCK_AMPM_RE = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?\s*([ap])\.?m\b\.?", re.IGNORECASE)
 
 
+_ICT_RE = re.compile(r"(?<![A-Za-z])(?:ICT|WIB)(?![A-Za-z])|(?<=:\d\d )\+07\s*$")
+
+
+def _normalize_ict(s):
+    """ICT/WIB và '+07' (không có phút) -> '+0700': parsedate_tz không biết các dạng này và coi là UTC."""
+    return _ICT_RE.sub("+0700", s)
+
+
 def _offset_seconds(tail):
     """Độ lệch UTC (giây) nếu chuỗi ghi rõ dạng +hh:mm; Z/UTC/GMT = 0; không rõ -> None."""
     m = _OFFSET_RE.search(tail)
@@ -54,6 +62,12 @@ def parse_raw_datetime(raw):
     s = str(raw or "").strip()
     if not s:
         return None
+    fixed = _normalize_ict(s)
+    if fixed != s:
+        s = fixed
+        iso = re.fullmatch(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?)\s*\+0700", s)
+        if iso:
+            s = iso.group(1) + "+07:00"
     try:
         # parsedate_tz bỏ qua AM/PM ("3:05 pm" -> 03:05) và còn coi "PM" là múi giờ, nuốt mất "+0700" phía sau:
         # bỏ dấu AM/PM trước khi phân tích rồi tự đổi giờ sang 24h.
@@ -99,6 +113,8 @@ def classify(raw, parsed_ts=None, precise=False):
         else:
             out["flags"].append("no_time")
         return out
+    if _normalize_ict(s) != s:
+        parsed_ts, s = None, _normalize_ict(s)   # feedparser đã đoán UTC cho ICT/WIB: tính lại từ chuỗi gốc
     ts = int(parsed_ts) if parsed_ts is not None else parse_raw_datetime(s)
     if ts is None:
         out.update(kind="invalid")
