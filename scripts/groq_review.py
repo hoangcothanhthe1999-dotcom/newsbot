@@ -44,7 +44,9 @@ SECRET_PATTERNS = (
     re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
+    re.compile(r"(?i)[\"']?(?:api[_-]?key|access[_-]?token|secret|password)[\"']?\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
+    re.compile(r"\b[A-Z][A-Z0-9_]*(?:API_KEY|_TOKEN|_SECRET)\s*=\s*[A-Za-z0-9._~+/=-]{16,}"),
+    re.compile(r"\bcsk-[A-Za-z0-9]{20,}\b"),
     re.compile(r"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
 )
 

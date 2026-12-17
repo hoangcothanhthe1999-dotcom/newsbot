@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   smoke:
-    if: inputs.confirm_free_plan == true
+    if: inputs.confirm_free_plan == true && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

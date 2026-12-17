@@ -88,6 +88,13 @@ def _norm_text(item: dict[str, Any]) -> str:
     return re.sub(r"\s+", " ", raw.translate(_KHMER_DIGITS)).strip().lower()
 
 
+def _word_in(text: str, marker: str) -> bool:
+    """ASCII marker khớp theo ranh giới từ ("eba" không khớp "debate"); chữ khác khớp chuỗi con."""
+    if marker.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(marker)}(?![a-z0-9])", text) is not None
+    return marker in text
+
+
 def _matched_concepts(text: str, markers: tuple[str, ...]) -> list[str]:
     hits: list[str] = []
     for m in markers:
@@ -118,9 +125,9 @@ def evaluate_semantic_profile(item: dict[str, Any]) -> dict[str, Any]:
     indirect_cambodia = bool(
         not direct_hits
         and (
-            (finance_hits and any(w in text for w in ("phnom penh", "mekong", "southeast asia", "khm", "អភិវឌ្ឍន៍", "campuchia")))
-            or (border_hits and any(w in text for w in ("thailand", "thai", "ไทย", "ថៃ", "泰国", "mekong")))
-            or (macro_hits and any(w in text for w in ("eba", "phnom penh", "garment", "customs", "mekong")))
+            (finance_hits and any(_word_in(text, w) for w in ("phnom penh", "mekong", "southeast asia", "khm", "អភិវឌ្ឍន៍", "campuchia")))
+            or (border_hits and any(_word_in(text, w) for w in ("thailand", "thai", "ไทย", "ថៃ", "泰国", "mekong")))
+            or (macro_hits and any(_word_in(text, w) for w in ("eba", "phnom penh", "garment", "customs", "mekong")))
         )
     )
 

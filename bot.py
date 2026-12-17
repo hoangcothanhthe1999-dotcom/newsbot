@@ -1088,7 +1088,7 @@ def mark_fail(url, err, retry_after=None):
             cap = 1800   # nguồn chính thức lỗi tạm (timeout/5xx): thử lại ít nhất mỗi 30 phút
         wait = min(cap, 300 * 2 ** (h["fail"] - 1))
         if retry_after:
-            wait = max(wait, retry_after)
+            wait = max(wait, min(retry_after, 86400))  # trần 24h: Retry-After quá lớn không khóa nguồn vĩnh viễn
         h["skip_until"] = time.time() + wait
 
 
@@ -2252,6 +2252,7 @@ def fetch_proxy(url):
     raw_items_by_source = {}
     payload_errors = []
 
+    first_by_source = {}
     for row in data:
         if not isinstance(row, dict):
             payload_errors.append("payload chứa phần tử không phải object")
@@ -2280,7 +2281,8 @@ def fetch_proxy(url):
         raw_items_by_source.setdefault(source, []).append(row)
         with state_lock:
             seen = STATE["pg"].setdefault("px:" + source, {})
-            first = not seen
+            # Chốt "lần đầu thấy nguồn" một lần cho cả lượt, trước khi bản ghi đầu được thêm vào seen.
+            first = first_by_source.setdefault(source, not seen)
             if link not in seen:
                 seen[link] = now - 3 * 86400 if first else now
             state_first = int(seen[link])
@@ -3665,7 +3667,7 @@ def robots_allows(url):
     if rp is False:
         return False
     try:
-        allowed = rp.can_fetch(UA, url)
+        allowed = rp.can_fetch("3XNewsBot", url)
         _robots_reason[dom] = "" if allowed else "disallow"
         return allowed
     except Exception as e:
@@ -7852,7 +7854,8 @@ def run_cycle():
     with state_lock:
         chats = {cid: json.loads(json.dumps({k: chat_state(cid)[k] for k in
                                              ("topics", "keywords", "paused", "summary", "scope", "hot_only",
-                                              "langs", "sources", "lang_order", "watch_topics")}))
+                                              "langs", "sources", "lang_order", "watch_topics")}
+                                            | {"khmer_keyword_gate": bool(chat_state(cid).get("khmer_keyword_gate"))}))
                  for cid in list(STATE["chats"])}
     active = {cid: c for cid, c in chats.items()
               if not c["paused"] and (c["topics"] or c["keywords"] or c["watch_topics"])
@@ -8020,6 +8023,7 @@ def revalidate_dispatch(cid, snapshot, entries, fetched, now):
             return None, []
         current = {k: json.loads(json.dumps(live.get(k, snapshot.get(k))))
                    for k in ("topics", "watch_topics", "keywords", "summary", "scope", "hot_only", "langs", "sources", "lang_order")}
+        current["khmer_keyword_gate"] = bool(live.get("khmer_keyword_gate", snapshot.get("khmer_keyword_gate")))
         current.setdefault("watch_topics", [])
         live_tags = {tag for _key, tag, _items in chat_subs(current, fetched, now)}
         filtered = [(it, set(tags) & live_tags) for it, tags in entries if set(tags) & live_tags]

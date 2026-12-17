@@ -380,6 +380,14 @@ def main() -> None:
         if routing_valid
         else "fallback_routing_mismatch"
     )
+    if validation_error is None:
+        # Bản soát được đăng công khai trên PR: chặn nếu chứa chuỗi giống bí mật (như Groq/OpenRouter/Cloudflare).
+        try:
+            from openrouter_review import contains_secret
+            if contains_secret(summary):
+                validation_error = "summary_contains_secret"
+        except ImportError:
+            validation_error = "secret_scan_unavailable"
     if validation_error == "empty_summary":
         # Không tầng nào trả được bản soát: nói rõ để không nhầm với "AI trả về rỗng".
         validation_error = (

@@ -427,7 +427,8 @@ _LARGE_SCAM_GROUP_RE = re.compile(_LARGE_COUNT_PREFIX + rf"(?:suspects|{_LARGE_G
 def is_routine_trafficking_rescue(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
-    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "freed" khớp "freedom".
+    has_rescue = any(_drug_term_present(text, w) for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
     systemic = systemic or bool(_LARGE_GROUP_RE.search(text))
     return has_case and has_rescue and not systemic
@@ -464,7 +465,8 @@ FALLBACK_CAMBODIA_MARKERS = (
 def is_routine_scam_enforcement(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
-    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "closed"/"raid"/"bust" khớp "disclosed"/"afraid"/"robust".
+    has_action = any(_drug_term_present(text, w) for w in SCAM_ENFORCEMENT_ACTIONS)
     thai_official_network = (
         (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
          or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))

@@ -42,9 +42,16 @@ def classify_event_lifecycle_stage(item: dict[str, Any] | str) -> str:
     else:
         text = str(item or "").lower()
     for stage, markers in _LIFECYCLE_STAGES:
-        if any(m in text for m in markers):
+        if any(_marker_in_text(m, text) for m in markers):
             return stage
     return "initial_detection"
+
+
+def _marker_in_text(marker: str, text: str) -> bool:
+    """ASCII marker khớp theo ranh giới từ ("ended" không khớp "attended"); chữ khác khớp chuỗi con."""
+    if marker.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(marker)}(?![a-z0-9])", text) is not None
+    return marker in text
 
 
 def extract_event_thread_key(item: dict[str, Any]) -> str:
