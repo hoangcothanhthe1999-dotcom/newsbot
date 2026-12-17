@@ -503,7 +503,7 @@ def test_key_denied_on_every_model_rotates_to_next_key(bot, monkeypatch):
     monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-a", "gemini-b"])
     monkeypatch.setitem(bot._models, "discovered", True)
 
-    def post(_url, headers=None, **_k):
+    def post(_url, *, headers, **_k):
         if headers["x-goog-api-key"] == "K1":
             return _Resp({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "key reported as leaked"}}, 403)
         return _Resp({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
