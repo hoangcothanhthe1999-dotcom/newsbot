@@ -6379,6 +6379,8 @@ def store_item(it, cid=None, tags=None):
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
+        if old.get("ev"):
+            STATE["items"][it["id"]]["ev"] = old["ev"]
 
 
 def is_quiet_now():
@@ -7887,6 +7889,95 @@ def _final_dedupe_ids(cid, entries, now):
     return dup_ids
 
 
+EVENT_SHADOW_WINDOW_SEC = 6 * 3600
+EVENT_SHADOW_MIN_BATCH = 4
+EVENT_SHADOW_MAX_WAIT_SEC = 1800
+
+
+def _event_shadow_max_calls():
+    try:
+        return max(0, int(os.environ.get("EVENT_SHADOW_MAX_CALLS", "40")))
+    except ValueError:
+        return 40
+
+
+def event_shadow(now=None):
+    """CHẠY THỬ gộp tin theo sự kiện: chấm tin ĐÃ GỬI là same/update/new so với tin gửi trước nó trong 72h.
+    Chỉ ghi nhãn vào items[id]["ev"][chat] và log; không chặn, không sửa, không gửi tin nào.
+    Tối đa một lời gọi AI mỗi vòng và EVENT_SHADOW_MAX_CALLS lời gọi mỗi ngày. Tắt: EVENT_SHADOW=0."""
+    if os.environ.get("EVENT_SHADOW", "1").strip() == "0" or not ai_available():
+        return
+    now = time.time() if now is None else now
+    day = datetime.fromtimestamp(now, VN_TZ).strftime("%Y-%m-%d")
+    with state_lock:
+        sent = {}
+        for past in (STATE.get("items") or {}).values():
+            if not isinstance(past, dict) or not past.get("title_vi"):
+                continue
+            for cid, ts in (past.get("to") or {}).items():
+                if isinstance(ts, (int, float)) and 0 <= now - ts < (DEDUPE_HISTORY_HOURS * 3600 + EVENT_SHADOW_WINDOW_SEC):
+                    sent.setdefault(cid, []).append((ts, str(past.get("id") or ""), _final_dedupe_text(past),
+                                                     cid in (past.get("ev") or {})))
+    for cid, rows in sent.items():
+        rows.sort()
+        todo = [k for k, r in enumerate(rows) if not r[3] and now - r[0] < EVENT_SHADOW_WINDOW_SEC]
+        if not todo or (len(todo) < EVENT_SHADOW_MIN_BATCH and now - rows[todo[0]][0] < EVENT_SHADOW_MAX_WAIT_SEC):
+            continue
+        todo = todo[:FINAL_DEDUPE_CHUNK]
+        verdicts, work = {}, []
+        for k in todo:
+            ts, item_id, text, _done = rows[k]
+            earlier = [r for r in rows[:k] if ts - r[0] < DEDUPE_HISTORY_HOURS * 3600]
+            cands = _final_dedupe_candidates([text], [r[2] for r in earlier])[0]
+            by_text = {r[2]: r[1] for r in earlier}
+            refs = [(t, by_text[t]) for t in cands if t in by_text]
+            if refs:
+                work.append((item_id, text, refs))
+            else:
+                verdicts[item_id] = {"v": "new"}
+        if work:
+            with state_lock:
+                quota = STATE.get("event_shadow_calls")
+                if not isinstance(quota, dict) or quota.get("day") != day:
+                    quota = STATE["event_shadow_calls"] = {"day": day, "n": 0}
+                if quota["n"] >= _event_shadow_max_calls():
+                    return
+                quota["n"] += 1
+            blocks = []
+            for n, (_id, text, refs) in enumerate(work, 1):
+                lines = [f"TIN {n}: {_untrusted(text, 400)}"]
+                lines += [f"   C{m}. {_untrusted(t, 400)}" for m, (t, _ref) in enumerate(refs, 1)]
+                blocks.append("\n".join(lines))
+            data = ai_json(gemini(ai_pipeline.build_event_shadow_prompt("\n\n".join(blocks))))
+            if not isinstance(data, list):
+                log.warning("Gộp sự kiện (chạy thử): AI không trả kết quả hợp lệ, thử lại vòng sau.")
+                return
+            for row in data:
+                n = row.get("i") if isinstance(row, dict) else None
+                if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= len(work):
+                    continue
+                item_id, text, refs = work[n - 1]
+                v = row.get("v")
+                if v == "new":
+                    verdicts[item_id] = {"v": "new"}
+                elif v in ("same", "update"):
+                    ref = re.fullmatch(r"C(\d+)", str(row.get("of", "")).strip().upper())
+                    if ref and 1 <= int(ref[1]) <= len(refs):
+                        ref_text, ref_id = refs[int(ref[1]) - 1]
+                        verdicts[item_id] = {"v": v, "of": ref_id}
+                        log.info("GỘP THỬ | %s | %s | với: %s", v, _sk(text)[:110], _sk(ref_text)[:100])
+            for item_id, _text, _refs in work:      # AI bỏ sót hoặc trả sai dạng: đánh dấu để không hỏi mãi
+                verdicts.setdefault(item_id, {"v": "unknown"})
+        with state_lock:
+            for item_id, verdict in verdicts.items():
+                stored = STATE["items"].get(item_id)
+                if isinstance(stored, dict):
+                    ev = stored.get("ev")
+                    stored["ev"] = {**(ev if isinstance(ev, dict) else {}), cid: verdict}
+        if work:
+            return      # một lời gọi AI mỗi vòng
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi."""
     drops = {}
@@ -8906,7 +8997,7 @@ def worker():
         try:
             run_cycle()
             _mark_scan_completed()
-            for job in (process_pending_summaries, check_alerts, prune_memory_caches):
+            for job in (process_pending_summaries, check_alerts, event_shadow, prune_memory_caches):
                 _run_aux_job(job)
             save_state()
             fails = 0
