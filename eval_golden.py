@@ -52,6 +52,16 @@ def score(rows, kept_ids):
     return {"n": len(rows), "recall": tp / pos if pos else 1.0, "precision": tp / kept if kept else 1.0, "missed": fn, "junk": fp}
 
 
+def parse_threshold(argv, flag):
+    """Giá trị sau `flag`; 0.0 nếu không có cờ, None nếu thiếu số hoặc không phải số."""
+    if flag not in argv:
+        return 0.0
+    try:
+        return float(argv[argv.index(flag) + 1])
+    except (IndexError, ValueError):
+        return None
+
+
 def main(argv):
     import bot
     if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.CEREBRAS_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
@@ -75,8 +85,11 @@ def main(argv):
         print(f"  SÓT [{r['clarity']}] {r['title'][:70]}  ({r['basis'][:50]})")
     for r in res["junk"]:
         print(f"  RÁC [{r['clarity']}] {r['title'][:70]}  ({r['basis'][:50]})")
-    mr = float(argv[argv.index("--min-recall") + 1]) if "--min-recall" in argv else 0.0
-    mp = float(argv[argv.index("--min-precision") + 1]) if "--min-precision" in argv else 0.0
+    mr = parse_threshold(argv, "--min-recall")
+    mp = parse_threshold(argv, "--min-precision")
+    if mr is None or mp is None:
+        print("Sai tham số: --min-recall/--min-precision cần một số theo sau.")
+        return 2
     if hres is not None:
         print(f"HOLDOUT: sót {1 - hres['recall']:.0%} chính xác {hres['precision']:.0%} (n={hres['n']})")
         for r in hres["missed"]:

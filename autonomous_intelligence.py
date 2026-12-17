@@ -25,8 +25,10 @@ def score_sources_by_value(
         sname = str(row.get("source_name") or "")
         status = str(row.get("access_status") or "NOT_VERIFIED")
         stype = str(row.get("source_type") or "press")
-        seen_count = int(by_src.get(sname) or by_src.get(sid) or 0)
-        kept_count = int(kept_src.get(sname) or kept_src.get(sid) or 0)
+        keys = (sname, sid, sname[:40], sid[:40])   # sổ quyết định cắt tên nguồn còn 40 ký tự
+        key = next((k for k in keys if k and by_src.get(k)), "")
+        seen_count = int(by_src.get(key) or 0)
+        kept_count = int(kept_src.get(key) or 0)
         yield_rate = round(kept_count / seen_count, 3) if seen_count else None
 
         score = 50

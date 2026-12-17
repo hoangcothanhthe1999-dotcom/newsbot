@@ -7,6 +7,7 @@ import time
 import zipfile
 from datetime import date, timedelta, timezone
 from io import BytesIO
+from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
 
 import item_time
@@ -22,7 +23,10 @@ VN_TZ = timezone(timedelta(hours=7))
 
 
 def is_gdce_stats(url):
-    return HOST in (url or "")
+    try:
+        return (urlparse(url or "").hostname or "") == HOST
+    except ValueError:
+        return False
 
 
 def _month_key(rel):
@@ -45,6 +49,14 @@ def pick_country_releases(releases):
     return {k: v for k, v in months.items() if "EX" in v or "IM" in v}
 
 
+def _col_index(ref):
+    letters = "".join(ch for ch in (ref or "") if ch.isalpha()).upper()
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n or None
+
+
 def total_row(xlsx_bytes):
     """Đọc dòng 'Total:' của file Excel top 20 nước. Trả dict hoặc None khi cấu trúc lạ."""
     try:
@@ -57,12 +69,17 @@ def total_row(xlsx_bytes):
         sheet = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
         for row in sheet.iter(f"{{{_M}}}row"):
             vals = []
+            cols = []
             for c in row.findall("m:c", _NS):
                 v = c.find("m:v", _NS)
                 if v is None or v.text is None:
                     continue
+                cols.append(_col_index(c.get("r")))
                 vals.append(strings[int(v.text)] if c.get("t") == "s" else v.text)
             if vals and vals[0].strip().lower().startswith("total"):
+                used = [i for i in cols[:11] if i is not None]
+                if used and used != list(range(used[0], used[0] + len(used))):
+                    return None   # có ô trống giữa dòng: các cột phía sau đã lệch
                 nums = [float(x) for x in vals[1:]]
                 # [tháng-năm trước, tỷ trọng, tháng-năm nay, tỷ trọng, %đổi, lũy kế trước, tỷ trọng, lũy kế nay, tỷ trọng, %đổi]
                 if len(nums) >= 10:

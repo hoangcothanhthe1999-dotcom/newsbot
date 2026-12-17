@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Self
@@ -383,7 +384,8 @@ class IntelligenceDB:
                     """
                     INSERT INTO source(source_id, source_name, domain, source_type, independence_group, trust_score, country, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(source_id) DO NOTHING
+                    ON CONFLICT(source_id) DO UPDATE SET source_type = 'official'
+                    WHERE excluded.source_type = 'official' AND source.source_type <> 'official'
                     """,
                     (src_id, src_name, domain, source_type, grp, int(trust_score), country, ts_now),
                 )
@@ -424,7 +426,7 @@ class IntelligenceDB:
                 raise
         return {"article_id": art_id, "source_id": src_id, "evidence_id": ev_id}
 
-    def search_articles_fts(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+    def search_articles_fts(self, query: str, *, limit: int = 20, since: float | None = None) -> list[dict[str, Any]]:
         """Full-text search across stored articles using SQLite FTS5."""
         tokens = [t for t in str(query or "").replace('"', " ").split() if len(t) >= 2]
         if not tokens:
@@ -437,10 +439,11 @@ class IntelligenceDB:
                     SELECT a.* FROM article_fts f
                     JOIN article a ON a.article_id = f.article_id
                     WHERE article_fts MATCH ?
+                      AND (? IS NULL OR COALESCE(a.published_at, a.discovered_at) >= ?)
                     ORDER BY COALESCE(a.published_at, a.discovered_at) DESC
                     LIMIT ?
                     """,
-                    (fts_query, int(limit)),
+                    (fts_query, since, since, int(limit)),
                 ).fetchall()
             except sqlite3.OperationalError:
                 return []
@@ -462,7 +465,7 @@ class IntelligenceDB:
                 wm_at, wm_id = str(wm.get("ingested_at") or ""), str(wm.get("article_id") or "")
             except (ValueError, AttributeError):
                 wm_at, wm_id = "", ""
-        src = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True, timeout=2.0)
+        src = sqlite3.connect(f"file:{urllib.parse.quote(str(p.resolve()))}?mode=ro", uri=True, timeout=2.0)
         src.row_factory = sqlite3.Row
         imported = 0
         last: tuple[str, str] | None = None
@@ -476,7 +479,10 @@ class IntelligenceDB:
             ).fetchall()
             for r in rows:
                 url = str(r["canonical_url"] or r["original_url"] or "")
-                dom = url.split("/")[2].lower().removeprefix("www.") if "://" in url else ""
+                try:
+                    dom = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+                except ValueError:
+                    dom = ""
                 self.ingest_article(
                     {
                         "id": str(r["article_id"]),

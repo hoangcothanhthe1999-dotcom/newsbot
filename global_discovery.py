@@ -195,4 +195,8 @@ def fetch_gdelt_articles(session=None):
         timeout=(5, 30),
     )
     response.raise_for_status()
-    return normalize_gdelt_articles(response.json())
+    try:
+        payload = response.json()
+    except ValueError:
+        return []   # GDELT đôi khi trả HTML/văn bản với mã 200
+    return normalize_gdelt_articles(payload)

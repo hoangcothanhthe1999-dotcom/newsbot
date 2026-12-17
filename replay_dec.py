@@ -72,7 +72,7 @@ def main(argv):
         print(f"AI chạy lại {len(items)} tin, chưa chấm được {len(unknown)}:")
         for r in need_ai:
             was_kept = r["status"] == "passed"
-            if (r["tid"] in kept) != was_kept and r["tid"] not in {u for u in unknown}:
+            if (r["tid"] in kept) != was_kept and r["tid"] not in {u[0] for u in unknown}:
                 print(f"  {'loại→giữ' if r['tid'] in kept else 'giữ→loại'} [{r['reason']}] {r['src']}: {r['title'][:80]}")
     return 0
 
