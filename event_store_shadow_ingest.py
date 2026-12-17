@@ -40,7 +40,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlsplit, urlunparse
+from urllib.parse import (
+    parse_qsl,
+    quote,
+    unquote_plus,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunparse,
+)
 
 log = logging.getLogger("newsbot.event_store_shadow")
 
@@ -152,6 +160,7 @@ def enabled() -> str | None:
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _SESSION_KEYS = frozenset({"phpsessid", "jsessionid", "sessionid", "session_id"})
+_TOKEN_KEYS = frozenset({"token", "access_token"})
 _SESSION_PATH_PARAM = re.compile(r";jsessionid=[^;/]*", re.IGNORECASE)
 _UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
@@ -166,13 +175,18 @@ def _normalize_escapes(path: str) -> str:
     return re.sub(r"%([0-9A-Fa-f]{2})", one, re.sub(r"[^\x00-\x7f]+", lambda m: quote(m[0]), path))
 
 
-def canonical_url(link: str, tracking_keys: Iterable[str], *, normalize_escapes: bool = True) -> str:
-    """Lower-case scheme/host, drop fragment, userinfo, tracking and session params and trailing slash; keep a
+def canonical_url(
+    link: str, tracking_keys: Iterable[str], *, normalize_escapes: bool = True, keep_tokens: bool = False,
+) -> str:
+    """Lower-case scheme/host, drop fragment, userinfo, tracking, session and token params and trailing slash; keep a
     non-default port and ``;params``; normalize percent-encoding in the path; sort the remaining query.
 
     ``normalize_escapes=False`` keeps the path's escapes as written: the spelling rows were stored under before
-    escapes were normalized, used only for the duplicate lookup."""
+    escapes were normalized; ``keep_tokens=True`` keeps ``token`` / ``access_token``: the spelling rows were stored
+    under before those were dropped. Both are used only for the duplicate lookup."""
     drop = {k.lower() for k in tracking_keys} | _SESSION_KEYS
+    if not keep_tokens:
+        drop |= _TOKEN_KEYS
     parts = urlsplit(link)          # urlsplit keeps ";params" in the path
     query = sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in drop)
     path = _SESSION_PATH_PARAM.sub("", parts.path)
@@ -205,6 +219,24 @@ def strip_userinfo(link: str) -> str:
     return urlsplit(link)._replace(netloc=bare).geturl()   # urlsplit dropped control characters: rebuild
 
 
+def strip_token_params(link: str) -> str:
+    """Return ``link`` without ``token`` / ``access_token`` in its query or fragment, for storage as ``original_url``.
+    The other parameters are kept as written; a link without those two is returned unchanged, byte for byte."""
+    def clean(text: str) -> str:
+        return "&".join(p for p in text.split("&") if unquote_plus(p.partition("=")[0]).lower() not in _TOKEN_KEYS)
+
+    rest, hash_sign, fragment = link.partition("#")
+    base, question, query = rest.partition("?")
+    new_query, new_fragment = clean(query), clean(fragment)
+    if (new_query, new_fragment) == (query, fragment):
+        return link
+    if query and not new_query:
+        question = ""
+    if fragment and not new_fragment:
+        hash_sign = ""
+    return base + question + new_query + hash_sign + new_fragment
+
+
 def build_rows(
     item: dict[str, Any], *, normalize: Callable[[str], str], tracking_keys: Iterable[str], now: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -219,7 +251,7 @@ def build_rows(
     canonical = canonical_url(link, tracking_keys)
     article_id = "ART-" + hashlib.sha1(canonical.encode()).hexdigest()[:16]
     article = {
-        "article_id": article_id, "canonical_url": canonical, "original_url": strip_userinfo(link),
+        "article_id": article_id, "canonical_url": canonical, "original_url": strip_token_params(strip_userinfo(link)),
         "title_original": item["title"], "title_normalized": normalize(item["title"]),
         "source_name": item.get("source"), "language": language, "ingested_at": now,
     }
@@ -371,8 +403,9 @@ def shadow_ingest(
                     stage = "lookup"
                     known = store.connection.execute(
                         "SELECT 1 FROM article_identity WHERE identity_type='canonical_url_version' "
-                        "AND identity_value IN (?,?) AND normalization_version=?",
-                        (article["canonical_url"], canonical_url(item["link"], keys, normalize_escapes=False),
+                        "AND identity_value IN (?,?,?) AND normalization_version=?",
+                        (article["canonical_url"], canonical_url(item["link"], keys, keep_tokens=True),
+                         canonical_url(item["link"], keys, normalize_escapes=False, keep_tokens=True),
                          URL_NORMALIZATION),
                     ).fetchone()
                     if known is not None:

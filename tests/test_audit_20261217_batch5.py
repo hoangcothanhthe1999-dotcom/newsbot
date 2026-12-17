@@ -578,3 +578,52 @@ def test_10d_audit_pragma_count_does_not_grow_with_ledger_entries(tmp_path):
         for n in range(1, 9):
             article(opened, f"ART-{n}")
     assert pragmas() == few
+
+
+# ---- token= / access_token= in shadow URLs (Boss approved 2026-12-17) ----
+@pytest.mark.parametrize(("link", "expected"), [
+    ("https://x.example/a?token=FAKE", "https://x.example/a"),
+    ("https://x.example/a?b=2&Access_Token=FAKE&a=%2f", "https://x.example/a?b=2&a=%2f"),
+    ("https://x.example/a?%74oken=FAKE&id=1", "https://x.example/a?id=1"),
+    ("https://x.example/a?id=1#access_token=FAKE", "https://x.example/a?id=1"),
+    ("https://x.example/a?id=1#access_token=FAKE&state=z", "https://x.example/a?id=1#state=z"),
+    ("https://x.example/a?tokenizer=1&mytoken=2#top", "https://x.example/a?tokenizer=1&mytoken=2#top"),
+    ("https://x.example/a?", "https://x.example/a?"),
+])
+def test_shadow_original_url_drops_only_token_params(link, expected):
+    row, _ = shadow.build_rows({"title": "t", "link": link}, normalize=str.lower, tracking_keys=(),
+                               now="2026-12-17T00:00:00Z")
+    assert row["original_url"] == expected
+
+
+def test_shadow_rotating_token_is_one_article_and_never_reaches_the_db(tmp_path):
+    path = str(tmp_path / "s.db")
+    items = [{"title": "t", "link": f"https://x.example/a?id=1&token=FAKE-ROTATING-{n}"} for n in (1, 2)]
+    try:
+        stats = shadow.shadow_ingest(items, normalize=str.lower, tracking_keys=(), path=path)
+    finally:
+        shadow.close_all()
+    assert stats is not None and (stats.ingested, stats.duplicate) == (1, 1)
+    con = sqlite3.connect(path)
+    try:
+        assert "FAKE-ROTATING" not in "\n".join(con.iterdump())
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("stored", [
+    "https://x.example/%7ea?id=1&token=FAKE-OLD",   # as main stores it today
+    "https://x.example/~a?id=1&token=FAKE-OLD",     # as batch 5 stored it
+])
+def test_shadow_row_stored_with_a_token_is_not_recorded_again(tmp_path, monkeypatch, stored):
+    path = str(tmp_path / "s.db")
+    items = [{"title": "t", "link": "https://x.example/%7ea?id=1&token=FAKE-OLD"}]
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(shadow, "canonical_url", lambda *a, **k: stored)
+            first = shadow.shadow_ingest(items, normalize=str.lower, tracking_keys=(), path=path)
+        again = shadow.shadow_ingest(items, normalize=str.lower, tracking_keys=(), path=path)
+    finally:
+        shadow.close_all()
+    assert first is not None and first.ingested == 1
+    assert again is not None and (again.ingested, again.duplicate) == (0, 1)
