@@ -6351,8 +6351,19 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                       pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
                       **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
 
+FEEDBACK_KINDS = {"j": ("junk", "👎 Rác"), "d": ("dup", "🔁 Trùng")}
+
+
 def item_kb(it):
-    return None   # không nút bấm dưới tin
+    """Hai nút chấm tin dưới mỗi tin gửi lẻ. Tắt: FEEDBACK_BUTTONS=0."""
+    item_id = str(it.get("id") or "")
+    if os.environ.get("FEEDBACK_BUTTONS", "1").strip() == "0" or not re.fullmatch(r"[\w.-]{1,56}", item_id):
+        return None
+    with state_lock:
+        chosen = (STATE["items"].get(item_id) or {}).get("fb")
+    return {"inline_keyboard": [[
+        {"text": ("✅ " if chosen == kind else "") + label, "callback_data": f"fb:{code}:{item_id}"}
+        for code, (kind, label) in FEEDBACK_KINDS.items()]]}
 
 
 def store_item(it, cid=None, tags=None):
@@ -6379,8 +6390,9 @@ def store_item(it, cid=None, tags=None):
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
-        if old.get("ev"):
-            STATE["items"][it["id"]]["ev"] = old["ev"]
+        for kept in ("ev", "fb"):      # nhãn gộp sự kiện, nút Boss đã bấm
+            if old.get(kept):
+                STATE["items"][it["id"]][kept] = old[kept]
 
 
 def is_quiet_now():
@@ -6893,9 +6905,39 @@ def handle_message(msg):
 
 
 def handle_callback(cq):
-    """Không còn nút bấm: chỉ trả lời để nút cũ trên tin nhắn cũ không quay mãi."""
+    """Nút chấm tin (fb:j|d:<id>): chỉ chủ bot được ghi; bấm lại nút đã chọn để bỏ chấm. Nút khác: chỉ trả lời cho hết quay."""
+    note = ""
+    m = re.fullmatch(r"fb:([jd]):([\w.-]{1,56})", str(cq.get("data") or ""))
+    if m:
+        owner = _owner_target()
+        kind = FEEDBACK_KINDS[m[1]][0]
+        it = None
+        if not owner or str((cq.get("from") or {}).get("id")) != str(owner):
+            note = "Chỉ chủ bot chấm được tin."
+        else:
+            with state_lock:
+                stored = STATE["items"].get(m[2])
+                if isinstance(stored, dict):
+                    if stored.get("fb") == kind:
+                        stored.pop("fb")
+                        note = "Đã bỏ chấm."
+                    else:
+                        stored["fb"] = kind
+                        note = "Đã ghi: " + FEEDBACK_KINDS[m[1]][1]
+                    it = dict(stored)
+                else:
+                    note = "Tin này không còn trong kho."
+        if it:
+            save_state()
+            msg = cq.get("message") or {}
+            chat_id, mid = (msg.get("chat") or {}).get("id"), msg.get("message_id")
+            if chat_id and mid:
+                try:
+                    tg("editMessageReplyMarkup", chat_id=chat_id, message_id=mid, reply_markup=item_kb(it))
+                except Exception:
+                    log.warning("Không cập nhật được nút chấm tin.")
     try:
-        tg("answerCallbackQuery", callback_query_id=cq.get("id"))
+        tg("answerCallbackQuery", callback_query_id=cq.get("id"), **({"text": note} if note else {}))
     except Exception:
         pass
 
