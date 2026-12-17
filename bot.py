@@ -3087,7 +3087,7 @@ def smart_parse(kw):
     if not isinstance(d, dict):
         return None
     vi = []
-    for expr in d.get("vi", []):
+    for expr in _ai_list(d.get("vi")):
         expr = str(expr).replace(",", " ").strip()
         groups = parse_keyword(expr)
         if groups and all(len(re.sub(r"\W", "", p)) >= 3 for g in groups for p in g):
@@ -3095,17 +3095,17 @@ def smart_parse(kw):
     if any(len(parse_keyword(e)[0]) >= 2 for e in vi):
         # có biểu thức nhiều cụm -> bỏ biểu thức 1 cụm (quá rộng, vd chỉ 'thái lan')
         vi = [e for e in vi if len(parse_keyword(e)[0]) >= 2]
-    gq = [str(q).strip() for q in d.get("gq", []) if str(q).strip()][:4]
+    gq = [str(q).strip() for q in _ai_list(d.get("gq")) if str(q).strip()][:4]
     if not vi and not gq:
         return None
     lang = str(d.get("lang") or detect_lang(kw)).lower().strip()[:5]
     if detect_lang(kw) not in ("vi", "en"):
         lang = detect_lang(kw) if lang in ("vi", "en") else lang
-    native = [str(q).strip() for q in d.get("native", []) if str(q).strip()][:4] if lang not in ("vi", "en") else []
+    native = [str(q).strip() for q in _ai_list(d.get("native")) if str(q).strip()][:4] if lang not in ("vi", "en") else []
     if lang not in ("vi", "en") and not native:
         native = [kw]
     return {"smart": True, "title": str(d.get("title") or kw)[:60].strip(), "vi": vi[:6], "gq": gq,
-            "en": [str(q).strip() for q in d.get("en", []) if str(q).strip()][:3],
+            "en": [str(q).strip() for q in _ai_list(d.get("en")) if str(q).strip()][:3],
             "desc": str(d.get("desc") or kw).strip()[:300], "lang": lang, "native": native, "v": 2}
 
 
@@ -3175,6 +3175,11 @@ def ai_available():
     return bool(configured_ai_providers())
 
 
+def _ai_list(value):
+    """Trường danh sách lấy từ JSON của AI: None/chuỗi/số thì coi như rỗng (không duyệt từng ký tự)."""
+    return value if isinstance(value, list) else []
+
+
 def ensure_expansions(kws):
     if not ai_available():
         return
@@ -3209,8 +3214,8 @@ def ensure_expansions(kws):
                     d = None
         if not isinstance(d, dict):
             continue
-        vi = [str(v).strip() for v in d.get("vi", []) if str(v).strip() and str(v).strip().lower() != kw.lower()][:3]
-        en = [str(v).strip() for v in d.get("en", []) if str(v).strip()][:3]
+        vi = [str(v).strip() for v in _ai_list(d.get("vi")) if str(v).strip() and str(v).strip().lower() != kw.lower()][:3]
+        en = [str(v).strip() for v in _ai_list(d.get("en")) if str(v).strip()][:3]
         with state_lock:
             STATE["kx"][kw] = {"vi": vi, "en": en}
         log.info("Mở rộng từ khoá '%s' -> %s", kw, STATE["kx"][kw])
@@ -3287,6 +3292,8 @@ def ensure_lang_translations(kws, langs):
             continue
         with state_lock:
             for d in data:
+                if not isinstance(d, dict):
+                    continue
                 try:
                     n = int(d.get("i", 0))
                 except Exception:
@@ -3296,7 +3303,7 @@ def ensure_lang_translations(kws, langs):
                 kw, _, missing = chunk[n - 1]
                 slot = STATE["kt"].setdefault(kw, {})
                 for l in missing:
-                    terms = [clean_term(t, l) for t in d.get(l, [])]
+                    terms = [clean_term(t, l) for t in _ai_list(d.get(l))]
                     terms = [t for t in terms if t][:4]
                     if terms:
                         slot[l] = terms
@@ -3934,12 +3941,21 @@ def _is_daily_quota_error(body):
     if not payload:
         message_parts.append(str(body or ""))
     message = " ".join(message_parts).lower()
-    return any(term in message for term in (
+    terms = (
         "daily quota", "daily limit", "per day quota", "per-day quota",
         "quota per day", "requests per day", "tokens per day",
         "limit for the day", "day's quota", "daily usage limit",
         "quota exhausted", "daily cap reached", "daily cap exceeded",
-    ))
+    )
+    if any(term in message for term in terms):
+        return True
+    # quotaId của Gemini viết liền (vd GenerateRequestsPerDayPerProjectPerModel-FreeTier): so khớp bỏ khoảng trắng/gạch
+    squashed_terms = tuple(re.sub(r"[^a-z0-9]+", "", term) for term in terms)
+    for part in message_parts:
+        squashed = re.sub(r"[^a-z0-9]+", "", part.lower())
+        if squashed and any(term in squashed for term in squashed_terms):
+            return True
+    return False
 
 
 _TRY_AGAIN_RE = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)", re.IGNORECASE)
@@ -3997,9 +4013,9 @@ def _rate_limit_cooldown(headers, default=60.0, body=None, trust_daily_hint=Fals
         value = str(headers.get(key) or "").strip().lower()
         if not value:
             continue
-        parts = re.findall(r"(\d+(?:\.\d+)?)\s*(h|m|s)", value)
+        parts = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", value)
         if parts and "".join(n + unit for n, unit in parts) == re.sub(r"\s+", "", value):
-            candidates.append(sum(float(n) * {"h": 3600, "m": 60, "s": 1}[unit]
+            candidates.append(sum(float(n) * {"h": 3600, "m": 60, "s": 1, "ms": 0.001}[unit]
                                   for n, unit in parts))
     valid = [min(max(float(v), 1.0), 86400.0) for v in candidates if v > 0]
     if valid:
@@ -4214,8 +4230,11 @@ def _try_gemini_provider(prompt):
     if wait > 0:
         time.sleep(wait)
     _ai_last[0] = time.time()
+    _tls.gemini_soft_fail = False
     out = ai_track("gemini", _gemini_call, prompt)
-    if not out and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY):
+    if (not out and not getattr(_tls, "gemini_soft_fail", False)
+            and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY)):
+        # chỉ lỗi mạng/5xx/429 mới nghỉ 5 phút; phản hồi 200 rỗng của MỘT lời gọi không được khóa mọi lời gọi khác
         _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
     return out or None
 
@@ -4271,10 +4290,11 @@ def _active_gemini_keys(now=None):
 
 def discover_models(api_key=None):
     """Hỏi Google các model 'flash' đang dùng được với key này, ưu tiên flash-lite (rẻ, nhanh, nhiều lượt free)."""
-    _models["discovered"] = True
     key = api_key or (_active_gemini_keys() or _gemini_keys() or [""])[0]
     if not key:
+        _models["discovered"] = True      # không có khóa thì thử lại cũng vô ích
         return []
+    _models["discover_retry_at"] = time.time() + 300      # lỗi thì chỉ thử lại sau 5 phút, không thử mỗi lời gọi
     try:
         r = requests.get(GEMINI_API + "models", headers={"x-goog-api-key": key},
                          params={"pageSize": 200}, timeout=20)
@@ -4295,6 +4315,7 @@ def discover_models(api_key=None):
             v = float(ver[0]) if ver else 0
             return (0 if "lite" in n else 1, 1 if "preview" in n else 0, -v, n)
         found.sort(key=score)
+        _models["discovered"] = True       # chỉ đánh dấu khi đã nhận được danh sách
         log.info("Model Gemini dùng được: %s", ", ".join(found[:6]))
         return found[:6]
     except Exception as e:
@@ -4312,6 +4333,7 @@ GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần gi
 
 def _gemini_call_with_key(prompt, api_key, deadline):
     key_errors = 0
+    denied = dead = 0     # số model trả 403 / đã ngừng (404)
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
@@ -4319,7 +4341,7 @@ def _gemini_call_with_key(prompt, api_key, deadline):
     last_cooldown = 300.0
     while True:
         models = [m for m in model_candidates() if m not in tried]
-        if not models and not _models["discovered"]:
+        if not models and not _models["discovered"] and time.time() >= _models.get("discover_retry_at", 0.0):
             _models["list"] = discover_models(api_key=api_key)
             models = [m for m in model_candidates() if m not in tried]
         if not models:
@@ -4347,7 +4369,7 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 try:
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"], "ok", 0.0
                 except Exception:
-                    return None, "other", 0.0
+                    return None, "empty", 0.0     # 200 nhưng không có chữ (vd bị chặn an toàn): không phải lỗi dịch vụ
             if r.status_code == 429:
                 ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
                 last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
@@ -4363,6 +4385,7 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 continue
             if r.status_code == 404:
                 # model đã bị Google ngừng -> nhớ lại để không gọi nữa, dùng model Google gợi ý
+                dead += 1
                 _models["dead"].add(model)
                 if _models["good"] == model:
                     _models["good"] = None
@@ -4376,15 +4399,18 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 log.info("Model %s đã ngừng%s", model, f" – chuyển sang {sug[0].rstrip('.')}" if sug else "")
                 break
             log.warning("Gemini %s trả lỗi %s: %s", model, r.status_code, r.text[:200])
-            if r.status_code in (400, 401, 403) and ("API_KEY" in r.text or "PERMISSION" in r.text
-                                                     or r.status_code != 400):
-                key_errors += 1
+            body_low = r.text.lower()
+            if r.status_code == 401 or "api key not valid" in body_low or "api_key_invalid" in body_low:
+                key_errors += 1      # chỉ khóa sai thật mới làm khóa nghỉ; 403 theo model thì thử model kế
+            elif r.status_code == 403:
+                denied += 1
             break  # 400/403 -> thử model khác
         if rate_limited or key_errors or len(tried) >= 6:
             break
     if rate_limited:
         return None, "rate_limited", last_cooldown
-    if key_errors:
+    if key_errors or (denied and denied + dead == len(tried)):
+        # mọi model còn sống đều 403 (khóa bị khóa/lộ/tắt API): phải xoay sang khóa kế như khóa sai
         return None, "key_error", 3600.0
     return None, "other", 0.0
 
@@ -4412,6 +4438,8 @@ def _gemini_call(prompt):
             if idx + 1 < len(keys):
                 log.warning("Gemini key #%d bị từ chối – tự xoay sang key #%d", idx + 1, idx + 2)
             continue
+        if status == "empty":
+            _tls.gemini_soft_fail = True
         return None
     if not _active_gemini_keys():
         if saw_rate_limit:
@@ -4433,6 +4461,18 @@ def glossary_for(text):
     if not hits:
         return ""
     return "BẢNG THUẬT NGỮ / TIẾNG LÓNG BẮT BUỘC dùng khi dịch:\n" + "\n".join(hits[:30]) + "\n\n"
+
+
+def _item_ts_num(it):
+    """Thời điểm của tin đã lưu: ts rồi tới stored; không đọc được thì 0.0 (không bao giờ ném lỗi)."""
+    for key in ("ts", "stored"):
+        try:
+            v = float(it.get(key))
+        except (TypeError, ValueError):
+            continue
+        if 0 < v < float("inf"):
+            return v
+    return 0.0
 
 
 def _comment_history_context(chunk_items, max_items=12, days=45):
@@ -4463,13 +4503,9 @@ def _comment_history_context(chunk_items, max_items=12, days=45):
         pid = str(past.get("id") or "")
         if not pid or pid in chunk_ids:
             continue
-        ts_val = past.get("ts") or past.get("stored") or 0
-        try:
-            ts_num = float(ts_val)
-        except (TypeError, ValueError):
-            ts_num = 0.0
-        if ts_num and ts_num < cutoff:
-            continue
+        ts_num = _item_ts_num(past)
+        if ts_num < cutoff:
+            continue      # không có mốc thời gian (ts rỗng) cũng bị loại: không đưa tin không rõ tuổi vào ngữ cảnh
         past_tokens = set()
         for field in (past.get("title_vi"), past.get("title"), str(past.get("summary") or "")[:200]):
             if field:
@@ -4558,13 +4594,23 @@ def summarize(items):
         history_ctx = _comment_history_context([it for it, _ in chunk])
         prompt = ai_pipeline.build_summarize_prompt(glossary_for(" ".join(parts)), parts, history_context=history_ctx)
         data = ai_json(gemini(prompt))
-        try:
-            for d in data or []:
+        if data is not None and not isinstance(data, list):
+            log.warning("Không đọc được JSON từ Gemini: kiểu dữ liệu %s", type(data).__name__)
+            data = []
+        for d in data or []:
+            # Một dòng AI hỏng (không phải object, hot không phải số...) chỉ bỏ đúng dòng đó, không bỏ cả lô.
+            try:
+                if not isinstance(d, dict):
+                    continue
                 n = int(d.get("i", 0))
                 if 1 <= n <= len(chunk):
+                    try:
+                        hot = int(float(d.get("hot", 0) or 0))
+                    except (TypeError, ValueError, OverflowError):
+                        hot = 0
                     entry = {
                         "summary": str(d.get("summary", "")).strip(),
-                        "hot": int(d.get("hot", 0) or 0),
+                        "hot": hot,
                         "title_vi": str(d.get("title_vi", "") or "").strip(),
                     }
                     comment = str(d.get("comment", "") or "").strip()
@@ -4578,8 +4624,8 @@ def summarize(items):
                         entry["title_vi"] = old_title_vi     # không xóa bản dịch tiêu đề đã có khi AI tóm tắt để trống
                     _summary_cache[chunk[n - 1][0]["id"]] = entry
                     ai_pipeline.record_sum_cache(STATE, chunk[n - 1][0]["id"], entry)
-        except Exception as e:
-            log.warning("Không đọc được JSON từ Gemini: %s", e)
+            except Exception as e:
+                log.warning("Không đọc được một dòng JSON từ Gemini: %s", type(e).__name__)
 
 
 def translate_titles(items):
@@ -5692,6 +5738,24 @@ def _is_last_tg_rate_limited():
     return bool(getattr(_tg_error_ctx, "rate_limited", False))
 
 
+_tg_chat_cooldown = {}     # chat nhận tin -> thời điểm được gửi lại (sau 429 retry_after vượt trần)
+TG_CHAT_COOLDOWN_MAX = 3600
+
+
+def _tg_note_rate_limit(to):
+    """Ghi nhớ chat đang bị Telegram giới hạn tốc độ theo retry_after của lần lỗi vừa rồi."""
+    wait = float(getattr(_tg_error_ctx, "retry_after", 0.0) or 0.0)
+    _tg_chat_cooldown[str(to)] = time.time() + min(max(wait, 1.0), TG_CHAT_COOLDOWN_MAX)
+
+
+def _tg_chat_cooling(to):
+    until = _tg_chat_cooldown.get(str(to), 0.0)
+    if until and time.time() >= until:
+        _tg_chat_cooldown.pop(str(to), None)
+        return False
+    return bool(until)
+
+
 def _tg_send_maybe_delivered(exc):
     """Lỗi mạng xảy ra khi yêu cầu có thể ĐÃ tới Telegram (quá hạn đọc phản hồi, mất kết nối giữa chừng):
     gửi lại ngay rất dễ thành tin trùng. Lỗi lúc kết nối (chưa gửi đi) thì vẫn thử lại được."""
@@ -5737,10 +5801,11 @@ def _alert_permanent_tg_error(cid, perm):
         last_ts = alerts.get(cid_str, 0)
         if isinstance(last_ts, (int, float)) and not isinstance(last_ts, bool) and now - float(last_ts) < _PERM_TG_ALERT_TTL_SEC:
             return
-        alerts[cid_str] = now
-        save_state()
     owner_cid = _owner_target()
     if not owner_cid or str(owner_cid) == cid_str:
+        with state_lock:
+            STATE.setdefault("tg_perm_alerts", {})[cid_str] = now     # không có ai để báo: ghi mốc để khỏi lặp log
+            save_state()
         return
     if migrate_id is not None:
         msg = (
@@ -5750,16 +5815,20 @@ def _alert_permanent_tg_error(cid, perm):
         )
     else:
         msg = (
-            f"⚠️ Lỗi gửi Telegram vĩnh viễn tới chat {cid_str}: {_scrub_tg(perm.get('description') or '')}\n"
+            f"⚠️ Lỗi gửi Telegram vĩnh viễn tới chat {cid_str}: {html.escape(_scrub_tg(perm.get('description') or ''))}\n"
             "Tin vẫn được giữ trong hàng chờ (hạn 24h)."
         )
     saved_perm = getattr(_tg_error_ctx, "perm", None)
     _tg_error_ctx.alerting = True
     try:
-        send(owner_cid, msg, silent=False)
+        delivered = send(owner_cid, msg, silent=False)
     finally:
         _tg_error_ctx.alerting = False
         _tg_error_ctx.perm = saved_perm
+    if delivered is not None:
+        with state_lock:      # chỉ ghi mốc "đã báo" khi gửi được; gửi lỗi thì lần sau báo lại
+            STATE.setdefault("tg_perm_alerts", {})[cid_str] = now
+            save_state()
 
 
 def _scrub_tg(x):
@@ -5775,16 +5844,22 @@ def tg(method, **params):
     _tg_error_ctx.perm = None
     _tg_error_ctx.timeout = False
     _tg_error_ctx.rate_limited = False
+    _tg_error_ctx.retry_after = 0.0
     for attempt in range(5):
+        status = None
         try:
             r = HTTP.post(API + method, json=params, timeout=40 if method == "getUpdates" else 20)
+            status = getattr(r, "status_code", None)
             data = r.json()
+            if not isinstance(data, dict):
+                raise TypeError("phản hồi Telegram không phải object JSON")
         except Exception as e:
             log.warning("Telegram %s lỗi mạng: %s", method, _scrub_tg(e))
-            if method == "sendMessage" and _tg_send_maybe_delivered(e):
+            if method == "sendMessage" and (_tg_send_maybe_delivered(e) or status in (502, 504)):
                 _tg_error_ctx.timeout = True     # có thể đã gửi: không tự gửi lại ở đây (tránh tin trùng)
                 return None
-            time.sleep(2 + attempt * 2)
+            if not _tg_wait(2 + attempt * 2):
+                return None      # bot đang dừng: không ngủ tiếp
             continue
         if data.get("ok"):
             return data.get("result")
@@ -5795,6 +5870,7 @@ def tg(method, **params):
             retry = 0.0
         if retry > 0:
             _tg_error_ctx.rate_limited = True
+            _tg_error_ctx.retry_after = retry
             if retry > TG_RETRY_AFTER_CAP:
                 log.warning("Telegram %s giới hạn tốc độ %.0fs (quá trần %ds); bỏ lượt này, vòng sau gửi lại.",
                             method, retry, TG_RETRY_AFTER_CAP)
@@ -5803,9 +5879,20 @@ def tg(method, **params):
                 return None      # bot đang dừng: không chờ tiếp, coi như chưa gửi
             continue
         _tg_error_ctx.rate_limited = False
+        code = data.get("error_code")
+        if isinstance(code, int) and not isinstance(code, bool) and 500 <= code < 600:
+            if method == "sendMessage":
+                _tg_error_ctx.timeout = True     # 5xx: tin có thể đã được nhận, không gửi lại ngay
+                _last_tg_error[0] = str(data.get("description"))
+                return None
+            if attempt < 2:      # (sendMessage đã trả về ở trên: không gửi lại vì có thể gửi trùng)
+                log.warning("Telegram %s lỗi máy chủ %s; thử lại.", method, code)
+                if not _tg_wait(2 + attempt * 2):
+                    return None
+                continue
         _last_tg_error[0] = str(data.get("description"))
         _tg_error_ctx.perm = classify_tg_permanent_error(
-            data.get("error_code"), data.get("description"), data.get("parameters")
+            data.get("error_code"), str(data.get("description") or ""), data.get("parameters")
         )
         if "message is not modified" not in str(data.get("description")):
             log.warning("Telegram %s lỗi: %s", method, _scrub_tg(data.get("description")))
@@ -5822,15 +5909,19 @@ def split_message(text, limit=3800):
             cur = ""
         if len(line) > limit:
             plain_line = html_to_plain_preserving_links(line)
-            while len(plain_line) > limit:
+            # Đoạn plain được gửi với parse_mode=HTML: phải escape lại (<x> thành thẻ lỗi), và độ dài SAU escape
+            # vẫn phải <= limit.
+            while len(html.escape(plain_line, quote=False)) > limit:
                 cut = plain_line.rfind(" ", 0, limit + 1)
                 if cut <= limit // 2:
                     cut = limit
+                while cut > 1 and len(html.escape(plain_line[:cut], quote=False)) > limit:
+                    cut = max(1, int(cut * 0.8))
                 chunk = plain_line[:cut].rstrip()
                 if chunk:
-                    parts.append(chunk)
+                    parts.append(html.escape(chunk, quote=False))
                 plain_line = plain_line[cut:].lstrip()
-            line = plain_line
+            line = html.escape(plain_line, quote=False)
         cur += line + "\n"
     if cur.strip():
         parts.append(cur)
@@ -5873,11 +5964,17 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
                 break
             if _is_last_tg_timeout():
                 any_timeout = True     # Telegram có thể đã nhận phần này: không gửi lại ngay (tránh tin trùng)
+            elif _is_last_tg_rate_limited() or _last_tg_error[0]:
+                pass     # 429 vượt trần hoặc Telegram từ chối rõ ràng (vd 400 quá dài): thử lại ngay là vô nghĩa
             elif any_sent:
-                time.sleep(1)
+                if not _tg_wait(1):
+                    return None
                 res = tg("sendMessage", **params)
                 if not res and _is_last_tg_timeout():
                     any_timeout = True
+            if not res and not any_sent and not _is_last_tg_timeout() and not _is_last_tg_permanent_error():
+                all_ok = False
+                break    # phần đầu lỗi không-vĩnh-viễn, chưa có gì tới nơi: không gửi các phần sau (tránh tin lẻ/trùng)
         if res:
             any_sent = True
         else:
@@ -5887,12 +5984,45 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
     return res if all_ok else None
 
 
+def safe_truncate_html(s, n):
+    """Cắt chuỗi HTML Telegram về <= n ký tự mà không để lại thực thể (&amp;) hay thẻ (<b) dở dang,
+    rồi đóng các thẻ b/i/u/s/a/code/pre còn mở."""
+    s = "" if s is None else str(s)
+    if len(s) <= n:
+        return s
+    cut = s[:n]
+    while True:
+        amp = cut.rfind("&")
+        if amp != -1 and ";" not in cut[amp:] and len(cut) - amp <= 10:
+            cut = cut[:amp]
+        lt = cut.rfind("<")
+        if lt != -1 and ">" not in cut[lt:]:
+            cut = cut[:lt]
+        stack = []
+        for m in re.finditer(r"<(/?)([a-zA-Z]+)[^>]*>", cut):
+            closing, name = m.group(1), m.group(2).lower()
+            if not closing:
+                stack.append(name)
+            elif name in stack:
+                while stack and stack.pop() != name:
+                    pass
+        tail = "".join(f"</{t}>" for t in reversed(stack))
+        if len(cut) + len(tail) <= n or not cut:
+            return cut + tail
+        cut = cut[:-1]     # chưa đủ chỗ cho thẻ đóng: lùi thêm rồi xét lại ranh giới
+
+
 def edit(cid, mid, text, markup=None):
-    params = {"chat_id": cid, "message_id": mid, "text": text[:4096], "parse_mode": "HTML",
+    params = {"chat_id": cid, "message_id": mid, "text": safe_truncate_html(text, 4096), "parse_mode": "HTML",
               "link_preview_options": {"is_disabled": True}}
     if markup is not None:
         params["reply_markup"] = markup
-    return tg("editMessageText", **params)
+    res = tg("editMessageText", **params)
+    if res is None and _last_tg_error[0] and "parse entities" in _last_tg_error[0]:
+        params.pop("parse_mode")
+        params["text"] = html_to_plain_preserving_links(str(text))[:4096]
+        res = tg("editMessageText", **params)
+    return res
 
 
 
@@ -6268,6 +6398,15 @@ def claim_owner(user_id):
     return False
 
 
+def warn_open_owner_claim():
+    """Cảnh báo rõ khi bot chưa có chủ và không đặt TELEGRAM_OWNER_ID/ALLOWED_USERS: người lạ nhắn /start đầu tiên sẽ thành chủ."""
+    if STATE.get("owner") is None and _env_owner_id() is None and not IS_ACTIONS and not ALLOWED_USERS:
+        log.warning("CẢNH BÁO BẢO MẬT: chưa đặt TELEGRAM_OWNER_ID hoặc ALLOWED_USERS; người đầu tiên gõ /start "
+                    "trong chat riêng sẽ trở thành chủ bot. Hãy đặt TELEGRAM_OWNER_ID.")
+        return True
+    return False
+
+
 def allowed(user_id, claim=False):
     uid = str(user_id)
     with state_lock:
@@ -6368,13 +6507,9 @@ def _query_state_items(query: str, days: int = 45, limit: int = 10) -> list[dict
     for it in stored:
         if not isinstance(it, dict):
             continue
-        ts_val = it.get("ts") or it.get("stored") or 0
-        try:
-            ts_num = float(ts_val)
-        except (TypeError, ValueError):
-            ts_num = 0.0
-        if ts_num and ts_num < cutoff:
-            continue
+        ts_num = _item_ts_num(it)
+        if ts_num < cutoff:
+            continue      # ts rỗng/không đọc được cũng không được lọt hạn ngày
         title = str(it.get("title_vi") or it.get("title") or "")
         summary = str(it.get("summary") or "")
         blob = f"{title} {summary}".casefold()
@@ -6395,10 +6530,10 @@ def _answer_from_state_items(cmd: str, arg: str) -> str:
     hits = _query_state_items(arg, days=days, limit=12)
     if not hits:
         return f"Chưa tìm thấy tin nào trong {days} ngày gần đây liên quan tới «{html.escape(arg)}»."
-    ordered = sorted(hits, key=lambda x: float(x.get("ts") or x.get("stored") or 0))
+    ordered = sorted(hits, key=_item_ts_num)
     timeline_lines = ["<b>Các mốc tin liên quan:</b>"]
     for it in ordered[-6:]:
-        ts_num = float(it.get("ts") or it.get("stored") or 0)
+        ts_num = _item_ts_num(it)
         date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
         title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
         link = html.escape(str(it.get("real_link") or it.get("link") or ""))
@@ -6409,7 +6544,7 @@ def _answer_from_state_items(cmd: str, arg: str) -> str:
     if cmd != "/sukien" and ai_available():
         ctx_lines = []
         for idx, it in enumerate(hits, 1):
-            ts_num = float(it.get("ts") or it.get("stored") or 0)
+            ts_num = _item_ts_num(it)
             date_str = datetime.fromtimestamp(ts_num, VN_TZ).strftime("%d/%m/%Y") if ts_num else "?"
             title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
             summary = _untrusted(it.get("summary") or "", 220)
@@ -6424,8 +6559,8 @@ def _answer_from_state_items(cmd: str, arg: str) -> str:
         with urgent_ai():      # người dùng đang chờ: được ưu tiên AI trước vòng quét nền
             ans = str(gemini(prompt) or "").strip()
         if ans:
-            return f"{html.escape(ans)}\n\n{timeline_block}"[:3800]
-    return timeline_block[:3800]
+            return safe_truncate_html(f"{html.escape(ans)}\n\n{timeline_block}", 3800)
+    return safe_truncate_html(timeline_block, 3800)
 
 
 def handle_message(msg):
@@ -6520,12 +6655,12 @@ def handle_message(msg):
     elif cmd in ("/lich", "/imlang"):
         if cmd == "/lich":
             entries = forward_calendar.build_forward_lookahead(STATE, horizon_days=7)
-            send(cid, html.escape(forward_calendar.format_lookahead_text(entries, horizon_days=7))[:3800])
+            send(cid, safe_truncate_html(html.escape(forward_calendar.format_lookahead_text(entries, horizon_days=7)), 3800))
         else:
             with state_lock:
                 health_snap = {k: dict(v) for k, v in (STATE.get("health") or {}).items() if isinstance(v, dict)}
             alerts = silence_monitor.detect_silent_sources(health_snap, min_silence_hours=48.0)
-            send(cid, html.escape(silence_monitor.format_silence_report(alerts, min_silence_hours=48.0))[:3800])
+            send(cid, safe_truncate_html(html.escape(silence_monitor.format_silence_report(alerts, min_silence_hours=48.0)), 3800))
     elif cmd in ("/hoi", "/chuthe", "/canhbao", "/sukien", "/baocao", "/doichieu"):
         db_path = os.environ.get("NEWSBOT_INTELLIGENCE_DB", "").strip()
         arg = " ".join(text.split()[1:]).strip()
@@ -6550,7 +6685,7 @@ def handle_message(msg):
                             f"[{html.escape(a['level'])}] <b>{html.escape(a['title'])}</b>\n{html.escape(a['rationale'])}"
                             for a in alerts[:5]
                         )
-                        send(cid, msg_txt[:3800])
+                        send(cid, safe_truncate_html(msg_txt, 3800))
                 elif cmd == "/chuthe":
                     if not arg:
                         send(cid, "Cú pháp: /chuthe &lt;tên cơ quan/nhân vật/tổ chức&gt;")
@@ -6567,15 +6702,15 @@ def handle_message(msg):
                             ]
                             for rel in (prof["outgoing_relations"] + prof["incoming_relations"])[:5]:
                                 lines.append(f"• {html.escape(rel['predicate'])}: {html.escape(rel.get('target_name') or rel.get('source_name') or '')}")
-                            send(cid, "\n".join(lines)[:3800])
+                            send(cid, safe_truncate_html("\n".join(lines), 3800))
                 elif cmd == "/sukien":
                     if not arg:
                         send(cid, "Cú pháp: /sukien &lt;từ khóa sự kiện&gt;")
                     else:
                         import event_intelligence
                         rows = idb.conn.execute(
-                            "SELECT event_id, canonical_title, status FROM event WHERE lower(canonical_title) LIKE ? ORDER BY last_updated_at DESC LIMIT 3",
-                            (f"%{arg.lower()}%",),
+                            "SELECT event_id, canonical_title, status FROM event WHERE lower(canonical_title) LIKE ? ESCAPE '\\' ORDER BY last_updated_at DESC LIMIT 3",
+                            ("%" + arg.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
                         ).fetchall()
                         if not rows:
                             send(cid, f"Chưa ghi nhận sự kiện nào khớp «{html.escape(arg)}».")
@@ -6590,23 +6725,23 @@ def handle_message(msg):
                                         for u in tl["timeline"][-5:]
                                     )
                                     parts.append(f"<b>{html.escape(r['canonical_title'])}</b> ({html.escape(r['status'])})\n{html.escape(upd_lines)}")
-                            send(cid, "\n\n".join(parts)[:3800])
+                            send(cid, safe_truncate_html("\n\n".join(parts), 3800))
                 elif cmd == "/baocao":
                     asst = osint_assistant.OSINTAssistant(idb)
                     out = asst.answer_query("tình hình biên giới kinh tế ADB Campuchia Thái Lan", days=30)
                     st_counts = idb.stats()
                     header = f"<b>Báo cáo OSINT 30 ngày</b> (bài={st_counts['article']}, sự kiện={st_counts['event']}, claim={st_counts['claim']}, quan hệ={st_counts['relation']})\n\n"
-                    send(cid, (header + html.escape(out["answer"]))[:3800])
+                    send(cid, safe_truncate_html(header + html.escape(out["answer"]), 3800))
                 elif cmd == "/doichieu":
                     diff = narrative_diff.build_cross_side_diff(idb, query=arg, days=14)
-                    send(cid, html.escape(narrative_diff.format_narrative_diff(diff))[:3800])
+                    send(cid, safe_truncate_html(html.escape(narrative_diff.format_narrative_diff(diff)), 3800))
                 else:
                     if not arg:
                         send(cid, "Cú pháp: /hoi &lt;câu hỏi OSINT&gt;")
                     else:
                         asst = osint_assistant.OSINTAssistant(idb)
                         out = asst.answer_query(arg, days=30)
-                        send(cid, html.escape(out["answer"])[:3800])
+                        send(cid, safe_truncate_html(html.escape(out["answer"]), 3800))
         except Exception as exc:
             log.warning("OSINT command error: %s", type(exc).__name__)
             send(cid, "Không truy xuất được kho tri thức OSINT lúc này.")
@@ -6900,7 +7035,7 @@ _EVENT_ACTORS = {"cambodia": "kh", "cambodian": "kh", "cambodias": "kh", "china"
                  "thailand": "th", "thai": "th", "vietnam": "vn", "vietnamese": "vn", "laos": "la", "lao": "la",
                  "japan": "jp", "japanese": "jp", "russia": "ru", "russian": "ru", "india": "in", "indian": "in",
                  "france": "fr", "french": "fr", "singapore": "sg", "malaysia": "my", "indonesia": "id",
-                 "us": "us", "american": "us", "korea": "kr", "korean": "kr", "australia": "au"}
+                 "usa": "us", "american": "us", "korea": "kr", "korean": "kr", "australia": "au"}
 _EVENT_NOUNS = {"exercise": "exercise", "exercises": "exercise", "drill": "exercise", "drills": "exercise",
                 "wargames": "exercise", "maneuvers": "exercise", "manoeuvres": "exercise"}
 
@@ -6908,9 +7043,19 @@ _EVENT_NOUNS = {"exercise": "exercise", "exercises": "exercise", "drill": "exerc
 def event_key(title):
     """Khóa sự kiện chắc chắn: tập trận song phương, số liệu thương mại cùng kỳ hoặc cùng diễn biến biên giới."""
     text = str(title or "").lower().translate(str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789"))
-    words = re.findall(r"[a-z]+", text)
+    # "us" thường là đại từ: bên Mỹ là "U.S."/"United States", hoặc "US" viết hoa trong tiêu đề không in hoa toàn bộ.
+    actor_text = re.sub(r"\bu\.s\.a?\.?|\bunited states\b", " usa ", text)
+    words = re.findall(r"[a-z]+", actor_text)
     actors = {_EVENT_ACTORS[w] for w in words if w in _EVENT_ACTORS}
-    kinds = {_EVENT_NOUNS[w] for w in words if w in _EVENT_NOUNS}
+    if not str(title or "").isupper() and re.search(r"\bUS\b", str(title or "")):
+        actors.add("us")
+    noun_text = re.sub(r"\bexercises?\s+(?:[a-z]+\s+){0,2}(?:restraint|caution|patience|vigilance|prudence)\b", " ", text)
+    kinds = {_EVENT_NOUNS[w] for w in re.findall(r"[a-z]+", noun_text) if w in _EVENT_NOUNS}
+    # "exercise(s)" cũng là "thận trọng/kiềm chế" (exercise restraint): chỉ tính là tập trận khi đi cùng ngữ cảnh quân sự
+    if (kinds == {"exercise"} and not (set(words) & {"drill", "drills", "wargames", "maneuvers", "manoeuvres"})
+            and not (set(words) & {"joint", "military", "naval", "navy", "war", "combined", "troops", "forces", "army"}
+                     or re.search(r"live[- ]fire", text))):
+        kinds = set()
     if len(actors) >= 2 and kinds:
         return frozenset(actors), frozenset(kinds)
 
@@ -7235,7 +7380,10 @@ def apply_hot_filter(cs, c, entries, now):
     kept = []
     for it, tags in entries:
         info = _summary_cache.get(it["id"])
-        if info and info.get("hot", 0) < 4:
+        hot_val = info.get("hot") if isinstance(info, dict) and "hot" in info else None
+        if isinstance(hot_val, bool) or not isinstance(hot_val, (int, float)):
+            hot_val = None      # chưa chấm (hoặc giá trị lạ): không coi là "hot thấp" rồi ghi "sent" vĩnh viễn
+        if hot_val is not None and hot_val < 4:
             with state_lock:
                 cs["sent"][it["id"]] = now
             continue
@@ -7426,10 +7574,13 @@ def release_pending_queues(active, now):
     if not should_release_morning_queue(now):
         return
     for cid in active:
-        cs = chat_state(cid)
-        if cs.get("pending"):
-            guard = lambda group, _cid=cid: revalidate_dispatch(_cid, active[_cid], group, {}, time.time())
-            deliver_deferred(cid, cs, pending_entries(cs, now), now, dispatch_guard=guard)
+        try:
+            cs = chat_state(cid)
+            if cs.get("pending"):
+                guard = lambda group, _cid=cid: revalidate_dispatch(_cid, active[_cid], group, {}, time.time())
+                deliver_deferred(cid, cs, pending_entries(cs, now), now, dispatch_guard=guard)
+        except Exception:
+            log.exception("Xả hàng đợi sáng lỗi cho chat %s; chat khác vẫn chạy tiếp.", cid)
 
 
 def include_pending_chats_for_morning_release(plan, active, now):
@@ -7537,7 +7688,17 @@ def _ai_dedupe_morning_batch(cid, cs, entries, now):
 
 
 def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNING_QUEUE_MAX_SEND):
-    """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
+    """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi.
+    Mọi claim `_in_flight` đã lấy đều được trả lại khi có ngoại lệ giữa chừng (không kẹt tin)."""
+    claimed = []
+    try:
+        _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, claimed)
+    finally:
+        for it, _tags in claimed:
+            release_send_claim(cs, it)
+
+
+def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, claimed):
     if not entries:
         return
     fresh_entries = []
@@ -7601,9 +7762,14 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
         log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi hàng đợi buổi sáng vào chat cá nhân.", cid)
         _alert_missing_news_group()
         return
+    if _tg_chat_cooling(to):
+        log.warning("Chat %s: Telegram đang giới hạn tốc độ; giữ hàng đợi sáng sang vòng sau.", cid)
+        save_state()
+        return
     sendable = []
     for it, tags in entries:
         if claim_send(cs, it):
+            claimed.append((it, tags))
             sendable.append((it, tags))
         else:
             with state_lock:
@@ -7670,6 +7836,7 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
     night_part = [e for e in sendable if is_night_item(e[0])]
     day_part = [e for e in sendable if not is_night_item(e[0])]
     want_summary = bool(cs.get("summary", True))
+    halted = False      # Telegram giới hạn tốc độ (429 vượt trần): không gửi tiếp chat này trong vòng này
     for part, _is_night in ((night_part, True), (day_part, False)):
         # Mọi tin xả từ hàng đợi trong đợt 06:00 đều phải có ký hiệu 🌙.
         for _message, original_group in format_item_batch_groups_marked(
@@ -7684,7 +7851,7 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
                     release_send_claim(cs, it)
                 continue
             for message, chunk in messages:
-                if STOP.is_set():
+                if STOP.is_set() or halted:
                     for it, _tags in chunk:
                         release_send_claim(cs, it)
                     continue
@@ -7718,6 +7885,9 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
                         trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
                               chat=str(cid), tags=sorted(tags))
                     log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
+                    if rate_limited:
+                        _tg_note_rate_limit(to)
+                        halted = True
     save_state()
 
 
@@ -7765,6 +7935,10 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
                 translation_pending[item_id] = {
                     "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": queued_at
                 }
+    if _tg_chat_cooling(to):      # xét SAU khi ghi translation_pending: tin (vd vừa rời hàng ai_review) không bị mất
+        log.warning("Chat %s: Telegram đang giới hạn tốc độ; hoãn gửi sang vòng sau.", cid)
+        save_state()
+        return
     translated_ids = translate_titles([it for it, _tags in entries])
     with state_lock:
         for it, _tags in entries:
@@ -7830,6 +8004,10 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
                 log.warning("Bỏ tin sau %d lần gửi lỗi: %s", SEND_MAX_FAILS, _sk(str(it.get("title", "")))[:80])
             err_kind = "send_error_permanent" if perm else ("send_error_timeout" if timed_out else "send_error")
             trace("send", "error", err_kind, it, chat=str(cid), tags=sorted(tags))
+            if rate_limited:
+                _tg_note_rate_limit(to)
+                log.warning("Chat %s: Telegram giới hạn tốc độ; dừng gửi chat này trong vòng này.", cid)
+                break
             time.sleep(1.1)
             continue
         complete_send_claim(cs, it, now)
@@ -7864,10 +8042,16 @@ def run_cycle():
         return
     # Xả hàng đợi trước khi tải nguồn/AI để không bị trễ bởi một vòng quét dài.
     release_pending_queues(active, now)
-    ensure_expansions({kw for c in active.values() for kw in c["keywords"] + c["watch_topics"]})
+    try:
+        ensure_expansions({kw for c in active.values() for kw in c["keywords"] + c["watch_topics"]})
+    except Exception:
+        log.exception("Mở rộng từ khóa lỗi; bỏ qua để vòng quét vẫn chạy.")
     for c in active.values():
         if c.get("langs") and c["scope"].get("intl", True):
-            ensure_lang_translations(c["keywords"] + c["watch_topics"], c["langs"])
+            try:
+                ensure_lang_translations(c["keywords"] + c["watch_topics"], c["langs"])
+            except Exception:
+                log.exception("Dịch từ khóa lỗi; bỏ qua để vòng quét vẫn chạy.")
     urls = [u for c in active.values() for u in chat_urls(c)]
     t0 = time.time()
     fetched = fetch_many(urls)
@@ -7991,26 +8175,29 @@ def run_cycle():
     include_pending_chats_for_morning_release(plan, active, dispatch_now)
 
     for cid, lst in plan.items():
-        cs = chat_state(cid)
-        guard = lambda group, _cid=cid: revalidate_dispatch(_cid, active[_cid], group, fetched, time.time())
-        current, lst = guard(lst)
-        if current is None:
-            continue
-        active[cid] = current
-        lst = apply_hot_filter(cs, active[cid], lst, now)
-        if should_defer_to_morning(dispatch_now):
-            queued = queue_deferred_entries(cs, lst, dispatch_now)
-            if queued:
-                log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
-        else:
-            if should_release_morning_queue(dispatch_now) and cs.get("pending"):
-                pending = pending_entries(cs)
-                current, pending = guard(pending)
-                if current is not None:
-                    active[cid] = current
-                    deliver_deferred(cid, cs, pending, dispatch_now, dispatch_guard=guard)
-            if lst:
-                deliver(cid, cs, active[cid], lst, dispatch_now, dispatch_guard=guard)
+        try:
+            cs = chat_state(cid)
+            guard = lambda group, _cid=cid: revalidate_dispatch(_cid, active[_cid], group, fetched, time.time())
+            current, lst = guard(lst)
+            if current is None:
+                continue
+            active[cid] = current
+            lst = apply_hot_filter(cs, active[cid], lst, now)
+            if should_defer_to_morning(dispatch_now):
+                queued = queue_deferred_entries(cs, lst, dispatch_now)
+                if queued:
+                    log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
+            else:
+                if should_release_morning_queue(dispatch_now) and cs.get("pending"):
+                    pending = pending_entries(cs)
+                    current, pending = guard(pending)
+                    if current is not None:
+                        active[cid] = current
+                        deliver_deferred(cid, cs, pending, dispatch_now, dispatch_guard=guard)
+                if lst:
+                    deliver(cid, cs, active[cid], lst, dispatch_now, dispatch_guard=guard)
+        except Exception:
+            log.exception("Gửi tin lỗi cho chat %s; chat khác vẫn chạy tiếp.", cid)
     prune_state()
     save_state()
 
@@ -8051,10 +8238,10 @@ def heartbeat():
     target = _owner_target()
     if not target:
         return
-    with state_lock:
-        STATE["hb_day"] = tag
-        save_state()
-    send(target, f"{now.strftime('%H:%M')} Bot đã chạy, bình thường.", silent=True)
+    if send(target, f"{now.strftime('%H:%M')} Bot đã chạy, bình thường.", silent=True) is not None:
+        with state_lock:      # chỉ ghi mốc sau khi gửi được
+            STATE["hb_day"] = tag
+            save_state()
 
 
 def _day_stats():
@@ -8252,11 +8439,55 @@ def error_alert():
     target = _owner_target()
     if not target or time.time() - STATE.get("err_alert_at", 0) < 6 * 3600:
         return
-    with state_lock:
-        STATE["err_alert_at"] = time.time()
-        save_state()
-    send(target, "Bot đang gặp lỗi liên tục khi quét tin (có thể hết hạn mức Gemini hoặc nguồn bị chặn). "
-                 "Boss kiểm tra tab Actions của kho newsbot giúp.")
+    if send(target, "Bot đang gặp lỗi liên tục khi quét tin (có thể hết hạn mức Gemini hoặc nguồn bị chặn). "
+                    "Boss kiểm tra tab Actions của kho newsbot giúp.") is not None:
+        with state_lock:      # chỉ ghi mốc sau khi gửi được
+            STATE["err_alert_at"] = time.time()
+            save_state()
+
+
+def _briefing_item_for_chat(it, cid):
+    """Tin chỉ thuộc bản tin của chat đã nhận nó; tin cũ không ghi nơi nhận (không rõ) thì dùng chung."""
+    to = it.get("to")
+    if not isinstance(to, dict) or not to:
+        return True
+    return str(cid) in {str(k) for k in to}
+
+
+BRIEFING_RETRY_SEC = 30 * 60
+
+
+def _briefing_body(top_items):
+    body = ""
+    if ai_available():
+        lines_in = []
+        for idx, it in enumerate(top_items, 1):
+            cat = str(it.get("category") or "").strip()
+            cat_str = f"[{cat}] " if cat and cat != _CATEGORY_DEFAULT else ""
+            title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
+            summary = _untrusted(it.get("summary") or "", 180)
+            src = _untrusted(it.get("source") or "", 50)
+            lines_in.append(f"{idx}. {cat_str}({src}) {title}" + (f" — {summary}" if summary else ""))
+        prompt = (
+            "Bạn là biên tập viên tổng hợp bản tin cuối ngày lúc 16:00. "
+            "Từ danh sách tin nổi bật trong 24h qua dưới đây, hãy viết bản tổng hợp ngắn gọn bằng tiếng Việt "
+            "(3–5 gạch đầu dòng súc tích theo các nhóm chủ đề/xu hướng chính, chỉ dùng dữ kiện có trong danh sách, không tự bịa):\n\n"
+            + "\n".join(lines_in)
+        )
+        ans = str(gemini(prompt) or "").strip()
+        if ans:
+            body = html.escape(ans)
+    if not body:
+        fallback_lines = []
+        for it in top_items[:5]:
+            cat = str(it.get("category") or "").strip()
+            cat_str = f"[{html.escape(cat)}] " if cat and cat != _CATEGORY_DEFAULT else ""
+            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
+            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
+            line = f"• {cat_str}{title}" + (f"\n  {link}" if link else "")
+            fallback_lines.append(line)
+        body = "\n".join(fallback_lines)
+    return body
 
 
 def daily_briefing(now=None):
@@ -8292,39 +8523,25 @@ def daily_briefing(now=None):
     if not recent:
         return False
     recent.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    top_items = [row[2] for row in recent[:18]]
-    body = ""
-    if ai_available():
-        lines_in = []
-        for idx, it in enumerate(top_items, 1):
-            cat = str(it.get("category") or "").strip()
-            cat_str = f"[{cat}] " if cat and cat != _CATEGORY_DEFAULT else ""
-            title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
-            summary = _untrusted(it.get("summary") or "", 180)
-            src = _untrusted(it.get("source") or "", 50)
-            lines_in.append(f"{idx}. {cat_str}({src}) {title}" + (f" — {summary}" if summary else ""))
-        prompt = (
-            "Bạn là biên tập viên tổng hợp bản tin cuối ngày lúc 16:00. "
-            "Từ danh sách tin nổi bật trong 24h qua dưới đây, hãy viết bản tổng hợp ngắn gọn bằng tiếng Việt "
-            "(3–5 gạch đầu dòng súc tích theo các nhóm chủ đề/xu hướng chính, chỉ dùng dữ kiện có trong danh sách, không tự bịa):\n\n"
-            + "\n".join(lines_in)
-        )
-        ans = str(gemini(prompt) or "").strip()
-        if ans:
-            body = html.escape(ans)
-    if not body:
-        fallback_lines = []
-        for it in top_items[:5]:
-            cat = str(it.get("category") or "").strip()
-            cat_str = f"[{html.escape(cat)}] " if cat and cat != _CATEGORY_DEFAULT else ""
-            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
-            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
-            line = f"• {cat_str}{title}" + (f"\n  {link}" if link else "")
-            fallback_lines.append(line)
-        body = "\n".join(fallback_lines)
-    msg_text = f"📋 <b>TỔNG HỢP TIN NỔI BẬT TRONG NGÀY ({now:%d/%m/%Y} – 16:00)</b>\n\n{body}"[:3800]
+    now_try = now_ts
+    last_try = STATE.get("briefing_try_at")
+    if isinstance(last_try, (int, float)) and not isinstance(last_try, bool) and 0 <= now_try - float(last_try) < BRIEFING_RETRY_SEC:
+        return False      # vừa thử gần đây (mọi chat gửi lỗi): không gọi AI lại mỗi phút
+    with state_lock:
+        STATE["briefing_try_at"] = now_try
+    bodies = {}
     sent_any = False
     for cid in active_chats:
+        mine = [row for row in recent if _briefing_item_for_chat(row[2], cid)]
+        if not mine:
+            continue
+        top_items = [row[2] for row in mine[:18]]
+        key = tuple(str(it.get("id")) for it in top_items)
+        if key not in bodies:
+            bodies[key] = _briefing_body(top_items)
+        body = bodies[key]
+        msg_text = f"📋 <b>TỔNG HỢP TIN NỔI BẬT TRONG NGÀY ({now:%d/%m/%Y} – 16:00)</b>\n\n{body}"
+        msg_text = safe_truncate_html(msg_text, 3800)
         if send(cid, msg_text) is not None:
             sent_any = True
     if sent_any:
@@ -8399,6 +8616,7 @@ def _run_aux_job(job):
 def worker():
     fails = 0
     while not STOP.is_set():
+        WAKE.clear()      # xóa trước chu kỳ: tín hiệu đặt trong lúc đang chạy sẽ làm chu kỳ kế tiếp bắt đầu ngay
         for job in (heartbeat, health_report, daily_briefing):
             _run_aux_job(job)
         try:
@@ -8416,8 +8634,9 @@ def worker():
                     error_alert()
                 except Exception:
                     log.exception("Không gửi được báo lỗi")
+        if STOP.is_set():
+            break
         WAKE.wait(CHECK_INTERVAL)
-        WAKE.clear()
 
 
 def stop_worker(thread, timeout=120):
@@ -8521,6 +8740,7 @@ def main():
     # TỰ ĐỘNG: bảo đảm bộ chủ đề Campuchia luôn được bật, kể cả khi chat đã có từ khóa riêng.
     # Không ghi đè trạng thái tạm dừng /tat.
     ensure_cambodia_preset()
+    warn_open_owner_claim()
     if not RUN_MINUTES:
         # báo bot đã chạy (tối đa 1 lần / 6 giờ cho đỡ phiền) + nhắc nếu đang tạm dừng / chưa theo dõi gì
         for cid in list(STATE["chats"]):
@@ -8529,7 +8749,8 @@ def main():
                 continue
             note = None
             if c["paused"]:
-                note = "Bot đang tắt. Gõ /bat để mở lại."
+                if time.time() - c.get("last_notice", 0) > 6 * 3600:
+                    note = "Bot đang tắt. Gõ /bat để mở lại."
             elif not c["topics"] and not c["keywords"] or time.time() - c.get("last_notice", 0) > 6 * 3600:
                 note = None
             if note:
