@@ -5031,6 +5031,15 @@ def pre_decide(tag, it):
     return None
 
 
+def _fallback_boss_keep_signal(title):
+    """Hai mẫu hẹp Boss chốt giữ 17/12, chỉ xét tiêu đề: bộ trưởng thúc sửa đền Preah Vihear;
+    báo Thái nói xuất khẩu bị Campuchia giành thị phần."""
+    t = unicodedata.normalize("NFKC", str(title or ""))
+    temple = all(w in t for w in ("រដ្ឋមន្ត្រី", "ជួសជុល", "ប្រាសាទព្រះវិហារ"))
+    rival = all(w in t for w in ("ส่งออก", "กัมพูชาแย่ง"))
+    return temple or rival
+
+
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
     if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
@@ -5048,6 +5057,8 @@ def fallback_ok(it):
     source = str(it.get("source", "")).lower()
     if "ផលិតផលទេសចរណ៍" in title:   # quảng bá sản phẩm du lịch (Boss 08/12: loại), kể cả khi có chức danh Bộ trưởng
         return False
+    if _fallback_boss_keep_signal(title):
+        return True
     # Không coi câu phủ định liên hệ (ví dụ "unrelated to Cambodia") là tín hiệu liên quan.
     cambodia_signal_text = re.sub(
         r"\b(?:unrelated to|not related to|no link to|without (?:any )?link to|not involving)\s+(?:the )?cambodia\b",
