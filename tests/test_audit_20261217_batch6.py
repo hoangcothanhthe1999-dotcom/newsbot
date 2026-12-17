@@ -504,14 +504,22 @@ def test_06_groq_refuses_too_many_chunks_before_any_request(tmp_path, monkeypatc
 # --- 7. danh sách đường dẫn cấm dùng chung ----------------------------------------------------------
 
 @pytest.mark.parametrize("path", [
-    "golden/event_update_golden_16.jsonl", "golden/golden_holdout.jsonl", "data/holdout_x.jsonl",
-    "a/secrets/k.txt", ".env.local", "x/credentials.json", "golden.jsonl",
+    "golden/golden_holdout.jsonl", "data/holdout_x.jsonl", "a/secrets/k.txt", ".env.local", "x/credentials.json",
 ])
-def test_07_all_three_gates_block_the_same_paths(path):
+def test_07_all_three_gates_block_holdout_and_secrets(path):
     diff = f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n"
     assert openrouter_review.has_forbidden_paths(diff)
     assert groq_review.has_forbidden_paths(diff)
     assert diff_safety_check.find_diff_safety_violations(diff)
+
+
+@pytest.mark.parametrize("path", ["golden/event_update_golden_16.jsonl", "golden/golden_set.jsonl"])
+def test_07_golden_is_kept_from_ai_reviewers_but_allowed_in_ci(path):
+    """Chủ repo chốt 17/12: PR thêm tin chấm vào golden/ không được làm đỏ CI; chỉ chặn holdout."""
+    diff = f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n"
+    assert openrouter_review.has_forbidden_paths(diff)
+    assert groq_review.has_forbidden_paths(diff)
+    assert diff_safety_check.find_diff_safety_violations(diff) == []
 
 
 @pytest.mark.parametrize("path", ["bot.py", "tests/test_golden_set.py", "docs/notes.md"])
@@ -751,3 +759,8 @@ def test_19_gitignore_covers(path):
 def test_19_env_example_stays_tracked():
     proc = subprocess.run(["git", "check-ignore", "--no-index", "-q", ".env.example"], cwd=ROOT, check=False)
     assert proc.returncode == 1
+
+
+@pytest.mark.parametrize("name", ["requirements.txt", "constraints.txt", "run_windows.bat"])
+def test_17_unused_openpyxl_is_removed(name):
+    assert "openpyxl" not in _read(name)

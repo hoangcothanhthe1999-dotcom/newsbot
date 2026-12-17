@@ -203,7 +203,7 @@ def diff_changed_paths(diff: str) -> list[str]:
 
 
 def is_forbidden_review_path(raw_path: str) -> bool:
-    """Danh sách đường dẫn cấm dùng chung cho Groq, OpenRouter/Cloudflare và cổng diff_safety_check."""
+    """Danh sách đường dẫn cấm dùng chung cho Groq và OpenRouter/Cloudflare. Cổng CI diff_safety_check chỉ chặn holdout, không chặn cả golden/."""
     path = PurePosixPath(raw_path)
     parts = {part.lower() for part in path.parts}
     name = path.name.lower()

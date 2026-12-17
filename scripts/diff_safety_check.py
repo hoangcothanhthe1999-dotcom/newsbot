@@ -33,8 +33,6 @@ def find_diff_safety_violations(diff: str) -> list[str]:
             violations.append(f"protected_path:{raw_path}")
         elif name in {"secrets.json", "credentials.json"} or name.startswith(".env") or name.endswith((".secret", ".secrets")):
             violations.append(f"secret_file:{raw_path}")
-        elif build_review_diff.is_forbidden_review_path(raw_path):
-            violations.append(f"protected_path:{raw_path}")
     if openrouter_review.contains_secret(diff):
         violations.append("secret_pattern_detected")
     return sorted(set(violations))

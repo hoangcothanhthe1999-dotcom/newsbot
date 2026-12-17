@@ -14,7 +14,7 @@ if exist .venv\Scripts\python.exe (
   )
 )
 if exist .venv\Scripts\python.exe (
-  .venv\Scripts\python.exe -c "import requests, feedparser, trafilatura, openpyxl, telethon, pypdf, googlenewsdecoder" >nul 2>nul || (
+  .venv\Scripts\python.exe -c "import requests, feedparser, trafilatura, telethon, pypdf, googlenewsdecoder" >nul 2>nul || (
     echo Dang cai them thu vien moi, vui long doi...
     .venv\Scripts\python -m pip install -q -r requirements.txt -c constraints.txt
   )
