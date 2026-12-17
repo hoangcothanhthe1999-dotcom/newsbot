@@ -245,9 +245,11 @@ def _mk(status, text):
 
 
 def test_403_does_not_count_as_key_error(bot, monkeypatch):
+    """403 của riêng một model không kết tội khóa (mọi model đều 403: xem test xoay khóa ở cuối tệp)."""
     monkeypatch.setattr(bot, "model_candidates", lambda: ["m1", "m2"])
     monkeypatch.setattr(bot, "discover_models", lambda api_key=None: [])
-    monkeypatch.setattr(bot.requests, "post", lambda *a, **k: _mk(403, "PERMISSION_DENIED model access"))
+    monkeypatch.setattr(bot.requests, "post", lambda url, **k: _mk(403, "PERMISSION_DENIED model access") if "m1" in url
+                        else _mk(400, "bad request"))
     _text, status, _cd = bot._gemini_call_with_key("p", "A" * 40, time.time() + 60)
     assert status == "other"
 
@@ -476,3 +478,52 @@ def test_warn_open_owner_claim(bot, monkeypatch, caplog):
     assert bot.warn_open_owner_claim() is True
     bot.STATE["owner"] = "111"
     assert bot.warn_open_owner_claim() is False
+
+
+# ---------------------------------------------------------------- bổ sung khi soát trước merge
+def test_event_key_keeps_us_written_in_capitals(bot):
+    us_drill = "Why Cambodia is reviving US military drills despite close China ties"
+    golden_dragon = "Cambodia, China conclude Golden Dragon military exercise, reaffirm defence ties"
+    assert not bot.same_event_rule(us_drill, golden_dragon)      # mất "US" thì bị coi là trùng và bỏ tin
+    assert bot.same_event_rule("Cambodia and US launch joint military exercise Angkor Sentinel",
+                               "US, Cambodia begin Angkor Sentinel joint drills")
+    assert bot.event_key("Cambodia tells China: join us in military exercise") == (
+        frozenset({"kh", "cn"}), frozenset({"exercise"}))
+
+
+def test_event_key_restraint_and_troop_exercises(bot):
+    assert bot.event_key("Thai military urged to exercise maximum restraint with Cambodia") is None
+    assert bot.event_key("US State Department warns travelers to exercise caution in Cambodia") is None
+    assert bot.event_key("Chinese troops arrive in Cambodia for exercise Golden Dragon-2026") is not None
+
+
+def test_key_denied_on_every_model_rotates_to_next_key(bot, monkeypatch):
+    monkeypatch.setattr(bot, "_gemini_keys", lambda: ["K1", "K2"])
+    monkeypatch.setattr(bot, "_gem_key_cool", {})
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-a", "gemini-b"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+
+    def post(_url, headers=None, **_k):
+        if headers["x-goog-api-key"] == "K1":
+            return _Resp({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "key reported as leaked"}}, 403)
+        return _Resp({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+
+    monkeypatch.setattr(bot.requests, "post", post)
+    assert bot._gemini_call("p") == "ok"
+    assert bot._gem_key_cool["K1"] > time.time() + 3000
+
+
+def test_model_specific_403_still_uses_the_next_model(bot, monkeypatch):
+    monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-a", "gemini-b"])
+    monkeypatch.setitem(bot._models, "discovered", True)
+    ok = _Resp({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+    monkeypatch.setattr(bot.requests, "post", lambda url, **_k: _Resp("denied", 403) if "gemini-a" in url else ok)
+    text, status, _cd = bot._gemini_call_with_key("p", "A" * 40, time.time() + 60)
+    assert (text, status) == ("ok", "ok")
+
+
+def test_cooling_chat_keeps_new_items_for_the_next_cycle(bot):
+    cs = bot.chat_state("7")
+    bot._tg_chat_cooldown[str(bot.news_target("7"))] = time.time() + 600
+    bot.deliver("7", cs, {"summary": False}, [(_item("c1"), {"t"})], time.time())
+    assert "c1" in cs["translation_pending"] and "c1" not in cs.get("sent", {})

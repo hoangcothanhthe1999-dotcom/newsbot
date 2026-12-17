@@ -4333,6 +4333,7 @@ GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần gi
 
 def _gemini_call_with_key(prompt, api_key, deadline):
     key_errors = 0
+    denied = dead = 0     # số model trả 403 / đã ngừng (404)
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
     tried = set()
@@ -4384,6 +4385,7 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 continue
             if r.status_code == 404:
                 # model đã bị Google ngừng -> nhớ lại để không gọi nữa, dùng model Google gợi ý
+                dead += 1
                 _models["dead"].add(model)
                 if _models["good"] == model:
                     _models["good"] = None
@@ -4400,12 +4402,15 @@ def _gemini_call_with_key(prompt, api_key, deadline):
             body_low = r.text.lower()
             if r.status_code == 401 or "api key not valid" in body_low or "api_key_invalid" in body_low:
                 key_errors += 1      # chỉ khóa sai thật mới làm khóa nghỉ; 403 theo model thì thử model kế
+            elif r.status_code == 403:
+                denied += 1
             break  # 400/403 -> thử model khác
         if rate_limited or key_errors or len(tried) >= 6:
             break
     if rate_limited:
         return None, "rate_limited", last_cooldown
-    if key_errors:
+    if key_errors or (denied and denied + dead == len(tried)):
+        # mọi model còn sống đều 403 (khóa bị khóa/lộ/tắt API): phải xoay sang khóa kế như khóa sai
         return None, "key_error", 3600.0
     return None, "other", 0.0
 
@@ -7038,14 +7043,17 @@ _EVENT_NOUNS = {"exercise": "exercise", "exercises": "exercise", "drill": "exerc
 def event_key(title):
     """Khóa sự kiện chắc chắn: tập trận song phương, số liệu thương mại cùng kỳ hoặc cùng diễn biến biên giới."""
     text = str(title or "").lower().translate(str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789"))
-    # "us" là đại từ: chỉ "U.S."/"United States" mới là bên Mỹ.
+    # "us" thường là đại từ: bên Mỹ là "U.S."/"United States", hoặc "US" viết hoa trong tiêu đề không in hoa toàn bộ.
     actor_text = re.sub(r"\bu\.s\.a?\.?|\bunited states\b", " usa ", text)
     words = re.findall(r"[a-z]+", actor_text)
     actors = {_EVENT_ACTORS[w] for w in words if w in _EVENT_ACTORS}
-    kinds = {_EVENT_NOUNS[w] for w in words if w in _EVENT_NOUNS}
+    if not str(title or "").isupper() and re.search(r"\bUS\b", str(title or "")):
+        actors.add("us")
+    noun_text = re.sub(r"\bexercises?\s+(?:[a-z]+\s+){0,2}(?:restraint|caution|patience|vigilance|prudence)\b", " ", text)
+    kinds = {_EVENT_NOUNS[w] for w in re.findall(r"[a-z]+", noun_text) if w in _EVENT_NOUNS}
     # "exercise(s)" cũng là "thận trọng/kiềm chế" (exercise restraint): chỉ tính là tập trận khi đi cùng ngữ cảnh quân sự
     if (kinds == {"exercise"} and not (set(words) & {"drill", "drills", "wargames", "maneuvers", "manoeuvres"})
-            and not (set(words) & {"joint", "military", "naval", "navy", "war", "combined"}
+            and not (set(words) & {"joint", "military", "naval", "navy", "war", "combined", "troops", "forces", "army"}
                      or re.search(r"live[- ]fire", text))):
         kinds = set()
     if len(actors) >= 2 and kinds:
@@ -7915,9 +7923,6 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi tin vào chat cá nhân.", cid)
         _alert_missing_news_group()
         return
-    if _tg_chat_cooling(to):
-        log.warning("Chat %s: Telegram đang giới hạn tốc độ; hoãn gửi sang vòng sau.", cid)
-        return
     if NEWS_CHAT_ID:
         log.info("Chat %s: nơi nhận tin = %s", cid, "nhóm" if to != cid else "chat riêng")
     with state_lock:
@@ -7930,6 +7935,10 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
                 translation_pending[item_id] = {
                     "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": queued_at
                 }
+    if _tg_chat_cooling(to):      # xét SAU khi ghi translation_pending: tin (vd vừa rời hàng ai_review) không bị mất
+        log.warning("Chat %s: Telegram đang giới hạn tốc độ; hoãn gửi sang vòng sau.", cid)
+        save_state()
+        return
     translated_ids = translate_titles([it for it, _tags in entries])
     with state_lock:
         for it, _tags in entries:
