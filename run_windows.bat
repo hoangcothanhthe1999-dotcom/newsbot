@@ -4,6 +4,7 @@ cd /d "%~dp0"
 title 3X - San tin nong - dang chay (dong cua so nay de tat bot)
 set PYTHONUTF8=1
 where python >nul 2>nul || (echo Chua cai Python. Tai tai https://www.python.org/downloads/ va tick "Add python.exe to PATH". & pause & exit /b)
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul || (echo Bot can Python 3.11 tro len. Cai ban moi tai https://www.python.org/downloads/ & pause & exit /b)
 
 rem Kiem tra moi truong da cai du thu vien chua (tu sua neu thu muc bi di chuyen / cai loi)
 if exist .venv\Scripts\python.exe (
@@ -13,16 +14,16 @@ if exist .venv\Scripts\python.exe (
   )
 )
 if exist .venv\Scripts\python.exe (
-  .venv\Scripts\python.exe -c "import requests, feedparser, trafilatura, openpyxl, telethon" >nul 2>nul || (
+  .venv\Scripts\python.exe -c "import requests, feedparser, trafilatura, telethon, pypdf, googlenewsdecoder" >nul 2>nul || (
     echo Dang cai them thu vien moi, vui long doi...
-    .venv\Scripts\python -m pip install -q -r requirements.txt
+    .venv\Scripts\python -m pip install -q -r requirements.txt -c constraints.txt
   )
 )
 if not exist .venv\Scripts\python.exe (
   echo Dang cai dat lan dau, vui long doi 1-2 phut...
   python -m venv .venv
   .venv\Scripts\python -m pip install -q --upgrade pip
-  .venv\Scripts\python -m pip install -q -r requirements.txt || (echo Cai thu vien that bai - kiem tra mang Internet. & pause & exit /b)
+  .venv\Scripts\python -m pip install -q -r requirements.txt -c constraints.txt || (echo Cai thu vien that bai - kiem tra mang Internet. & pause & exit /b)
 )
 
 if not exist .env (

@@ -39,6 +39,7 @@ def evaluate_early_warnings(
     w14d = ts_now - 14 * 86400.0
 
     alerts: list[dict[str, Any]] = []
+    day_key = int((ts_now + 7 * 3600) // 86400)   # ngày theo giờ Campuchia (UTC+7)
     with db._lock:
         recent_articles = [
             dict(r)
@@ -92,18 +93,24 @@ def evaluate_early_warnings(
     official_groups = sorted({str(a["independence_group"]) for a in official_48h})
 
     # Detector 3: Contradictions / Actor stance shifts / Economic drift
-    contradictions = strategic_intelligence.detect_contradictions(db)
+    contradictions = strategic_intelligence.detect_contradictions(db, since=w14d, now=ts_now)
     escalated_events = [e for e in recent_events if e.get("status") in ("escalated", "disputed")]
 
     econ_shifts = []
-    by_econ: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    by_econ: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
     for er in econ_rows:
-        by_econ.setdefault((er["agency"], er["indicator"], er["period_type"]), []).append(er)
-    for (agency, ind, _ptype), rows in by_econ.items():
+        if er["indicator"] == "macro_general":   # gộp nhiều đại lượng khác nhau, % không so được
+            continue
+        by_econ.setdefault((er["agency"], er["indicator"], er["period_type"], er["data_period"]), []).append(er)
+    for (agency, ind, _ptype, _period), rows in by_econ.items():
         if len(rows) >= 2:
-            m1 = json.loads(rows[-2]["metrics_json"] or "{}")
-            m2 = json.loads(rows[-1]["metrics_json"] or "{}")
-            if "pct_value" in m1 and "pct_value" in m2 and abs(m2["pct_value"] - m1["pct_value"]) >= 0.5:
+            try:
+                m1 = json.loads(rows[-2]["metrics_json"] or "{}")
+                m2 = json.loads(rows[-1]["metrics_json"] or "{}")
+                moved = abs(float(m2["pct_value"]) - float(m1["pct_value"])) >= 0.5
+            except (ValueError, TypeError, KeyError):
+                continue
+            if moved:
                 econ_shifts.append((agency, ind, m1["pct_value"], m2["pct_value"], rows[-1].get("article_id")))
 
     # Detector 4: Cross-event convergence (linked events or multiple concurrent border events)
@@ -142,7 +149,7 @@ def evaluate_early_warnings(
         level = _level_from_score(score, has_escalation_or_conflict=bool(escalated_events or contradictions))
         conf = round(min(0.95, 0.40 + 0.10 * len(signals) + 0.05 * len(unique_ev)), 2)
         alert = {
-            "alert_id": stable_id("ew", level, *signals[:2]),
+            "alert_id": stable_id("ew", "border_security" if border_24h else "strategic", day_key),
             "level": level,
             "title": "Cảnh báo biến động an ninh – đối ngoại khu vực" if border_24h or escalated_events else "Cảnh báo biến động tổng hợp",
             "topic": "border_security" if border_24h else "strategic",
@@ -159,7 +166,7 @@ def evaluate_early_warnings(
         sig_econ = [f"{ag} {ind}: điều chỉnh từ {v1}% sang {v2}%" for ag, ind, v1, v2, _ in econ_shifts]
         econ_level = "Quan trọng" if len(econ_shifts) >= 2 else "Chú ý"
         alerts.append({
-            "alert_id": stable_id("ew_econ", *sig_econ[:2]),
+            "alert_id": stable_id("ew_econ", "economic", day_key),
             "level": econ_level,
             "title": "Biến động dự báo / chỉ số kinh tế Campuchia",
             "topic": "economic",
@@ -175,11 +182,15 @@ def evaluate_early_warnings(
             for al in alerts:
                 db.conn.execute(
                     """
-                    INSERT OR REPLACE INTO early_warning_alert(
+                    INSERT INTO early_warning_alert(
                         alert_id, level, title, topic, signals_json, evidence_ids_json,
                         confidence, rationale, created_at, resolved_at
                     )
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    ON CONFLICT(alert_id) DO UPDATE SET
+                        level = excluded.level, title = excluded.title, signals_json = excluded.signals_json,
+                        evidence_ids_json = excluded.evidence_ids_json, confidence = excluded.confidence,
+                        rationale = excluded.rationale
                     """,
                     (
                         al["alert_id"], al["level"], al["title"], al["topic"],

@@ -3,13 +3,6 @@ name: NewsBot staging Telegram E2E (manual)
 on:
   workflow_dispatch:
     inputs:
-      staging_ref:
-        description: "Only the approved NewsBot staging branch"
-        required: true
-        type: choice
-        options:
-          - fix/newsbot-resilience-final-ci-20261211
-        default: fix/newsbot-resilience-final-ci-20261211
       expected_bot_username:
         description: "Exact Telegram username of the dedicated staging bot (without @)"
         required: true
@@ -35,19 +28,12 @@ jobs:
   telegram-staging-e2e:
     if: >-
       github.ref == 'refs/heads/main' &&
-      inputs.confirm_staging_only == true &&
-      inputs.staging_ref == 'fix/newsbot-resilience-final-ci-20261211'
+      inputs.confirm_staging_only == true
     runs-on: ubuntu-latest
     timeout-minutes: 4
     environment:
       name: newsbot-staging
     steps:
-      - name: Checkout the exact staging branch
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          ref: fix/newsbot-resilience-final-ci-20261211
-          persist-credentials: false
-
       - name: Verify staging identity and send one test message
         env:
           STAGING_TELEGRAM_BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}

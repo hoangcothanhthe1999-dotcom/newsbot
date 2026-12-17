@@ -196,11 +196,14 @@ def main(argv):
     else:
         day = args[0] if args else datetime.now(timezone.utc).astimezone(VN).strftime("%Y-%m-%d")
         logs = []
-        for rid in list_window_run_ids(day):
+        ids = list(list_window_run_ids(day))
+        for rid in ids:
             try:
                 logs.append(check_run.get_log(rid))
             except Exception:
                 pass
+        if logs and len(logs) < len(ids):
+            print(f"Cảnh báo: không tải được log của {len(ids) - len(logs)}/{len(ids)} phiên; bảng dưới đây thiếu dữ liệu.")
         if not logs:
             print("Không lấy được log run nào trong cửa sổ (gh chưa đăng nhập, hết quyền hoặc không có run).")
             return 1

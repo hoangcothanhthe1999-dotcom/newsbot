@@ -21,7 +21,7 @@ from event_store_a1_schema import (
     ASSESSMENT_INPUT_TYPES,
     ATTRIBUTE_NAMES,
 )
-from event_store_ledger import DecisionIdentity, canonical_json
+from event_store_ledger import DecisionIdentity, canonical_json, utc_timestamp
 from event_store_projection import Projector
 from event_store_write import ScopedWriteCapability
 
@@ -54,6 +54,11 @@ def _parse_time(value: str, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must be timezone-aware")
     return parsed
+
+
+def _id_part(value: str) -> str:
+    """Escape ':' (and the escape character) so joined ids cannot collide; ids without either are unchanged."""
+    return str(value).replace("%", "%25").replace(":", "%3A")
 
 
 class A1Ledger:
@@ -90,7 +95,7 @@ class A1Ledger:
         for name, value in (("identity_id", identity_id), ("article_id", article_id), ("identity_value", identity_value),
                             ("normalization_version", normalization_version)):
             self._text(value, name)
-        _parse_time(observed_at, "observed_at")
+        observed_at = utc_timestamp(observed_at, "observed_at")
         self.db.execute(
             "INSERT INTO article_identity(identity_id,article_id,identity_type,identity_value,normalization_version,observed_at,ledger_seq) "
             "VALUES (?,?,?,?,?,?,?)",
@@ -115,8 +120,8 @@ class A1Ledger:
                 raise ValueError(f"unknown identity fields: {sorted(unknown)}")
             for name in ("identity_id", "identity_type", "identity_value", "normalization_version"):
                 self._text(identity.get(name), name)
-            _parse_time(identity.get("observed_at"), "observed_at")  # type: ignore[arg-type]
-            rows.append(identity)
+            observed = utc_timestamp(identity.get("observed_at"), "observed_at")  # type: ignore[arg-type]
+            rows.append({**identity, "observed_at": observed})
         if len({r["identity_id"] for r in rows}) != len(rows):
             raise ValueError("identity_id values must be unique within one article")
         if self.db.owns_batch:
@@ -133,7 +138,7 @@ class A1Ledger:
         self._text(candidate_record_id, "candidate_record_id")
         if score is not None and (isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score)):
             raise ValueError("score must be a finite number or None (a score is not a probability)")
-        _parse_time(created_at, "created_at")
+        created_at = utc_timestamp(created_at, "created_at")
         self.db.execute(
             "INSERT INTO event_candidate_decision(candidate_record_id,input_article_id,candidate_event_id,retrieval_method,"
             "retrieval_version,matching_dimensions_json,score,rationale,created_at,ledger_seq) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -145,7 +150,7 @@ class A1Ledger:
     def link_claim_evidence(self, *, link_id: str, claim_id: str, evidence_id: str, created_at: str, linker_version: str) -> None:
         """Stable association only; stance and validity are decided separately."""
         self._text(link_id, "link_id")
-        _parse_time(created_at, "created_at")
+        created_at = utc_timestamp(created_at, "created_at")
         self.db.execute(
             "INSERT INTO claim_evidence_link(link_id,claim_id,evidence_id,created_at,linker_version,ledger_seq) VALUES (?,?,?,?,?,?)",
             (link_id, claim_id, evidence_id, created_at, linker_version, self.db.ledger_seq),
@@ -161,7 +166,7 @@ class A1Ledger:
             raise ValueError("an assessment needs at least one exact input")
         if len(set(inputs)) != len(inputs):
             raise ValueError("assessment inputs must be unique")
-        _parse_time(assessed_at, "assessed_at")
+        assessed_at = utc_timestamp(assessed_at, "assessed_at")
         seq = self.db.ledger_seq
         self.db.execute(
             "INSERT INTO assessment(assessment_id,event_id,summary_of_known_facts,uncertainties_json,conflicts_json,"
@@ -174,7 +179,7 @@ class A1Ledger:
                 raise ValueError(f"unsupported assessment input type: {input_type}")
             self.db.execute(
                 "INSERT INTO assessment_input(input_id,assessment_id,input_type,input_ref_id,ledger_seq) VALUES (?,?,?,?,?)",
-                (f"AIN:{assessment_id}:{input_type}:{ref_id}", assessment_id, input_type, ref_id, seq),
+                (f"AIN:{_id_part(assessment_id)}:{input_type}:{_id_part(ref_id)}", assessment_id, input_type, ref_id, seq),
             )
 
     # -- decisions (§4) ----------------------------------------------------------------------
@@ -227,6 +232,11 @@ class A1Ledger:
             if set(domain) - set(fields) - {"source_operation_id", "valid_from", "valid_to", "exception_reason",
                                              "lineage_parent_evidence_id"}:
                 raise ValueError(f"missing {table} fields: {sorted(set(domain) - set(fields))}")
+            if table == "entity_alias_decision":
+                for name in ("valid_from", "valid_to"):
+                    value = values[name]
+                    if value is not None:
+                        values[name] = utc_timestamp(value, name)
             self._validate(table, values, projector, decided_at)
 
         self.db.record_decision(DecisionIdentity(

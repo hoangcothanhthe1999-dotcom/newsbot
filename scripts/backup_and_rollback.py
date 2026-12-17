@@ -143,6 +143,31 @@ def verify_backup(backup_dir: str | Path) -> dict[str, Any]:
     return {"ok": True, "verified_kinds": sorted(artifacts), "created_at": manifest.get("created_at")}
 
 
+def _pre_rollback_path(dest: Path, fixed: Path) -> Path:
+    """Giữ chỗ (O_EXCL) một tên chưa dùng cho bản pre-rollback; không bao giờ ghi đè bản của lần trước."""
+    candidate = fixed
+    while True:
+        try:
+            os.close(os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            return candidate
+        except FileExistsError:
+            candidate = fixed.with_name(f"{fixed.name}.{time.time_ns()}-{_sha256_file(dest)[:12]}")
+
+
+def _release_sqlite_target(dest_db: Path) -> None:
+    """Từ chối nếu kết nối khác còn mở DB (WAL) hoặc đang giữ khoá; checkpoint WAL cũ rồi gỡ -wal/-shm."""
+    conn = sqlite3.connect(str(dest_db), timeout=0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+        conn.execute("BEGIN EXCLUSIVE")
+        conn.execute("ROLLBACK")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.OperationalError as exc:
+        raise RuntimeError(f"Target DB is in use by another connection; stop the bot first: {dest_db}") from exc
+    finally:
+        conn.close()
+
+
 def restore_backup(
     backup_dir: str | Path,
     *,
@@ -160,7 +185,7 @@ def restore_backup(
         dest = Path(state_dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
-            shutil.copy2(dest, dest.with_suffix(".json.pre-rollback.bak"))
+            shutil.copy2(dest, _pre_rollback_path(dest, dest.with_suffix(".json.pre-rollback.bak")))
         src = bdir / artifacts["state"]["filename"]
         tmp = dest.with_suffix(".json.restore.tmp")
         shutil.copy2(src, tmp)
@@ -171,9 +196,25 @@ def restore_backup(
         dest_db = Path(db_dest)
         dest_db.parent.mkdir(parents=True, exist_ok=True)
         if dest_db.exists():
-            _sqlite_backup(dest_db, dest_db.with_suffix(".db.pre-rollback.bak"))
+            _release_sqlite_target(dest_db)
+            _sqlite_backup(dest_db, _pre_rollback_path(dest_db, dest_db.with_suffix(".db.pre-rollback.bak")))
         src_db = bdir / artifacts["db"]["filename"]
-        _sqlite_backup(src_db, dest_db)
+        expected_sha = artifacts["db"]["sha256"]
+        tmp_db = dest_db.with_suffix(dest_db.suffix + ".restore.tmp")
+        try:
+            shutil.copyfile(src_db, tmp_db)
+            if _sha256_file(tmp_db) != expected_sha:
+                raise ValueError("SHA-256 mismatch while copying DB for restore")
+            for suffix in ("-wal", "-shm"):
+                Path(f"{dest_db}{suffix}").unlink(missing_ok=True)
+            os.replace(tmp_db, dest_db)
+        finally:
+            tmp_db.unlink(missing_ok=True)
+        if _sha256_file(dest_db) != expected_sha:
+            raise RuntimeError(f"Restored DB SHA-256 does not match the manifest: {dest_db}")
+        audit_errs = _audit_sqlite(dest_db)
+        if audit_errs:
+            raise RuntimeError(f"Restored DB audit failed: {audit_errs[:3]}")
         restored["db"] = str(dest_db)
 
     return {"ok": True, "restored": restored}

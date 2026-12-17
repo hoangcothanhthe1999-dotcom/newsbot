@@ -217,7 +217,7 @@ def _source_country_context(it: dict) -> str:
 
 def is_protected_timely_report(item: dict) -> bool:
     """Ngoại lệ tuổi tin cho báo cáo chính thức, thống kê định kỳ, văn bản chính sách, diễn biến mới."""
-    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
+    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain")).casefold()
     dom = str(item.get("domain") or domain_of(str(item.get("link") or ""))).lower().removeprefix("www.")
     has_kh = (
         bool(re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text))
@@ -233,8 +233,15 @@ def is_protected_timely_report(item: dict) -> bool:
         text,
     ):
         return True
+    if re.search(
+        r"(?<![a-z])(?:new|national|government|economic|monetary|fiscal|trade|foreign|tax|visa|investment|draft|official)"
+        r" (?:polic(?:y|ies)|legislation)(?![a-z])"
+        r"|(?<![a-z])(?:policy (?:paper|framework|directive|change|shift)|legislation (?:passed|approved|adopted))(?![a-z])",
+        text,
+    ):
+        return True
     return any(w in text for w in (
-        "royal decree", "sub-decree", "policy", "legislation",
+        "royal decree", "sub-decree",
         "official report", "monthly report", "quarterly report", "annual report",
         "economic update", "economic outlook", "ceasefire",
         "ព្រះរាជក្រឹត្យ", "អនុក្រឹត្យ", "របាយការណ៍", "ស្ថិតិ", "គោលនយោបាយ",
@@ -437,7 +444,8 @@ _LARGE_SCAM_GROUP_RE = re.compile(_LARGE_COUNT_PREFIX + rf"(?:suspects|{_LARGE_G
 def is_routine_trafficking_rescue(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
-    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "freed" khớp "freedom".
+    has_rescue = any(_drug_term_present(text, w) for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
     systemic = systemic or bool(_LARGE_GROUP_RE.search(text))
     return has_case and has_rescue and not systemic
@@ -474,7 +482,8 @@ FALLBACK_CAMBODIA_MARKERS = (
 def is_routine_scam_enforcement(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
-    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "closed"/"raid"/"bust" khớp "disclosed"/"afraid"/"robust".
+    has_action = any(_drug_term_present(text, w) for w in SCAM_ENFORCEMENT_ACTIONS)
     thai_official_network = (
         (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
          or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))
@@ -763,7 +772,7 @@ _INTL_NEWS_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _REGIONAL_RELEVANCE_MARKERS = tuple(_KH_WORDS) + (
-    "cambodian", "funan techo", "ream", "preah vihear", "siem reap", "sihanoukville",
+    "cambodian", "funan techo", "preah vihear", "siem reap", "sihanoukville",
     "ភ្នំពេញ", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "ខ្មែរ",
     "thailand", "thái lan", "ថៃ", "ไทย", "泰国", "bangkok", "បាងកក",
     "asean", "អាស៊ាន", "อาเซียน", "东盟",
@@ -810,11 +819,11 @@ FALLBACK_MACROECONOMIC_MARKERS = (
     "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ", "经济增长", "经济展望", "国内生产总值", "通货膨胀",
 )
 FALLBACK_FINANCE_AMOUNT_RE = re.compile(
-    r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
+    r"(?:\$|\b)(?:[0-9][0-9,.]{0,30}|[០-៩]{1,30})\s*"
     r"(?:million|billion|mn|bn|m|b|triệu|tỷ)\b|"
     # Khmer/Thái/Trung viết liền chữ, "\b" không khớp ("១០០ លានដុល្លារ", "10 ล้านบาท", "贷款5亿美元"): dùng lookaround.
-    r"(?<![a-z0-9០-៩])(?:[0-9][0-9,.]*|[០-៩]+)\s*(?:ពាន់លាន|លាន|พันล้าน|ล้าน|百万|亿)|"
-    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
+    r"(?<![a-z0-9០-៩])(?:[0-9][0-9,.]{0,30}|[០-៩]{1,30})\s*(?:ពាន់លាន|លាន|พันล้าน|ล้าน|百万|亿)|"
+    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]{0,30}",
     re.IGNORECASE,
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
@@ -1071,7 +1080,12 @@ def is_generic_recruitment_warning(it: dict) -> bool:
 def is_clear_non_news_noise(it: dict) -> bool:
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
-    has_cambodia = any(marker in title for marker in (
+    # xét cả mô tả, nhưng bỏ câu chân trang của báo ("For more Cambodia news, follow Khmer Times")
+    desc_body = re.sub(
+        r"(?:for more|read more|follow|subscribe)\b[^.!?]*|khmer times", " ",
+        unicodedata.normalize("NFKC", str(it.get("desc") or "")[:300]).casefold(),
+    )
+    has_cambodia = any(marker in title + " " + desc_body for marker in (
         "cambodia", "cambodian", "campuchia", "khmer", "phnom penh",
         "hun manet", "hun sen", "កម្ពុជា", "កម្ពុជ", "柬埔寨",
     ))
@@ -1170,11 +1184,14 @@ def is_pure_international_news(it: dict) -> bool:
     link = str(it.get("real_link") or it.get("link") or "").strip()
     if not link:
         return False
-    path = urlparse(link).path or link
+    try:
+        path = urlparse(link).path or link
+    except ValueError:
+        path = link
     if not _INTL_NEWS_PATH_RE.search(path):
         return False
     text = _cambo_text(it)
-    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS):
+    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS) or re.search(r"(?<![a-z0-9])ream(?![a-z0-9])", text):
         return False
     return re.search(r"\bthai(?:s)?\b", text) is None
 

@@ -573,10 +573,14 @@ class SQLiteWriteCoordinator:
 
     def __commit(self, token: object | None) -> None:
         self.__ensure_open()
-        if not self.__active or not self.__connection.in_transaction:
+        if not self.__active:
             raise RuntimeError("no coordinator-owned write batch is active")
         if self.__active_capability is not token:
             raise RuntimeError("write capability cannot commit another capability's batch")
+        if not self.__connection.in_transaction:
+            # SQLite ended the transaction itself (OR ROLLBACK, SQLITE_FULL, ...): release the batch, report failure.
+            self.__rollback(token)
+            raise RuntimeError("write batch was rolled back by SQLite; nothing was committed")
         try:
             if self.__ledger_batch is not None and not self.__finalize_ledger_batch():
                 # Nothing was written: release the allocated sequence instead of
@@ -616,8 +620,9 @@ class SQLiteWriteCoordinator:
         self.__rollback(token)
 
     def __rollback(self, token: object | None) -> None:
+        # No in_transaction check: after SQLite rolled back by itself this call must still release the batch.
         self.__ensure_open()
-        if not self.__active or not self.__connection.in_transaction:
+        if not self.__active:
             raise RuntimeError("no coordinator-owned write batch is active")
         if self.__active_capability is not token:
             raise RuntimeError("write capability cannot roll back another capability's batch")
@@ -670,7 +675,7 @@ class SQLiteWriteCoordinator:
         try:
             yield WriteSession(self)
         except BaseException:
-            if self.__active and self.__connection.in_transaction:
+            if self.__active:
                 self.rollback_batch()
             raise
         else:

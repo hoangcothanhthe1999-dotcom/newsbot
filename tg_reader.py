@@ -39,10 +39,21 @@ class Reader:
         self.error = ""
         self._ents = {}
 
-    def _run(self, coro, timeout=60):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+    def _run(self, coro, timeout: float = 60):
+        fut = asyncio.run_coroutine_threadsafe(coro, self.loop)
+        try:
+            return fut.result(timeout)
+        except TimeoutError:
+            fut.cancel()   # không để coroutine chạy tiếp sau khi bên gọi đã bỏ
+            raise
 
     async def _connect(self):
+        old, self.client = self.client, None
+        if old is not None:
+            try:
+                await old.disconnect()
+            except Exception as e:
+                log.debug("Không ngắt được client Telegram cũ: %s", type(e).__name__)
         self.client = TelegramClient(self.session, self.api_id, self.api_hash)
         await self.client.connect()
         return await self.client.is_user_authorized()
@@ -103,6 +114,7 @@ class Reader:
 _reader = None
 _lock = threading.Lock()
 _last_try = [0.0]
+_LOCK_WAIT = 5.0   # luồng khác đang connect() (tới 60 giây): không xếp hàng chờ
 
 
 def get_reader():
@@ -111,7 +123,10 @@ def get_reader():
     api_id, api_hash = os.environ.get("TG_API_ID", "").strip(), os.environ.get("TG_API_HASH", "").strip()
     if not (HAVE_TELETHON and api_id and api_hash):
         return None
-    with _lock:
+    if not _lock.acquire(timeout=_LOCK_WAIT):
+        r = _reader
+        return r if r is not None and r.ok else None
+    try:
         if _reader is None:
             base = os.path.dirname(os.path.abspath(__file__))
             session = os.environ.get("TG_SESSION", "").strip()
@@ -127,6 +142,8 @@ def get_reader():
         elif not _reader.ok and time.time() - _last_try[0] > 600:   # thử kết nối lại mỗi 10 phút
             _last_try[0] = time.time()
             _reader.connect()
+    finally:
+        _lock.release()
     return _reader if _reader.ok else None
 
 

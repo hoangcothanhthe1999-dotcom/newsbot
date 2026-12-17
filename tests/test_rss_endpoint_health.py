@@ -86,7 +86,8 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
 
     calls = {}
 
-    def fake_get(requested_url, headers, timeout, allow_redirects):
+    def fake_get(requested_url, headers, timeout, allow_redirects, stream):
+        calls["stream"] = stream
         calls["url"] = requested_url
         calls["headers"] = headers
         calls["timeout"] = timeout
@@ -107,6 +108,7 @@ def test_http_304_refreshes_cached_rss_and_clears_failure_backoff(bot, monkeypat
         "headers": {"If-None-Match": '"v1"', "If-Modified-Since": modified},
         "timeout": 12,
         "allow_redirects": False,
+        "stream": True,
     }
     assert bot.health(url)["fail"] == 0
     assert bot.health(url)["ok"] == 1

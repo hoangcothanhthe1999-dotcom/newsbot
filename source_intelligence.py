@@ -76,8 +76,9 @@ _BLOCKED_RE = re.compile(
     re.IGNORECASE,
 )
 
-_CREDENTIAL_RE = re.compile(r"(https?://)([^:@/\s]+:[^@/\s]+@)", re.IGNORECASE)
-_TOKEN_PARAM_RE = re.compile(r"([?&](?:k|key|token|api_key|apikey|secret)=)[^&\s'\")]+", re.IGNORECASE)
+_CREDENTIAL_RE = re.compile(r"(https?://)([^/?#\s]+@)", re.IGNORECASE)
+_TOKEN_PARAM_RE = re.compile(r"([?&](?:k|key|token|access_token|auth|sig|signature|api_key|apikey|secret)=)[^&\s'\")]+", re.IGNORECASE)
+_BOT_TOKEN_RE = re.compile(r"(/bot)\d+:[\w-]+")
 
 # Explicit fallback chains for high-priority sources.
 # Each fallback entry specifies target_id, method, trust_tier, and note.
@@ -249,6 +250,7 @@ def redact_secret_text(value: Any) -> str:
     s = str(value or "")
     s = _CREDENTIAL_RE.sub(r"\1***@", s)
     s = _TOKEN_PARAM_RE.sub(r"\1***", s)
+    s = _BOT_TOKEN_RE.sub(r"\1***", s)
     s = re.sub(r"/macros/s/[\w-]+", "/macros/s/***", s)
     return s
 
@@ -601,7 +603,7 @@ def aggregate_fallback_telemetry(records: dict[str, dict[str, Any]]) -> dict[str
 
 def classify_content_nature(item: dict[str, Any]) -> str:
     """Distinguish official_statement vs press_report vs analysis_or_commentary."""
-    dom = _domain_of(str(item.get("link") or item.get("domain") or ""))
+    dom = str(item.get("domain") or "").lower().removeprefix("www.") or _domain_of(str(item.get("link") or ""))
     title = str(item.get("title") or "").lower()
     if item.get("official") or any(dom == d or dom.endswith("." + d) for d in sources.OFFICIAL_DOMAINS):
         return "official_statement"

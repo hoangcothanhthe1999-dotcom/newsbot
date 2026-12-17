@@ -249,7 +249,11 @@ def canonicalize_url(url: str) -> str:
     raw = (url or "").strip()
     if not raw:
         return ""
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+        _ = parsed.port   # cổng sai hoặc IPv6 hỏng ném ValueError
+    except ValueError:
+        return ""
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         return ""
     if parsed.username or parsed.password:
@@ -467,7 +471,11 @@ def discover_unlisted_official_urls(
         queries_used += 1
         start_ts, end_ts = extract_event_window(blob)
 
-        for raw_url in search_fn(query):
+        try:
+            found_urls = list(search_fn(query))
+        except Exception:
+            continue
+        for raw_url in found_urls:
             canon = canonicalize_url(raw_url)
             if not canon or _NON_PAGE_EXT_RE.search(urlparse(canon).path):
                 continue
@@ -480,7 +488,10 @@ def discover_unlisted_official_urls(
             host = _strip_www(urlparse(canon).hostname or "")
             if host in known or canon in verified:
                 continue
-            if not public_check(canon) or not robots_check(canon):
+            try:
+                if not public_check(canon) or not robots_check(canon):
+                    continue
+            except Exception:
                 continue
             try:
                 page_text = fetch_html(canon)
@@ -560,7 +571,7 @@ def register_watchlist_candidates(
                 rec["event_end_ts"] = cand.get("event_end_ts")
             continue
         if len(watchlist) >= max_entries:
-            break
+            continue   # đầy: không thêm mới, nhưng URL cũ phía sau vẫn được gia hạn
         if cand.get("is_two_hop"):
             parent_url = str(cand.get("parent_url") or "")
             children = sum(
@@ -686,7 +697,9 @@ def diff_page_links(
     ts_now = float(now if now is not None else time.time())
     prev_seen = [str(x) for x in (rec.get("seen_links") or []) if x]
     seen_set = set(prev_seen)
-    is_initial = len(seen_set) == 0 and float(rec.get("last_checked_at") or 0) == 0
+    # baseline = lần ĐỌC ĐƯỢC đầu tiên; lần lỗi hoặc bị robots chặn trước đó không tính
+    is_initial = not seen_set and not rec.get("baseline_done")
+    rec["baseline_done"] = True
 
     page_links = links[:MAX_SEEN_LINKS]
     new_links = [entry for entry in page_links if entry["url"] not in seen_set]
@@ -761,12 +774,17 @@ def poll_watchlist_due(
     two_hop_candidates: list[dict[str, Any]] = []
     for rec in due[:max_checks]:
         url = str(rec.get("url") or "")
-        if not url or not public_check(url):
+        try:
+            is_public = bool(url) and public_check(url)
+            robots_ok = is_public and robots_check(url)
+        except Exception:
+            is_public = robots_ok = False
+        if not is_public:
             rec["consecutive_errors"] = int(rec.get("consecutive_errors") or 0) + 1
             rec["last_checked_at"] = ts_now
             rec["next_check_at"] = ts_now + compute_poll_interval(rec, now=ts_now)
             continue
-        if not robots_check(url):
+        if not robots_ok:
             if rec.get("status") != "blocked":
                 rec["status_before_block"] = rec.get("status") or "shadow"
             rec["robots_blocked"] = True

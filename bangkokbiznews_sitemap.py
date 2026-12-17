@@ -35,7 +35,10 @@ def parse_items(content: bytes, source_name: str) -> list[dict[str, Any]]:
     for node in root.findall("s:url", _NS):
         link = (node.findtext("s:loc", "", _NS) or "").strip()
         title = " ".join((node.findtext("n:news/n:title", "", _NS) or "").split())
-        host = (urlparse(link).hostname or "").lower()
+        try:
+            host = (urlparse(link).hostname or "").lower()
+        except ValueError:
+            continue
         if not title or not link.startswith("https://") or host not in (DOMAIN, "www." + DOMAIN):
             continue
         it: dict[str, Any] = {

@@ -3,12 +3,14 @@ lifecycle timelines, conflict/correction tracking, and replay verification.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import re
 import sqlite3
 import time
+import urllib.parse
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -42,9 +44,16 @@ def classify_event_lifecycle_stage(item: dict[str, Any] | str) -> str:
     else:
         text = str(item or "").lower()
     for stage, markers in _LIFECYCLE_STAGES:
-        if any(m in text for m in markers):
+        if any(_marker_in_text(m, text) for m in markers):
             return stage
     return "initial_detection"
+
+
+def _marker_in_text(marker: str, text: str) -> bool:
+    """ASCII marker khớp theo ranh giới từ ("ended" không khớp "attended"); chữ khác khớp chuỗi con."""
+    if marker.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(marker)}(?![a-z0-9])", text) is not None
+    return marker in text
 
 
 def extract_event_thread_key(item: dict[str, Any]) -> str:
@@ -158,7 +167,7 @@ def read_shadow_articles(db_path: str | Path, *, limit: int = 500) -> list[dict[
     p = Path(db_path)
     if not p.exists():
         return []
-    conn = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True, timeout=1.0)
+    conn = sqlite3.connect(f"file:{urllib.parse.quote(str(p.resolve()))}?mode=ro", uri=True, timeout=1.0)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
@@ -279,8 +288,35 @@ _SUBSTANTIVE_UPDATE_MARKERS = (
     "họp", "đàm phán", "phê duyệt", "triển khai", "កិច្ចប្រជុំ", "អនុម័ត", "会谈", "会议", "หารือ",
 )
 
-_POS_ASSERT = ("confirms", "reports", "accuses", "crossed", "fired", "shelled", "violated", "xác nhận", "cáo buộc", "nổ súng")
-_NEG_ASSERT = ("denies", "denied", "rejects", "rejected", "refutes", "false", "did not", "bác bỏ", "phủ nhận", "មិនពិត", "បដិសេធ", "ปฏิเสธ", "否认")
+_POS_ASSERT = ("confirms", "accuses", "crossed", "fired", "shelled", "violated", "xác nhận", "cáo buộc", "nổ súng")
+_NEG_ASSERT = ("denies", "denied", "rejects", "rejected", "refutes", "false", "bác bỏ", "phủ nhận", "មិនពិត", "បដិសេធ", "ปฏิเสธ", "否认")
+
+
+@functools.lru_cache(maxsize=512)
+def _marker_re(marker: str) -> re.Pattern[str] | None:
+    """Regex theo ranh giới từ cho marker chữ Latin (kể cả tiếng Việt); None cho chữ viết liền (khớp chuỗi con)."""
+    if any(ord(c) > 0x024F and not 0x1E00 <= ord(c) <= 0x1EFF for c in marker):
+        return None
+    return re.compile(rf"(?<!\w){re.escape(marker)}(?:s|es|d|ed|ing|n|ns|ment|mer|mers)?(?!\w)")
+
+
+def _has_marker(text: str, markers: tuple[str, ...]) -> bool:
+    for m in markers:
+        rx = _marker_re(m)
+        if (m in text) if rx is None else rx.search(text):
+            return True
+    return False
+
+
+_UNSPACED_RE = re.compile(r"[\u0e00-\u0e7f\u1780-\u17ff\u3040-\u30ff\u4e00-\u9fff]")
+
+
+def _title_tokens(title: str) -> set[str]:
+    low = title.lower()
+    if _UNSPACED_RE.search(low):   # chữ viết liền: cặp ký tự
+        t = re.sub(r"[\s\u200b\u200c!?.,:;\u3002\uff01\uff0c]+", "", low)
+        return {t[i:i + 2] for i in range(len(t) - 1)}
+    return set(re.findall(r"[a-z0-9]{2,}", low))
 
 
 def extract_multilingual_event_signature(item: dict[str, Any]) -> dict[str, Any]:
@@ -303,7 +339,7 @@ def extract_multilingual_event_signature(item: dict[str, Any]) -> dict[str, Any]
     concepts: list[str] = []
     actors: list[str] = []
     for concept, markers in _ML_CONCEPT_MAP:
-        if any(m in text for m in markers):
+        if _has_marker(text, markers):
             concepts.append(concept)
             if concept in ("cambodia", "thailand", "china", "vietnam", "asean"):
                 actors.append(concept)
@@ -341,33 +377,33 @@ def classify_event_development(
     text = f"{title} {desc}".lower()
     priors = list(prior_items or [])
 
-    if any(m in text for m in _CORRECTION_MARKERS):
+    if _has_marker(text, _CORRECTION_MARKERS):
         return {"classification": "correction", "confidence": "high", "reason": "correction_or_revision_marker"}
 
     if not priors:
-        if any(m in text for m in _POLICY_CHANGE_MARKERS):
+        if _has_marker(text, _POLICY_CHANGE_MARKERS):
             return {"classification": "policy_change", "confidence": "high", "reason": "policy_change_marker"}
-        if any(m in text for m in _MAJOR_DEV_MARKERS):
+        if _has_marker(text, _MAJOR_DEV_MARKERS):
             return {"classification": "major_development", "confidence": "high", "reason": "major_development_marker"}
         return {"classification": "new_event", "confidence": "high", "reason": "first_in_thread"}
 
     # Check exact/near-duplicate against priors unless there is a stage transition or material delta
     for prev in priors:
         prev_title = str(prev.get("title") or "")
-        toks_a = set(re.findall(r"[a-z0-9\u1780-\u17ff\u0e00-\u0e7f\u4e00-\u9fff]{2,}", title.lower()))
-        toks_b = set(re.findall(r"[a-z0-9\u1780-\u17ff\u0e00-\u0e7f\u4e00-\u9fff]{2,}", prev_title.lower()))
+        toks_a = _title_tokens(title)
+        toks_b = _title_tokens(prev_title)
         jac = (len(toks_a & toks_b) / len(toks_a | toks_b)) if (toks_a and toks_b) else 0.0
         has_delta = economic_audit.has_material_update_delta(item, prev_title) or economic_audit.has_substantive_stage_transition(item, prev_title)
         if jac >= 0.72 and not has_delta:
             return {"classification": "duplicate", "confidence": "high", "reason": f"near_duplicate_jaccard={jac:.2f}"}
 
-    if any(m in text for m in _POLICY_CHANGE_MARKERS):
+    if _has_marker(text, _POLICY_CHANGE_MARKERS):
         return {"classification": "policy_change", "confidence": "high", "reason": "policy_shift_detected"}
-    if any(m in text for m in _MAJOR_DEV_MARKERS):
+    if _has_marker(text, _MAJOR_DEV_MARKERS):
         return {"classification": "major_development", "confidence": "high", "reason": "agreement_or_disbursement_marker"}
-    if any(m in text for m in _REACTION_MARKERS):
+    if _has_marker(text, _REACTION_MARKERS):
         return {"classification": "official_reaction", "confidence": "medium", "reason": "actor_reaction_or_statement"}
-    if any(m in text for m in _SUBSTANTIVE_UPDATE_MARKERS) or any(
+    if _has_marker(text, _SUBSTANTIVE_UPDATE_MARKERS) or any(
         economic_audit.has_material_update_delta(item, str(p.get("title") or "")) for p in priors
     ):
         return {"classification": "substantive_update", "confidence": "medium", "reason": "substantive_update_or_delta"}
@@ -377,14 +413,14 @@ def classify_event_development(
 def detect_event_conflict(item: dict[str, Any], prior_updates: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Detect conflicting factual claims on the same event (e.g. denial vs accusation)."""
     text = f"{item.get('title') or ''} {item.get('desc') or ''}".lower()
-    is_neg = any(m in text for m in _NEG_ASSERT)
-    is_pos = any(m in text for m in _POS_ASSERT)
+    is_neg = _has_marker(text, _NEG_ASSERT)
+    is_pos = _has_marker(text, _POS_ASSERT)
     if not (is_neg or is_pos):
         return None
     for prev in reversed(prior_updates):
         ptext = f"{prev.get('summary') or ''} {prev.get('title') or ''}".lower()
-        prev_neg = any(m in ptext for m in _NEG_ASSERT)
-        prev_pos = any(m in ptext for m in _POS_ASSERT)
+        prev_neg = _has_marker(ptext, _NEG_ASSERT)
+        prev_pos = _has_marker(ptext, _POS_ASSERT)
         if (is_neg and prev_pos) or (is_pos and prev_neg):
             return {
                 "conflict_with_update_id": str(prev.get("update_id") or ""),
@@ -456,6 +492,12 @@ class EventIntelligenceEngine:
                     }
                     if named_places and cand_places and not (named_places & cand_places):
                         continue
+                    if not border_axis_pair:
+                        # chung actor ("cambodia") chưa đủ: cần chung ít nhất một khái niệm không phải actor
+                        actor_names = {"cambodia", "thailand", "china", "vietnam", "asean"}
+                        c_concepts = set(extract_multilingual_event_signature({"title": ctitle})["concepts"])
+                        if not (set(sig["concepts"]) & c_concepts) - actor_names:
+                            continue
                     ev_row = cand
                     break
             if ev_row is None:
