@@ -24,7 +24,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 LEDGER_SCHEMA_VERSION = 4
@@ -181,6 +181,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS decision_record_one_root_per_subject
 ON decision_record(subject_type, subject_id) WHERE previous_decision_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS decision_record_one_child_per_parent
 ON decision_record(previous_decision_id) WHERE previous_decision_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS decision_record_revokes
+    ON decision_record(revokes_decision_id) WHERE revokes_decision_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS decision_record_subject_seq
 ON decision_record(subject_type, subject_id, ledger_seq);
 CREATE TABLE IF NOT EXISTS decision_subject_seq (
@@ -393,6 +395,23 @@ def require_aware_timestamp(value: str, field: str) -> None:
 
 
 _require_aware_timestamp = require_aware_timestamp
+
+
+def utc_timestamp(value: str, field: str) -> str:
+    """Validate an aware ISO-8601 timestamp and return the same instant as UTC with a ``Z`` suffix."""
+    require_aware_timestamp(value, field)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except OverflowError as error:
+        raise ValueError(f"{field} is out of the representable UTC range") from error
+    return parsed.isoformat().replace("+00:00", "Z")
+
+
+# decided_at is stored as written and ordered by julianday() in the ``event`` view, so it must be a shape that
+# SQLite parses. Python's fromisoformat also accepts basic format, week dates, "+07", "+0700" and "," fractions.
+_SQLITE_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})"
+)
 
 
 def canonical_json(value: Any) -> str:
@@ -722,6 +741,8 @@ def effective_assertion(connection: sqlite3.Connection, subject_type: str, subje
 def insert_decision(connection: sqlite3.Connection, seq: int, item: DecisionIdentity, *, batch_actor_id: str) -> None:
     """Validate the §4 chain contract and insert the canonical decision record."""
     validate_decision_identity(item, batch_actor_id)
+    if not _SQLITE_TIMESTAMP.fullmatch(item.decided_at):
+        raise ValueError("decided_at must look like 2026-12-07T10:00:00+07:00 or end in Z (readable by SQLite julianday)")
     kind = actor_type(connection, item.decided_by_actor_id)
     if kind is None:
         raise sqlite3.IntegrityError("decision actor is missing")
