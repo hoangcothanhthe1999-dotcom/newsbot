@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from event_store import T06_DECISION_TABLES
-from event_store_ledger import DecisionIdentity, canonical_json
+from event_store_ledger import DecisionIdentity, canonical_json, utc_timestamp
 from event_store_transition import TRANSITION_WRITE_TABLES, TransitionRegistry
 from event_store_write import ScopedWriteCapability
 
@@ -142,9 +142,11 @@ class T06Ledger:
                 raise ValueError("effective time is ambiguous in the source timezone")
             return valid[0]
         if precision=="day":
+            # Nửa đêm có thể không tồn tại hoặc xuất hiện hai lần (DST). fold=0 cho đúng điểm bắt đầu ngày trong cả hai
+            # trường hợp: lần 00:00 đầu tiên, hoặc chính thời điểm nhảy giờ.
             local_date=date.fromisoformat(value)
-            start=resolve_local(datetime.combine(local_date,time.min))
-            end=resolve_local(datetime.combine(local_date+timedelta(days=1),time.min))
+            start=datetime.combine(local_date,time.min,tzinfo=zone)
+            end=datetime.combine(local_date+timedelta(days=1),time.min,tzinfo=zone)
         elif precision=="hour":
             date_part, hour_part=value.split("T",1)
             if len(hour_part) != 2 or not hour_part.isdigit():
@@ -168,8 +170,22 @@ class T06Ledger:
 
         ...03:00:00Z, ...03:00:00+00:00 và ...10:00:00+07:00 là một instant; so sánh chuỗi (truy vấn exact-match
         ở đây và trigger t06_one_valid_identity) trước đây coi là ba update khác nhau. Giá trị không parse được
-        giữ nguyên để kiểm tra hợp lệ hiện có báo lỗi như cũ; precision hour/day không đổi."""
-        if precision != "instant" or not isinstance(value, str):
+        giữ nguyên để kiểm tra hợp lệ hiện có báo lỗi như cũ. Precision day/hour lưu dạng YYYY-MM-DD / YYYY-MM-DDTHH
+        ("20261216" và "2026-12-16" là một ngày)."""
+        if not isinstance(value, str):
+            return value
+        if precision in {"day", "hour"}:
+            date_part, separator, hour_part = value.partition("T") if precision == "hour" else (value, "", "")
+            try:
+                day = date.fromisoformat(date_part).isoformat()
+            except ValueError:
+                return value
+            if precision == "day":
+                return day
+            if not separator or len(hour_part) != 2 or not hour_part.isascii() or not hour_part.isdigit():
+                return value
+            return f"{day}T{hour_part}"
+        if precision != "instant":
             return value
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -193,6 +209,7 @@ class T06Ledger:
             raise ValueError("Use create_reaction so reaction relationship review is explicit")
         # Never trust a caller-supplied digest: derive the identity hash from the stored fact delta.
         normalized_fact_delta_hash = self._normalized_fact_delta_hash(fact_delta)
+        reported_time = utc_timestamp(reported_time, "reported_time")
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
             raise ValueError("Candidate requires a non-empty unique evidence list")
         if update_type not in {"substantive_update","correction","retraction"}:
@@ -360,9 +377,10 @@ class T06Ledger:
             exact_ids = {row["update_id"] for row in exact_rows}
             replaced_ids = {
                 row["replaces_voided_update_id"] for row in self.db.execute(
-                    "SELECT update_id,replaces_voided_update_id FROM event_update_t06_identity"
+                    "SELECT replaces_voided_update_id FROM event_update_t06_identity"
+                    " WHERE replaces_voided_update_id IN (" + ",".join("?" * len(exact_ids)) + ")",
+                    tuple(sorted(exact_ids)),
                 ).fetchall()
-                if row["replaces_voided_update_id"] in exact_ids
             }
             tails = [row for row in exact_rows if row["update_id"] not in replaced_ids]
             if len(tails) != 1:
@@ -448,7 +466,9 @@ class T06Ledger:
                     predecessor_ids = {
                         row["replaces_voided_update_id"] for row in self.db.execute(
                             "SELECT replaces_voided_update_id FROM event_update_t06_identity"
-                        ).fetchall() if row["replaces_voided_update_id"] in voided_ids
+                            " WHERE replaces_voided_update_id IN (" + ",".join("?" * len(voided_ids)) + ")",
+                            tuple(sorted(voided_ids)),
+                        ).fetchall()
                     }
                     tails = [row["update_id"] for row in voided_revisions if row["update_id"] not in predecessor_ids]
                     if len(tails) != 1:
@@ -833,7 +853,7 @@ class T06Ledger:
                      evidence_article_ids_json,confidence_band,verification_status,supersedes_update_id,ledger_seq)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (update_id,review["event_id"],review["proposed_update_type"],resolved_effective_time,
-                     decided_at,review["fact_delta_json"],
+                     utc_timestamp(decided_at, "reported_time"),review["fact_delta_json"],
                      json.dumps(evidence_article_ids), "medium","unverified",
                      review["related_update_id"] if review["proposed_update_type"] in {"correction","retraction"} else None, self.db.ledger_seq),
                 )
@@ -1068,6 +1088,7 @@ class T06Ledger:
             raise ValueError("Reaction creation cannot self-assert verification status")
         if not rationale.strip():
             raise ValueError("Reaction relationship rationale is mandatory")
+        reported_time = utc_timestamp(reported_time, "reported_time")
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
             raise ValueError("Reaction requires a non-empty unique evidence list")
         self._begin()
