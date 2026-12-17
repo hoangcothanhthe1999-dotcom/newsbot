@@ -42,10 +42,6 @@ _BARE_LABELS = frozenset({"mailto", "mail", "email", "e-mail", "to", "from", "cc
 SCRUB_STATS = {"key_collisions": 0}
 
 
-# Tên hãng tin đứng trước email ("Reuters:abc@x.com tells"): chỉ giữ ở dạng trần, không có scheme, path hay query.
-_AGENCY_LABELS = frozenset({"reuters", "afp", "ap", "akp", "xinhua"})
-
-
 def has_userinfo(text) -> bool:
     """True nếu `strip_userinfo_text` sẽ đổi chuỗi (còn 'user:pass@' có hoặc không có scheme)."""
     return isinstance(text, str) and "@" in text and strip_userinfo_text(text) != text
@@ -143,7 +139,7 @@ def _bare_label_email(user, host_end, text):
             c for c in unicodedata.normalize("NFKD", value).casefold()
             if not unicodedata.combining(c) and c.isalnum()
         )
-    return normalize(user) in {normalize(label) for label in _BARE_LABELS | _AGENCY_LABELS}
+    return normalize(user) in {normalize(label) for label in _BARE_LABELS}
 
 
 class _Scan:

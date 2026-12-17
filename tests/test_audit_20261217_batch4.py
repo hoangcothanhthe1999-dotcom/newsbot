@@ -437,9 +437,10 @@ def test_15_gdelt_non_json():
     assert global_discovery.fetch_gdelt_articles(session=session) == []
 
 
-@pytest.mark.parametrize("text", ["Reuters:abc@x.com tells", "AFP:desk@afp.com said"])
-def test_15_scrub_keeps_agency_label(text):
-    assert userinfo_scrub.strip_userinfo_text(text) == text
+@pytest.mark.parametrize("text", ["reuters:FAKEPW@host:8080", "proxy=ap:FAKEPW@proxy.local", "Reuters:FAKEPW@10.0.0.1"])
+def test_15_scrub_is_not_relaxed_for_agency_names(text):
+    """Chủ repo chốt 17/12: tên hãng tin không được miễn, vì cùng dạng với user:mật khẩu@máy chủ."""
+    assert "FAKEPW" not in userinfo_scrub.strip_userinfo_text(text)
 
 
 @pytest.mark.parametrize("text", ["Reuters:abc@x.com/private", "https://Reuters:abc@x.com tells", "admin:abc@x.com tells"])
