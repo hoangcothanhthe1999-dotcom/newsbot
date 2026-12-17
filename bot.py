@@ -5876,18 +5876,18 @@ def tg(method, **params):
         _tg_error_ctx.rate_limited = False
         code = data.get("error_code")
         if isinstance(code, int) and not isinstance(code, bool) and 500 <= code < 600:
-            if method == "sendMessage" and code in (502, 504):
-                _tg_error_ctx.timeout = True     # cổng Telegram quá hạn: tin có thể đã được nhận
+            if method == "sendMessage":
+                _tg_error_ctx.timeout = True     # 5xx: tin có thể đã được nhận, không gửi lại ngay
                 _last_tg_error[0] = str(data.get("description"))
                 return None
-            if attempt < 2:
+            if attempt < 2:      # (sendMessage đã trả về ở trên: không gửi lại vì có thể gửi trùng)
                 log.warning("Telegram %s lỗi máy chủ %s; thử lại.", method, code)
                 if not _tg_wait(2 + attempt * 2):
                     return None
                 continue
         _last_tg_error[0] = str(data.get("description"))
         _tg_error_ctx.perm = classify_tg_permanent_error(
-            data.get("error_code"), data.get("description"), data.get("parameters")
+            data.get("error_code"), str(data.get("description") or ""), data.get("parameters")
         )
         if "message is not modified" not in str(data.get("description")):
             log.warning("Telegram %s lỗi: %s", method, _scrub_tg(data.get("description")))

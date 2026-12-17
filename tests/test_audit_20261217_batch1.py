@@ -127,6 +127,19 @@ def test_tg_non_dict_json_does_not_raise(bot, monkeypatch):
     assert bot.tg("getMe") is None
 
 
+def test_tg_send_message_5xx_json_is_never_retried(bot, monkeypatch):
+    posts = []
+
+    def post(*a, **k):
+        posts.append(1)
+        return _Resp({"ok": False, "error_code": 500, "description": None}, status=500)
+
+    monkeypatch.setattr(bot.HTTP, "post", post)
+    assert bot.tg("sendMessage", chat_id=1, text="x") is None
+    assert len(posts) == 1
+    assert bot._is_last_tg_timeout()
+
+
 def test_tg_5xx_json_is_retried_a_limited_number_of_times(bot, monkeypatch):
     posts = []
 
