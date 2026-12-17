@@ -51,6 +51,11 @@ def lines(state, end, suspects=3):
             row += f"\n    {FEEDBACK[x['fb']]}"
         out.append(row)
         pool.append((f"W{w}", t, text, x))
+    merged = [m for m in state.get("event_merged") or [] if end - 86400 < m.get("at", 0) <= end]
+    if merged:
+        out.append(f"\nTIN BỊ GỘP, KHÔNG GỬI ({len(merged)}). Kiểm từng cặp; cặp nào là diễn biến mới thì báo Boss là gộp nhầm:")
+        for m in merged:
+            out.append(f"  bỏ: {m.get('text', '')[:230]}\n    link: {m.get('link', '')}\n    coi là trùng với: {m.get('of', '')[:230]}")
     return out
 
 

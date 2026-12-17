@@ -8020,6 +8020,97 @@ def event_shadow(now=None):
             return      # một lời gọi AI mỗi vòng
 
 
+EVENT_MERGED_KEEP = 300
+
+
+def _event_merge_max_calls():
+    try:
+        return max(0, int(os.environ.get("EVENT_MERGE_MAX_CALLS", "80")))
+    except ValueError:
+        return 80
+
+
+def _event_merge_ask(work, now):
+    """Một lời gọi AI cho danh sách [(tin, text, [text tin đã gửi])]. Trả {vị trí: text tin gốc} chỉ cho tin AI chấm same
+    với tham chiếu hợp lệ. Hết trần trong ngày, AI lỗi hoặc trả sai dạng => {}."""
+    day = datetime.fromtimestamp(now, VN_TZ).strftime("%Y-%m-%d")
+    with state_lock:
+        quota = STATE.get("event_merge_calls")
+        if not isinstance(quota, dict) or quota.get("day") != day:
+            quota = STATE["event_merge_calls"] = {"day": day, "n": 0}
+        if quota["n"] >= _event_merge_max_calls():
+            return {}
+        quota["n"] += 1
+    blocks = []
+    for n, (_it, text, refs) in enumerate(work, 1):
+        lines = [f"TIN {n}: {_untrusted(text, 400)}"]
+        lines += [f"   C{m}. {_untrusted(t, 400)}" for m, t in enumerate(refs, 1)]
+        blocks.append("\n".join(lines))
+    data = ai_json(gemini(ai_pipeline.build_event_shadow_prompt("\n\n".join(blocks))))
+    same = {}
+    seen = set()
+    for row in data if isinstance(data, list) else []:
+        n = row.get("i") if isinstance(row, dict) else None
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= len(work):
+            continue
+        if n in seen:                    # AI trả hai nhãn cho một tin: coi là phân vân
+            same.pop(n - 1, None)
+            continue
+        seen.add(n)
+        ref = re.fullmatch(r"C(\d+)", str(row.get("of", "")).strip().upper())
+        refs = work[n - 1][2]
+        if row.get("v") == "same" and ref and 1 <= int(ref[1]) <= len(refs):
+            same[n - 1] = refs[int(ref[1]) - 1]
+    return same
+
+
+def _event_merge_ids(cid, entries, now):
+    """Gộp theo sự kiện ngay trước khi gửi (Boss bật 17/12). Chỉ so với tin ĐÃ gửi trong 72h; bỏ một tin khi AI chấm
+    'same' ở cả hai lần hỏi. update, new, phân vân, AI lỗi, hết trần => gửi như thường. Tắt: EVENT_MERGE=0 (FINAL_DEDUPE=0 cũng tắt)."""
+    if "0" in (os.environ.get("EVENT_MERGE", "1").strip(), os.environ.get("FINAL_DEDUPE", "1").strip()) or not entries or not ai_available():
+        return set()
+    ids = {str(it.get("id") or "") for it, _tags in entries}
+    with state_lock:
+        sent = []
+        for past in (STATE.get("items") or {}).values():
+            if not isinstance(past, dict) or str(past.get("id") or "") in ids or not past.get("title_vi"):
+                continue
+            ts = (past.get("to") or {}).get(str(cid))
+            if isinstance(ts, (int, float)) and 0 <= now - ts < DEDUPE_HISTORY_HOURS * 3600:
+                sent.append((ts, _final_dedupe_text(past)))
+    history = [t for _ts, t in sorted(sent)]
+    if not history:
+        return set()
+    work = []
+    for it, _tags in entries:
+        text = _final_dedupe_text(it)
+        refs = _final_dedupe_candidates([text], history)[0]
+        if refs:
+            work.append((it, text, refs))
+    merged = set()
+    for start in range(0, len(work), FINAL_DEDUPE_CHUNK):
+        chunk = work[start:start + FINAL_DEDUPE_CHUNK]
+        first = _event_merge_ask(chunk, now)
+        if not first:
+            continue
+        positions = sorted(first)
+        second = _event_merge_ask([(chunk[k][0], chunk[k][1], [first[k]]) for k in positions], now)
+        for j in second:
+            it, _text, _refs = chunk[positions[j]]
+            merged.add(str(it.get("id") or ""))
+            title = str(it.get("title_vi") or it.get("title") or "")
+            ref_text = first[positions[j]]
+            log.info("BỊ LOẠI | gộp sự kiện | %s | %s | trùng với: %s", it.get("source", "?"),
+                     _sk(title)[:110], _sk(ref_text)[:100])
+            with state_lock:
+                book = STATE.get("event_merged")
+                book = book if isinstance(book, list) else []
+                book.append({"at": int(now), "source": str(it.get("source", "")), "text": _sk(_text)[:400],
+                             "link": _sk(str(it.get("real_link") or it.get("link") or "")), "of": _sk(ref_text)[:400]})
+                STATE["event_merged"] = book[-EVENT_MERGED_KEEP:]
+    return merged
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi."""
     drops = {}
@@ -8032,6 +8123,12 @@ def _pre_send_screen(cid, cs, entries, now):
             drops[item_id] = ("final_dedupe", "duplicate_event")
     except Exception as exc:
         log.warning("Soát trùng lần cuối lỗi (%s), gửi như thường.", type(exc).__name__)
+    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    try:
+        for item_id in _event_merge_ids(cid, remaining, now):
+            drops[item_id] = ("final_dedupe", "duplicate_event")
+    except Exception as exc:
+        log.warning("Gộp sự kiện lỗi (%s), gửi như thường.", type(exc).__name__)
     if not drops:
         return entries
     kept = []
