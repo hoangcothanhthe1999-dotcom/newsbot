@@ -7,6 +7,7 @@ NewsBot – Bot Telegram tự động săn tin tức mới nhất từ báo chí
 - Chạy liên tục (máy tính) hoặc theo phiên (GitHub Actions, biến RUN_MINUTES)
 """
 import calendar
+import contextlib
 import copy
 import email.utils
 import hashlib
@@ -19,6 +20,7 @@ import os
 import random
 import re
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -153,7 +155,13 @@ def _load_dotenv(path):
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+            v = v.strip()
+            quoted = re.match(r"""(["'])(.*?)\1\s*(?:#.*)?$""", v)
+            if quoted:
+                v = quoted.group(2)
+            else:
+                v = re.split(r"(?:^|\s)#", v, maxsplit=1)[0].strip().strip('"').strip("'")
+            os.environ.setdefault(k.strip(), v)
 
 
 if os.environ.get("NEWSBOT_DISABLE_DOTENV", "").strip() != "1":   # test đặt =1 để .env thật của máy không lọt vào phiên test
@@ -294,8 +302,8 @@ if _LOG_FILE:
             _fh = RotatingFileHandler(_log_path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
             logging.getLogger().addHandler(_fh)
         _fh.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)s %(message)s", "%d/%m %H:%M:%S"))
-    except Exception:
-        pass
+    except Exception as _e:
+        logging.getLogger("newsbot").warning("Không mở được tệp nhật ký: %s", type(_e).__name__)
 log = logging.getLogger("newsbot")
 logging.getLogger("trafilatura").setLevel(logging.ERROR)
 logging.getLogger("urllib3").setLevel(logging.WARNING)   # DEBUG của urllib3 ghi nguyên đường dẫn (có mã URL/khóa) → không bao giờ để lọt vào log công khai
@@ -598,10 +606,18 @@ def save_state():
     with _save_file_lock:
         if seq < _save_seq["written"]:
             return   # luồng khác đã ghi bản chụp mới hơn
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(clean, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, STATE_FILE)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(STATE_FILE)),
+                                   prefix=os.path.basename(STATE_FILE) + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, STATE_FILE)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
         _save_seq["written"] = seq
 
 
@@ -824,17 +840,22 @@ EDITIONS = {"vi": ("vi", "VN", "VN:vi"), "en": ("en-US", "US", "US:en"), "th": (
 def detect_lang(text):
     """Đoán ngôn ngữ theo chữ viết: Khmer, Thái, Trung, Nhật, Hàn, Nga…; chữ Latin có dấu Việt = vi."""
     counts = {}
+    latin = 0
     for ch in text:
         o = ord(ch)
+        if ch.isalpha() and o < 0x250 or 0x1E00 <= o <= 0x1EFF:
+            latin += 1
         for code, a, b in _SCRIPTS:
             if a <= o <= b:
                 counts[code] = counts.get(code, 0) + 1
-    if counts:
+    # vài ký tự ngoại lai (tên riêng) trong một tiêu đề Latin dài không quyết định ngôn ngữ
+    if counts and (not latin or sum(counts.values()) * 5 >= latin):
         best = max(counts, key=lambda k: counts[k])
         if best == "zh" and "ja" in counts:
             best = "ja"
         return best
-    if re.search(r"[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]", text.lower()):
+    # chỉ chữ đặc trưng tiếng Việt: à á â ê ô… còn có trong tiếng Pháp/Tây Ban Nha
+    if re.search(r"[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịĩọỏốồổỗộớờởỡợụủũứừửữựỳỵỷỹ]", unicodedata.normalize("NFC", text).lower()):
         return "vi"
     return "en" if re.search(r"[a-zA-Z]", text) else "vi"
 
@@ -1006,8 +1027,14 @@ BLOCK_CODES = {401, 403, 406, 429, 451}   # nguồn CỐ Ý từ chối; 5xx (k�
 
 def _retry_after_seconds(resp):
     """Retry-After dạng số giây của phản hồi (None nếu không có/không đọc được)."""
-    ra = str((getattr(resp, "headers", None) or {}).get("Retry-After", "") or "").strip()
-    return int(ra) if ra.isdigit() else None
+    headers = getattr(resp, "headers", None) or {}
+    ra = str(headers.get("Retry-After", "") or "").strip()
+    if ra.isascii() and ra.isdecimal():
+        return int(ra)
+    secs = _retry_after_header_seconds(headers)
+    if secs is None or not math.isfinite(secs) or secs <= 0:
+        return None
+    return math.ceil(secs)
 
 
 class SourceTemporarilyUnavailable(RuntimeError):
@@ -1052,10 +1079,11 @@ def mark_ok(url, item_count=None, last_published_item=None):
 
 def _is_deliberate_block(err):
     """Lỗi do nguồn cố ý chặn (403/401/429, robots disallow, chặn bot): giữ cooldown dài 6 giờ."""
-    e = str(err).lower()
+    e = re.sub(r"https?://\S+|port=\d+", " ", str(err).lower())
+    status = re.search(r"(?<![\w/.:-])(401|403|429)(?!\w)", e) is not None
     if "không xác minh được" in e:
-        return any(k in e for k in ("403", "401", "429", "bị từ chối", "chặn", "forbidden"))
-    return any(k in e for k in ("403", "401", "429", "robots", "bị từ chối", "chặn"))
+        return status or any(k in e for k in ("bị từ chối", "chặn", "forbidden"))
+    return status or any(k in e for k in ("robots", "bị từ chối", "chặn"))
 
 
 def _is_critical_source(url):
@@ -1289,14 +1317,22 @@ def _page_links(text, base_url):
 class ReaderBlocked(RuntimeError):
     """Nguồn chủ động từ chối truy cập: dừng endpoint, ghi lỗi, KHÔNG chuyển sang r.jina.ai."""
 
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
 
 def _reader_links(url):
     """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (chỉ cho trang dùng JavaScript; không dùng khi nguồn từ chối) rồi lấy link như thường."""
     if not READER_FALLBACK:
         return None, None
     try:
+        p = urlparse(url)
+        if p.username or p.password:
+            return None, None
+        public = p._replace(query="", fragment="").geturl()   # không gửi query (có thể chứa mã phiên) cho bên thứ ba
         with domain_slot("https://r.jina.ai/"):
-            r = HTTP.get("https://r.jina.ai/" + url, timeout=60,
+            r = HTTP.get("https://r.jina.ai/" + public, timeout=60,
                          headers={"X-Return-Format": "html", "Accept": "text/html,*/*;q=0.8"})
         if r.status_code != 200:
             return None, None
@@ -1366,7 +1402,7 @@ def fetch_page(url, name=""):
         with domain_slot(url):
             r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
         if r.status_code in BLOCK_CODES:
-            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)")
+            raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)", _retry_after_seconds(r))
         if r.status_code >= 500:   # quá tải/lỗi tạm: không phải từ chối, vẫn được thử dịch vụ trung gian
             raise SourceTemporarilyUnavailable(r.status_code, _retry_after_seconds(r))
         r.raise_for_status()
@@ -1436,7 +1472,9 @@ def fetch_page(url, name=""):
     return [item_time.stamp_state_first_seen(
         {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": label, "link": link, "desc": "",
          "source": source, "domain": dom, "gnews": False, "vn": is_vn(dom), "lang": detect_lang(label)},
-        born_of.get(link, now), now, bootstrap=link in boot_links) for link, label in list(links.items())[:120]]
+        born_of.get(link, now), now, bootstrap=link in boot_links)
+        # 120 link đầu, cộng link thật sự mới nằm sau vị trí 120 (đã ghi `seen` nên nếu không trả ở đây sẽ mất)
+        for pos, (link, label) in enumerate(links.items()) if pos < 120 or born_of.get(link) == now]
 
 
 SESSION_STATS = {"src": {}, "sent": 0, "ai_offtopic": 0, "ai_dup": 0, "ai": {}}
@@ -1547,8 +1585,8 @@ def log_run_ledger():
             log.info("LEDGER|%s", line)
         for line in DEC_BUF:
             log.info("DEC|%s", line)
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("Không ghi được RUNSUM/LEDGER/DEC: %s", type(e).__name__)
 
 
 def log_session_summary():
@@ -1594,8 +1632,8 @@ def log_session_summary():
                                     "not_reported": d.get("not_reported", 0),
                                     "kw_dropped": S.get("kw_gate", {}).get((SRC_NAMES.get(k) or k)[:40], 0)},
                                    ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("Không ghi được thống kê nguồn: %s", type(e).__name__)
 
 
 def _latest_published_ts(items):
@@ -1718,7 +1756,7 @@ def _fetch_wp_json_backup(home, name=""):
             continue
         raw_excerpt = (row.get("excerpt") or {}).get("rendered") if isinstance(row.get("excerpt"), dict) else row.get("excerpt")
         desc = html.unescape(strip_html(str(raw_excerpt or "")))[:600]
-        raw_time = row.get("date_gmt") or row.get("date")
+        raw_time = row.get("date_gmt")   # `date` là giờ địa phương: thiếu date_gmt thì dùng giờ phát hiện
         it = {
             "id": hashlib.sha1(link.encode()).hexdigest()[:16],
             "title": title,
@@ -1736,6 +1774,9 @@ def _fetch_wp_json_backup(home, name=""):
     return items
 
 
+_fallback_empty_at = {}   # key -> lúc dự phòng trả rỗng gần nhất: không gọi lại mỗi vòng quét
+
+
 def fetch_source(home, name="", allow_fallback=True):
     """Nguồn dạng 'src:<trang chủ>' (gói báo theo ngôn ngữ, nguồn người dùng thêm)."""
     key = "src:" + home
@@ -1744,7 +1785,11 @@ def fetch_source(home, name="", allow_fallback=True):
         cached_items = _feed_cache.get(key, {}).get("items", [])
         stat_src_skip(key, "cooldown_skip")
         if not cached_items and allow_fallback:
+            if time.time() - _fallback_empty_at.get(key, 0) < max(RSS_EVERY, 120) - 5:
+                return []
             fb_items = _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
+            if not fb_items:
+                _fallback_empty_at[key] = time.time()
             if fb_items:
                 with state_lock:
                     d = SESSION_STATS["src"].get(key)
@@ -1838,7 +1883,8 @@ def fetch_source(home, name="", allow_fallback=True):
                 if not items:
                     try:
                         wp_items = _fetch_wp_json_backup(home, name=name)
-                    except Exception:
+                    except Exception as e:
+                        log.warning("Dự phòng wp-json lỗi: %s", type(e).__name__)
                         wp_items = []
                 if wp_items:
                     mark_ok(key, item_count=len(wp_items), last_published_item=_latest_published_ts(wp_items))
@@ -2149,7 +2195,7 @@ def _redact(x):
         if secret:
             s = s.replace(secret, "***")
     s = re.sub(r"/macros/s/[\w-]+", "/macros/s/***", s)
-    s = re.sub(r"(user_content_key|[?&]k)=[^&\s'\")]+", r"\1=***", s)
+    s = re.sub(r"(user_content_key|[?&](?:k|key|token|access_token|sig))=[^&\s'\")]+", r"\1=***", s, flags=re.IGNORECASE)
     return strip_userinfo_text(s)
 
 
@@ -2343,6 +2389,36 @@ def fetch_proxy(url):
     _feed_cache[url] = {"items": items, "at": now}
     return items
 
+MAX_HTML_BYTES = 5_000_000
+MAX_FEED_BYTES = 15_000_000
+
+
+def _read_capped(r, max_bytes, max_seconds=60):
+    """Đọc thân phản hồi stream=True với trần byte và trần thời gian; sau đó r.content / r.text dùng như thường."""
+    if not hasattr(r, "iter_content") or getattr(r, "_content", False) is not False:
+        return r   # phản hồi giả hoặc thân đã được đọc sẵn
+    deadline = time.monotonic() + max_seconds
+    buf = bytearray()
+    try:
+        for chunk in r.iter_content(65536):
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise RuntimeError(f"phản hồi quá lớn (> {max_bytes // 1_000_000} MB)")
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"tải quá {max_seconds} giây")
+    finally:
+        r.close()
+    r._content = bytes(buf)
+    r._content_consumed = True
+    return r
+
+
+def _close_unread(r):
+    close = getattr(r, "close", None)
+    if callable(close) and getattr(r, "_content", None) is False:
+        close()
+
+
 def _fetch_feed(url):
     if url.startswith("tgch:"):
         return fetch_channel(url[5:])
@@ -2351,8 +2427,10 @@ def _fetch_feed(url):
     if url.startswith("src:"):
         name = SRC_NAMES.get(url, "")
         if not name:
-            for c in STATE["chats"].values():
-                for src in c.get("sources", []):
+            with state_lock:
+                chats = list(STATE["chats"].values())
+            for c in chats:
+                for src in list(c.get("sources", [])):
                     if "src:" + src["url"] == url:
                         name = src.get("name", "")
         return fetch_source(url[4:], name)
@@ -2371,7 +2449,11 @@ def _fetch_feed(url):
     try:
         with domain_slot(url):
             time.sleep(random.uniform(0.1, 0.6))
-            r = robots_get(url, headers=headers, timeout=12)
+            r = robots_get(url, headers=headers, timeout=12, stream=True)
+            if r.status_code == 200:
+                _read_capped(r, MAX_FEED_BYTES)
+            else:
+                _close_unread(r)
         if r.status_code == 304:
             mark_ok(url, item_count=len(cache.get("items", [])))
             cache["at"] = time.time()
@@ -2918,9 +3000,13 @@ def discovered_publisher_urls():
 
 
 def _fetch_watchlist_html(url):
-    r = safe_get(url, timeout=15)
-    r.raise_for_status()
-    return r.text
+    r = safe_get(url, timeout=15, stream=True)
+    try:
+        r.raise_for_status()
+    except Exception:
+        r.close()
+        raise
+    return _read_capped(r, MAX_HTML_BYTES).text
 
 
 def _fetch_watchlist_bytes(url, max_bytes=None):
@@ -2980,6 +3066,7 @@ def run_dynamic_watchlist(approved_items, now=None):
                 k: dict(v) for k, v in dynamic_watchlist.ensure_watchlist_state(STATE).items()
             }
         }
+        before_poll = set(snapshot["dynamic_watchlist"])
     new_items = dynamic_watchlist.poll_watchlist_due(
         snapshot,
         fetch_html=_fetch_watchlist_html,
@@ -2988,7 +3075,11 @@ def run_dynamic_watchlist(approved_items, now=None):
         now=ts_now,
     )
     with state_lock:
-        STATE["dynamic_watchlist"] = snapshot["dynamic_watchlist"]
+        # gộp theo khóa: mục do luồng khác thêm trong lúc thăm dò không bị bản chụp cũ ghi đè
+        live = dynamic_watchlist.ensure_watchlist_state(STATE)
+        for k in before_poll - set(snapshot["dynamic_watchlist"]):
+            live.pop(k, None)
+        live.update(snapshot["dynamic_watchlist"])
     if new_items:
         pdf_intelligence.enrich_pdf_items(
             new_items,
@@ -3027,13 +3118,17 @@ def global_discovery_urls(key):
     return urls
 
 
+_topic_gnews_fetched = {}   # (chủ đề, intl) -> URL Google/Bing đã đưa đi tải ở vòng này
+
+
 def topic_urls(key, intl=True):
     t = TOPICS[key]
     feeds = topic_feeds(key)
     if not intl:
         discovered = set(discovered_publisher_urls())
         feeds = [url for url in feeds if url not in discovered]
-    return feeds + list(t.get("filtered_feeds", [])) + topic_gnews(key, intl) + (global_discovery_urls(key) if intl else [])
+    gnews = _topic_gnews_fetched[(key, intl)] = topic_gnews(key, intl)
+    return feeds + list(t.get("filtered_feeds", [])) + gnews + (global_discovery_urls(key) if intl else [])
 
 
 SENTENCE_START = re.compile(r"^(tin|tin tức|thông tin|tình hình|diễn biến|liên quan|cập nhật|theo dõi|các|những|về|bài)\b")
@@ -3412,7 +3507,8 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
     # truy vấn gốc của chủ đề có thể đi qua Google hoặc Bing (news_search_url): khớp theo (truy vấn, ngôn ngữ) ở cả hai
     base = {u for q, lang in topic_gnews_queries(t, intl) for u in (gnews_url(q, lang), bing_news_url(q, lang))}
-    for u in topic_gnews(key, intl):
+    # dùng lại danh sách đã đưa đi tải: Google có thể chuyển sang Bing (hoặc ngược lại) giữa lúc tải và lúc gom
+    for u in dict.fromkeys(_topic_gnews_fetched.get((key, intl), []) + topic_gnews(key, intl)):
         for it in fetched.get(u, []):
             if flt and u not in base and not (key == "campuchia" and cambodia_en_outlet(it)) and not any_match_ml(flt, it["title"]):
                 if has_protected_news_signal(it):
@@ -3577,7 +3673,7 @@ def resolve_link(item):
                 if decoded.startswith(("http://", "https://")):
                     return decoded
         except Exception as e:
-            log.debug("Không giải mã được link Google News: %s", e)
+            log.debug("Không giải mã được link Google News: %s", _sk(str(e)))
     return link
 
 
@@ -3655,7 +3751,7 @@ def robots_allows(url):
             else:
                 _robots_reason[dom] = f"unverifiable:HTTP {r.status_code}"
                 log.info("Không xác minh được robots.txt của %s (HTTP %s) – tạm dừng đọc toàn văn",
-                         dom, r.status_code)
+                         p.hostname, r.status_code)
         except Exception as e:
             _robots_reason[dom] = f"unverifiable:{type(e).__name__}"
             log.info("Không xác minh được robots.txt của %s (%s) – tạm dừng đọc toàn văn",
@@ -3714,7 +3810,11 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             return ""
         import trafilatura
         with domain_slot(url):
-            r = robots_get(url, timeout=15, headers={"Accept": "text/html,*/*;q=0.8"})
+            r = robots_get(url, timeout=15, stream=True, headers={"Accept": "text/html,*/*;q=0.8"})
+            if r.status_code == 200:
+                _read_capped(r, MAX_HTML_BYTES)
+            else:
+                _close_unread(r)
         if r.status_code in BLOCK_CODES:
             _article_block[dom] = time.time() + 6 * 3600
             log.info("Báo %s không cho đọc toàn văn (HTTP %s) – dùng mô tả RSS", dom, r.status_code)
@@ -3737,7 +3837,7 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
                 return meta_fallback
         return cleaned
     except Exception as e:
-        log.debug("Không đọc được bài %s: %s", url, e)
+        log.debug("Không đọc được bài %s: %s", _sk(url), _sk(str(e)))
         return ""
 
 
@@ -3776,12 +3876,13 @@ _tls = threading.local()
 class urgent_ai:
     """Dùng trong thao tác người dùng đang chờ (thêm từ khoá, Tìm ngay…): AI ưu tiên phục vụ trước vòng quét nền."""
     def __enter__(self):
+        self._prev = getattr(_tls, "urgent", False)
         _tls.urgent = True
         with state_lock:
             _urgent[0] += 1
 
     def __exit__(self, *a):
-        _tls.urgent = False
+        _tls.urgent = self._prev
         with state_lock:
             _urgent[0] -= 1
 
