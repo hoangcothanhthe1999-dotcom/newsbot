@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.db:
         parser.error("--db is required unless --eval-event-golden is used")
+    if not Path(args.db).is_file():
+        parser.error(f"--db file not found: {args.db}")
 
     with IntelligenceDB(args.db) as db:
         if args.entity:

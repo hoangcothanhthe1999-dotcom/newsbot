@@ -95,7 +95,6 @@ Cuối màn hình chat có **7 nút**:
 | 📋 **Chủ đề** | Bật/tắt chủ đề, có nút "Tắt hết" |
 | 🔎 **Từ khoá** | Xem, tìm ngay, **xoá từng cái / chọn nhiều để xoá / xoá hết** |
 | ⭐ **Đã lưu** | Các tin bạn bấm ⭐ Lưu |
-| 📊 **Xuất Excel** | File Excel tin hôm nay / 24 giờ / 7 ngày / tin đã lưu: giờ đăng, mức độ nóng, tiêu đề (kèm bản dịch), tóm tắt AI, nguồn, trong nước/quốc tế, chủ đề/từ khoá, link bấm được + sheet Thống kê |
 | ⚙️ **Cài đặt** | Nguồn (trong nước / nước ngoài / chỉ uy tín), chỉ tin nóng, chuông, giờ yên lặng, bản tin 7h & 21h, tạm dừng |
 
 **Dưới mỗi tin có 3 nút:** ⭐ Lưu · 🧠 Phân tích (AI phân tích sâu: nội dung, bối cảnh, tác động, cần theo dõi) · ➕ Theo dõi vụ này (AI tự tạo từ khoá để theo dõi diễn biến tiếp).
@@ -119,6 +118,8 @@ Cuối màn hình chat có **7 nút**:
 **🏛 Nguồn chính thức (ưu tiên số 1):** trang của Văn phòng Chính phủ (pressocm.gov.kh), Bộ Ngoại giao (mfaic.gov.kh), Bộ Quốc phòng, Bộ Kinh tế & Tài chính, Ngân hàng Quốc gia, Tổng cục Hải quan, Bộ Nội vụ, Bộ Thông tin, Bộ Thương mại, CDC, Quốc hội, Thượng viện, AKP. Bài của các trang này và bài có chữ សេចក្តីថ្លែងការណ៍ / សេចក្តីប្រកាសព័ត៌មាន / statement… được gắn nhãn **📜 THÔNG CÁO CHÍNH THỨC**, xếp đầu và luôn reo chuông.
 
 **📣 Kênh Telegram chính thức** (Thủ tướng Hun Manet, Hun Sen, MFAIC, Bộ Quốc phòng, Fresh News…): cần 1 tài khoản Telegram phụ làm "người đọc":
+> Phần này chỉ áp dụng khi chạy bot trên máy/VPS của bạn: workflow GitHub Actions `newsbot.yml` không truyền `TG_API_ID`, `TG_API_HASH`, `TG_SESSION` cho bot.
+
 1. Vào my.telegram.org (đăng nhập tài khoản phụ) → API development tools → tạo app → chép api_id, api_hash.
 2. Thêm vào file `.env`: `TG_API_ID=...` và `TG_API_HASH=...`
 3. Tắt bot → nháy đúp `DANG_NHAP_TELEGRAM.bat` → nhập số điện thoại tài khoản phụ + mã Telegram gửi về.
@@ -182,7 +183,7 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
 - **Thêm/bớt báo, thêm chủ đề**: sửa `sources.py` (dán link RSS vào `feeds`, hoặc thêm `site:tenbao.vn` vào `gnews`).
 - **Danh sách báo chính thống** cho kết quả Google News: `TRUSTED_DOMAINS` trong `sources.py`.
 - **Các thông số khác** (đặt trong `.env` hoặc phần `env:` của file `.github/workflows/newsbot.yml`):
-  - `CHECK_INTERVAL` – số giây giữa 2 lần quét (mặc định 180).
+  - `CHECK_INTERVAL` – số giây giữa 2 lần quét (mặc định 60).
   - `MAX_AGE_HOURS` – chỉ gửi bài trong N giờ gần nhất (mặc định 12).
   - `INIT_COUNT` – số tin gửi ngay khi vừa đăng ký (mặc định 5).
   - `MAX_PER_CYCLE` – quá số tin này trong 1 lượt thì gộp phần dư thành danh sách (mặc định 40).

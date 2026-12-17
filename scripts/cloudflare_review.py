@@ -5,6 +5,7 @@ Chỉ chạy khi OpenRouter không ra PASS/FAIL hợp lệ. Mọi lỗi ⇒ bư�
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -159,9 +160,11 @@ def main() -> int:
     request = urllib.request.Request(
         api_url(account),
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
+    # urllib chép `headers` sang request chuyển hướng nhưng không chép unredirected header.
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
@@ -179,7 +182,7 @@ def main() -> int:
         if exc.code == 429:
             return fail("workers_ai_rate_limited")
         return fail(f"http_{exc.code}")
-    except (urllib.error.URLError, TimeoutError):
+    except (OSError, http.client.HTTPException):
         return fail("network_or_timeout")
     except (json.JSONDecodeError, UnicodeDecodeError):
         return fail("invalid_api_response")
