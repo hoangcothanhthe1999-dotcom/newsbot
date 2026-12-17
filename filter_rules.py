@@ -45,6 +45,16 @@ def is_vn(domain: str) -> bool:
     return domain.endswith(".vn") or any(domain == d or domain.endswith("." + d) for d in VN_DOMAINS_EXTRA)
 
 
+def is_vietnamese_edition(it: dict) -> bool:
+    """Bản tiếng Việt trên trang tổng hợp quốc tế (msn.com/vi-vn/...)."""
+    for key in ("real_link", "link"):
+        link = str(it.get(key) or "")
+        d = domain_of(link)
+        if (d == "msn.com" or d.endswith(".msn.com")) and urlparse(link).path.lower().startswith("/vi-vn/"):
+            return True
+    return False
+
+
 def domain_in(domain: str, lst) -> bool:
     value = str(domain or "").strip().lower().rstrip(".")
     return any(value == d or value.endswith("." + d) for d in lst)
