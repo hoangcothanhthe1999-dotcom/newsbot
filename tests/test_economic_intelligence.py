@@ -180,7 +180,7 @@ def test_structured_economic_fasttrack_survives_ai_outage(bot_mod, monkeypatch):
 
     # During complete AI outage (ai_available() == False), fast-track items pass filter_new cleanly
     monkeypatch.setattr(bot_mod, "ai_available", lambda: False)
-    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda entries, _sent: (entries, []))
+    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda entries, _sent, history=(): (entries, []))
     cs = {"_id": "1", "sent": {}, "titles": [], "ai_review": {}}
     out = bot_mod.filter_new(cs, {"topics": ["campuchia"]}, [(gdce_item, {bot_mod.CAMBO_TAG}), (mef_debt, {bot_mod.CAMBO_TAG})], 1_700_000_100.0)
     assert {it["id"] for it, _ in out} == {"gdce-nov", "mef-debt"}

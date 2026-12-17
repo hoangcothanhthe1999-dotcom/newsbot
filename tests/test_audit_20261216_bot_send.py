@@ -290,7 +290,7 @@ def test_rate_limited_send_is_requeued_without_counting_failure(bot, monkeypatch
 def test_filter_new_drops_item_matching_queued_pending_event(bot, monkeypatch):
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (entries, []))
     seen_history = []
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, titles: (seen_history.append(list(titles)) or entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, titles, history=(): (seen_history.append(list(titles)) or entries, []))
     cs = bot.chat_state("111")
     _queue(cs, _item("p-1", "Cambodia and China begin joint military exercise", ts=NOW - 4 * 3600))
     b = _item("n-1", "China, Cambodia launch Golden Dragon drills", ts=NOW - 600)

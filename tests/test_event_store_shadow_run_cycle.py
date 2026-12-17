@@ -75,7 +75,7 @@ class Run:
 
         # --- stubs: network, AI, Telegram, sleep, schedule gates
         # These tests isolate the shadow-store contract; AI behavior is covered by dedicated tests.
-        monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _sent: (entries, []))
+        monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _sent, history=(): (entries, []))
         def translate_for_test(items):
             for item in items:
                 item["title_vi"] = "Campuchia công bố kế hoạch mới"

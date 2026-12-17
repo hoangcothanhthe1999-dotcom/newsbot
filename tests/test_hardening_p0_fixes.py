@@ -102,7 +102,7 @@ def test_three_tier_dedupe_prompt_and_stage_transition_preserve_new_developments
     ) is True
 
     monkeypatch.setattr(bot_mod, "drop_irrelevant", lambda e, _review=None: (e, []))
-    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda e, s: (e, []))
+    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda e, s, history=(): (e, []))
     now = 1_700_000_000.0
     cs = {"_id": "1", "sent": {}, "titles": [[["x"], now, "Cambodia and China launch Golden Dragon military exercise"]]}
     concluded = {

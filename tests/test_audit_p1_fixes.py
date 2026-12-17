@@ -21,7 +21,7 @@ def test_duplicate_is_restored_when_kept_copy_is_dropped_irrelevant(monkeypatch)
         return kept, [it for it, _t in entries if it["id"] == "a"]
 
     monkeypatch.setattr(bot, "drop_irrelevant", fake_drop)
-    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent: (out, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent, history=(): (out, []))
     cs = _cs()
     bot.filter_new(cs, {"topics": []}, [(a, ["x"]), (b, ["x"])], 10.0)
     assert "a" in cs["sent"]          # bản bị loại lạc đề: đã xử lý
@@ -33,7 +33,7 @@ def test_duplicate_is_marked_sent_when_kept_copy_survives(monkeypatch):
     a = _it("a", "Cambodia border talks resume today", 1.0)
     b = _it("b", "Cambodia border talks resume today", 2.0)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, rc=None: (list(entries), []))
-    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent: (out, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent, history=(): (out, []))
     cs = _cs()
     out = bot.filter_new(cs, {"topics": []}, [(a, ["x"]), (b, ["x"])], 10.0)
     assert [it["id"] for it, _t in out] == ["a"]
@@ -43,7 +43,7 @@ def test_duplicate_is_marked_sent_when_kept_copy_survives(monkeypatch):
 def test_duplicate_of_already_sent_title_is_still_marked_sent(monkeypatch):
     monkeypatch.setattr(bot, "trace", lambda *a, **k: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, rc=None: (list(entries), []))
-    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent: (out, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda out, recent, history=(): (out, []))
     old = _it("o", "Cambodia border talks resume today", 1.0)
     cs = _cs()
     cs["titles"] = [[sorted(bot.title_tokens(old["title"])), 1.0, old["title"]]]
