@@ -35,14 +35,14 @@ jobs:
           fi
 
       - name: Checkout current public commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Checkout exact public state snapshot before cutover
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ inputs.source_sha }}
           path: .public-state-source
@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout private state repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
           ref: main

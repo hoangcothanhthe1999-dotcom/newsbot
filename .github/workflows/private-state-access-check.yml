@@ -21,7 +21,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout trusted public bot source
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: main
           persist-credentials: false
@@ -37,7 +37,7 @@ jobs:
           fi
 
       - name: Checkout private runtime state (read-only)
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
           ref: main

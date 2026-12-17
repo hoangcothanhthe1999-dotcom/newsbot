@@ -258,9 +258,9 @@ LANG_SOURCES = {
     "zh": [  # 🇨🇳 Báo tiếng Trung (gồm báo Hoa ngữ ở Campuchia)
         {"name": "柬中时报 Cambodia China Times", "url": "https://www.cc-times.com/"},
         {"name": "柬华日报 Jianhua Daily", "url": "https://jianhuadaily.com/"},
-        {"name": "新华网 Xinhua", "url": "http://www.news.cn/"},
+        {"name": "新华网 Xinhua", "url": "https://www.news.cn/"},
         {"name": "联合早报 Zaobao", "url": "https://www.zaobao.com.sg/"},
-        {"name": "人民网 People's Daily", "url": "http://www.people.com.cn/rss/politics.xml"},
+        {"name": "人民网 People's Daily", "url": "https://www.people.com.cn/rss/politics.xml"},
     ],
     "th": [  # 🇹🇭 Báo tiếng Thái
         {"name": "Thai Rath", "url": "https://www.thairath.co.th/"},

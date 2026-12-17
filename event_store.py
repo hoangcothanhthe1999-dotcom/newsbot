@@ -696,6 +696,13 @@ class EventStore:
                 if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise RuntimeError(f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: foreign-key violations")
             connection.execute("BEGIN IMMEDIATE")
+            # DB tạo trước 16/12/2026 còn view `event` cũ (last_updated_at = MAX theo chuỗi);
+            # CREATE VIEW IF NOT EXISTS không thay nó, nên xóa để SCHEMA_SQL tạo lại (kèm trigger event_no_*).
+            old_view = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='view' AND name='event'"
+            ).fetchone()
+            if old_view is not None and "julianday(decided_at) DESC" not in (old_view[0] or ""):
+                connection.execute("DROP VIEW event")
             self._execute_schema_statements(ledger.LEDGER_SCHEMA, connection)
             self._execute_schema_statements(SCHEMA_SQL, connection)
             self._execute_schema_statements(A1_SQL, connection)
