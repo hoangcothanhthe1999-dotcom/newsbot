@@ -27,7 +27,7 @@ def test_is_priority_economic_item_accepts_gov_kh_without_cambodia_word(bot):
 
 def test_same_event_rule_bypassed_when_material_update_delta_present(bot, monkeypatch):
     monkeypatch.setattr(bot, "ai_relevant", lambda pairs: ({(it["id"], kw) for it, kw in pairs}, set()))
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, sent_titles: (entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, sent_titles, history=(): (entries, []))
     cs = {"_id": "1", "sent": {}, "titles": []}
     c = {"topics": ["campuchia"], "keywords": [], "watch_topics": [], "sources": [], "langs": [], "scope": {"vn": False, "intl": True}}
     first = {

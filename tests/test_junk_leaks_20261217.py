@@ -36,15 +36,16 @@ def test_morning_ai_dedupe_drops_only_confirmed(monkeypatch):
     a, b = _it("A", "", "https://a", "a"), _it("B", "", "https://b", "b")
     b["ts"] = 2.0
     monkeypatch.setattr(bot, "ai_available", lambda: True)
-    monkeypatch.setattr(bot, "ai_dedupe", lambda e, t: (e[:1], [b]))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda e, t, history=(): (e[:1], [b]))
     cs = {"pending": {"a": {}, "b": {}}, "sent": {}}
     out = bot._ai_dedupe_morning_batch(1, cs, [(a, []), (b, [])], 5.0)
-    assert [i["id"] for i, _ in out] == ["a"]
+    assert out is not None and [i["id"] for i, _ in out] == ["a"]
     assert "b" not in cs["pending"] and cs["sent"]["b"] == 5.0
 
 
 def test_morning_ai_dedupe_keeps_all_when_ai_unavailable(monkeypatch):
     e = [(_it("A", "", "https://a", "a"), []), (_it("B", "", "https://b", "b"), [])]
     monkeypatch.setattr(bot, "ai_available", lambda: True)
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, t: ([], []))
-    assert bot._ai_dedupe_morning_batch(1, {}, e, 5.0) == e
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, t, history=(): ([], []))
+    cs = {"morning_dedupe_wait": 5.0}
+    assert bot._ai_dedupe_morning_batch(1, cs, e, 5.0 + bot.MORNING_DEDUPE_RETRY_SEC) == e

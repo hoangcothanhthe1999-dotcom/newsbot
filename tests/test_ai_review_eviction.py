@@ -40,7 +40,7 @@ def test_ai_review_eviction_removes_from_sent_and_logs(bot_mod, monkeypatch, cap
     """Khi ai_review đầy, bản cũ nhất bị đẩy ra phải bị xóa khỏi sent và có log."""
     now = 1_796_700_000.0
     monkeypatch.setattr(bot_mod, "AI_REVIEW_QUEUE_MAX", 2)
-    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda out, _recent: (out, []))
+    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda out, _recent, history=(): (out, []))
     monkeypatch.setattr(bot_mod, "recent_titles", lambda _cs: [])
 
     cs = bot_mod.chat_state("111")
