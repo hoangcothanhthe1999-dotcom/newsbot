@@ -260,7 +260,7 @@ LANG_SOURCES = {
         {"name": "柬华日报 Jianhua Daily", "url": "https://jianhuadaily.com/"},
         {"name": "新华网 Xinhua", "url": "https://www.news.cn/"},
         {"name": "联合早报 Zaobao", "url": "https://www.zaobao.com.sg/"},
-        {"name": "人民网 People's Daily", "url": "https://www.people.com.cn/rss/politics.xml"},
+        {"name": "人民网 People's Daily", "url": "https://world.people.com.cn/"},
     ],
     "th": [  # 🇹🇭 Báo tiếng Thái
         {"name": "Thai Rath", "url": "https://www.thairath.co.th/"},
