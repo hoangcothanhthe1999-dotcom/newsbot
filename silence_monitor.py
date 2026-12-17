@@ -45,10 +45,16 @@ def detect_silent_sources(
             continue
         if strategic_only and not _is_strategic_source(key):
             continue
-        last_ok = float(rec.get("last_ok") or 0)
+        try:
+            last_ok = float(rec.get("last_ok") or 0)
+        except (TypeError, ValueError, OverflowError):
+            last_ok = 0.0
         last_status = str(rec.get("last_status") or "")
         # bot.py health records count consecutive failures under "fail" (reset by mark_ok).
-        errs = int(rec.get("err_streak") or rec.get("consecutive_errors") or rec.get("fail") or 0)
+        try:
+            errs = int(rec.get("err_streak") or rec.get("consecutive_errors") or rec.get("fail") or 0)
+        except (TypeError, ValueError, OverflowError):
+            errs = 0
         if last_ok <= 0:
             if errs < 3:
                 continue

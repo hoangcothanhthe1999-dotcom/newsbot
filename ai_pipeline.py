@@ -20,13 +20,19 @@ def ai_json(raw: str | None, key: str | None = None):
     try:
         data = json.loads(raw)
     except Exception:
-        # Đọc đúng một giá trị JSON từ dấu "[" hoặc "{" đầu tiên; phần chữ phía sau (kể cả có ngoặc) bị bỏ qua.
-        m = re.search(r"[\[{]", raw)
-        if not m:
-            return None
-        try:
-            data, _end = json.JSONDecoder().raw_decode(raw, m.start())
-        except Exception:
+        # Đọc giá trị JSON đầu tiên decode được; phần chữ phía sau bị bỏ qua. Chỉ thử vị trí kế khi chỗ hỏng là văn xuôi
+        # trong ngoặc: lỗi sau khi đã gặp dấu nháy là JSON bị cắt cụt, không nhặt một phần của nó.
+        data = None
+        for m in re.finditer(r"[\[{]", raw):
+            try:
+                data, _end = json.JSONDecoder().raw_decode(raw, m.start())
+                break
+            except json.JSONDecodeError as exc:
+                if '"' in raw[m.start():exc.pos]:
+                    return None
+            except Exception:
+                return None
+        else:
             return None
     if isinstance(data, dict):
         if key and key in data:
@@ -145,7 +151,10 @@ def _vietnamese_title_level(value: object) -> int:
     text = str(value or "").strip()
     if not text:
         return 0
-    for ch in text:
+    outside = re.sub(r"\([^()]*\)|（[^（）]*）", "", text)   # tên gốc trong ngoặc không làm hỏng bản dịch
+    if not outside.strip():
+        return 0
+    for ch in outside:
         cp = ord(ch)
         if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
                 or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF

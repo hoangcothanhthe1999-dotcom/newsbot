@@ -13,6 +13,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -54,7 +56,7 @@ def load_owner():
     state.json ở thư mục gốc chỉ còn là dự phòng cho chạy tay: sau migration repo mã không còn file này."""
     owner = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
     if owner:
-        return owner
+        return owner if _valid_owner(owner) else None
     for path in (os.environ.get("NEWSBOT_STATE_PATH", ""), ".newsbot-state/runtime-state/state.json", "state.json"):
         if not path:
             continue
@@ -63,18 +65,44 @@ def load_owner():
                 owner = json.load(f).get("owner")
         except (OSError, ValueError, AttributeError):
             continue
-        if owner:
+        if owner and _valid_owner(owner):
             return owner
     return None
 
 
+def _valid_owner(owner) -> bool:
+    s = str(owner)
+    return s.isascii() and s.isdigit() and int(s) > 0
+
+
+def send_telegram(token, chat_id, text, attempts=3):
+    """Gửi 1 tin; thử lại khi Telegram trả 429 (theo retry_after). Lỗi khác không thử lại để khỏi gửi trùng."""
+    body = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=body, timeout=30):
+                return
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == attempts:
+                raise
+            try:
+                wait = int(json.loads(exc.read())["parameters"]["retry_after"])
+            except (ValueError, KeyError, TypeError):
+                wait = 5
+            time.sleep(min(max(wait, 1), 60))
+
+
 def main() -> int:
     day = report_day()
-    out = subprocess.run([sys.executable, "check_run.py", "--day", day], capture_output=True, text=True, timeout=600, check=False)
-    report = out.stdout.strip()
+    try:
+        out = subprocess.run([sys.executable, "check_run.py", "--day", day], capture_output=True, text=True, timeout=600, check=False)
+    except subprocess.TimeoutExpired:
+        report = "🔴 Báo cáo lỗi: check_run.py chạy quá 600 giây, chưa có số liệu ngày này."
+    else:
+        report = out.stdout.strip()
+        if out.returncode != 0:
+            print(f"::warning::check_run.py thoát mã {out.returncode}")
     print(report or "(báo cáo trống)")
-    if out.returncode != 0:
-        print(f"::warning::check_run.py thoát mã {out.returncode}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
@@ -88,9 +116,7 @@ def main() -> int:
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1
-    body = urllib.parse.urlencode({"chat_id": owner, "text": msg}).encode()
-    with urllib.request.urlopen(f"https://api.telegram.org/bot{tg}/sendMessage", data=body, timeout=30):
-        pass
+    send_telegram(tg, owner, msg)
     print("Đã gửi cảnh báo cuối ngày.")
     return 0
 
