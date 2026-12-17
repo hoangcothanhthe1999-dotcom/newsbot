@@ -24,3 +24,10 @@ deploy/may_chu.txt
 .gemini-review/
 newsbot-scan-completed.marker
 .ruff_cache/
+
+.env.*
+!.env.example
+*.session
+venv/
+.pytest_cache/
+.pr-head/

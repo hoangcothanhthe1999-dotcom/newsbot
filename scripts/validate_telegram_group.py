@@ -9,13 +9,19 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
+class PreflightError(ValueError):
+    """Lỗi do chính script này nêu: thông điệp không chứa URL hay token nên in ra được."""
+
+
 def validate_group_destination(token: str, chat_id: str, opener=urlopen) -> tuple[str, str]:
     token = str(token or "").strip()
     chat_id = str(chat_id or "").strip()
     if not token:
-        raise ValueError("TELEGRAM_BOT_TOKEN is missing.")
+        raise PreflightError("TELEGRAM_BOT_TOKEN is missing.")
+    if not re.fullmatch(r"[0-9A-Za-z:_-]+", token):
+        raise PreflightError("TELEGRAM_BOT_TOKEN contains unexpected characters.")
     if not re.fullmatch(r"-\d+", chat_id):
-        raise ValueError("NEWS_CHAT_ID must be a negative numeric Telegram group/supergroup ID.")
+        raise PreflightError("NEWS_CHAT_ID must be a negative numeric Telegram group/supergroup ID.")
 
     url = f"https://api.telegram.org/bot{token}/getChat?chat_id={quote(chat_id, safe='')}"
     request = Request(url, headers={"User-Agent": "NewsBot destination preflight"})
@@ -31,7 +37,7 @@ def validate_group_destination(token: str, chat_id: str, opener=urlopen) -> tupl
         raise TypeError("Telegram getChat returned no chat object.")
     chat_type = str(result.get("type") or "")
     if chat_type not in {"group", "supergroup"}:
-        raise ValueError(f"NEWS_CHAT_ID resolves to Telegram type '{chat_type}', not a group/supergroup.")
+        raise PreflightError(f"NEWS_CHAT_ID resolves to Telegram type '{chat_type}', not a group/supergroup.")
     return chat_type, str(result.get("title") or "")
 
 
@@ -42,9 +48,10 @@ def main() -> int:
             os.environ.get("NEWS_CHAT_ID", ""),
         )
     except Exception as exc:
-        raise SystemExit(f"Telegram group destination validation failed: {exc}") from exc
+        detail = str(exc) if isinstance(exc, PreflightError) else type(exc).__name__
+        raise SystemExit(f"Telegram group destination validation failed: {detail}") from None
 
-    safe_title = title.replace("\\n", " ").strip()[:100]
+    safe_title = title.replace("\n", " ").strip()[:100]
     print(f"Telegram news destination validated: type={chat_type}; title={safe_title!r}")
     return 0
 

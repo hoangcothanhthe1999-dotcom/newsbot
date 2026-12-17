@@ -82,6 +82,7 @@ PrivateTmp=true
 WorkingDirectory=$APP
 ExecStart=$APP/.venv/bin/python $APP/bot.py
 Restart=always
+RestartPreventExitStatus=2
 RestartSec=10
 Environment=PYTHONUTF8=1
 Environment=PYTHONUNBUFFERED=1

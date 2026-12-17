@@ -16,6 +16,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +42,7 @@ README_TEXT = (
 DEFAULT_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_MAX_GZ_BYTES = 45 * 1024 * 1024
 NETWORK_ATTEMPTS = 3
+RETRY_DELAYS = (2.0, 5.0)  # giây chờ trước lần thử 2 và 3
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 IDENTITY = {
     "GIT_AUTHOR_NAME": "newsbot",
@@ -108,22 +111,26 @@ def _restore_gz(gz_path: Path, db_dest: Path, max_bytes: int = DEFAULT_MAX_BYTES
         raise IntelBranchError("compressed snapshot SHA-256 mismatch")
     db_dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_db = db_dest.with_suffix(".db.tmp")
-    total = 0
-    with gzip.open(gz_path, "rb") as fin, tmp_db.open("wb") as fout:
-        while chunk := fin.read(65536):
-            total += len(chunk)
-            if total > max_bytes:
-                raise IntelBranchError("decompressed snapshot exceeds size limit")
-            fout.write(chunk)
-    if _sha256_file(tmp_db) != manifest.get("db_sha256"):
-        tmp_db.unlink(missing_ok=True)
-        raise IntelBranchError("decompressed DB SHA-256 mismatch")
-    with IntelligenceDB(tmp_db) as check_db:
-        issues = check_db.verify_provenance_integrity()
-        if issues:
+    try:
+        total = 0
+        with gzip.open(gz_path, "rb") as fin, tmp_db.open("wb") as fout:
+            while chunk := fin.read(65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise IntelBranchError("decompressed snapshot exceeds size limit")
+                fout.write(chunk)
+        if _sha256_file(tmp_db) != manifest.get("db_sha256"):
             tmp_db.unlink(missing_ok=True)
-            raise IntelBranchError(f"restored DB failed provenance audit: {issues[:2]}")
-    os.replace(tmp_db, db_dest)
+            raise IntelBranchError("decompressed DB SHA-256 mismatch")
+        with IntelligenceDB(tmp_db) as check_db:
+            issues = check_db.verify_provenance_integrity()
+            if issues:
+                tmp_db.unlink(missing_ok=True)
+                raise IntelBranchError(f"restored DB failed provenance audit: {issues[:2]}")
+        os.replace(tmp_db, db_dest)
+    finally:
+        for leftover in (tmp_db, Path(f"{tmp_db}-wal"), Path(f"{tmp_db}-shm"), Path(f"{tmp_db}-journal")):
+            leftover.unlink(missing_ok=True)
     return manifest
 
 
@@ -144,7 +151,9 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None, check: bool 
 
 def _remote_head(repo: Path) -> str:
     last = 0
-    for _ in range(NETWORK_ATTEMPTS):
+    for attempt in range(NETWORK_ATTEMPTS):
+        if attempt:
+            time.sleep(RETRY_DELAYS[attempt - 1])
         proc = _git(repo, "ls-remote", "--exit-code", "origin", REF, check=False)
         if proc.returncode == 0:
             shas = [f[0] for f in (line.split() for line in proc.stdout.decode().splitlines()) if f[1:] == [REF]]
@@ -158,7 +167,9 @@ def _remote_head(repo: Path) -> str:
 
 
 def _fetch(repo: Path, sha: str) -> None:
-    for _ in range(NETWORK_ATTEMPTS):
+    for attempt in range(NETWORK_ATTEMPTS):
+        if attempt:
+            time.sleep(RETRY_DELAYS[attempt - 1])
         if _git(repo, "fetch", "--no-tags", "--depth=1", "origin", f"+{REF}:{LOCAL_REF}", check=False).returncode == 0:
             break
     else:
@@ -195,7 +206,7 @@ def restore(repo: Path, db: Path) -> dict[str, str]:
             for base in (CURRENT, PREV):
                 try:
                     m = _restore_gz(_extract(repo, lease, base, Path(work)), db)
-                except (IntelBranchError, OSError, json.JSONDecodeError) as exc:
+                except (IntelBranchError, OSError, json.JSONDecodeError, EOFError, zlib.error, sqlite3.DatabaseError, KeyError) as exc:
                     print(f"::warning::intelligence snapshot: {base} not usable ({exc})")
                     continue
                 print(f"intelligence snapshot: restored {m['articles']} articles / {m['events']} events from {base}")
@@ -249,9 +260,13 @@ def save(
         if proc.returncode == 0:
             break
         if b"stale info" in proc.stdout + proc.stderr or b"[rejected]" in proc.stdout:
+            # Phản hồi có thể mất sau khi ref đã cập nhật: lần thử sau bị báo stale dù push đã xong.
+            if _remote_head(repo) == commit:
+                break
             raise IntelBranchError("intelligence branch changed since restore")
         if attempt == NETWORK_ATTEMPTS:
             raise IntelBranchError(f"push failed (exit {proc.returncode})")
+        time.sleep(RETRY_DELAYS[attempt - 1])
     if _remote_head(repo) != commit:
         raise IntelBranchError("push not visible on remote")
     print(f"intelligence snapshot: saved {m['articles']} articles, {m['events']} events")

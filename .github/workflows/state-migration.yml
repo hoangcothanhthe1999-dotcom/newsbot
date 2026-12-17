@@ -104,6 +104,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
 
           if [ -e "$MARKER_TARGET" ]; then

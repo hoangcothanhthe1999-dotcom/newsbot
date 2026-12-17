@@ -54,6 +54,12 @@ Copy-Item "deploy" $tmp -Recurse
 if (Test-Path $pkg) { Remove-Item $pkg -Force }
 & tar -czf $pkg -C $tmp .
 if ($LASTEXITCODE -ne 0) { Write-Host "Khong dong goi duoc file." -ForegroundColor Red; Read-Host; exit 1 }
+Write-Host "Goi y: dung khoa SSH (ssh-keygen + authorized_keys) thay mat khau, va tat dang nhap bang mat khau tren may chu." -ForegroundColor DarkGray
+# Goi chua .env va phien Telegram: tao san tep dich quyen 600 (tu choi neu ten da bi user khac chiem) roi moi scp.
+Write-Host "`n[0/2] Chuan bi cho nhan tren may chu... (nhap MAT KHAU may chu khi duoc hoi)" -ForegroundColor Cyan
+$prep = 'umask 077 && rm -f /tmp/3x_upload.tgz && (set -C; : > /tmp/3x_upload.tgz)'
+& ssh -o StrictHostKeyChecking=accept-new -p $port "${user}@${ip}" $prep
+if ($LASTEXITCODE -ne 0) { Write-Host "Khong chuan bi duoc tep nhan tren may chu. Kiem tra IP / mat khau." -ForegroundColor Red; Read-Host; exit 1 }
 Push-Location $env:TEMP
 
 $opts = @("-o", "StrictHostKeyChecking=accept-new", "-P", $port)
@@ -64,7 +70,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Tai len that bai. Kiem tra IP / mat khau.
 
 Write-Host "`n[2/2] Dang cai dat tren may chu (2-4 phut)... (nhap MAT KHAU lan nua)" -ForegroundColor Cyan
 # Nhay don: PowerShell khong thay $rc; may chu luon xoa /tmp/3x_upload* (ca khi cai loi).
-$cmd = 'rm -rf /tmp/3x_upload && mkdir -p /tmp/3x_upload && tar -xzf /tmp/3x_upload.tgz -C /tmp/3x_upload && bash /tmp/3x_upload/deploy/install_server.sh; rc=$?; rm -rf /tmp/3x_upload /tmp/3x_upload.tgz; exit $rc'
+$cmd = 'rm -rf /tmp/3x_upload && mkdir -m 700 /tmp/3x_upload && tar -xzf /tmp/3x_upload.tgz -C /tmp/3x_upload && bash /tmp/3x_upload/deploy/install_server.sh; rc=$?; rm -rf /tmp/3x_upload /tmp/3x_upload.tgz; exit $rc'
 & ssh -o StrictHostKeyChecking=accept-new -p $port "${user}@${ip}" $cmd
 if ($LASTEXITCODE -eq 0) {
   Set-Content -Path "deploy\may_chu.txt" -Value "$user@$ip port $port" -Encoding UTF8

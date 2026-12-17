@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import http.client
 import json
 import os
 import re
@@ -9,15 +10,20 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 try:  # chạy trực tiếp: python scripts/groq_review.py
     from build_review_diff import (  # type: ignore[import-not-found]
         UnsafeDiffError,
         diff_changed_paths,
+        is_forbidden_review_path,
     )
 except ImportError:  # import trong test: scripts.groq_review
-    from scripts.build_review_diff import UnsafeDiffError, diff_changed_paths
+    from scripts.build_review_diff import (
+        UnsafeDiffError,
+        diff_changed_paths,
+        is_forbidden_review_path,
+    )
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Pin GPT-OSS 120B and require the provider response to identify that exact model.
@@ -25,6 +31,8 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 MAX_TOTAL_BYTES = 14_000  # Bound the complete prompt payload; measured PR #187 chunks stay below 12.6 KB.
 MAX_DIFF_CHUNK_BYTES = 9_000  # Split large hunks without omitting changed lines.
 MAX_COMPLETION_TOKENS = 768
+# Mỗi chunk chờ 65s (TPM 8K) và bước Groq trong workflow bị cắt ở 13 phút: quá trần thì nhường OpenRouter ngay.
+MAX_REVIEW_CHUNKS = 10
 DIFF_TRUNCATION_MARKER = (
     "[DIFF BỊ CẮT Ở 400000 BYTE: không soát được hết, phải trả INCONCLUSIVE]"
 )
@@ -178,11 +186,20 @@ def _split_large_hunk(
     return chunks or None
 
 
+def _git_lines(text: str) -> list[str]:
+    """Tách dòng như git: chỉ tại \n. str.splitlines() còn cắt ở \x0c, \x85, \u2028 giữa một dòng mã."""
+    parts = text.split("\n")
+    lines = [part + "\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
 def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[str] | None:
     """Split complete unified diffs at hunk/line boundaries without dropping changed lines."""
     if max_bytes <= 0:
         return None
-    if any(line == "GIT binary patch" or line.startswith("Binary files ") for line in diff.splitlines()):
+    if any(line == "GIT binary patch" or line.startswith("Binary files ") for line in diff.split("\n")):
         return None
 
     sections: list[tuple[list[str], list[list[str]]]] = []
@@ -199,7 +216,7 @@ def split_review_diff(diff: str, max_bytes: int = MAX_DIFF_CHUNK_BYTES) -> list[
             sections.append((header, hunks))
         header, hunks, current_hunk = [], [], None
 
-    for line in diff.splitlines(keepends=True):
+    for line in _git_lines(diff):
         if line.startswith("diff --git "):
             finish_section()
             header = [line]
@@ -316,7 +333,6 @@ def request_groq_review(
         API_URL,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             # Cloudflare blocks urllib's default Python-urllib User-Agent (HTTP 403).
             # This stable client UA is accepted by Groq's edge and avoids false permission errors.
@@ -324,12 +340,14 @@ def request_groq_review(
         },
         method="POST",
     )
+    # urllib chép `headers` sang request chuyển hướng nhưng không chép unredirected header.
+    request.add_unredirected_header("Authorization", f"Bearer {api_key}")
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return None, classify_http_error(exc.code, exc.read(4096), str(exc.reason))
-    except (urllib.error.URLError, TimeoutError):
+    except (OSError, http.client.HTTPException):
         return None, "network_or_timeout"
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None, "invalid_api_response"
@@ -382,31 +400,13 @@ def request_groq_review(
     return summary.strip(), None
 
 def has_forbidden_paths(diff: str) -> bool:
-    def forbidden(raw_path: str) -> bool:
-        path = PurePosixPath(raw_path)
-        parts = {part.lower() for part in path.parts}
-        name = path.name.lower()
-        if path.is_absolute() or ".." in path.parts:
-            return True
-        if parts.intersection({"golden", "golden_holdout", "holdout", "secrets"}):
-            return True
-        if name.startswith(("golden_", "holdout_")) or name in {
-            "golden.jsonl",
-            "holdout.jsonl",
-            "state.json",
-            "secrets.json",
-            "credentials.json",
-        }:
-            return True
-        return name.startswith(".env") or name.endswith((".secret", ".secrets"))
-
     # Dùng chung bộ trích đường dẫn với OpenRouter/Cloudflare/diff_safety_check (giải mã ngoặc kiểu C,
     # đọc cả "Binary files"); header hỏng ⇒ chặn.
     try:
         raw_paths = diff_changed_paths(diff)
     except UnsafeDiffError:
         return True
-    return any(forbidden(raw_path) for raw_path in raw_paths if raw_path)
+    return any(is_forbidden_review_path(raw_path) for raw_path in raw_paths if raw_path)
 
 def contains_secret(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)
@@ -614,6 +614,8 @@ def main() -> int:
     chunks = split_review_diff(diff)
     if chunks is None:
         return fail("diff_chunking_failed")
+    if len(chunks) > MAX_REVIEW_CHUNKS:
+        return fail("diff_too_many_chunks")
 
     system_prompt = build_system_prompt(sha_match.group(1))
     summaries: list[str] = []

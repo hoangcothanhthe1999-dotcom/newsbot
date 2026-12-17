@@ -7,3 +7,5 @@ googlenewsdecoder==0.2.2
 openpyxl==3.1.5
 telethon==1.46.0
 pypdf==7.4.0
+urllib3==2.8.0
+idna==3.20

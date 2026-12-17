@@ -124,6 +124,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -142,6 +143,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -300,6 +302,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           STATE_PATH=".newsbot-state/runtime-state/state.json"
           END_STATE="${RUNNER_TEMP:-/tmp}/state-end.json"
@@ -358,6 +361,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py save \
             --repo .newsbot-state \
@@ -379,6 +383,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py save \
             --repo .newsbot-state \
