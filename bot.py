@@ -3353,6 +3353,22 @@ def _keyword_gnews_urls(kw, when="1d", intl=True):
     return urls
 
 
+_THAI_FEED_BYPASS_RE = re.compile(
+    r"cambodia|khmer|phnom penh|hun manet|hun sen|\b(?:army|military|troops?|soldiers?|navy|air force|ceasefire|cease-fire)\b"
+    r"|\bborder (?:clash|conflict|dispute|tensions?|incident|talks)\b", re.IGNORECASE)
+
+
+def _filtered_feed_bypass_ok(it):
+    """Lối tắt 'tin trọng yếu' của nguồn báo chung. Với báo Thái, chữ border trần (biên giới Malaysia, tỉnh biên giới phía nam)
+    không đủ: phải nhắc Campuchia, quân đội hoặc xung đột biên giới (lỗi 17/12: Hat Yai, đảng Prachachat)."""
+    if not has_protected_news_signal(it):
+        return False
+    dom = domain_of(str(it.get("link") or ""))
+    if not domain_in(dom, ("bangkokpost.com",)):
+        return True
+    return bool(_THAI_FEED_BYPASS_RE.search(f"{it.get('title') or ''} {it.get('desc') or ''}"))
+
+
 def collect_topic(key, fetched, now, max_age=None, intl=True):
     t = TOPICS[key]
     flt = t.get("filter")
@@ -3374,7 +3390,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
         for it in fetched.get(u, []):
             if any_match_ml(flt or [], it["title"] + " " + it["desc"]):
                 res.append(it)
-            elif has_protected_news_signal(it):
+            elif _filtered_feed_bypass_ok(it):
                 trace("collect", "passed", "protected_candidate", it, topic=key)
                 res.append(it)
             else:
@@ -7426,6 +7442,30 @@ def _dedupe_morning_batch(cid, cs, entries, now):
     return kept
 
 
+def _ai_dedupe_morning_batch(cid, cs, entries, now):
+    """Soát trùng sự kiện (khác báo, khác ngôn ngữ) một lần trên cả loạt tin đêm trước khi phát.
+    Chỉ bỏ tin AI xác nhận trùng; AI hỏng hoặc lỗi thì phát nguyên loạt, không giữ tin lại."""
+    if len(entries) < 2 or not ai_available():
+        return entries
+    ordered = sorted(entries, key=lambda e: e[0].get("ts") or 0)
+    try:
+        _kept, dups = ai_dedupe(ordered, [])
+    except Exception as exc:
+        log.warning("Chat %s: soát trùng loạt tin sáng lỗi (%s), phát nguyên loạt.", cid, type(exc).__name__)
+        return entries
+    finally:
+        _DEDUPE_UNAVAILABLE_IDS.clear()
+    drop_ids = {str(it.get("id") or "") for it in dups}
+    if not drop_ids:
+        return entries
+    with state_lock:
+        for item_id in drop_ids:
+            cs.setdefault("pending", {}).pop(item_id, None)
+            if item_id:
+                cs.setdefault("sent", {})[item_id] = now
+    return [e for e in entries if str(e[0].get("id") or "") not in drop_ids]
+
+
 def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNING_QUEUE_MAX_SEND):
     """Gửi hàng đợi buổi tối thành các lô lúc sáng; chỉ xóa từng lô sau khi Telegram xác nhận gửi."""
     if not entries:
@@ -7482,6 +7522,7 @@ def deliver_deferred(cid, cs, entries, now, dispatch_guard=None, max_send=MORNIN
         save_state()
         return
     entries = _dedupe_morning_batch(cid, cs, entries, now)
+    entries = _ai_dedupe_morning_batch(cid, cs, entries, now)
     to = news_target(cid)
     if not to:
         log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi hàng đợi buổi sáng vào chat cá nhân.", cid)

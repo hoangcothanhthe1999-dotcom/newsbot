@@ -155,8 +155,19 @@ def is_priority_economic_item(item: dict) -> bool:
         re.search(r"(?:\$|\b)\d+(?:[.,]\d+)?\s*(?:million|billion|mn|bn)\b", text)
         or re.search(r"\d+(?:[.,]\d+)?\s*(?:ពាន់លាន|លាន)\s*(?:ដុល្លារ|usd)", text)
     )
+    # Nguồn không chính thức: chữ "export/import" trần + một số tiền lớn (bài hạ tầng "$1.7bn ... export routes")
+    # không đủ để hưởng hạn tuổi 7 ngày; phải là tin đầu tư hoặc số liệu thương mại rõ ràng (lỗi 17/12).
+    has_trade_statistics = bool(re.search(
+        r"(?<![a-z0-9])(?:trade statistics|international trade|trade volume|trade turnover|total trade|customs statistics|"
+        r"(?:exports?|imports?) (?:to|from|rose|fell|grew|reached|hit|up|down|surged|declined|increased|decreased))(?![a-z0-9])",
+        text,
+    )) or any(marker in text for marker in (
+        "贸易统计", "国际贸易", "贸易额", "出口", "进口", "海关统计",
+        "การค้าระหว่างประเทศ", "การส่งออก", "การนำเข้า", "มูลค่าการค้า",
+        "ពាណិជ្ជកម្ម", "ការនាំចេញ", "ការនាំចូល",
+    ))
     return (is_official_economic_source and (has_trade_update or has_investment_or_trade or has_macro_update)) or (
-        (has_investment_or_trade or has_trade_update) and has_major_usd
+        (has_investment_or_trade or has_trade_statistics) and has_major_usd
     )
 
 
