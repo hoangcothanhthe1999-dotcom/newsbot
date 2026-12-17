@@ -2,6 +2,7 @@
 
 Dùng:
   python scripts/soat_cases.py --report <SOAT_TIN_RAC_HANG_NGAY.md> --state <state.json> --date 17/12/2026
+  (thêm --out <tệp.jsonl> để ghi ra tệp khác, ví dụ tệp tích lũy trong repo private)
 
 Đọc mục của ngày đó trong báo cáo soát (dòng "Trùng với P", "Trùng trong khung", "Rác", "Lưng chừng"),
 ghép mã W/P với tin trong state.json rồi ghi:
@@ -103,7 +104,7 @@ def build(report, state, date):
         pairs += [(w, orig) for w in ids(b)]
     junk, border = set(ids(line(text, "Rác"))), set(ids(line(text, "Lưng chừng")))
     dup = {w for w, _ in pairs}
-    rows = [{"date": date, "kind": "dup", "dup": bot._final_dedupe_text(win[w][1]),
+    rows = [{"date": date, "kind": "dup", "source": win[w][1].get("source", ""), "dup": bot._final_dedupe_text(win[w][1]),
              "orig": bot._final_dedupe_text(o)} for w, o in pairs]
     for w, (t, x) in enumerate(win):
         if w in junk or w not in dup | border:
@@ -123,13 +124,14 @@ def main():
     ap.add_argument("--report", required=True)
     ap.add_argument("--state", required=True)
     ap.add_argument("--date", required=True, help="dd/mm/yyyy, đúng như tiêu đề mục soát")
+    ap.add_argument("--out", default=PATH)
     a = ap.parse_args()
     with open(a.report, encoding="utf-8") as f:
         report = f.read()
     with open(a.state, encoding="utf-8") as f:
         new = build(report, json.load(f), a.date)
-    rows = [r for r in load() if r["date"] != a.date] + new
-    with open(PATH, "w", encoding="utf-8") as f:
+    rows = [r for r in load(a.out) if r["date"] != a.date] + new
+    with open(a.out, "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     d = [r for r in new if r["kind"] == "dup"]
     j = [r for r in new if r["kind"] == "junk"]
