@@ -8074,8 +8074,8 @@ def _event_merge_ids(cid, entries, now):
             root, hops = keeper_of[str(root.get("id") or "")], hops + 1
         if str(root.get("id") or "") in merged:
             continue
-        it = next((x for x in ordered if str(x.get("id") or "") == item_id), None)
-        src = str((it or {}).get("source") or "").strip()
+        it = next((x for x in ordered if str(x.get("id") or "") == item_id), None) or {}
+        src = str(it.get("source") or "").strip()
         book = root.setdefault("_merged_sources", [])
         if (src and src.casefold() != str(root.get("source") or "").strip().casefold()
                 and not any(str(m.get("source") or "").casefold() == src.casefold() for m in book if isinstance(m, dict))):
