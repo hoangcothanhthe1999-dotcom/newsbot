@@ -68,7 +68,7 @@ Cập nhật bản mới: chép file mới vào thư mục rồi chạy lại `D
    - `NEWSBOT_STATE_TOKEN` = token GitHub (fine-grained) chỉ cấp cho repo riêng tư `newsbot-ops`, quyền **Contents: Read and write** (xem lưu ý bên dưới)
    - Tuỳ chọn: `ALLOWED_USERS`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `YOUTUBE_API_KEY`, `APPS_PROXY_URL`, `APPS_PROXY_KEY`
 5. Vào tab **Actions** → bấm nút bật Actions nếu được hỏi → chọn **NewsBot** ở cột trái → **Run workflow**.
-6. Mở Telegram, tìm bot của bạn → bấm **Start** → chọn chủ đề. Xong!
+6. Mở Telegram, tìm bot của bạn → gõ `/start` → `/bat`. Xong!
 
 Từ giờ GitHub cứ 5 phút xếp sẵn một phiên kế tiếp; mỗi phiên chạy tối đa 330 phút (chạy tay: 55 phút) nối tiếp nhau, chỉ một phiên chạy cùng lúc. Bot nghỉ từ 16:15 đến 20:00 giờ VN (trong khung này lịch không khởi động phiên), 20:00 mở lại phiên quét đêm. Lúc chuyển phiên có thể trễ vài phút; lệnh bạn gõ lúc đó sẽ được xử lý ngay khi phiên mới bắt đầu.
 
@@ -86,56 +86,37 @@ Từ giờ GitHub cứ 5 phút xếp sẵn một phiên kế tiếp; mỗi phiê
 
 ## Cách dùng trong Telegram
 
-Cuối màn hình chat có **7 nút**:
+Bot không có bàn phím nút. Mọi thao tác bằng lệnh gõ trong **chat riêng** với bot (bot không trả lời trong nhóm). Tin Campuchia tự về nhóm `NEWS_CHAT_ID` và chat của chủ bot khi bot đang bật.
 
-| Nút | Tác dụng |
+| Lệnh | Tác dụng |
 |---|---|
-| 📰 **Tin mới nhất** | 10 tin mới nhất theo những gì bạn theo dõi |
-| 🔥 **Tin nóng hôm nay** | 10 tin quan trọng nhất 24 giờ qua (AI chấm điểm) |
-| 📋 **Chủ đề** | Bật/tắt chủ đề, có nút "Tắt hết" |
-| 🔎 **Từ khoá** | Xem, tìm ngay, **xoá từng cái / chọn nhiều để xoá / xoá hết** |
-| ⭐ **Đã lưu** | Các tin bạn bấm ⭐ Lưu |
-| ⚙️ **Cài đặt** | Nguồn (trong nước / nước ngoài / chỉ uy tín), chỉ tin nóng, chuông, giờ yên lặng, bản tin 7h & 21h, tạm dừng |
+| `/start` | Xem hướng dẫn ngắn |
+| `/bat` · `/tat` | Bật / tắt việc gửi tin |
+| `/theodoi <chủ đề>` | Theo dõi tạm thời một chủ đề (cũng gõ được `Theo dõi <chủ đề>`), tối đa 10 chủ đề, mỗi chủ đề tối đa 160 ký tự |
+| `/ngungtheodoi <chủ đề>` | Bỏ theo dõi (cũng gõ được `Ngừng theo dõi <chủ đề>`) |
+| `/dangtheodoi` | Xem các chủ đề đang theo dõi tạm thời |
+| `/lich` | Lịch sự kiện 7 ngày tới |
+| `/imlang` | Các nguồn im lặng quá 48 giờ |
+| `/hoi <câu hỏi>` · `/sukien <từ khóa>` | Tra kho tin; không bật kho OSINT thì tra trong các tin bot đã gửi |
+| `/chuthe` · `/canhbao` · `/baocao` · `/doichieu` | Tra kho tri thức OSINT; chỉ chạy khi phiên bật `NEWSBOT_INTELLIGENCE_DB` |
 
-**Dưới mỗi tin có 3 nút:** ⭐ Lưu · 🧠 Phân tích (AI phân tích sâu: nội dung, bối cảnh, tác động, cần theo dõi) · ➕ Theo dõi vụ này (AI tự tạo từ khoá để theo dõi diễn biến tiếp).
+**Chấm tin bằng biểu tượng:** chủ bot thả 👎 lên một tin gửi lẻ để đánh dấu rác hoặc trùng, thả ❤ cho tin quan trọng. Bỏ thả thì xóa nhãn. Nhãn này dùng cho lần soát tin hằng ngày (`scripts/soat_prep.py`). Bấm vào nút Rác/Trùng cũ trên tin đã gửi trước đây chỉ gỡ nút đó đi.
 
-**Thông báo thông minh:**
+**Hàng đợi sáng:** từ 16:00 đến trước 06:00 (giờ VN) bot chỉ thu thập và giữ tin trong hàng đợi; từ 06:00 phát hàng đợi rồi gửi tin mới ngay. Một lượt quá `MAX_PER_CYCLE` tin (mặc định 40) thì phần dư gửi thành một danh sách gọn.
 
-- 🔔 Chuông: mọi tin / chỉ tin nóng (tin thường vẫn về nhưng không reo) / tắt.
-- 🌙 Yên lặng 23h–6h: ban đêm chỉ reo với tin khẩn 🚨.
-- ☀️🌙 Bản tin tổng hợp lúc 7h và 21h: 10 tin đáng chú ý nhất.
+**Lọc trước khi gửi:** cổng lọc theo luật → AI loại tin lạc đề → chống trùng (tiêu đề, AI, tin đã gửi trong 72 giờ) → gộp tin cùng sự kiện (nhiều báo đưa cùng một chuyện chỉ gửi một tin, trừ khi có diễn biến mới; tắt bằng `EVENT_MERGE=0`).
 
-**Tìm kiếm nhanh & đầy đủ:** RSS báo được quét **mỗi phút**, Google News mỗi 4 phút. Từ khoá gõ có dấu hay không dấu đều được. AI tự thêm cách viết khác (Ukraina/Ukraine…) và bản tiếng Anh để tìm cả báo quốc tế.
+**🏛 Nguồn chính thức:** bài của cơ quan Campuchia (pressocm.gov.kh, mfaic.gov.kh, Bộ Quốc phòng, MEF, NBC, GDCE, CDC, Quốc hội, AKP…) và bài có chữ សេចក្តីថ្លែងការណ៍ / សេចក្តីប្រកាសព័ត៌មាន / statement được ưu tiên.
 
-**🧠 Gõ cả câu yêu cầu:** thay vì từ khoá, bạn có thể gõ tự nhiên như `tin tức liên quan đến chiến sự ukraina` hay `tình hình xung đột tại biên giới Campuchia Thái Lan`. AI sẽ hiểu ý, tự tạo các cụm tìm kiếm (tiếng Việt + tiếng Anh) và chỉ giữ đúng loại tin bạn muốn. Bấm vào yêu cầu trong 🔎 Từ khoá để xem AI đã hiểu thế nào.
-
-**🗣 Gõ bằng ngôn ngữ khác:** tiếng Anh, Khmer, Thái, Trung, Nhật, Hàn, Nga… đều được. AI dịch yêu cầu sang tiếng Việt và tiếng Anh để tìm báo VN và quốc tế, đồng thời tìm bằng chính ngôn ngữ đó (Google News bản Thái, Trung, Nhật, Hàn, Nga…; riêng tiếng Khmer tìm qua báo Campuchia như RFA Khmer). Tin tiếng nước ngoài được dịch tiêu đề và tóm tắt sang tiếng Việt.
-
-**👁 Theo dõi chủ đề tạm thời:** gửi `/theodoi diễn tập Rồng Vàng` (hoặc gõ `Theo dõi diễn tập Rồng Vàng`) để nhận tin về sự kiện đó song song với các tin đang săn bình thường. Khi không cần nữa, gửi `/ngungtheodoi diễn tập Rồng Vàng` (hoặc `Ngừng theo dõi diễn tập Rồng Vàng`). Dùng `/dangtheodoi` để xem danh sách. Mỗi chat theo dõi tối đa 10 chủ đề tạm thời; lệnh này không tắt các chủ đề thường trực.
-
-**🇰🇭 Chế độ Campuchia (1 chạm):** 📋 Chủ đề → bấm "🇰🇭 1 chạm: Chế độ Campuchia". Bot theo dõi chính trị – quân sự – ngoại giao – kinh tế Campuchia từ 10+ báo tiếng Khmer (Fresh News, AKP, DAP News, Kampuchea Thmey, Thmey Thmey, Koh Santepheap, Post Khmer, CNC, VOA Khmer, RFA Khmer), báo Campuchia tiếng Anh (Khmer Times, Phnom Penh Post, Cambodianess, CamboJA, Kiripost), báo Hoa ngữ (柬中时报, 柬华日报) và Google News Anh/Thái/Trung/Việt. Thứ tự ưu tiên: **Khmer > Anh > Thái > Trung > Việt** (đổi ở ⚙️ Cài đặt → 🗣 Ngôn ngữ báo → 🔢).
-
-**🏛 Nguồn chính thức (ưu tiên số 1):** trang của Văn phòng Chính phủ (pressocm.gov.kh), Bộ Ngoại giao (mfaic.gov.kh), Bộ Quốc phòng, Bộ Kinh tế & Tài chính, Ngân hàng Quốc gia, Tổng cục Hải quan, Bộ Nội vụ, Bộ Thông tin, Bộ Thương mại, CDC, Quốc hội, Thượng viện, AKP. Bài của các trang này và bài có chữ សេចក្តីថ្លែងការណ៍ / សេចក្តីប្រកាសព័ត៌មាន / statement… được gắn nhãn **📜 THÔNG CÁO CHÍNH THỨC**, xếp đầu và luôn reo chuông.
-
-**📣 Kênh Telegram chính thức** (Thủ tướng Hun Manet, Hun Sen, MFAIC, Bộ Quốc phòng, Fresh News…): cần 1 tài khoản Telegram phụ làm "người đọc":
-> Phần này chỉ áp dụng khi chạy bot trên máy/VPS của bạn: workflow GitHub Actions `newsbot.yml` không truyền `TG_API_ID`, `TG_API_HASH`, `TG_SESSION` cho bot.
+**📣 Kênh Telegram công khai** (danh sách trong `sources.py`) được đọc qua `t.me/s/<tên>`, không cần tài khoản phụ, chạy được cả trên GitHub Actions. Muốn đọc bằng tài khoản Telegram phụ thì chỉ làm được khi chạy trên máy/VPS, vì workflow GitHub Actions `newsbot.yml` không truyền `TG_API_ID`, `TG_API_HASH`, `TG_SESSION` cho bot:
 
 1. Vào my.telegram.org (đăng nhập tài khoản phụ) → API development tools → tạo app → chép api_id, api_hash.
 2. Thêm vào file `.env`: `TG_API_ID=...` và `TG_API_HASH=...`
-3. Tắt bot → nháy đúp `DANG_NHAP_TELEGRAM.bat` → nhập số điện thoại tài khoản phụ + mã Telegram gửi về.
-4. Chạy lại bot → ⚙️ Cài đặt → 📣 Kênh Telegram → 🔍 Gợi ý kênh chính thức → chọn kênh có dấu ✔️.
+3. Tắt bot → nháy đúp `DANG_NHAP_TELEGRAM.bat` → nhập số điện thoại tài khoản phụ + mã Telegram gửi về → chạy lại bot.
 
-**📖 Thuật ngữ:** `/thuatngu ปุ๋ย = tân binh` để AI dịch đúng tiếng lóng. **🗑 Tin bị lọc:** `/daloc`.
+## Ai được dùng bot
 
-**📡 Thêm báo bất kỳ:** gửi link trang chủ báo vào ô chat → bấm "📡 Thêm làm nguồn báo". Bot tự tìm RSS; báo không có RSS thì bot theo dõi trang chủ và báo bài mới xuất hiện. Quản lý ở ⚙️ Cài đặt → 📡 Nguồn báo riêng.
-
-**Lọc 3 lớp trước khi gửi:** trùng tiêu đề → AI loại tin lạc đề → AI loại tin trùng sự kiện (nhiều báo đưa cùng một chuyện chỉ gửi một tin, trừ khi có diễn biến mới).
-
-Lệnh gõ tay: `/tim <từ khoá>` (tìm 7 ngày) · `/nguon` (tình trạng nguồn & AI) · `/del all` (xoá hết từ khoá).
-
-## Cho nhiều người cùng dùng
-
-Người mới chỉ cần mở link bot và bấm **Bắt đầu**. Bạn (quản lý) sẽ nhận tin "Có người muốn dùng bot" kèm nút **✅ Cho phép / ❌ Từ chối**. Mỗi người có chủ đề, từ khoá, cài đặt, tin đã lưu riêng – không trùng, không ảnh hưởng nhau. Xem / xoá người dùng: ⚙️ Cài đặt → 👥 Người dùng (hoặc gõ `/nguoidung`).
+Bot là bot riêng. Chủ bot là `TELEGRAM_OWNER_ID` nếu có đặt; trên GitHub Actions (workflow chỉ truyền `ALLOWED_USERS`) chủ bot là ID nhỏ nhất trong `ALLOWED_USERS`. Chạy trên máy/VPS mà không đặt cả hai thì người đầu tiên gõ `/start` trong chat riêng thành chủ bot, nên hãy đặt `TELEGRAM_OWNER_ID`. Muốn thêm người dùng, đặt ID Telegram của họ vào `ALLOWED_USERS`. Người lạ nhắn bot chỉ nhận câu "Bot riêng, chưa mở cho người ngoài."
 
 ## Đổi ảnh đại diện bot
 
@@ -143,16 +124,6 @@ Tên bot **3X – Săn tin nóng** được đặt tự động khi chạy. Ản
 
 1. Mở **@BotFather** → gõ `/setuserpic` → chọn bot của bạn.
 2. Gửi ảnh `assets/3X_avatar.png` (gửi dạng **ảnh**, không gửi dạng file).
-
-**Cú pháp từ khoá**
-
-- Mỗi cụm được tìm **đúng nguyên cụm** (tiếng Việt mỗi chữ là một âm tiết, tách rời sẽ ra sai nghĩa): `nguyễn đức anh`.
-- Dấu phẩy = HOẶC: `ukraina, ukraine`.
-- Dấu cộng = VÀ, bài phải có đủ các cụm dù nằm cách xa nhau: `chiến sự + ukraina`, `nguyễn đức anh + đồng nai`.
-- Ngoài ra bot tìm thêm trên Google News theo nghĩa (để không sót bài viết khác chữ), rồi **AI tự loại các bài chỉ trùng chữ mà khác nghĩa**.
-- `/tim` tìm lại trong 7 ngày gần nhất; theo dõi liên tục thì chỉ báo bài mới.
-
-Khi vừa thêm chủ đề/từ khoá, bot gửi ngay 5 tin mới nhất, sau đó chỉ báo bài **mới đăng**.
 
 ---
 
@@ -168,7 +139,7 @@ Khi một nguồn từ chối (lỗi 403/429, trả về trang xác minh "bạn 
 - **Lùi lại** không truy cập nguồn đó một thời gian (5 phút → 10 → 20 … tối đa 6 giờ) thay vì gõ cửa liên tục, tránh bị chặn nặng hơn.
 - **Chuyển sang lấy tin báo đó qua Google News** (truy vấn `site:tenbao.vn`) cho đến khi RSS hoạt động lại.
 - Nếu không đọc được toàn văn bài, AI **tóm tắt từ phần mô tả** – tin vẫn được gửi đầy đủ.
-- Nguồn lỗi quá 3 giờ → **nhắn cảnh báo cho chủ bot**. Gõ `/nguon` để xem chi tiết bất cứ lúc nào.
+- Nguồn lỗi quá 3 giờ → **nhắn cảnh báo cho chủ bot**. Gõ `/imlang` để xem các nguồn im lặng quá 48 giờ.
 
 Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đọc RSS, tối đa 2 kết nối cùng lúc tới một báo, chỉ tải lại khi báo có tin mới, và tôn trọng file `robots.txt` khi đọc toàn văn.
 
@@ -185,10 +156,10 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
 - **Các thông số khác** (đặt trong `.env` hoặc phần `env:` của file `.github/workflows/newsbot.yml`):
   - `CHECK_INTERVAL` – số giây giữa 2 lần quét (mặc định 60).
   - `MAX_AGE_HOURS` – chỉ gửi bài trong N giờ gần nhất (mặc định 12).
-  - `INIT_COUNT` – số tin gửi ngay khi vừa đăng ký (mặc định 5).
+  - `INIT_COUNT` – số tin gửi ngay khi vừa theo dõi chủ đề mới (mặc định 5).
   - `MAX_PER_CYCLE` – quá số tin này trong 1 lượt thì gộp phần dư thành danh sách (mặc định 40).
   - `LINK_PREVIEW=1` – hiện ảnh xem trước của bài.
-  - `ALLOWED_USERS` – ID Telegram được phép dùng bot (mặc định: người đầu tiên bấm Start là chủ bot; người khác nhắn vào sẽ thấy ID của họ để bạn thêm vào đây nếu muốn chia sẻ).
+  - `ALLOWED_USERS` – ID Telegram được phép dùng bot (xem mục "Ai được dùng bot").
 
 ---
 
