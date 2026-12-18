@@ -2982,6 +2982,79 @@ def probe_discovery_publishers(fetched, now=None):
     return 0
 
 
+def _digest_reject_reason(error):
+    err = str(error or "").lower()
+    if "robots" in err:
+        return "trang chặn bot (robots.txt)"
+    if "dns" in err or "công khai" in err:
+        return "tên miền không tồn tại hoặc không mở được"
+    return "không đọc được tin trên trang"
+
+
+def follow_digest_sources(entries, now=None):
+    """Phần 3 báo cáo cuối ngày: tự kiểm tra trang chính thức AI gợi ý rồi tự theo dõi nếu đạt (không hỏi Boss).
+
+    Kiểm tra giống "Nguồn tự tìm": tên miền công khai, không phải mạng xã hội/báo Việt Nam, trang đọc được ra RSS
+    hoặc danh sách tin. Đạt thì ghi vào STATE["discovery_publishers"] trạng thái active (bot đọc từ vòng quét sau,
+    tự bỏ sau 30 ngày không được nhắc lại). Gắn vào mỗi entry: status = added | already | rejected, why = lý do loại.
+    Không gọi AI; mỗi lần báo cáo tối đa daily_digest.MAX_SOURCES lượt tải trang."""
+    now = float(now or time.time())
+    for entry in entries:
+        domain = _discovery_publisher_domain(entry.get("site"))
+        if not domain:
+            entry.update(status="rejected", why="không phải trang tin phù hợp")
+            continue
+        home = "https://" + domain + "/"
+        with state_lock:
+            registry = STATE.setdefault("discovery_publishers", {})
+            record = registry.get(domain)
+            active_count = sum(1 for rec in registry.values()
+                               if isinstance(rec, dict) and rec.get("status") == "active")
+            if isinstance(record, dict) and record.get("status") == "active":
+                record["last_seen"] = now
+                entry.update(status="already")
+                continue
+            if (isinstance(record, dict) and record.get("status") in ("rejected", "blocked")
+                    and float(record.get("next_probe") or 0) > now):
+                record["last_seen"] = now
+                entry.update(status="rejected", why=_digest_reject_reason(record.get("error")))
+                continue
+            if active_count >= DISCOVERY_PUBLISHER_MAX_ACTIVE:
+                entry.update(status="rejected", why=f"đã đủ {DISCOVERY_PUBLISHER_MAX_ACTIVE} trang tự theo dõi")
+                continue
+            record = registry.setdefault(domain, {"first_seen": now, "seen_ids": [], "attempts": 0})
+            record.update(status="candidate", last_seen=now, origin="digest", last_probe=now,
+                          attempts=int(record.get("attempts", 0)) + 1)
+        if not public_url_ok(home):
+            with state_lock:
+                record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
+            entry.update(status="rejected", why=_digest_reject_reason("dns"))
+            continue
+        try:
+            fetch_source(home)
+        except Exception as exc:
+            log.warning("DIGEST_SOURCE|fetch lỗi|%s|%s", domain, type(exc).__name__)
+        health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
+        resolved = STATE.get("resolved", {}).get(_sk(home), {})
+        if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
+            with state_lock:
+                record.update(status="active", home_url=home,
+                              source_name=resolved.get("name") or entry.get("org") or domain,
+                              resolved_type=resolved.get("type"), activated_at=now, next_probe=0, error="")
+            entry.update(status="added")
+            log.info("DIGEST_SOURCE|active|%s|%s", domain, resolved.get("type"))
+            continue
+        error = _sk(str(health_record.get("err") or resolved.get("error") or "không đọc được tin"))[:120]
+        blocked = "robots.txt" in error.lower()
+        with state_lock:
+            record.update(status="blocked" if blocked else "rejected", error=error, next_probe=now + 7 * 86400)
+        entry.update(status="rejected", why=_digest_reject_reason(error))
+        log.info("DIGEST_SOURCE|rejected|%s", domain)
+    with state_lock:
+        save_state()
+    return entries
+
+
 def discovery_publishers_summary(now=None):
     """Một dòng cho báo cáo cuối ngày: trang tin bot tự tìm, đang theo dõi tạm thời và đang chờ thử."""
     now = float(now or time.time())
@@ -8850,6 +8923,10 @@ def _briefing_body(top_items, now=None):
             answers = ai_json(gemini(daily_digest.build_prompt(entries)))
             if isinstance(answers, list):
                 sections = daily_digest.classify(answers, rows, today, _briefing_known_domains(top_items))
+                try:
+                    follow_digest_sources(sections["sources"], now.timestamp())
+                except Exception:
+                    log.exception("DAILY_DIGEST|tự theo dõi nguồn lỗi; báo cáo vẫn gửi, nguồn ghi là chưa kiểm tra.")
                 log.info("DAILY_DIGEST|items=%d|today=%d|upcoming=%d|sources=%d", len(rows),
                          len(sections["today"]), len(sections["upcoming"]), len(sections["sources"]))
                 return daily_digest.render(sections, today)
