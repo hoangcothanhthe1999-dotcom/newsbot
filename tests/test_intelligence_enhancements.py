@@ -125,7 +125,7 @@ def test_daily_briefing_runs_once_at_16h_vn():
         bot.send = lambda cid, text, *a, **kw: sent_messages.append((cid, text)) or True
         bot.save_state = lambda: None
         bot.ai_available = lambda: True
-        bot.gemini = lambda prompt: "• Kinh tế: ADB tiếp tục giải ngân hạ tầng cho Campuchia."
+        bot.gemini = lambda prompt: '[{"i": 1, "d": "2026-12-13", "p": "day", "c": "hi", "q": "Khoản vay mới"}]'
 
         assert bot.daily_briefing(now=now_15) is False
         assert sent_messages == []
@@ -133,8 +133,9 @@ def test_daily_briefing_runs_once_at_16h_vn():
         assert bot.daily_briefing(now=now_16) is True
         assert len(sent_messages) == 1
         assert sent_messages[0][0] == "c_active"
-        assert "16:00" in sent_messages[0][1]
-        assert "ADB tiếp tục giải ngân" in sent_messages[0][1]
+        assert "TỔNG HỢP CUỐI NGÀY 13/12/2026" in sent_messages[0][1]
+        part1 = sent_messages[0][1].split("2. Sự kiện sắp tới")[0]
+        assert "ADB tài trợ hạ tầng Campuchia" in part1
 
         # Same day must not send a second time
         assert bot.daily_briefing(now=now_16) is False

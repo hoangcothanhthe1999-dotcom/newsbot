@@ -400,6 +400,39 @@ def test_daily_briefing_failure_does_not_call_ai_every_minute(bot, monkeypatch):
     assert len(calls) == 1
 
 
+def test_daily_briefing_for_owner_goes_to_news_group_not_private_chat(bot, monkeypatch):
+    from datetime import datetime
+    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    bot.STATE["chats"] = {"42": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
+    bot.STATE["items"] = {"i1": {"id": "i1", "title_vi": "Tin", "source": "S", "hot": 4, "ts": now.timestamp() - 600, "to": {"42": 1}}}
+    bot.STATE["briefing_day"] = ""
+    bot.STATE.pop("briefing_try_at", None)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "42")
+    monkeypatch.setattr(bot, "NEWS_CHAT_ID", "-100777")
+    monkeypatch.setattr(bot, "ai_available", lambda: False)
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append(cid) or True)
+    assert bot.daily_briefing(now=now) is True
+    assert sent == ["-100777"]
+
+
+def test_daily_briefing_owner_without_group_on_actions_is_not_sent_privately(bot, monkeypatch):
+    from datetime import datetime
+    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    bot.STATE["chats"] = {"42": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
+    bot.STATE["items"] = {"i1": {"id": "i1", "title_vi": "Tin", "source": "S", "hot": 4, "ts": now.timestamp() - 600}}
+    bot.STATE["briefing_day"] = ""
+    bot.STATE.pop("briefing_try_at", None)
+    monkeypatch.setattr(bot, "_owner_target", lambda: "42")
+    monkeypatch.setattr(bot, "NEWS_CHAT_ID", "")
+    monkeypatch.setattr(bot, "IS_ACTIONS", True)
+    monkeypatch.setattr(bot, "ai_available", lambda: False)
+    sent = []
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: sent.append(cid) or True)
+    assert bot.daily_briefing(now=now) is False
+    assert sent == []
+
+
 # ---------------------------------------------------------------- 22, 23
 def test_perm_alert_mark_only_written_after_owner_notified(bot, monkeypatch):
     monkeypatch.setattr(bot, "send", lambda *a, **k: None)
