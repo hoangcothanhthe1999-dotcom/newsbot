@@ -350,3 +350,44 @@ def test_discovery_ignores_publishers_without_ai_approved_stories(bot):
     )
 
     assert set(bot.STATE["discovery_publishers"]) == {"relevant-publisher.example"}
+
+
+def test_digest_source_checked_and_followed_without_approval(bot, monkeypatch):
+    now = 1_800_000_000
+    home = "https://pca-cpa.org/"
+    monkeypatch.setattr(bot, "public_url_ok", lambda url: url == home)
+
+    def fake_fetch(url):
+        bot.STATE["resolved"][home] = vars(SimpleNamespace(type="rss", url=home, name="PCA"))
+        bot.mark_ok("src:" + home, item_count=1)
+        return [_item("pca-cpa.org", "news")]
+
+    monkeypatch.setattr(bot, "fetch_source", fake_fetch)
+    entries = [{"site": "pca-cpa.org", "org": "Tòa Trọng tài Thường trực"}]
+    bot.follow_digest_sources(entries, now=now)
+    assert entries[0]["status"] == "added"
+    rec = bot.STATE["discovery_publishers"]["pca-cpa.org"]
+    assert rec["status"] == "active" and rec["origin"] == "digest"
+    assert "src:" + home in bot.discovered_publisher_urls()
+
+
+def test_digest_source_rejected_with_reason_and_not_refetched(bot, monkeypatch):
+    now = 1_800_000_000
+    calls = []
+    monkeypatch.setattr(bot, "public_url_ok", lambda _url: False)
+    monkeypatch.setattr(bot, "fetch_source", lambda _url: calls.append(1) or [])
+    entries = [{"site": "fake-org.example", "org": "X"}]
+    bot.follow_digest_sources(entries, now=now)
+    assert entries[0]["status"] == "rejected" and "tên miền" in entries[0]["why"]
+    assert bot.STATE["discovery_publishers"]["fake-org.example"]["status"] == "rejected"
+    again = [{"site": "fake-org.example", "org": "X"}]
+    bot.follow_digest_sources(again, now=now + 3600)
+    assert again[0]["status"] == "rejected" and calls == []
+
+
+def test_digest_source_social_site_not_followed(bot, monkeypatch):
+    monkeypatch.setattr(bot, "fetch_source", lambda _url: pytest.fail("không được tải"))
+    entries = [{"site": "facebook.com", "org": "X"}]
+    bot.follow_digest_sources(entries, now=1_800_000_000)
+    assert entries[0]["status"] == "rejected"
+    assert "facebook.com" not in bot.STATE["discovery_publishers"]

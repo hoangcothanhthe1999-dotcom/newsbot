@@ -5,7 +5,8 @@ Ba phần:
    ngày báo đăng). Sự kiện hôm qua, hoặc bắt đầu từ trước hôm nay, bị loại.
 2. Sự kiện sắp tới đáng theo dõi: sự kiện bài nói rõ sẽ diễn ra sau hôm nay.
 3. Nguồn nên thêm: trang chính thức của cơ quan/tổ chức đứng sau các sự kiện ở phần 1 và 2, trừ trang bot đã đọc.
-   Tên trang do AI gợi ý nên chỉ là đề xuất; bot không tự thêm.
+   bot.follow_digest_sources tự kiểm tra từng trang và tự theo dõi trang đạt; báo cáo ghi trang nào đã thêm, trang nào
+   bị loại và vì sao.
 
 Ngày diễn ra được soát bằng event_time.parse_entry (phải có câu bằng chứng nằm trong chính bài, độ tin cậy "hi").
 """
@@ -160,9 +161,18 @@ def _render(sections, today, with_link):
     if sections["sources"]:
         for e in sections["sources"]:
             title = event_time.clean(e["item"].get("title_vi") or e["item"].get("title") or "", 90)
-            out.append(f"• {html.escape(e['org'])} ({html.escape(e['site'])}): liên quan "
+            status = e.get("status")
+            if status == "added":
+                verdict = "✅ đã tự thêm vào theo dõi"
+            elif status == "already":
+                verdict = "đang theo dõi"
+            elif status == "rejected":
+                verdict = "❌ không thêm: " + html.escape(str(e.get("why") or "không kiểm tra được"))
+            else:
+                verdict = "chưa kiểm tra được"
+            out.append(f"• {html.escape(e['org'])} ({html.escape(e['site'])}): {verdict}; liên quan "
                        f"{html.escape(title)} ({_day(e['ev']['start'], today)})")
-        out.append("<i>Trang do AI gợi ý, bot chưa tự thêm; Boss kiểm tra trước khi thêm.</i>")
+        out.append("<i>Bot tự kiểm tra trang (mở được, có tin đọc được); trang đạt được theo dõi 30 ngày.</i>")
     else:
         out.append("Chưa có trang nào đáng đề xuất từ các sự kiện hôm nay.")
     return "\n".join(out)

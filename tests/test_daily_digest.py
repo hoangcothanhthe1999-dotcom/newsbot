@@ -109,3 +109,15 @@ def test_prepare_uses_publish_date_and_caps_items():
 def test_fallback_says_ai_failed():
     text = dd.fallback([{"title_vi": "Tin lớn", "source": "AKP", "link": "https://akp.gov.kh/x"}], TODAY)
     assert "AI không đọc được" in text and "Tin lớn" in text
+
+
+def test_sources_show_added_and_rejected_with_reason():
+    rows = [_row("Họp UNCLOS", "Phiên họp ngày 5/1/2027"), _row("Quốc hội họp", "Quốc hội họp ngày 22/12")]
+    answers = [_ans(1, "2027-01-05", "ngày 5/1/2027", org="Tòa Trọng tài", site="pca-cpa.org"),
+               _ans(2, "2026-12-22", "ngày 22/12", org="Quốc hội Campuchia", site="national-assembly.org.kh")]
+    out = dd.classify(answers, rows, TODAY)
+    out["sources"][0].update(status="added")
+    out["sources"][1].update(status="rejected", why="trang chặn bot (robots.txt)")
+    part3 = dd.render(out, TODAY).split("3. Nguồn")[1]
+    assert "Quốc hội Campuchia (national-assembly.org.kh): ✅ đã tự thêm vào theo dõi" in part3
+    assert "Tòa Trọng tài (pca-cpa.org): ❌ không thêm: trang chặn bot (robots.txt)" in part3
