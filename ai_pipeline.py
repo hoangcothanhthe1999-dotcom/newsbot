@@ -231,10 +231,17 @@ def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_conte
         "(chỉ đếm từ lịch sử/tín hiệu được cung cấp, không bịa; nếu có mật độ tăng dày trong 48-72h thì nhấn mạnh mức độ leo thang), "
         "so sánh khác biệt góc nhìn giữa các nguồn nếu nhiều nguồn cùng đưa tin, sự nhất quán/đảo chiều, hoặc ý nghĩa/tác động thực chất. "
         "Nếu tin quá bình thường, đơn lẻ và không có góc nhìn nổi bật, hãy để 'comment' rỗng (\"\") — tuyệt đối không viết nhận xét sáo rỗng cho có.\n"
+        "6) Ngày diễn ra SỰ VIỆC CHÍNH MỚI được bài đưa tin, ghi vào event_date dạng YYYY-MM-DD (không phải ngày đăng bài). "
+        "Lấy ngày của sự việc mới (vd tòa xử hôm nay vụ án xảy ra ngày 10 thì lấy ngày xử), KHÔNG lấy ngày trong phần bối cảnh. "
+        "Ngày tương đối (hôm nay/hôm qua/thứ Hai…) tính từ Ngày đăng bài. Sự việc kéo dài nhiều ngày thì lấy ngày CUỐI. "
+        "Năm Phật lịch (vd 2569) đổi sang dương lịch (2026). Bài không nêu rõ thì event_date = null, tuyệt đối không đoán "
+        "và không mặc định là ngày đăng bài. event_quote = đúng MỘT cụm từ nguyên văn trong bài (ngôn ngữ gốc, tối đa 15 từ) "
+        "nói về thời điểm đó; event_conf = 'hi' chỉ khi chắc chắn, còn lại 'lo'.\n"
         "Chỉ tóm tắt từ phần nội dung nguồn được cung cấp; không suy luận từ tiêu đề hoặc tự điền chi tiết còn thiếu. "
         "Nếu dữ liệu không đủ, trả summary rỗng.\n"
         "Hiểu đúng ngữ cảnh quân sự / chính trị, chú ý tiếng lóng của báo chí từng nước.\n"
-        'Trả về JSON dạng: [{"i": 1, "summary": "...", "comment": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI"}, ...]\n\n'
+        'Trả về JSON dạng: [{"i": 1, "summary": "...", "comment": "...", "hot": 3, "title_vi": "", "category": "CHƯA PHÂN LOẠI", '
+        '"event_date": "2026-12-17", "event_quote": "yesterday", "event_conf": "hi"}, ...]\n\n'
         + history_block
         + "\n\n".join(parts)
     )
