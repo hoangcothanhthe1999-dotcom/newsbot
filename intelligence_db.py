@@ -242,11 +242,28 @@ class IntelligenceDB:
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=5.0)
         self.conn.row_factory = sqlite3.Row
         with self._lock:
+            # Fail closed on a database created by a newer schema. In particular,
+            # never relabel it as the current version before reviewing migrations.
+            tables = {str(row[0]) for row in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()}
+            if "schema_meta" in tables:
+                row = self.conn.execute(
+                    "SELECT value FROM schema_meta WHERE key='schema_version'"
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("IntelligenceDB schema version is missing; refusing unsafe initialization")
+                try:
+                    existing_version = int(row[0])
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError("IntelligenceDB schema version is invalid; refusing unsafe initialization") from exc
+                if existing_version != SCHEMA_VERSION:
+                    raise RuntimeError(
+                        f"Unsupported IntelligenceDB schema version {existing_version}; expected {SCHEMA_VERSION}"
+                    )
             self.conn.executescript(_DDL)
-            self.conn.execute(
-                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
+            self.conn.execute("INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                              (str(SCHEMA_VERSION),))
             self.conn.commit()
 
     def close(self) -> None:

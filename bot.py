@@ -1634,16 +1634,20 @@ def fetch_channel(username):
     items = []
     tg_now = time.time()
     for m in msgs:
-        lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
-        title = lines[0][:200] if lines else m["text"][:200]
+        message_text = str(m.get("text") or "").strip()
+        media_only = bool(m.get("photo") and not message_text)
+        lines = [l.strip() for l in message_text.splitlines() if l.strip()]
+        title = lines[0][:200] if lines else ("[Telegram media; OCR pending]" if media_only else message_text[:200])
         body_tail = " ".join(lines[1:]).strip()
-        desc_text = body_tail if len(body_tail) >= 80 else m["text"]
+        desc_text = body_tail if len(body_tail) >= 80 else message_text
         link = m.get("url") or f"https://t.me/{username}/{m['id']}"
         item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link,
                 "desc": re.sub(r"\s+", " ", desc_text).strip()[:900], "source": conf.get("title") or m["channel"],
                 "domain": domain_of(link), "gnews": False, "vn": False,
-                "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)),
-                "photo": m["photo"]}
+                "lang": detect_lang(message_text[:300]) if message_text else "unknown",
+                "official": bool(conf.get("official", True)),
+                "photo": m.get("photo"), "media_only": media_only,
+                "needs_ocr": bool(m.get("needs_ocr") or media_only), "ocr_verified": False}
         # Telegram cho giờ chính xác đến giây (có múi giờ): giữ nguyên làm giờ đăng. Chỉ khi thiếu/sai mới dùng lúc phát hiện.
         stamp_feed_time(item, key, m.get("published_raw"), m.get("ts"), tg_now, precise=True)
         items.append(item)

@@ -18,9 +18,10 @@ log = logging.getLogger("newsbot.intelligence_ingest")
 
 ENV_DB = "NEWSBOT_INTELLIGENCE_DB"
 MAX_PENDING_BATCHES = 32
+ENQUEUE_TIMEOUT_SEC = 1.0
 
 _state_lock = threading.Lock()
-_totals: dict[str, int] = {"ingested": 0, "failed": 0, "dropped_batches": 0}
+_totals: dict[str, int] = {"ingested": 0, "failed": 0, "dropped_batches": 0, "dropped_items": 0}
 _last_error: str | None = None
 _queue: queue.Queue[tuple[str, list[dict[str, Any]], threading.Event | None]] = queue.Queue(maxsize=MAX_PENDING_BATCHES)
 _worker: threading.Thread | None = None
@@ -47,6 +48,7 @@ def _copy_item(it: dict[str, Any]) -> dict[str, Any]:
         "source_id", "lang", "official", "ts", "published_at", "published_raw",
         "discovered_at", "time_basis", "period_type", "data_period",
         "monthly_status", "retrieved_at", "discovery", "gnews",
+        "photo", "media_only", "needs_ocr", "ocr_verified", "media_url", "message_id",
     )
     return {k: it[k] for k in keys if k in it}
 
@@ -121,11 +123,14 @@ def submit(items: Iterable[dict[str, Any]], *, db_path: str | Path | None = None
         return False
     _ensure_worker()
     try:
-        _queue.put_nowait((target, batch, None))
+        # Apply bounded backpressure instead of silently discarding an approved batch
+        # when the worker is briefly slower than collection.
+        _queue.put((target, batch, None), timeout=ENQUEUE_TIMEOUT_SEC)
         return True
     except queue.Full:
         with _state_lock:
             _totals["dropped_batches"] += 1
+            _totals["dropped_items"] = _totals.get("dropped_items", 0) + len(batch)
         return False
 
 

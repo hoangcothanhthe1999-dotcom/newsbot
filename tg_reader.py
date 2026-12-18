@@ -67,10 +67,13 @@ class Reader:
         out = []
         for m in msgs:
             text = (m.message or "").strip()
-            if not text:
+            media = bool(m.photo or m.document)
+            if not text and not media:
                 continue
             out.append({"id": m.id, "ts": m.date.timestamp() if m.date and m.date.tzinfo else None,
-                        "published_raw": m.date.isoformat() if m.date and m.date.tzinfo else None, "text": text, "photo": bool(m.photo or m.document),
+                        "published_raw": m.date.isoformat() if m.date and m.date.tzinfo else None, "text": text,
+                        "photo": media, "media_only": bool(media and not text), "needs_ocr": bool(media),
+                        "ocr_verified": False,
                         "channel": getattr(ent, "title", username), "verified": bool(getattr(ent, "verified", False))})
         return out
 

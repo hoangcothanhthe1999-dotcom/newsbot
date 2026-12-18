@@ -7,6 +7,7 @@ relevance and event-deduplication pipeline remains authoritative.
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -159,4 +160,10 @@ def fetch_gdelt_articles(session=None):
         timeout=(5, 18),
     )
     response.raise_for_status()
-    return normalize_gdelt_articles(response.json())
+    payload = response.json()
+    articles = payload.get("articles") if isinstance(payload, dict) else None
+    if isinstance(articles, list) and len(articles) >= 250:
+        logging.getLogger(__name__).warning(
+            "GDELT result reached the 250-record API limit; candidate results may be truncated"
+        )
+    return normalize_gdelt_articles(payload)

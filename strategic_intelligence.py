@@ -4,6 +4,7 @@ cross-event analysis, actor position tracking, and contradiction detection.
 from __future__ import annotations
 
 import itertools
+import re
 import time
 from typing import Any
 
@@ -19,10 +20,19 @@ _STANCE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def detect_stance(text: str) -> str:
-    low = str(text or "").lower()
+    low = str(text or "").casefold()
+    # Match English markers as whole words/phrases, avoiding false hits such as
+    # "design", "resigned" and "assignment". Detect nearby negation before
+    # applying the affirmative stance rules.
+    if re.search(r"\b(?:did not|does not|do not|not|never|denies|denied)\s+(?:sign|signed|agree|agreed|approve|approved|commit|committed)\b", low):
+        return "denies"
     for stance, markers in _STANCE_RULES:
-        if any(m in low for m in markers):
-            return stance
+        for marker in markers:
+            if marker.isascii():
+                if re.search(r"(?<!\w)" + re.escape(marker) + r"(?!\w)", low):
+                    return stance
+            elif marker in low:
+                return stance
     return "asserts"
 
 
