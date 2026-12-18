@@ -88,23 +88,6 @@ def test_queue_is_persistent_and_pending_items_are_not_queued_twice(bot):
     assert pending[0][1] == {"campuchia"}
 
 
-def test_morning_batch_preserves_existing_item_format(bot, monkeypatch):
-    monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
-    monkeypatch.setattr(bot, "is_border_news", lambda _item: True)
-    monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
-    entries = [
-        (sample_item(bot, "night-1"), {"campuchia"}),
-        (sample_item(bot, "night-2"), {"campuchia"}),
-    ]
-
-    grouped = bot.format_item_batch_groups(entries)
-
-    assert [message for message, _items in grouped] == bot.format_item_batch(entries)
-    assert len(grouped) == 1
-    assert "[Biên giới]" in grouped[0][0]
-    assert "https://example.com/story" in grouped[0][0]
-
-
 def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_info", lambda _item: {"title_vi": "Campuchia ra mắt nền tảng y tế số"})
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
@@ -118,7 +101,6 @@ def test_successful_morning_delivery_clears_queue_and_marks_items_sent(bot, monk
     monkeypatch.setattr(bot, "store_item", lambda item, cid, tags: stored.append(item["id"]))
     monkeypatch.setattr(bot, "trace", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(bot, "summarize", lambda _items: None)
-    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
 
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     item = sample_item(bot)
@@ -199,7 +181,6 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
     """Lỗi 09/12 6h05: tin từ hàng đợi bị gửi không có 🌙 và không dịch tiêu đề."""
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
@@ -231,7 +212,6 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
 def test_morning_release_marks_every_queued_item_with_moon_even_if_source_time_is_daytime(bot, monkeypatch):
     monkeypatch.setattr(bot, "item_tier", lambda _item: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _item: False)
-    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))

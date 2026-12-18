@@ -1,11 +1,6 @@
-"""Test offline cho dòng 📅 thời điểm sự kiện (event_time.py + annotate_events/fmt_item trong bot.py)."""
-import importlib
-import json
+"""Test offline cho dòng 📅 thời điểm sự kiện (event_time.py)."""
 import os
-import sys
-from datetime import date, datetime
-
-import pytest
+from datetime import date
 
 import event_time as et
 
@@ -76,80 +71,3 @@ def test_vietnamese_weekday_cross_check_and_khmer_quote():
 def test_prompt_contains_anchor_and_rules():
     p = et.build_prompt([(1, "Khmer Times", "Title", "Body text", PUB)])
     assert "2026-12-04 (Thứ Sáu)" in p and "không đoán" in p.lower() and "null" in p
-
-
-# ---- tích hợp với bot.py -------------------------------------------------------------------------------------------
-@pytest.fixture()
-def bot(monkeypatch, tmp_path):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_abcDEF")
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    sys.path.insert(0, ROOT)
-    sys.modules.pop("bot", None)
-    mod = importlib.import_module("bot")
-    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
-    monkeypatch.setattr(mod, "save_state", lambda: None)
-    monkeypatch.setattr(mod, "item_info", lambda _item: {"title_vi": "Campuchia công bố kế hoạch mới"})
-    monkeypatch.setattr(mod, "GEMINI_KEY", "fake")
-    mod._event_cache.clear()
-    yield mod
-    sys.path.remove(ROOT)
-
-
-def test_event_time_fetch_is_independent_of_summary_fulltext_setting(bot, monkeypatch):
-    calls = []
-    monkeypatch.setattr(bot, "FETCH_FULLTEXT", 0)
-    monkeypatch.setattr(
-        bot, "_fetch_article_text",
-        lambda item, *, require_fulltext_setting=True: calls.append(require_fulltext_setting) or "article body",
-    )
-    item = make_item(bot, "independent", "Headline", "Description")
-    assert bot.fetch_text(item) == "article body"
-    assert bot.fetch_event_text(item) == "article body"
-    assert calls == [True, False]
-
-
-def make_item(bot, iid, title, desc):
-    ts = datetime(2026, 12, 4, 9, 0, tzinfo=bot.VN_TZ).timestamp()
-    return {"id": iid, "title": title, "desc": desc, "source": "freshnews", "link": f"https://x.test/{iid}",
-            "real_link": f"https://x.test/{iid}", "ts": ts, "domain": "x.test"}
-
-
-def test_annotate_caches_event_but_fmt_item_never_renders_line(bot, monkeypatch):
-    """annotate_events vẫn chấm được thời điểm, nhưng fmt_item không còn hiển thị dòng 📅 (tính năng đã tắt khỏi
-    đường gửi: deliver/deliver_deferred không gọi annotate_events nữa)."""
-    a = make_item(bot, "a", "Cambodian PM visits Vietnam", "The visit took place on Monday, officials said.")
-    b = make_item(bot, "b", "Cambodia exports rise", "Exports rose 12 percent this year.")
-    monkeypatch.setattr(bot, "fetch_event_text", lambda it: it["desc"])
-    monkeypatch.setattr(bot, "gemini", lambda prompt: json.dumps(
-        [{"i": 1, "d": "2026-11-30", "p": "day", "c": "hi", "q": "took place on Monday"}, {"i": 2, "d": None}]))
-    monkeypatch.setattr(bot, "_item_pub_date", lambda it: date(2026, 12, 4))
-    bot.annotate_events([a, b])
-    monkeypatch.setattr(bot, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: datetime(2026, 12, 4, 10, 0, tzinfo=tz)),
-                                                         "fromtimestamp": staticmethod(datetime.fromtimestamp)}))
-    text_a, text_b = bot.fmt_item(a, [], False), bot.fmt_item(b, [], False)
-    assert bot._event_cache.get("a") is not None
-    assert "📅" not in text_a and "Thời gian đăng:" not in text_a
-    assert text_a.endswith("https://x.test/a")
-    assert bot._event_cache.get("b") is None
-    assert "📅" not in text_b and "Thời gian đăng:" not in text_b
-
-
-def test_ai_failure_or_off_switch_keeps_items_unchanged(bot, monkeypatch):
-    a = make_item(bot, "a", "T", "d")
-    monkeypatch.setattr(bot, "fetch_event_text", lambda it: "")
-    monkeypatch.setattr(bot, "gemini", lambda prompt: (_ for _ in ()).throw(RuntimeError("hết lượt")))
-    bot.annotate_events([a])
-    assert bot._event_cache.get("a") is None and "📅" not in bot.fmt_item(a, [], False)
-    bot._event_cache.clear()
-    monkeypatch.setattr(bot, "EVENT_TIME", 0)
-    bot.annotate_events([a])
-    assert "a" not in bot._event_cache                         # tắt hẳn: không gọi gì
-
-
-def test_unopened_article_gets_no_line_and_no_ai_call(bot, monkeypatch):
-    a = make_item(bot, "a", "Thủ tướng thăm Hà Nội hôm thứ Hai", "The visit took place on Monday.")
-    calls = []
-    monkeypatch.setattr(bot, "fetch_event_text", lambda it: "")          # không mở được bài
-    monkeypatch.setattr(bot, "gemini", lambda prompt: calls.append(prompt) or "[]")
-    bot.annotate_events([a])
-    assert calls == [] and bot._event_cache["a"] is None and "📅" not in bot.fmt_item(a, [], False)

@@ -139,7 +139,6 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
-import event_time  # dòng 📅 thời điểm diễn ra sự kiện (chỉ thêm khi bài nói rõ)
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -243,7 +242,6 @@ def night_start_ts_today():
 INIT_COUNT = env_int("INIT_COUNT", 5)                # số tin gửi ngay khi vừa đăng ký chủ đề/từ khoá
 MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp phần dư thành 1 tin danh sách
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
-EVENT_TIME = env_int("EVENT_TIME", 1)                # 1 = thêm dòng 📅 thời điểm sự kiện khi bài nói rõ; 0 = tắt hẳn (rollback không cần revert)
 EVENT_MAX_ITEMS = env_int("EVENT_MAX_ITEMS", 24)     # trần số tin hỏi AI thời điểm sự kiện mỗi lần gửi (tiết kiệm hạn mức AI)
 LINK_PREVIEW = env_int("LINK_PREVIEW", 0)
 STATE_FILE = os.environ.get("STATE_FILE", "").strip() or os.path.join(BASE_DIR, "state.json")
@@ -3846,10 +3844,6 @@ def fetch_text(item):
     return _fetch_article_text(item, require_fulltext_setting=True)
 
 
-def fetch_event_text(item):
-    """Đọc toàn văn riêng cho chú thích thời điểm sự kiện."""
-    return _fetch_article_text(item, require_fulltext_setting=False)
-
 AI = {"status": "chưa dùng lần nào", "ok": None, "disabled_until": 0, "notified": False}
 
 
@@ -6157,71 +6151,11 @@ def edit(cid, mid, text, markup=None):
     return res
 
 
-_event_cache = {}   # id -> {"start","end","prec"} nếu bài nói rõ thời điểm sự kiện, None nếu không xác định được
-
-
 def _item_pub_date(it):
     try:
         return datetime.fromtimestamp(float(it["ts"]), VN_TZ).date()
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
-
-
-def annotate_events(items):
-    """Hỏi AI thời điểm diễn ra sự kiện của các tin SẮP GỬI (theo lô 6 bài). Chỉ giữ kết quả qua được kiểm tra
-    chặt (event_time.parse_entry); bài không nói rõ thì _event_cache[id] = None và tin gửi như cũ, không thêm chữ.
-    Mọi lỗi (AI hết lượt, mạng…) đều im lặng bỏ qua: không bao giờ làm mất hoặc chậm tin."""
-    if not EVENT_TIME or not ai_available():
-        return
-    todo, seen = [], set()
-    for it in items:
-        iid = it.get("id")
-        if iid is None or iid in _event_cache or iid in seen or _item_pub_date(it) is None:
-            continue
-        seen.add(iid)
-        todo.append(it)
-    todo = todo[:EVENT_MAX_ITEMS]
-    if not todo:
-        return
-    try:
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            texts = list(ex.map(fetch_event_text, todo))
-    except Exception as e:
-        log.warning("Đọc bài để xác định thời điểm sự kiện lỗi: %s", e)
-        return
-    # Boss 08/12: bot không mở được bài (báo chặn, robots cấm, lỗi mạng) thì KHÔNG ghi thời gian; không đoán từ tiêu đề/mô tả RSS.
-    opened = []
-    for it, txt in zip(todo, texts):
-        if txt:
-            opened.append((it, txt))
-        else:
-            _event_cache[it["id"]] = None
-            log.info("EVT|%s|%s", trace_id(it), event_time.result_log("skip", "no_fulltext", None))
-    for i in range(0, len(opened), 6):
-        chunk = opened[i:i + 6]
-        entries, hay = [], {}
-        for n, (it, txt) in enumerate(chunk, 1):
-            body = txt
-            entries.append((n, it.get("source", ""), it["title"], body, _item_pub_date(it)))
-            hay[n] = f"{it['title']} {body}"
-        for it, _txt in chunk:
-            _event_cache[it["id"]] = None      # mặc định: không xác định; ghi đè bên dưới khi AI trả hợp lệ
-        try:
-            data = ai_json(gemini(event_time.build_prompt(entries)))
-        except Exception as e:
-            log.warning("AI thời điểm sự kiện lỗi: %s", e)
-            continue
-        by_n = {}
-        for d in data or []:
-            try:
-                by_n[int(d.get("i", 0))] = d
-            except (TypeError, ValueError, AttributeError):
-                continue
-        for n, (it, _txt) in enumerate(chunk, 1):
-            ev, why = event_time.parse_entry(by_n.get(n), entries[n - 1][4], hay[n]) if n in by_n else (None, "ai_no_answer")
-            if ev:
-                _event_cache[it["id"]] = ev
-            log.info("EVT|%s|%s", trace_id(it), event_time.result_log("ok" if ev else "skip", why, ev))
 
 
 def item_info(it):
@@ -7668,22 +7602,6 @@ def include_pending_chats_for_morning_release(plan, active, now):
     return plan
 
 
-def format_item_batch_groups(entries, limit=3600):
-    """Tạo các lô gửi theo đúng định dạng từng mục hiện hành, không thêm/bớt nội dung."""
-    groups, current_entries, current_text = [], [], ""
-    for it, tags in entries:
-        item_text = fmt_item(it, tags, False)
-        separator = "\n\n" if current_text else ""
-        if current_text and len(current_text) + len(separator) + len(item_text) > limit:
-            groups.append((current_text, current_entries))
-            current_entries, current_text, separator = [], "", ""
-        current_text += separator + item_text
-        current_entries.append((it, tags))
-    if current_text:
-        groups.append((current_text, current_entries))
-    return groups
-
-
 MORNING_QUEUE_MAX_SEND = 25
 
 
@@ -8994,7 +8912,7 @@ def _mark_scan_completed():
         log.warning("Không ghi được scan marker: %s", e)
 
 
-_MEM_CACHE_LIMITS = {"relevance": 10000, "summary": 3000, "event": 3000, "send": 5000}
+_MEM_CACHE_LIMITS = {"relevance": 10000, "summary": 3000, "send": 5000}
 
 
 def _cap_oldest(d, limit):
@@ -9017,7 +8935,7 @@ def prune_memory_caches():
             _relevance_cache_provider.pop(k, None)
     if rel_removed or len(_relevance_lowconf) > lim["relevance"]:
         _relevance_lowconf.intersection_update(set(_relevance_cache) | set(_relevance_audit) | _relevance_pending)
-    removed = rel_removed + _cap_oldest(_summary_cache, lim["summary"]) + _cap_oldest(_event_cache, lim["event"])
+    removed = rel_removed + _cap_oldest(_summary_cache, lim["summary"])
     with _in_flight_lock:
         removed += _cap_oldest(_send_fail, lim["send"]) + _cap_oldest(_send_timeouts, lim["send"])
     if removed:

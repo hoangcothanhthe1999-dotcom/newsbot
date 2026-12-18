@@ -166,5 +166,5 @@ Bot cũng "lịch sự" để ít bị chặn: tự giới thiệu là trình đ
 **Ghi chú cho nhà phát triển:**
 - Hồ sơ kỹ thuật R&D-10 (Cambodia Economic Intelligence) và các nâng cấp P0 / AI Resilience: `docs/RND10_CAMBODIA_ECONOMIC_INTELLIGENCE_SPEC.md`.
 - Kiến trúc mục tiêu, phân tích khoảng trống và kế hoạch phát triển 2026–2028+: `docs/NEWSBOT_TARGET_ARCHITECTURE.md`, `docs/NEWSBOT_CAPABILITY_GAP_ANALYSIS.md`, `docs/NEWSBOT_MASTER_DEVELOPMENT_PLAN.md`.
-- Phần Event Store và A1 (nhánh PR219): `docs/PR219_HANDOVER_2026-12-07.md`.
+- Phần Event Store và A1 (nhánh PR219): `docs/archive/PR219_HANDOVER_2026-12-07.md`.
 - Kiểm thử cục bộ: chạy `ruff check .`, `python scripts/eval_rnd108_live.py --dry-run`, `python scripts/osint_ask.py --eval-event-golden` và `python -m pytest -q`.

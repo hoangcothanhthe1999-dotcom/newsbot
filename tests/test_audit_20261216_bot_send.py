@@ -421,8 +421,8 @@ def test_hoi_ai_call_runs_with_urgent_priority(bot, monkeypatch):
 
 # ---------------------------------------------------------------- 11. cache trong RAM có giới hạn
 def test_prune_memory_caches_caps_sizes(bot, monkeypatch):
-    monkeypatch.setattr(bot, "_MEM_CACHE_LIMITS", {"relevance": 3, "summary": 2, "event": 2, "send": 2})
-    for d in (bot._relevance_cache, bot._relevance_audit, bot._summary_cache, bot._event_cache):
+    monkeypatch.setattr(bot, "_MEM_CACHE_LIMITS", {"relevance": 3, "summary": 2, "send": 2})
+    for d in (bot._relevance_cache, bot._relevance_audit, bot._summary_cache):
         d.clear()
     bot._relevance_lowconf.clear()
     for n in range(6):
@@ -430,7 +430,6 @@ def test_prune_memory_caches_caps_sizes(bot, monkeypatch):
         bot._relevance_cache_provider[(f"id{n}", "kw")] = "gemini"
         bot._relevance_lowconf.add((f"id{n}", "kw"))
         bot._summary_cache[f"id{n}"] = {"summary": "s"}
-        bot._event_cache[f"id{n}"] = None
         bot._send_fail[("111", f"id{n}")] = 1
         bot._send_timeouts[("111", f"id{n}")] = 1
     bot.prune_memory_caches()
@@ -438,13 +437,11 @@ def test_prune_memory_caches_caps_sizes(bot, monkeypatch):
     assert set(bot._relevance_cache_provider) <= set(bot._relevance_cache)
     assert bot._relevance_lowconf == set(bot._relevance_cache)
     assert list(bot._summary_cache) == ["id4", "id5"]
-    assert len(bot._event_cache) == 2 and len(bot._send_fail) == 2 and len(bot._send_timeouts) == 2
+    assert len(bot._send_fail) == 2 and len(bot._send_timeouts) == 2
 
 
-# ---------------------------------------------------------------- 12. EVENT_TIME không tốn AI trên đường gửi
-def test_send_paths_do_not_call_annotate_events(bot, monkeypatch):
-    monkeypatch.setattr(bot, "EVENT_TIME", 1)
-    monkeypatch.setattr(bot, "annotate_events", lambda items: pytest.fail("annotate_events không được gọi khi gửi"))
+# ---------------------------------------------------------------- 12. deliver và deliver_deferred đều gửi
+def test_send_paths_deliver_both(bot, monkeypatch):
     monkeypatch.setattr(bot, "translate_titles", lambda items: {str(it["id"]) for it in items})
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (entries, []))
     monkeypatch.setattr(bot.time, "sleep", lambda _s: None)

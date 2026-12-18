@@ -1,4 +1,4 @@
-"""Hồi quy kiểm toán 17/12/2026, Lô 5: event_store (số mục theo PROMPT_ANTIGRAVITY_LOI_CON_LAI.md)."""
+"""Hồi quy kiểm toán 17/12/2026, Lô 5: event_store (số mục theo docs/archive/PROMPT_ANTIGRAVITY_LOI_CON_LAI.md)."""
 from __future__ import annotations
 
 import inspect
