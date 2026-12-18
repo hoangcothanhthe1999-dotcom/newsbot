@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 import tempfile
 import urllib.request
 from collections.abc import Mapping
@@ -176,3 +177,13 @@ def _block_real_network(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", guarded_urlopen)
     yield
     assert blocked == [], f"Test attempted real network/DNS call(s) without mocking: {blocked}"
+
+
+@pytest.fixture(autouse=True)
+def _reset_persisted_ai_marks():
+    """Dấu nhớ qua lần chạy (key Gemini hết lượt, chat đã nâng cấp, kết luận không trùng) không được rò sang test khác."""
+    yield
+    st = getattr(sys.modules.get("bot"), "STATE", None)
+    if isinstance(st, dict):
+        for k in ("gemini_key_cool", "tg_migrated", "final_dedupe_ok"):
+            st.pop(k, None)

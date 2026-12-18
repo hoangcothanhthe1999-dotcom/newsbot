@@ -1576,6 +1576,7 @@ def log_run_ledger():
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
                   "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
+                  "ai_stage": dict(sorted(S.get("ai_stage", {}).items(), key=lambda kv: -kv[1])[:20]),
                   "latency": _LATENCY_TRACKER.snapshot(),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
                   "v": 2}
@@ -4473,10 +4474,20 @@ def _try_fallback_providers(prompt):
     return out or None
 
 
+def _count_ai_stage(stage):
+    """Đếm số lần gọi AI theo hàm gọi (khâu lọc, tóm tắt, soát trùng…) để RUNSUM chỉ ra khâu tốn lượt nhất."""
+    try:
+        book = SESSION_STATS.setdefault("ai_stage", {})
+        book[str(stage)] = int(book.get(str(stage), 0)) + 1
+    except Exception:
+        pass
+
+
 def gemini(prompt):
     """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare (hoặc ngược lại khi prefer_fallback)."""
     if not GEMINI_KEY and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
         return None
+    _count_ai_stage(sys._getframe(1).f_code.co_name)
     if not getattr(_tls, "urgent", False):
         t0 = time.time()
         while _urgent[0] > 0 and time.time() - t0 < 120:   # nhường cho thao tác người dùng
@@ -4503,10 +4514,55 @@ def _gemini_keys():
     return list(dict.fromkeys(raw))
 
 
+GEMINI_QUOTA_TZ = "America/Los_Angeles"   # hạn mức ngày của Gemini làm mới lúc 0 giờ giờ Thái Bình Dương
+
+
+def _gemini_key_fp(key):
+    """Dấu vân tay ngắn của key để lưu vào state; không bao giờ lưu chính key."""
+    return hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:12]
+
+
+def _next_gemini_quota_reset(now=None):
+    """Mốc làm mới hạn mức ngày tiếp theo của Gemini (0 giờ giờ Thái Bình Dương, +1 phút cho chắc)."""
+    ts = time.time() if now is None else float(now)
+    try:
+        from zoneinfo import ZoneInfo
+        local = datetime.fromtimestamp(ts, ZoneInfo(GEMINI_QUOTA_TZ))
+        nxt = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return nxt.timestamp() + 60.0
+    except Exception:
+        return ts + 86400.0
+
+
+def _persisted_key_cool():
+    book = STATE.get("gemini_key_cool")
+    return book if isinstance(book, dict) else {}
+
+
+def _persist_gemini_key_cool(key, until, now=None):
+    """Nhớ key hết lượt ngày qua các lần chạy (theo dấu vân tay) để lần chạy sau khỏi gọi thử key đã cạn."""
+    ts = time.time() if now is None else now
+    with state_lock:
+        book = {fp: u for fp, u in _persisted_key_cool().items()
+                if isinstance(u, (int, float)) and not isinstance(u, bool) and float(u) > ts}
+        fp = _gemini_key_fp(key)
+        book[fp] = max(float(book.get(fp, 0.0)), float(until))
+        STATE["gemini_key_cool"] = book
+
+
 def _active_gemini_keys(now=None):
-    """Các Gemini key hiện không bị nghỉ riêng theo _gem_key_cool."""
+    """Các Gemini key hiện không bị nghỉ riêng theo _gem_key_cool hoặc mốc hết lượt ngày đã lưu trong state."""
     ts_now = time.time() if now is None else now
-    return [k for k in _gemini_keys() if ts_now >= float(_gem_key_cool.get(k, 0.0))]
+    saved = _persisted_key_cool()
+    out = []
+    for k in _gemini_keys():
+        if ts_now < float(_gem_key_cool.get(k, 0.0)):
+            continue
+        until = saved.get(_gemini_key_fp(k)) if saved else None
+        if isinstance(until, (int, float)) and not isinstance(until, bool) and ts_now < float(until):
+            continue
+        out.append(k)
+    return out
 
 
 def discover_models(api_key=None):
@@ -4649,7 +4705,11 @@ def _gemini_call(prompt):
             return text
         if status == "rate_limited":
             saw_rate_limit = True
-            _gem_key_cool[key] = max(float(_gem_key_cool.get(key, 0.0)), time.time() + cooldown)
+            until = time.time() + cooldown
+            if cooldown >= 3600:   # hết lượt ngày: nghỉ đến mốc làm mới thật và nhớ qua lần chạy sau
+                until = min(until, _next_gemini_quota_reset())
+                _persist_gemini_key_cool(key, until)
+            _gem_key_cool[key] = max(float(_gem_key_cool.get(key, 0.0)), until)
             if idx + 1 < len(keys):
                 log.info("Gemini key #%d hết lượt – tự xoay sang key #%d", idx + 1, idx + 2)
             continue
@@ -4996,6 +5056,9 @@ def _norm_rationale_key(text):
     ).strip()
 
 
+RELEVANCE_SPLIT_MIN = 6   # lô lọc liên quan từ ngần này bài trở lên mà AI không chấm được bài nào thì chia đôi thử lại một lần
+
+
 def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     gemini_ready = bool(GEMINI_KEY) and time.time() >= _gem_cool[0] and time.time() >= AI["disabled_until"]
@@ -5133,7 +5196,15 @@ def ai_relevant(pairs):
         batch_size = ai_fallback_batch_size(20)
         escalate_queue = []
         for i in range(0, len(todo), batch_size):
-            escalate_queue.extend(_run_chunk(todo[i:i + batch_size]))
+            chunk = todo[i:i + batch_size]
+            escalate_queue.extend(_run_chunk(chunk))
+            if (len(chunk) >= RELEVANCE_SPLIT_MIN and ai_available()
+                    and not any((it["id"], kw) in _relevance_cache for it, kw in chunk)):
+                # Cả lô không được chấm (thường do quá thời gian hoặc 413 vì lô quá lớn): chia đôi thử lại một lần.
+                half = (len(chunk) + 1) // 2
+                log.info("AI lọc liên quan: lô %d bài chưa chấm được, chia đôi thử lại một lần.", len(chunk))
+                for part in (chunk[:half], chunk[half:]):
+                    escalate_queue.extend(_run_chunk(part))
         if escalate_queue:
             enriched = []
             for it, kw in escalate_queue[:6]:
@@ -6050,6 +6121,18 @@ def _tg_wait(seconds):
     return not STOP.is_set()
 
 
+TG_MIGRATED_PAUSE_SEC = 7 * 86400   # chat đã nâng cấp: tạm dừng gửi tới ID cũ (Boss tự đổi Secret sang ID mới)
+
+
+def _chat_migrated(cid, now=None):
+    """Trả ID mới nếu chat này đã báo nâng cấp lên supergroup gần đây, ngược lại None."""
+    ts = time.time() if now is None else now
+    rec = (STATE.get("tg_migrated") or {}).get(str(cid))
+    if isinstance(rec, dict) and ts - float(rec.get("ts") or 0) < TG_MIGRATED_PAUSE_SEC:
+        return rec.get("to")
+    return None
+
+
 def _alert_permanent_tg_error(cid, perm):
     """Cảnh báo chủ bot qua chat riêng tối đa 1 lần/ngày cho mỗi chat hỏng; không tự đổi Secret."""
     if getattr(_tg_error_ctx, "alerting", False):
@@ -6057,6 +6140,11 @@ def _alert_permanent_tg_error(cid, perm):
     cid_str = str(cid)
     migrate_id = perm.get("migrate_to_chat_id")
     if migrate_id is not None:
+        with state_lock:
+            book = {k: v for k, v in (STATE.get("tg_migrated") or {}).items()
+                    if isinstance(v, dict) and time.time() - float(v.get("ts") or 0) < TG_MIGRATED_PAUSE_SEC}
+            book[cid_str] = {"to": str(migrate_id), "ts": time.time()}
+            STATE["tg_migrated"] = book
         log.error(
             "Chat %s đã nâng cấp lên supergroup (migrate_to_chat_id=%s). Hãy cập nhật Secret NEWS_CHAT_ID thành %s.",
             cid_str,
@@ -7784,6 +7872,7 @@ MORNING_DEDUPE_RETRY_SEC = 20 * 60
 
 UNDATED_CONTENT_MAX_DAYS = 7
 FINAL_DEDUPE_CHUNK = 8
+FINAL_DEDUPE_OK_TTL_SEC = 24 * 3600   # nhớ kết luận "không trùng" của AI cho tin còn kẹt hàng chờ
 FINAL_DEDUPE_CANDIDATES = 6
 DEDUPE_HOLD_MAX_SEC = 6 * 3600   # 18/12: AI soát trùng lỗi thì giữ tin nghi trùng tối đa ngần này rồi gửi như thường
 _DEDUPE_HOLD_IDS = set()          # id tin nghi trùng mà AI soát cuối/gộp sự kiện không chấm được trong lượt này
@@ -7873,6 +7962,19 @@ def _final_dedupe_ids(cid, entries, now):
     ordered = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
     cands = _final_dedupe_candidates([_final_dedupe_text(it) for it in ordered], history)
     work = [(it, c) for it, c in zip(ordered, cands) if c]
+    with state_lock:
+        verdicts = {k: v for k, v in (STATE.get("final_dedupe_ok") or {}).items()
+                    if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float)) and now - v[1] < FINAL_DEDUPE_OK_TTL_SEC}
+        STATE["final_dedupe_ok"] = verdicts
+
+    def _vkey(it):
+        return f"{cid}|{it.get('id') or ''}"
+
+    def _vsig(cs_texts):
+        return hashlib.sha1("\n".join(cs_texts).encode("utf-8")).hexdigest()[:16]
+
+    # Tin đã được AI xác nhận không trùng với đúng bộ ứng viên này thì khỏi hỏi lại (tin kẹt hàng chờ qua nhiều vòng).
+    work = [(it, c) for it, c in work if (verdicts.get(_vkey(it)) or [None])[0] != _vsig(c)]
     dup_ids = set()
     for start in range(0, len(work), FINAL_DEDUPE_CHUNK):
         chunk = work[start:start + FINAL_DEDUPE_CHUNK]
@@ -7900,6 +8002,11 @@ def _final_dedupe_ids(cid, entries, now):
             dup_ids.add(str(it.get("id") or ""))
             log.info("BỊ LOẠI | trùng sự kiện (soát cuối) | %s | %s | trùng với: %s", it.get("source", "?"),
                      _sk(str(it.get("title_vi") or it.get("title") or ""))[:110], _sk(cs_texts[m - 1])[:100])
+        with state_lock:
+            book = STATE.setdefault("final_dedupe_ok", {})
+            for it, cs_texts in chunk:
+                if str(it.get("id") or "") not in dup_ids:
+                    book[_vkey(it)] = [_vsig(cs_texts), now]
     return dup_ids
 
 
@@ -8133,6 +8240,12 @@ def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
     _DEDUPE_HOLD_IDS.clear()
+    new_id = _chat_migrated(cid, now)
+    if new_id is not None:
+        # Gửi chắc chắn lỗi: không soát AI, không gửi; tin vẫn nằm trong hàng chờ, không đổi Secret.
+        log.warning("Tạm dừng gửi tới chat %s (đã nâng cấp sang %s): giữ %d tin trong hàng chờ, không soát AI.",
+                    cid, new_id, len(entries))
+        return []
     drops = {}
     for it, _tags in entries:
         if _undated_content_is_old(it, now):

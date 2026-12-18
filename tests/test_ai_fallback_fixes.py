@@ -236,7 +236,7 @@ def test_gemini_daily_quota_stops_model_rotation(bot, monkeypatch):
     now = bot.time.time()
     assert bot._gemini_call("p") is None
     assert len(calls) == 1
-    assert bot._gem_cool[0] >= now + 86400
+    assert bot._gem_cool[0] >= min(now + 86400, bot._next_gemini_quota_reset(now)) - 5   # nghỉ tới mốc làm mới lượt ngày
 
 def test_runtime_fallback_chain_reaches_cloudflare_and_total_failure(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
@@ -324,7 +324,7 @@ def test_gemini_429_daily_quota_with_short_retry_after_cools_down_full_day(bot, 
     bot._gem_cool[0] = 0.0
     now = bot.time.time()
     assert bot._gemini_call("p") is None
-    assert bot._gem_cool[0] >= now + 86400 - 5
+    assert bot._gem_cool[0] >= min(now + 86400, bot._next_gemini_quota_reset(now)) - 5
 
 
 def test_retry_after_is_clamped_and_http_date_is_supported(bot):
