@@ -8021,13 +8021,15 @@ def event_shadow(now=None):
 
 
 EVENT_MERGED_KEEP = 300
+EVENT_MERGE_SEEN_SEC = 12 * 3600       # mỗi tin chỉ hỏi AI gộp sự kiện một lần trong khoảng này
+EVENT_MERGE_SEEN_KEEP = 3000
 
 
 def _event_merge_max_calls():
     try:
-        return max(0, int(os.environ.get("EVENT_MERGE_MAX_CALLS", "80")))
+        return max(0, int(os.environ.get("EVENT_MERGE_MAX_CALLS", "150")))
     except ValueError:
-        return 80
+        return 150
 
 
 def _event_merge_ask(work, now):
@@ -8087,6 +8089,15 @@ def _event_merge_ids(cid, entries, now):
         refs = _final_dedupe_candidates([text], history)[0]
         if refs:
             work.append((it, text, refs))
+    with state_lock:      # 18/12: cùng một tin bị soát lại mỗi vòng quét làm cạn trần lượt AI; mỗi tin chỉ hỏi một lần
+        seen = STATE.get("event_merge_seen")
+        seen = {k: v for k, v in (seen if isinstance(seen, dict) else {}).items()
+                if isinstance(v, (int, float)) and 0 <= now - v < EVENT_MERGE_SEEN_SEC}
+        work = [w for w in work if str(w[0].get("id") or "") not in seen]
+        seen.update({str(w[0].get("id") or ""): now for w in work})
+        STATE["event_merge_seen"] = dict(sorted(seen.items(), key=lambda kv: kv[1])[-EVENT_MERGE_SEEN_KEEP:])
+    if work:
+        log.info("Gộp sự kiện: hỏi AI về %d tin mới.", len(work))
     merged = set()
     for start in range(0, len(work), FINAL_DEDUPE_CHUNK):
         chunk = work[start:start + FINAL_DEDUPE_CHUNK]
