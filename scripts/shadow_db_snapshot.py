@@ -2,7 +2,7 @@
 
 A shadow DB lives on a runner that disappears; this tool turns it into one gzip file plus a checksum manifest that a
 workflow can keep in the private state repository, and restores it before the next run. It is not wired into any
-workflow: wiring is a production change that needs Boss approval (see docs/PR219_GD14_SHADOW_PERSISTENCE).
+workflow: wiring is a production change that needs Boss approval (see docs/archive/PR219_GD14_SHADOW_PERSISTENCE).
 
   snapshot --db DB --out SNAP.gz [--max-bytes N]   consistent copy (SQLite backup API), verified, then gzip + manifest
   restore  --snapshot SNAP.gz --db DB              verify manifest + content, write DB atomically; refuses to overwrite

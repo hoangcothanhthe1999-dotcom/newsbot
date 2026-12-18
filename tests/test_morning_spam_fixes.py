@@ -129,7 +129,6 @@ def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
     monkeypatch.setattr(bot, "complete_send_claim", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
-    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     monkeypatch.setattr(bot, "is_priority_economic_item", lambda _it: False)

@@ -83,7 +83,6 @@ def test_morning_queue_drops_stale_items_exceeding_publication_age_ceiling(bot, 
     sent_msgs = []
     monkeypatch.setattr(bot, "drop_irrelevant", lambda ents, held=None: (list(ents), []))
     monkeypatch.setattr(bot, "translate_titles", lambda items: {it["id"] for it in items})
-    monkeypatch.setattr(bot, "annotate_events", lambda items: None)
     monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
