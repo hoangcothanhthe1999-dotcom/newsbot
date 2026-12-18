@@ -2981,6 +2981,36 @@ def probe_discovery_publishers(fetched, now=None):
     return 0
 
 
+def discovery_publishers_summary(now=None):
+    """Một dòng cho báo cáo cuối ngày: trang tin bot tự tìm, đang theo dõi tạm thời và đang chờ thử."""
+    now = float(now or time.time())
+    active, waiting, new, refused = [], 0, 0, 0
+    with state_lock:
+        for domain, rec in (STATE.get("discovery_publishers") or {}).items():
+            if not isinstance(rec, dict):
+                continue
+            status = rec.get("status")
+            try:
+                fresh = now - float(rec.get("last_seen") or 0) <= 30 * 86400
+            except (TypeError, ValueError, OverflowError):
+                fresh = False
+            if not fresh:
+                continue
+            if status == "active" and rec.get("home_url"):
+                active.append(str(domain))
+            elif status in ("rejected", "blocked"):
+                refused += 1
+            elif len(rec.get("seen_ids") or []) >= DISCOVERY_PUBLISHER_MIN_ARTICLES:
+                waiting += 1
+            else:
+                new += 1
+    if not (active or waiting or new or refused):
+        return "Nguồn tự tìm: chưa phát hiện trang tin mới nào."
+    names = ", ".join(sorted(active)[:5]) + (f" và {len(active) - 5} trang khác" if len(active) > 5 else "")
+    return (f"Nguồn tự tìm: đang theo dõi tạm {len(active)} trang" + (f" ({names})" if active else "")
+            + f"; chờ thử {waiting}; mới thấy {new}; bị loại/chặn {refused}.")
+
+
 def discovered_publisher_urls():
     now = time.time()
     with state_lock:
@@ -8746,6 +8776,7 @@ def health_report():
         f"Economic Intelligence: đang theo dõi {econ_rep['tracked_buckets']} chuỗi chỉ số"
         + (f"; cảnh báo: {'; '.join(econ_rep['alerts'][:3])}" if econ_rep["alerts"] else "; không có cảnh báo thiếu dữ liệu.")
     )
+    lines.append(discovery_publishers_summary())
     auto_rep = autonomous_quality_audit()
     if auto_rep.get("enabled"):
         tasks = (auto_rep.get("gaps_and_proposals") or {}).get("recommended_tasks") or []
