@@ -19,6 +19,7 @@ def _isolate(monkeypatch):
                                                    "to": {CID: NOW - 7200}}})
     monkeypatch.setitem(bot.STATE, "event_merge_calls", {})
     monkeypatch.setitem(bot.STATE, "event_merged", [])
+    monkeypatch.setitem(bot.STATE, "event_merge_seen", {})
     monkeypatch.setattr(bot, "_summary_cache", {})
     monkeypatch.setattr(bot, "ai_available", lambda: True)
     monkeypatch.delenv("EVENT_MERGE", raising=False)
@@ -60,6 +61,20 @@ def test_first_answer_not_clearly_same_is_sent(monkeypatch, answer):
 def test_second_answer_disagrees_is_sent(monkeypatch, second):
     merged, _calls = _run(monkeypatch, SAME, second)
     assert merged == set() and bot.STATE["event_merged"] == []
+
+
+def test_same_item_screened_again_does_not_ask_ai_again(monkeypatch):
+    _merged, calls = _run(monkeypatch, [{"i": 1, "v": "new"}])
+    assert len(calls) == 1
+    merged, calls = _run(monkeypatch, SAME, SAME)
+    assert merged == set() and calls == []
+
+
+def test_item_is_asked_again_after_window(monkeypatch):
+    _run(monkeypatch, [{"i": 1, "v": "new"}])
+    bot.STATE["event_merge_seen"]["b"] = NOW - bot.EVENT_MERGE_SEEN_SEC - 1
+    merged, calls = _run(monkeypatch, SAME, SAME)
+    assert merged == {"b"} and len(calls) == 2
 
 
 def test_no_history_for_chat_means_no_ai(monkeypatch):
