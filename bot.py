@@ -1562,15 +1562,34 @@ def run_flags(runsum):
     return flags
 
 
+def source_failure_groups(src_stats):
+    """Chia nguồn có lỗi trong lượt thành 3 nhóm, để "nguồn lỗi" chỉ đếm nguồn thật sự không lấy được gì.
+    - hỏng: có lỗi, không lần nào đọc được và không có bài (kể cả qua đường dự phòng);
+    - lấy bù: đường chính không đọc được nhưng vẫn có bài nhờ dự phòng (Google News, proxy...);
+    - chập chờn: đọc được phần lớn các lần, chỉ lỗi thoáng qua (vd 1 lần HTTP 503 trên ~100 lần đọc)."""
+    dead, fallback, flaky = [], [], []
+    for key, d in src_stats.items():
+        if d.get("fail", 0) <= 0:
+            continue
+        if d.get("ok", 0) > 0:
+            flaky.append(key)
+        elif d.get("n", 0) > 0:
+            fallback.append(key)
+        else:
+            dead.append(key)
+    return sorted(dead), sorted(fallback), sorted(flaky)
+
+
 def log_run_ledger():
     """In vào log: 1 dòng RUNSUM (JSON) + các dòng LEDGER cắt gọn, để lọc bằng grep qua `gh api .../logs` (không cần tải artifact).
     Không in khóa, nội dung bài, prompt hay phản hồi AI; tiêu đề cắt 60 ký tự; URL không in."""
     try:
         S = SESSION_STATS
-        src_fail = sorted(k for k, d in S["src"].items() if d.get("fail", 0) > 0)
+        src_fail, src_fallback, src_flaky = source_failure_groups(S["src"])
         runsum = {"sent": S["sent"], "ai_offtopic": S["ai_offtopic"], "ai_dup": S["ai_dup"], "stale": STALE_DROPPED["n"],
                   "trace": dict(sorted(TRACE_COUNTS.items(), key=lambda kv: -kv[1])[:30]), "src_total": len(S["src"]),
-                  "src_fail": len(src_fail), "src_fail_names": src_fail[:15], "ledger_cut": len(LEDGER_BUF) >= LEDGER_MAX, "dec_n": len(DEC_BUF), "dec_cut": DEC_DROPPED["n"] > 0, "dec_dropped": DEC_DROPPED["n"], "dec_dropped_low": DEC_DROPPED["low"],
+                  "src_fail": len(src_fail), "src_fail_names": src_fail[:15],
+                  "src_fallback": len(src_fallback), "src_fallback_names": src_fallback[:15], "src_flaky": len(src_flaky), "ledger_cut": len(LEDGER_BUF) >= LEDGER_MAX, "dec_n": len(DEC_BUF), "dec_cut": DEC_DROPPED["n"] > 0, "dec_dropped": DEC_DROPPED["n"], "dec_dropped_low": DEC_DROPPED["low"],
                   "fetched": sum(d["n"] for d in S["src"].values()),
                   "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
@@ -2245,6 +2264,10 @@ def _proxy_fetch(url):
 
 PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodia-thailand", "observer team", "border"],
            "MOD Thailand": _KH_WORDS + ["ชายแดน", "ชายแดนไทย", "cambodia"]}
+# Endpoint con của Apps Script đã thôi dùng: luôn trả "0 items" (98/98 lần ngày 18/12) và đã có đường khác thay thế
+# (Kiripost: kênh Telegram kiripostmedia/kiripostkhmer + Google News; Nation: nguồn trực tiếp nationthailand.com/category/news).
+# Bỏ qua bản ghi của các endpoint này để không đếm thành nguồn lỗi; gỡ khỏi Apps Script khi tiện.
+PX_RETIRED = {"kiripost", "nation thailand"}
 
 
 def fetch_proxy(url):
@@ -2309,6 +2332,8 @@ def fetch_proxy(url):
             payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
             continue
         source = source_value.strip()
+        if source.casefold() in PX_RETIRED:
+            continue
         # Normalize source labels case-insensitively to avoid duplicate child health keys.
         source = source_lookup.setdefault(source.casefold(), source)
         # Giữ tương thích với các nguồn proxy hợp lệ ngoài PX_NEED (ví dụ MFAIC);
@@ -3239,11 +3264,24 @@ def topic_feeds(key):
     return list(dict.fromkeys(feeds))
 
 
+def gdelt_enabled():
+    """GDELT chặn máy chạy GitHub Actions: 0/21 lần đọc được trong 2 lượt ngày 18/12, mỗi lần mất tới 35 giây chờ.
+    Mặc định tắt khi chạy trên GitHub Actions, bật ở máy khác (VPS, Windows). GDELT_DISCOVERY=1/0 để ép bật/tắt."""
+    flag = os.environ.get("GDELT_DISCOVERY", "").strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    if flag in ("0", "false", "no", "off"):
+        return False
+    return os.environ.get("GITHUB_ACTIONS", "").lower() != "true"
+
+
 def global_discovery_urls(key):
     """Truy vấn phát hiện rộng đa ngôn ngữ; không dùng danh sách domain làm điều kiện."""
     if key != "campuchia":
         return []
-    urls = [news_search_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES] + ["gdelt:cambodia"]
+    urls = [news_search_url(query, lang, "1d") for lang, query in GOOGLE_NEWS_DISCOVERY_QUERIES]
+    if gdelt_enabled():
+        urls.append("gdelt:cambodia")
     if YOUTUBE_API_KEY:
         urls.append("youtube:cambodia")
     return urls
@@ -3841,9 +3879,15 @@ def safe_get(url, hops=4, **kw):
 
 ROBOTS_CACHE_TTL = 3600       # làm mới robots.txt thành công / không tồn tại mỗi giờ
 ROBOTS_RETRY_TTL = 300        # lỗi mạng / HTTP không xác minh được: thử lại sau 5 phút
+ROBOTS_TIMEOUT = (5, 20)      # (kết nối, đọc): máy chủ .gov chậm (mpwt, thư viện MOJ) hay quá 10 giây khi trả robots.txt
 _robots = {}                  # domain -> (RobotFileParser | None | False, expires_at)
 _article_block = {}           # domain -> thời điểm được thử lại
 _robots_reason = {}           # domain -> "" (cho phép) | "disallow" | "unverifiable:HTTP 403" ...
+
+
+def _robots_unavailable_4xx(status):
+    """RFC 9309: robots.txt trả 4xx = "không có sẵn" -> được phép đọc. Giữ thận trọng với 401/403/429 (chặn/giới hạn có chủ ý)."""
+    return 400 <= status < 500 and status not in (401, 403, 429)
 
 
 def robots_block_message(url, tail=""):
@@ -3870,15 +3914,17 @@ def robots_allows(url):
         rp = False
         ttl = ROBOTS_RETRY_TTL
         try:
-            r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=10, headers={"Accept": "text/plain, */*;q=0.8"})
+            r = safe_get(f"{p.scheme}://{dom}/robots.txt", timeout=ROBOTS_TIMEOUT, headers={"Accept": "text/plain, */*;q=0.8"})
             if 200 <= r.status_code < 300:
                 rp = RobotFileParser()
                 rp.set_url(f"{p.scheme}://{dom}/robots.txt")
                 rp.parse(r.text.splitlines())
                 ttl = ROBOTS_CACHE_TTL
                 _robots_reason[dom] = ""
-            elif r.status_code in (404, 410):
-                rp = None  # robots.txt thực sự không tồn tại -> không có quy tắc để áp dụng
+            elif r.status_code in (404, 410) or _robots_unavailable_4xx(r.status_code):
+                # 404/410: robots.txt không tồn tại. 4xx khác (vd 405 của kh.usembassy.gov): RFC 9309 mục 2.3.1.3
+                # coi là "không có robots.txt" -> không có quy tắc để áp dụng. 401/403/429 vẫn coi là chặn có chủ ý.
+                rp = None
                 ttl = ROBOTS_CACHE_TTL
                 _robots_reason[dom] = ""
             else:
