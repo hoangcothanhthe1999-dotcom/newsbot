@@ -108,7 +108,7 @@ Bot không có bàn phím nút. Mọi thao tác bằng lệnh gõ trong **chat r
 
 **🏛 Nguồn chính thức:** bài của cơ quan Campuchia (pressocm.gov.kh, mfaic.gov.kh, Bộ Quốc phòng, MEF, NBC, GDCE, CDC, Quốc hội, AKP…) và bài có chữ សេចក្តីថ្លែងការណ៍ / សេចក្តីប្រកាសព័ត៌មាន / statement được ưu tiên.
 
-**📣 Kênh Telegram công khai** (danh sách trong `sources.py`) được đọc qua `t.me/s/<tên>`, không cần tài khoản phụ, chạy được cả trên GitHub Actions. Muốn đọc bằng tài khoản Telegram phụ (chỉ khi chạy trên máy/VPS):
+**📣 Kênh Telegram công khai** (danh sách trong `sources.py`) được đọc qua `t.me/s/<tên>`, không cần tài khoản phụ, chạy được cả trên GitHub Actions. Muốn đọc bằng tài khoản Telegram phụ thì chỉ làm được khi chạy trên máy/VPS, vì workflow GitHub Actions `newsbot.yml` không truyền `TG_API_ID`, `TG_API_HASH`, `TG_SESSION` cho bot:
 
 1. Vào my.telegram.org (đăng nhập tài khoản phụ) → API development tools → tạo app → chép api_id, api_hash.
 2. Thêm vào file `.env`: `TG_API_ID=...` và `TG_API_HASH=...`
