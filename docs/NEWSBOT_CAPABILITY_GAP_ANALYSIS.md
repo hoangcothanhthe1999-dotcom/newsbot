@@ -13,7 +13,7 @@
 | **R&D-108 Dry-Run (`scripts/eval_rnd108_live.py --dry-run`)** | **PASS** (`108 cases \| pre_false_drop=0 \| fallback_keep_drop=0`) | Chỉ kiểm tra lớp deterministic (`pre_decide`, `fresh`, `fallback_decision`), chưa chạy live AI |
 | **8 bộ test Intelligence & Hardening (`pytest`)** | **43 passed in 10.92s** | Gồm `test_hardening_p0_fixes.py`, `test_economic_intelligence.py`, `test_ai_resilience_upgrade.py`, `test_event_and_autonomous_intelligence.py`, `test_rnd_filter_suite_108.py`, `test_rnd02_source_intelligence.py`, `test_project220_economic_upgrade.py`, `test_cerebras_and_ci_quota.py` |
 | **Pyright & Live AI Eval** | Chưa kiểm chứng cục bộ trong phiên này | `pyright` chưa cài trên PATH cục bộ; `eval_golden.py` (59 ca `golden_set.jsonl`) và `eval_rnd108_live.py` live cần AI API key |
-| **Full `pytest` suite** | Đang chạy nền (~2,200+ test); quan sát có ít nhất 1 `F` sớm | Tài liệu `docs/PR219_HANDOVER_2026-12-07.md` cũng ghi nhận có **6 test fail có sẵn** trên `main` (`test_audit_fixes`, `test_reader_fallback_policy`, `test_public_url`) |
+| **Full `pytest` suite** | Đang chạy nền (~2,200+ test); quan sát có ít nhất 1 `F` sớm | Tài liệu `docs/archive/PR219_HANDOVER_2026-12-07.md` cũng ghi nhận có **6 test fail có sẵn** trên `main` (`test_audit_fixes`, `test_reader_fallback_policy`, `test_public_url`) |
 | **Triển khai VPS (`deploy/install_server.sh`, `deploy/deploy_vps.ps1`)** | **PHÁT HIỆN LỖI NGHIÊM TRỌNG:** Chỉ copy `bot.py`, `sources.py`, `tg_reader.py` | **Bỏ sót toàn bộ ~20+ module hỗ trợ** (`filter_rules.py`, `ai_pipeline.py`, `economic_intelligence.py`, v.v.); deploy VPS hiện tại sẽ crash khi `import` |
 
 ---
