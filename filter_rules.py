@@ -606,6 +606,8 @@ COURTESY_PHRASES = (
     "លិខិតថ្លែងអំណរគុណ", "សារថ្លែងអំណរគុណ", "សារអបអរសាទរ",
     "ส่งสารแสดงความยินดี", "จดหมายแสดงความยินดี", "致贺电", "贺信", "感谢信", "唁电",
 )
+# Động từ chúc mừng đứng riêng (không phải tiếng Anh: tiếng Anh vẫn cần mốc lễ/cụm thư như cũ).
+COURTESY_CONGRATS_VERBS = ("អបអរសាទរ", "chúc mừng", "祝贺", "祝賀", "แสดงความยินดี")
 COURTESY_CEREMONY_MARKERS = (
     "national day", "independence day", "birthday", "re-election", "reelection",
     "anniversary", "new year", "inauguration", "วันชาติ", "วันเอกราช",
@@ -1043,7 +1045,9 @@ def is_pure_courtesy_title(it: dict) -> bool:
     title = re.sub(r"\s+", " ", title).strip()
     if not title:
         return False
-    has_courtesy = any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
+    # 18/12: "អបអរសាទរស្នាដៃ..." (W0). Tiêu đề có con số (៣០ឆ្នាំ, ១លានតោន) là lễ kỷ niệm/số liệu, không xét ở đây.
+    bare_congrats = any(v in title for v in COURTESY_CONGRATS_VERBS) and not re.search(r"[0-9០-៩]", title)
+    has_courtesy = bare_congrats or any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
         r"(?<![a-z])congratulat(?:e|es|ed|ions)(?![a-z])", title
     ) is not None
     if not has_courtesy:
@@ -1051,7 +1055,7 @@ def is_pure_courtesy_title(it: dict) -> bool:
     evidence_text = title + " " + unicodedata.normalize("NFKC", str(it.get("desc", ""))[:300]).casefold()
     if has_positive_marker(evidence_text, COURTESY_SUBSTANTIVE_PATTERNS):
         return False
-    return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
+    return bare_congrats or any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
         phrase in title for phrase in COURTESY_PHRASES
     )
 
@@ -1173,6 +1177,73 @@ def is_clear_non_news_noise(it: dict) -> bool:
         and ("thailand" in text or "ថៃ" in text)
         and not any(marker in text for marker in SMALL_MIGRANT_SMUGGLING_SYSTEMIC_EXCEPTIONS)
     )
+
+
+# 18/12 (Boss duyệt đề xuất 1): thông báo hành chính, mời bày tỏ quan tâm/tuyển tư vấn, dự hội thảo,
+# họp bế mạc phái đoàn, bổ nhiệm cấp vụ. Giữ tin có khoản vay/số tiền (ADB/WB).
+ADMIN_NOTICE_TITLE_MARKERS = (
+    "request for expressions of interest", "request for expression of interest",
+    "expressions of interest", "expression of interest", "individual consultant",
+    "terms of reference", "invitation for bids", "invitation to bid", "procurement notice",
+    "ជ្រើសរើសទីប្រឹក្សា", "tuyển tư vấn", "bày tỏ quan tâm", "招聘顾问",
+    "ចូលរួមសិក្ខាសាលា", "attends workshop", "attend workshop", "attended a workshop",
+    "participates in workshop", "participated in the workshop", "tham dự hội thảo", "tham gia hội thảo",
+    "参加研讨会", "出席研讨会",
+    "បិទបញ្ចប់បេសកកម្ម", "wrap-up meeting", "mission wrap-up", "bế mạc phái đoàn",
+)
+ADMIN_NOTICE_MONEY_MARKERS = (
+    "loan", "grant", "financing", "usd", "us$", "$", "million", "billion",
+    "ឥណទាន", "កម្ចី", "លានដុល្លារ", "khoản vay", "vay vốn", "triệu usd", "tỷ usd", "贷款", "美元",
+)
+APPOINTMENT_VERBS = ("appoints", "appointed", "names new", "named as", "តែងតាំង", "bổ nhiệm", "任命")
+APPOINTMENT_DEPT_RANKS = (
+    "director-general", "director general", "director", "head of department", "country manager",
+    "អគ្គនាយក", "ប្រធាននាយកដ្ឋាន", "giám đốc", "vụ trưởng", "cục trưởng", "司长", "局长", "总干事",
+)
+APPOINTMENT_SENIOR_EXCEPTIONS = (
+    "minister", "ambassador", "commander", "commissioner", "chief of", "army", "military", "general staff",
+    "secretary of state", "governor", "election", "រដ្ឋមន្ត្រី", "ឯកអគ្គរដ្ឋទូត", "មេបញ្ជាការ", "កងទ័ព",
+    "អភិបាល", "bộ trưởng", "đại sứ", "tư lệnh", "thủ tướng", "thống đốc", "部长", "大使", "司令", "总理",
+)
+WEATHER_TITLE_MARKERS = (
+    "weather", "temperature", "cold spell", "cold snap", "fog",
+    "thời tiết", "nhiệt độ", "sương mù", "không khí lạnh",
+    "អាកាសធាតុ", "ធាតុអាកាស", "សីតុណ្ហភាព", "អ័ព្ទ", "天气", "气温", "降温", "大雾",
+)
+WEATHER_SEVERE_EXCEPTIONS = (
+    "flood", "storm", "typhoon", "cyclone", "drought", "landslide", "disaster", "el nino", "la nina",
+    "killed", "dead", "border", "lũ", "bão", "hạn hán", "thiên tai", "biên giới",
+    "ទឹកជំនន់", "ព្យុះ", "រាំងស្ងួត", "គ្រោះមហន្តរាយ", "ព្រំដែន", "洪水", "台风", "干旱", "灾害", "暴雨", "边境",
+)
+
+
+def _norm_text(value) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(value or "")).casefold())
+
+
+def is_routine_admin_notice(it: dict) -> bool:
+    """Thông báo hành chính (EOI, tuyển tư vấn, dự hội thảo, bế mạc phái đoàn) hoặc bổ nhiệm cấp vụ."""
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    if any(m in title for m in ADMIN_NOTICE_TITLE_MARKERS):
+        return not any(m in text for m in ADMIN_NOTICE_MONEY_MARKERS) and not any(
+            w.casefold() in text for w in STRONG_CORE_WORDS)
+    return (
+        any(v in title for v in APPOINTMENT_VERBS)
+        and any(r in text for r in APPOINTMENT_DEPT_RANKS)
+        and not any(x in title for x in APPOINTMENT_SENIOR_EXCEPTIONS)
+    )
+
+
+def is_routine_weather_notice(it: dict) -> bool:
+    """Dự báo/thông báo thời tiết thường ngày; giữ thiên tai lớn, El Nino, tin có biên giới."""
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    has_weather = any(
+        re.search(r"(?<![a-z])" + re.escape(m) + r"(?![a-z])", title) if m.isascii() else m in title
+        for m in WEATHER_TITLE_MARKERS
+    )
+    return has_weather and not any(m in text for m in WEATHER_SEVERE_EXCEPTIONS)
 
 
 def is_image_only_item(it: dict) -> bool:
