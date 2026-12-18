@@ -6351,83 +6351,40 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
                       pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
                       **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
 
-FEEDBACK_KINDS = {"j": ("junk", "👎 Rác"), "d": ("dup", "🔁 Trùng")}
-FEEDBACK_HIDE_WINDOW_SEC = 72 * 3600
-FEEDBACK_HIDE_MAX = 80
+FEEDBACK_REACTIONS = {"👎": "bad", "❤": "good"}   # Boss thả 👎 = rác/trùng, ❤ = quan trọng (không còn nút dưới tin)
 
 
-def feedback_enabled():
-    """Công tắc nút chấm tin (mặc định TẮT): Boss bật/tắt bằng /nut. FEEDBACK_BUTTONS=0 là khóa cứng."""
-    if os.environ.get("FEEDBACK_BUTTONS", "1").strip() == "0":
-        return False
+def _reaction_emojis(new_reaction):
+    out = []
+    for r in new_reaction if isinstance(new_reaction, list) else []:
+        if isinstance(r, dict) and r.get("type") == "emoji":
+            out.append(str(r.get("emoji") or "").replace("\ufe0f", ""))
+    return out
+
+
+def handle_reaction(mr):
+    """Chủ bot thả 👎 (rác/trùng) hoặc ❤ (quan trọng) lên một tin gửi lẻ: ghi items[id].fb = bad|good. Bỏ thả thì xóa nhãn."""
+    owner = _owner_target()
+    user = (mr.get("user") or {}).get("id")
+    if not owner or user is None or str(user) != str(owner):
+        return
+    chat, mid = str((mr.get("chat") or {}).get("id")), mr.get("message_id")
+    if not isinstance(mid, int) or isinstance(mid, bool):
+        return
+    kinds = [FEEDBACK_REACTIONS[e] for e in _reaction_emojis(mr.get("new_reaction")) if e in FEEDBACK_REACTIONS]
+    kind = "bad" if "bad" in kinds else ("good" if "good" in kinds else None)
     with state_lock:
-        return STATE.get("feedback_buttons") is True
-
-
-def item_kb(it):
-    """Nút chấm tin dưới tin gửi lẻ. Bật: đủ hai nút. Tắt: tin Boss đã chấm giữ lại đúng nút đã chọn, tin chưa chấm không nút."""
-    item_id = str(it.get("id") or "")
-    if not re.fullmatch(r"[\w.-]{1,56}", item_id):
-        return None
-    with state_lock:
-        chosen = (STATE["items"].get(item_id) or {}).get("fb")
-    on = feedback_enabled()
-    if not on and not chosen:
-        return None
-    return {"inline_keyboard": [[
-        {"text": ("✅ " if chosen == kind else "") + label, "callback_data": f"fb:{code}:{item_id}"}
-        for code, (kind, label) in FEEDBACK_KINDS.items() if on or chosen == kind]]}
-
-
-def feedback_menu_text():
-    on = feedback_enabled()
-    return ("<b>Nút chấm tin</b> (👎 Rác / 🔁 Trùng dưới mỗi tin gửi lẻ)\n"
-            f"Hiện đang: <b>{'BẬT' if on else 'TẮT'}</b>\n"
-            "Tắt: tin Boss đã chấm vẫn giữ nhãn, tin chưa chấm được ẩn nút.")
-
-
-def feedback_menu_kb():
-    on = feedback_enabled()
-    return {"inline_keyboard": [[{"text": "🔕 Tắt nút" if on else "🔔 Bật nút",
-                                  "callback_data": "fbmenu:" + ("off" if on else "on")}]]}
-
-
-def feedback_queue_hide(now):
-    """Xếp hàng gỡ nút khỏi các tin gần đây chưa được chấm (làm dần mỗi vòng để không dính giới hạn tốc độ Telegram)."""
-    with state_lock:
-        todo = []
         for stored in (STATE.get("items") or {}).values():
-            if not isinstance(stored, dict) or stored.get("fb"):
-                continue
-            ts = max([v for v in (stored.get("to") or {}).values() if isinstance(v, (int, float))] or [0])
-            if now - ts > FEEDBACK_HIDE_WINDOW_SEC:
-                continue
-            todo += [(ts, str(chat), int(mid)) for chat, mid in (stored.get("mid") or {}).items()
-                     if isinstance(mid, int) and not isinstance(mid, bool)]
-        todo.sort(reverse=True)
-        queue = STATE.get("fb_hide_queue")
-        queue = queue if isinstance(queue, list) else []
-        known = {(q[0], q[1]) for q in queue if isinstance(q, list) and len(q) == 2}
-        queue += [[chat, mid] for _ts, chat, mid in todo[:FEEDBACK_HIDE_MAX] if (chat, mid) not in known]
-        STATE["fb_hide_queue"] = queue
-        return len(todo[:FEEDBACK_HIDE_MAX])
-
-
-def process_feedback_hide_queue():
-    """Gỡ nút khỏi tối đa 6 tin mỗi vòng; bật lại giữa chừng thì bỏ hàng đợi."""
-    with state_lock:
-        queue = STATE.get("fb_hide_queue")
-        if not isinstance(queue, list) or not queue:
+            mids = stored.get("mid") if isinstance(stored, dict) else None
+            if isinstance(mids, dict) and mids.get(chat) == mid:
+                if kind:
+                    stored["fb"] = kind
+                else:
+                    stored.pop("fb", None)
+                break
+        else:
             return
-        if feedback_enabled():
-            STATE["fb_hide_queue"] = []
-            return
-        batch, STATE["fb_hide_queue"] = queue[:6], queue[6:]
-    for chat, mid in batch:
-        if STOP.is_set():
-            break
-        tg("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup={"inline_keyboard": []})
-        time.sleep(3.2)
+    save_state()
 
 
 def store_item(it, cid=None, tags=None):
@@ -6454,7 +6411,7 @@ def store_item(it, cid=None, tags=None):
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
-        for kept in ("ev", "fb", "mid"):      # nhãn gộp sự kiện, nút Boss đã bấm, mã tin nhắn Telegram
+        for kept in ("ev", "fb", "mid"):      # nhãn gộp sự kiện, biểu tượng Boss đã thả, mã tin nhắn Telegram
             if old.get(kept):
                 STATE["items"][it["id"]][kept] = old[kept]
 
@@ -6864,11 +6821,6 @@ def handle_message(msg):
                  "\n".join(f"• {html.escape(topic)}" for topic in watched))
         else:
             send(cid, "Bạn chưa theo dõi chủ đề tạm thời nào. Gõ /theodoi &lt;chủ đề&gt; để bắt đầu.")
-    elif cmd == "/nut":
-        if str(uid) != str(_owner_target()):
-            send(cid, "Chỉ chủ bot dùng được lệnh này.")
-        else:
-            send(cid, feedback_menu_text(), feedback_menu_kb())
     elif cmd in ("/tat", "/bat"):
         with state_lock:
             c["paused"] = cmd == "/tat"
@@ -6969,68 +6921,22 @@ def handle_message(msg):
             log.warning("OSINT command error: %s", type(exc).__name__)
             send(cid, "Không truy xuất được kho tri thức OSINT lúc này.")
     else:
-        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /nut, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao, /baocao, /doichieu, /lich hoặc /imlang.")
+        send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao, /baocao, /doichieu, /lich hoặc /imlang.")
 
 
 
 def handle_callback(cq):
-    """Nút chấm tin (fb:j|d:<id>): chỉ chủ bot được ghi; bấm lại nút đã chọn để bỏ chấm. Nút khác: chỉ trả lời cho hết quay."""
+    """Nút chấm tin đã bỏ (thay bằng thả 👎/❤): bấm nút cũ chỉ báo và gỡ bàn phím khỏi tin đó."""
     note = ""
-    owner = _owner_target()
-    from_owner = bool(owner) and str((cq.get("from") or {}).get("id")) == str(owner)
-    menu = re.fullmatch(r"fbmenu:(on|off)", str(cq.get("data") or ""))
-    if menu:
-        if not from_owner:
-            note = "Chỉ chủ bot đổi được."
-        else:
-            turn_on = menu[1] == "on"
-            with state_lock:
-                STATE["feedback_buttons"] = turn_on
-            if turn_on:
-                with state_lock:
-                    STATE["fb_hide_queue"] = []
-                note = "Đã bật: tin mới sẽ có nút."
-            else:
-                n = feedback_queue_hide(time.time())
-                note = f"Đã tắt. Gỡ nút khỏi {n} tin chưa chấm." if n else "Đã tắt."
-            save_state()
-            msg = cq.get("message") or {}
-            if (msg.get("chat") or {}).get("id") and msg.get("message_id"):
-                try:
-                    tg("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
-                       text=feedback_menu_text(), parse_mode="HTML", reply_markup=feedback_menu_kb())
-                except Exception:
-                    log.warning("Không cập nhật được menu nút chấm tin.")
-    m = re.fullmatch(r"fb:([jd]):([\w.-]{1,56})", str(cq.get("data") or ""))
-    if m:
-        kind = FEEDBACK_KINDS[m[1]][0]
-        it = None
-        if not from_owner:
-            note = "Chỉ chủ bot chấm được tin."
-        elif not feedback_enabled():
-            note = "Nút chấm tin đang tắt. Gõ /nut để bật."
-        else:
-            with state_lock:
-                stored = STATE["items"].get(m[2])
-                if isinstance(stored, dict):
-                    if stored.get("fb") == kind:
-                        stored.pop("fb")
-                        note = "Đã bỏ chấm."
-                    else:
-                        stored["fb"] = kind
-                        note = "Đã ghi: " + FEEDBACK_KINDS[m[1]][1]
-                    it = dict(stored)
-                else:
-                    note = "Tin này không còn trong kho."
-        if it:
-            save_state()
-            msg = cq.get("message") or {}
-            chat_id, mid = (msg.get("chat") or {}).get("id"), msg.get("message_id")
-            if chat_id and mid:
-                try:
-                    tg("editMessageReplyMarkup", chat_id=chat_id, message_id=mid, reply_markup=item_kb(it))
-                except Exception:
-                    log.warning("Không cập nhật được nút chấm tin.")
+    if re.match(r"(fb|fbmenu):", str(cq.get("data") or "")):
+        note = "Nút đã bỏ. Thả 👎 (rác/trùng) hoặc ❤ (quan trọng) vào tin."
+        msg = cq.get("message") or {}
+        chat_id, mid = (msg.get("chat") or {}).get("id"), msg.get("message_id")
+        if chat_id and mid:
+            try:
+                tg("editMessageReplyMarkup", chat_id=chat_id, message_id=mid, reply_markup={"inline_keyboard": []})
+            except Exception:
+                log.warning("Không gỡ được nút cũ.")
     try:
         tg("answerCallbackQuery", callback_query_id=cq.get("id"), **({"text": note} if note else {}))
     except Exception:
@@ -7281,7 +7187,7 @@ def process_pending_summaries():
                 _alert_missing_news_group()
                 continue
             try:
-                edited = edit(to, p["mid"], fmt_item(p["it"], p["tags"], True), item_kb(p["it"]))
+                edited = edit(to, p["mid"], fmt_item(p["it"], p["tags"], True), None)
             except Exception:
                 log.exception("Summary edit failed")
                 edited = None
@@ -8611,7 +8517,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             release_send_claim(cs, it)
             break
         try:
-            r = send(to, fmt_item(it, tags, c["summary"]), item_kb(it), silent=not should_ring(cs, it))
+            r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it))
         except Exception:
             log.exception("Lỗi khi gửi tin cho chat %s", cid)
             r = None
@@ -9248,7 +9154,7 @@ def worker():
         try:
             run_cycle()
             _mark_scan_completed()
-            for job in (process_pending_summaries, check_alerts, event_shadow, process_feedback_hide_queue, prune_memory_caches):
+            for job in (process_pending_summaries, check_alerts, event_shadow, prune_memory_caches):
                 _run_aux_job(job)
             save_state()
             fails = 0
@@ -9282,7 +9188,6 @@ def setup_profile():
         {"command": "ngungtheodoi", "description": "Ngừng theo dõi một chủ đề"},
         {"command": "dangtheodoi", "description": "Xem chủ đề đang theo dõi"},
         {"command": "hoi", "description": "Hỏi đáp và tra cứu dòng thời gian tin đã lưu"},
-        {"command": "nut", "description": "Bật/tắt nút chấm tin Rác / Trùng"},
     ])
     try:
         cur = (tg("getMyName") or {}).get("name", "")
@@ -9405,7 +9310,7 @@ def main():
                 with state_lock:
                     offset = STATE["offset"]
                 updates = tg("getUpdates", offset=offset, timeout=timeout,
-                             allowed_updates=["message", "callback_query"])
+                             allowed_updates=["message", "callback_query", "message_reaction"])
                 if updates is None:
                     time.sleep(3)
                     continue
@@ -9416,6 +9321,8 @@ def main():
                             handle_message(u["message"])
                         elif "callback_query" in u:
                             handle_callback(u["callback_query"])
+                        elif "message_reaction" in u:
+                            handle_reaction(u["message_reaction"])
                     except Exception:
                         log.exception("Lỗi xử lý tin nhắn")
                         _update_failures[uid] = _update_failures.get(uid, 0) + 1

@@ -235,7 +235,7 @@ def test_profile_exposes_bot_commands_and_project_description(bot, monkeypatch):
 
     commands = next(kwargs["commands"] for method, kwargs in calls if method == "setMyCommands")
     assert [command["command"] for command in commands] == [
-        "tat", "bat", "theodoi", "ngungtheodoi", "dangtheodoi", "hoi", "nut",
+        "tat", "bat", "theodoi", "ngungtheodoi", "dangtheodoi", "hoi",
     ]
 
     short_description = next(
@@ -405,7 +405,6 @@ def test_legacy_pending_summary_edit_without_category_still_updates(bot, monkeyp
     }]))
     monkeypatch.setattr(bot, "news_target", lambda _cid: "-100123")
     monkeypatch.setattr(bot, "edit", lambda to, mid, text, kb=None: edited.append((to, mid, text)) or True)
-    monkeypatch.setattr(bot, "item_kb", lambda _it: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
 
     bot.process_pending_summaries()

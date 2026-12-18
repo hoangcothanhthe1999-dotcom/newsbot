@@ -32,7 +32,6 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
         lambda it, tags, summ: (("22:00 B\u00e1o s \u0111\u0103ng tin: " if it["id"] == "night1" else
                                 "03:00 B\u00e1o s \u0111\u0103ng tin: ") if it["id"].startswith("night") else "08:00 B\u00e1o s \u0111\u0103ng tin: ") + "ITEM " + it["id"] + "\nhttps://x/" + it["id"],
     )
-    monkeypatch.setattr(bot, "item_kb", lambda it: None)
     monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
     monkeypatch.setattr(bot, "remember_sent", lambda *a, **k: None)
     monkeypatch.setattr(bot, "claim_send", lambda cs, it: True)
@@ -92,7 +91,6 @@ def test_ledger_records_all_paths(monkeypatch):
     monkeypatch.setattr(bot, "queue_summary", lambda *a, **k: None)
     monkeypatch.setattr(bot, "should_ring", lambda cs, it: False)
     monkeypatch.setattr(bot, "fmt_item", lambda *a: "x")
-    monkeypatch.setattr(bot, "item_kb", lambda it: None)
     monkeypatch.setattr(bot.time, "sleep", lambda s: None)
     mk = lambda i, h, d: ({"id": i, "title": i, "link": "http://x/" + i, "source": "s", "ts": ts_vn(h, d)}, ["t"])
     bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [mk("d", 8, 24), mk("n", 22, 23)], 0.0)

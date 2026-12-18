@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bot
 
 VN = timezone(timedelta(hours=7))
-FEEDBACK = {"junk": "BOSS BẤM RÁC", "dup": "BOSS BẤM TRÙNG"}
+FEEDBACK = {"junk": "BOSS BẤM RÁC", "dup": "BOSS BẤM TRÙNG", "bad": "BOSS THẢ 👎 (RÁC HOẶC TRÙNG)", "good": "BOSS THẢ ❤ (QUAN TRỌNG)"}
 
 
 def split(state, end):
