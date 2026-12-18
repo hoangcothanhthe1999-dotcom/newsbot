@@ -30,7 +30,7 @@ class _Resp:
         self.headers = {}
 
 
-@pytest.mark.parametrize("status", [400, 405, 406, 418, 451])
+@pytest.mark.parametrize("status", [400, 405, 406, 418])
 def test_robots_4xx_unavailable_means_no_rules(bot, monkeypatch, status):
     monkeypatch.setattr(bot, "_robots", {})
     monkeypatch.setattr(bot, "_robots_reason", {})
@@ -39,7 +39,7 @@ def test_robots_4xx_unavailable_means_no_rules(bot, monkeypatch, status):
     assert bot._robots_reason["kh.usembassy.gov"] == ""
 
 
-@pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
+@pytest.mark.parametrize("status", [401, 403, 429, 451, 500, 503])
 def test_robots_block_and_server_errors_still_pause(bot, monkeypatch, status):
     monkeypatch.setattr(bot, "_robots", {})
     monkeypatch.setattr(bot, "_robots_reason", {})

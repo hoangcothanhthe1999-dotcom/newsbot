@@ -3886,8 +3886,9 @@ _robots_reason = {}           # domain -> "" (cho phép) | "disallow" | "unverif
 
 
 def _robots_unavailable_4xx(status):
-    """RFC 9309: robots.txt trả 4xx = "không có sẵn" -> được phép đọc. Giữ thận trọng với 401/403/429 (chặn/giới hạn có chủ ý)."""
-    return 400 <= status < 500 and status not in (401, 403, 429)
+    """RFC 9309: robots.txt trả 4xx = "không có sẵn" -> được phép đọc. Giữ thận trọng với 401/403/429 (chặn/giới hạn
+    có chủ ý) và 451 (chặn vì lý do pháp lý)."""
+    return 400 <= status < 500 and status not in (401, 403, 429, 451)
 
 
 def robots_block_message(url, tail=""):
@@ -3923,7 +3924,7 @@ def robots_allows(url):
                 _robots_reason[dom] = ""
             elif r.status_code in (404, 410) or _robots_unavailable_4xx(r.status_code):
                 # 404/410: robots.txt không tồn tại. 4xx khác (vd 405 của kh.usembassy.gov): RFC 9309 mục 2.3.1.3
-                # coi là "không có robots.txt" -> không có quy tắc để áp dụng. 401/403/429 vẫn coi là chặn có chủ ý.
+                # coi là "không có robots.txt" -> không có quy tắc để áp dụng. 401/403/429/451 vẫn coi là chặn có chủ ý.
                 rp = None
                 ttl = ROBOTS_CACHE_TTL
                 _robots_reason[dom] = ""
