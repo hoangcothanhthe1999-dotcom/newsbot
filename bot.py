@@ -140,6 +140,7 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
+import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -2608,6 +2609,8 @@ def fetch_many(urls, prefer_cache=0):
 
 
 STALE_DROPPED = {"n": 0}
+EVENT_OLD_DROPPED = {"n": 0}   # tin bị loại vì ngày sự kiện cũ hơn hôm qua (đếm mỗi tin 1 lần/phiên)
+_EVENT_OLD_SEEN = set()
 
 # ---- Sổ quyết định (JSON Lines): mỗi quyết định về 1 bài ghi 1 dòng, để điều tra "vì sao bài X không được gửi".
 # Riêng audit liên quan lưu tiêu đề/mô tả RSS đã làm sạch và giới hạn, điểm/tin cậy/lý do ngắn, provider/model;
@@ -2731,7 +2734,34 @@ def effective_ts(item):
     return item["ts"]
 
 
+def _count_event_old(item):
+    key = str(item.get("id") or item.get("link") or item.get("title") or "")
+    if key not in _EVENT_OLD_SEEN:
+        _EVENT_OLD_SEEN.add(key)
+        EVENT_OLD_DROPPED["n"] += 1
+
+
+def _vn_day(now):
+    return datetime.fromtimestamp(float(now), VN_TZ).date()
+
+
+def title_event_too_old(item, now):
+    """Lớp luật (trước khi gọi AI): tiêu đề nêu ngày sự kiện cũ hơn hôm qua theo giờ VN thì loại."""
+    today = _vn_day(now)
+    ev = event_age.title_event_date(item.get("title"), today)
+    if not event_age.is_old(ev, today):
+        return False
+    _count_event_old(item)
+    trace("event_date", "dropped", "title_event_old", item, event=ev.isoformat() if ev else None)
+    return True
+
+
 def fresh(item, now, max_age=None):
+    """Tin còn trong hạn tuổi và tiêu đề không nêu ngày sự kiện cũ hơn hôm qua."""
+    return _fresh_by_age(item, now, max_age) and not title_event_too_old(item, now)
+
+
+def _fresh_by_age(item, now, max_age=None):
     ts = effective_ts(item)
     if ts is None:
         return True
@@ -4810,6 +4840,11 @@ def summarize(items):
                     category = _normalize_category(d.get("category"))
                     if category:
                         entry["category"] = category
+                    src_it, src_content = chunk[n - 1]
+                    ev_day = event_age.ai_event_date(
+                        d, _item_pub_date(src_it) or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
+                    if ev_day:
+                        entry["event_date"] = ev_day.isoformat()
                     old_title_vi = (_summary_cache.get(chunk[n - 1][0]["id"]) or {}).get("title_vi")
                     if not entry["title_vi"] and old_title_vi:
                         entry["title_vi"] = old_title_vi     # không xóa bản dịch tiêu đề đã có khi AI tóm tắt để trống
@@ -7782,6 +7817,17 @@ def _undated_content_is_old(it, now):
     return (datetime.fromtimestamp(float(now), VN_TZ).date() - max(dates)).days > UNDATED_CONTENT_MAX_DAYS
 
 
+def _event_date_is_old(it, now):
+    """Chốt trước khi phát (kể cả hàng đợi sáng 06:00): so với ngày PHÁT tin theo giờ VN. Ưu tiên ngày sự việc AI đã
+    soát (đọc cả bài); không có thì dùng ngày trong tiêu đề. Không xác định được ngày thì giữ."""
+    today = _vn_day(now)
+    cached = _summary_cache.get(it.get("id"), {}) or {}
+    ev = event_age.stored_date(cached.get("event_date") or it.get("event_date"))
+    if ev is None:
+        ev = event_age.title_event_date(it.get("title"), today)
+    return event_age.is_old(ev, today)
+
+
 def _final_dedupe_text(it):
     title = str(it.get("title_vi") or (_summary_cache.get(it.get("id"), {}) or {}).get("title_vi") or it.get("title") or "")
     summary = str(it.get("summary") or "") if "to" in it else _item_summary_text(it)
@@ -8091,6 +8137,8 @@ def _pre_send_screen(cid, cs, entries, now):
     for it, _tags in entries:
         if _undated_content_is_old(it, now):
             drops[str(it.get("id") or "")] = ("age", "undated_content_too_old")
+        elif _event_date_is_old(it, now):
+            drops[str(it.get("id") or "")] = ("event_date", "event_date_old")
     remaining = [e for e in entries if str(e[0].get("id") or "") not in drops]
     try:
         for item_id in _final_dedupe_ids(cid, remaining, now):
@@ -8142,6 +8190,8 @@ def _pre_send_screen(cid, cs, entries, now):
             if verdict[0] == "final_dedupe":
                 log_dropped(cs, [it], "trùng sự kiện")
                 SESSION_STATS["ai_dup"] += 1
+        if verdict[0] == "event_date":
+            _count_event_old(it)
         trace(verdict[0], "dropped", verdict[1], it, chat=str(cid))
     return kept
 
@@ -8792,10 +8842,13 @@ def note_session_end():
         d["off"] += S["ai_offtopic"]
         d["dup"] += S["ai_dup"]
         d["stale"] = d.get("stale", 0) + STALE_DROPPED["n"]
+        d["event_old"] = d.get("event_old", 0) + EVENT_OLD_DROPPED["n"]
         d["sessions"] += 1
         STATE["last_end"] = time.time()
         S["sent"] = S["ai_offtopic"] = S["ai_dup"] = 0
         STALE_DROPPED["n"] = 0
+        EVENT_OLD_DROPPED["n"] = 0
+        _EVENT_OLD_SEEN.clear()
         save_state()
 
 
@@ -8823,6 +8876,9 @@ def health_report():
     lines = [f"{now.strftime('%H:%M')} Tổng kết hôm nay: gửi {sent} tin; AI loại {off} lạc đề, {dup} trùng, {stale} quá tuổi.",
              f"Phiên chạy: {d['sessions']}; lúc chuyển phiên hở lâu nhất {d['max_gap']} phút.",
              f"AI: {AI['status']}."]
+    event_old = d.get("event_old", 0) + EVENT_OLD_DROPPED["n"]
+    if event_old:
+        lines.append(f"Loại {event_old} tin có sự kiện cũ hơn hôm qua.")
     # Duy trì dòng tổng kết legacy cho các dashboard/test cũ; chi tiết mới bên dưới kiểm kê cả nguồn chưa polling.
     legacy = [(key, health_data) for key, health_data in STATE.get("health", {}).items()
               if key.startswith(("src:", "px:", "tgch:"))]

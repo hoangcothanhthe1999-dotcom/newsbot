@@ -1,0 +1,169 @@
+"""Loại tin có sự kiện cũ hơn hôm qua (Boss duyệt 18/12/2026). Không gọi mạng, không gọi AI.
+
+Quy tắc: khi xác định được ngày diễn ra sự kiện, chỉ giữ tin có ngày sự kiện từ HÔM QUA trở đi theo giờ
+Việt Nam/Campuchia (UTC+7), không xét giờ. Hôm nay 18 thì giữ 17, 18 và ngày sắp tới; loại 16 trở về trước.
+Không xác định được ngày thì giữ.
+
+Hai lớp:
+1. title_event_date: đọc ngày trong TIÊU ĐỀ (Anh, Việt, Khmer, Thái, Trung; số Khmer/Thái; năm Phật lịch),
+   chạy trước khi gọi AI nên đỡ tốn lượt Gemini. Thận trọng: chỉ nhận ngày đầy đủ ngày + tháng, bỏ qua tiêu đề
+   kỷ niệm/ngày lễ và ngày cách hơn TITLE_WINDOW_DAYS ngày (thường là mốc lịch sử, không phải sự việc mới).
+2. ai_event_date: ngày sự việc chính do AI đọc trong lúc tóm tắt (cùng lượt gọi, không thêm lượt), chỉ nhận khi
+   AI chắc chắn và câu bằng chứng có thật trong bài (soát bằng event_time.parse_entry).
+"""
+import re
+from datetime import date, timedelta
+
+import event_time
+
+KEEP_FROM_DAYS_AGO = 1      # giữ sự kiện từ hôm qua trở đi
+TITLE_WINDOW_DAYS = 45      # ngày trong tiêu đề cũ hơn mức này: coi là mốc lịch sử/bối cảnh, không dùng để loại
+
+_DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩๐๑๒๓๔๕๖๗๘๙０１２３４５６７８９", "0123456789" * 3)
+
+_EN_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
+    "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sept": 9, "sep": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
+_KM_MONTHS = {
+    "មករា": 1, "កុម្ភៈ": 2, "កុម្ភះ": 2, "មីនា": 3, "មេសា": 4, "ឧសភា": 5, "មិថុនា": 6, "កក្កដា": 7,
+    "សីហា": 8, "កញ្ញា": 9, "តុលា": 10, "វិច្ឆិកា": 11, "ធ្នូ": 12,
+}
+_TH_MONTHS = {
+    "มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6, "กรกฎาคม": 7,
+    "สิงหาคม": 8, "กันยายน": 9, "ตุลาคม": 10, "พฤศจิกายน": 11, "ธันวาคม": 12,
+    "ม.ค.": 1, "ก.พ.": 2, "มี.ค.": 3, "เม.ย.": 4, "พ.ค.": 5, "มิ.ย.": 6, "ก.ค.": 7, "ส.ค.": 8, "ก.ย.": 9,
+    "ต.ค.": 10, "พ.ย.": 11, "ธ.ค.": 12,
+}
+
+
+def _alt(names):
+    return "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+
+
+_EN_M = _alt(_EN_MONTHS)
+_YEAR = r"(?:\s*,?\s*(\d{4}))?"
+_PATTERNS = [
+    # 16 December 2026 / 16 Dec
+    ("dmy_en", re.compile(rf"(?<![\w.])(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_EN_M})\.?(?![a-z]){_YEAR}", re.IGNORECASE)),
+    # December 16, 2026 / Dec. 16
+    ("mdy_en", re.compile(rf"(?<![a-z])({_EN_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?!\d)(?!\s*%){_YEAR}", re.IGNORECASE)),
+    # 16 tháng 12 năm 2026
+    ("vi_words", re.compile(r"(?<!\d)(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?(?!\d)", re.IGNORECASE)),
+    # ថ្ងៃទី១៦ ខែធ្នូ ឆ្នាំ២០២៦ (đã đổi số Khmer)
+    ("km", re.compile(rf"ទី\s*(\d{{1,2}})\s*ខែ\s*({_alt(_KM_MONTHS)})(?:\s*ឆ្នាំ\s*(?:[^\d\s]+\s*)?(\d{{4}}))?")),
+    # 16 ธันวาคม 2569 / 16 ธ.ค. 69 (năm 2 số bỏ qua)
+    ("th", re.compile(rf"(?<!\d)(\d{{1,2}})\s*({_alt(_TH_MONTHS)})(?:\s*(?:พ\.ศ\.\s*)?(\d{{4}}))?")),
+    # 2026年12月16日 / 12月16日
+    ("zh", re.compile(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日")),
+    # 2026-12-16
+    ("iso", re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")),
+    # 16/12/2026, 16-12-2026, 16.12.2026, 16/12 (ngày/tháng; xem _numeric)
+    ("num", re.compile(r"(?<![\d/.\-])(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{4}))?(?![\d/.\-])")),
+]
+
+# Tiêu đề kỷ niệm/ngày lễ: ngày trong tiêu đề là ngày gốc của sự kiện lịch sử, không phải ngày đưa tin.
+_SKIP_WORDS = re.compile(
+    r"anniversar|commemorat|memorial|kỷ niệm|tưởng niệm|ngày truyền thống|ខួប|រំលឹក|ครบรอบ|รำลึก|周年|纪念", re.IGNORECASE)
+
+
+def _year(y):
+    if not y:
+        return None
+    y = int(y)
+    return y - 543 if y > 2400 else y
+
+
+def _make(y, m, d, ref):
+    """Dựng ngày; thiếu năm thì chọn năm để ngày gần ngày tham chiếu nhất."""
+    try:
+        m, d = int(m), int(d)
+        if y is not None:
+            return date(y, m, d)
+        cands = []
+        for yy in (ref.year - 1, ref.year, ref.year + 1):
+            try:
+                cands.append(date(yy, m, d))
+            except ValueError:
+                continue
+        return min(cands, key=lambda x: abs((x - ref).days)) if cands else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _numeric(a, b, y, ref, prefixed):
+    """Số kiểu 16/12: hiểu là ngày/tháng (Việt, Khmer, Anh-Anh). Nếu cũng đọc được tháng/ngày kiểu Mỹ ra ngày khác
+    và không có chữ 'ngày'/'ថ្ងៃទី' đứng trước thì bỏ qua cho an toàn."""
+    a, b = int(a), int(b)
+    if not (1 <= b <= 12 and 1 <= a <= 31):
+        return None
+    if not prefixed and a <= 12 and a != b:
+        return None
+    if not prefixed and y is None:
+        return None     # "16/12" trơ trọi trong tiêu đề dễ là tỉ số, số hiệu: chỉ nhận khi có năm hoặc chữ "ngày"
+    return _make(_year(y), b, a, ref)
+
+
+def title_dates(title, ref):
+    """Mọi ngày đầy đủ (ngày + tháng) đọc được trong tiêu đề. ref: ngày tham chiếu để đoán năm còn thiếu."""
+    text = str(title or "").translate(_DIGITS)
+    out = []
+    for kind, rx in _PATTERNS:
+        for m in rx.finditer(text):
+            g = m.groups()
+            if kind == "dmy_en":
+                d = _make(_year(g[2]), _EN_MONTHS[g[1].lower()], g[0], ref)
+            elif kind == "mdy_en":
+                d = _make(_year(g[2]), _EN_MONTHS[g[0].lower()], g[1], ref)
+            elif kind == "vi_words":
+                d = _make(_year(g[2]), g[1], g[0], ref)
+            elif kind == "km":
+                d = _make(_year(g[2]), _KM_MONTHS[g[1]], g[0], ref)
+            elif kind == "th":
+                d = _make(_year(g[2]), _TH_MONTHS[g[1]], g[0], ref)
+            elif kind == "zh":
+                d = _make(_year(g[0]), g[1], g[2], ref)
+            elif kind == "iso":
+                d = _make(int(g[0]), g[1], g[2], ref)
+            else:
+                before = text[max(0, m.start() - 12):m.start()].casefold()
+                prefixed = bool(re.search(r"(ngày|ថ្ងៃទី|ទី|วันที่)\s*$", before))
+                d = _numeric(g[0], g[1], g[2], ref, prefixed)
+            if d:
+                out.append(d)
+    return out
+
+
+def title_event_date(title, ref):
+    """Ngày muộn nhất trong tiêu đề còn nằm trong cửa sổ tin tức, hoặc None nếu không dùng được.
+    Lấy ngày muộn nhất để khoảng ngày ('10–20/12') hay 'họp 22/12 sau vụ 10/12' không bị loại nhầm."""
+    if _SKIP_WORDS.search(str(title or "")):
+        return None
+    dates = [d for d in title_dates(title, ref) if (ref - d).days <= TITLE_WINDOW_DAYS]
+    return max(dates) if dates else None
+
+
+def is_old(event_day, today):
+    """True nếu ngày sự kiện cũ hơn hôm qua (so theo ngày, không xét giờ)."""
+    return event_day is not None and event_day < today - timedelta(days=KEEP_FROM_DAYS_AGO)
+
+
+def ai_event_date(d, pub, haystack):
+    """d: dict AI trả trong lượt tóm tắt (event_date, event_quote, event_conf). Trả ngày (date) đã soát, hoặc None.
+    Dùng lại event_time.parse_entry: phải chắc chắn ('hi'), có câu bằng chứng nằm trong bài, ngày hợp lý."""
+    if not isinstance(d, dict) or d.get("event_date") in (None, "", "null"):
+        return None
+    ev, _why = event_time.parse_entry(
+        {"d": d.get("event_date"), "p": "day", "c": d.get("event_conf"), "q": d.get("event_quote")}, pub, haystack)
+    if not ev or ev["prec"] != "day":
+        return None
+    return ev["end"]
+
+
+def stored_date(value):
+    """Đọc lại ngày đã lưu (chuỗi ISO) trong cache tóm tắt; hỏng thì None."""
+    try:
+        return date.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
