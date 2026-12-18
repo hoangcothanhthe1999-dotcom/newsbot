@@ -39,6 +39,7 @@ import ai_pipeline
 import bangkokbiznews_sitemap
 import collectors
 import comtrade_stats
+import daily_digest
 import dynamic_watchlist
 import economic_audit
 import economic_intelligence
@@ -8826,41 +8827,39 @@ def _briefing_item_for_chat(it, cid):
 BRIEFING_RETRY_SEC = 30 * 60
 
 
-def _briefing_body(top_items):
-    body = ""
+def _briefing_known_domains(items):
+    """Trang bot đã đọc (nguồn cấu hình, trang tự tìm đang theo dõi, tên miền các tin trong ngày): không đề xuất lại."""
+    known = set(_configured_publisher_domains())
+    for domain, rec in (STATE.get("discovery_publishers") or {}).items():
+        if isinstance(rec, dict) and rec.get("status") == "active":
+            known.add(str(domain))
+    for it in items:
+        for value in (it.get("domain"), domain_of(str(it.get("real_link") or it.get("link") or ""))):
+            if value:
+                known.add(str(value).lower().removeprefix("www."))
+    return known
+
+
+def _briefing_body(top_items, now=None):
+    """Tin tổng hợp cuối ngày 3 phần (daily_digest): một lượt AI đọc ngày diễn ra của các tin đã gửi trong ngày."""
+    now = now or datetime.now(VN_TZ)
+    today = now.astimezone(VN_TZ).date() if now.tzinfo else now.date()
     if ai_available():
-        lines_in = []
-        for idx, it in enumerate(top_items, 1):
-            cat = str(it.get("category") or "").strip()
-            cat_str = f"[{cat}] " if cat and cat != _CATEGORY_DEFAULT else ""
-            title = _untrusted(it.get("title_vi") or it.get("title") or "", 180)
-            summary = _untrusted(it.get("summary") or "", 180)
-            src = _untrusted(it.get("source") or "", 50)
-            lines_in.append(f"{idx}. {cat_str}({src}) {title}" + (f" — {summary}" if summary else ""))
-        prompt = (
-            "Bạn là biên tập viên tổng hợp bản tin cuối ngày lúc 16:00. "
-            "Từ danh sách tin nổi bật trong 24h qua dưới đây, hãy viết bản tổng hợp ngắn gọn bằng tiếng Việt "
-            "(3–5 gạch đầu dòng súc tích theo các nhóm chủ đề/xu hướng chính, chỉ dùng dữ kiện có trong danh sách, không tự bịa):\n\n"
-            + "\n".join(lines_in)
-        )
-        ans = str(gemini(prompt) or "").strip()
-        if ans:
-            body = html.escape(ans)
-    if not body:
-        fallback_lines = []
-        for it in top_items[:5]:
-            cat = str(it.get("category") or "").strip()
-            cat_str = f"[{html.escape(cat)}] " if cat and cat != _CATEGORY_DEFAULT else ""
-            title = html.escape(str(it.get("title_vi") or it.get("title") or "")[:160])
-            link = html.escape(str(it.get("real_link") or it.get("link") or ""))
-            line = f"• {cat_str}{title}" + (f"\n  {link}" if link else "")
-            fallback_lines.append(line)
-        body = "\n".join(fallback_lines)
-    return body
+        entries, rows = daily_digest.prepare(top_items, VN_TZ, today)
+        if entries:
+            answers = ai_json(gemini(daily_digest.build_prompt(entries)))
+            if isinstance(answers, list):
+                sections = daily_digest.classify(answers, rows, today, _briefing_known_domains(top_items))
+                log.info("DAILY_DIGEST|items=%d|today=%d|upcoming=%d|sources=%d", len(rows),
+                         len(sections["today"]), len(sections["upcoming"]), len(sections["sources"]))
+                return daily_digest.render(sections, today)
+            log.warning("DAILY_DIGEST|AI không trả JSON hợp lệ; gửi bản dự phòng.")
+    return daily_digest.fallback(top_items, today)
 
 
 def daily_briefing(now=None):
-    """Tự động gửi bản tin tổng hợp nổi bật trong ngày lúc 16:00 giờ VN (mỗi ngày 1 lần)."""
+    """Tự động gửi tin tổng hợp cuối ngày (3 phần, xem daily_digest) lúc 16:00 giờ VN, mỗi ngày 1 lần.
+    Chat của chủ bot nhận qua news_target, tức vào nhóm NEWS_CHAT_ID nếu có, giống tin thường."""
     now = now or datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
     if not (16 <= now.hour < 20) or STATE.get("briefing_day") == tag:
@@ -8899,20 +8898,25 @@ def daily_briefing(now=None):
     with state_lock:
         STATE["briefing_try_at"] = now_try
     bodies = {}
+    delivered = set()
     sent_any = False
     for cid in active_chats:
         mine = [row for row in recent if _briefing_item_for_chat(row[2], cid)]
         if not mine:
             continue
-        top_items = [row[2] for row in mine[:18]]
+        to = news_target(cid)      # chủ bot: gửi vào nhóm NEWS_CHAT_ID như tin thường, không vào chat riêng
+        if not to or str(to) in delivered:
+            if not to:
+                log.error("Chat %s: thiếu NEWS_CHAT_ID; không gửi báo cáo cuối ngày vào chat cá nhân.", cid)
+            continue
+        top_items = [row[2] for row in mine[:daily_digest.MAX_ITEMS]]
         key = tuple(str(it.get("id")) for it in top_items)
         if key not in bodies:
-            bodies[key] = _briefing_body(top_items)
-        body = bodies[key]
-        msg_text = f"📋 <b>TỔNG HỢP TIN NỔI BẬT TRONG NGÀY ({now:%d/%m/%Y} – 16:00)</b>\n\n{body}"
-        msg_text = safe_truncate_html(msg_text, 3800)
-        if send(cid, msg_text) is not None:
+            bodies[key] = _briefing_body(top_items, now)
+        msg_text = safe_truncate_html(bodies[key], 3800)
+        if send(to, msg_text) is not None:
             sent_any = True
+            delivered.add(str(to))
     if sent_any:
         with state_lock:
             STATE["briefing_day"] = tag
