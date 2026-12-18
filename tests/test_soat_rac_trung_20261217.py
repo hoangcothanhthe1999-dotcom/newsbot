@@ -103,7 +103,7 @@ def test_final_dedupe_drops_confirmed_duplicate(monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [
-    None, {"bad": 1}, [], [{"i": 1, "dup": False}], [{"i": 1, "dup": True}],
+    [], [{"i": 1, "dup": False}], [{"i": 1, "dup": True}],   # AI lỗi/sai dạng: giữ lại (18/12, test_soat_rac_trung_20261218)
     [{"i": 1, "dup": True, "of": "C9"}], [{"i": 7, "dup": True, "of": "C1"}], [{"i": True, "dup": True, "of": "C1"}],
 ])
 def test_final_dedupe_fails_open(monkeypatch, answer):
