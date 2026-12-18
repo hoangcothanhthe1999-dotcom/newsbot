@@ -2608,8 +2608,6 @@ def fetch_many(urls, prefer_cache=0):
     return out
 
 
-
-
 STALE_DROPPED = {"n": 0}
 
 # ---- Sổ quyết định (JSON Lines): mỗi quyết định về 1 bài ghi 1 dòng, để điều tra "vì sao bài X không được gửi".
@@ -3224,8 +3222,6 @@ def fallback_parse(kw):
             "en": cores if lang == "en" else [], "desc": kw, "fallback": True, "lang": lang, "native": []}
 
 
-
-
 def kw_expansion(kw):
     """Cách viết khác (tiếng Việt) + bản tiếng Anh của từ khoá, do AI tạo 1 lần rồi lưu lại.
     Vd 'chiến sự ukraina' -> vi: ['chiến sự ukraine', 'xung đột nga ukraine'], en: ['Ukraine war']"""
@@ -3316,9 +3312,6 @@ def ensure_expansions(kws):
         log.info("Mở rộng từ khoá '%s' -> %s", kw, STATE["kx"][kw])
 
 
-LANG_FLAGS = {"km": "🇰🇭", "zh": "🇨🇳", "th": "🇹🇭", "lo": "🇱🇦", "ja": "🇯🇵", "ko": "🇰🇷", "ru": "🇷🇺",
-              "fr": "🇫🇷", "de": "🇩🇪", "es": "🇪🇸", "id": "🇮🇩", "ms": "🇲🇾", "my": "🇲🇲", "ar": "🇸🇦", "hi": "🇮🇳"}
-EXTRA_LANGS = ["km", "zh", "th", "lo", "ja", "ko", "ru", "fr"]   # hiện trong menu 🗣 Ngôn ngữ báo
 _kt_tried = {}
 
 
@@ -3846,7 +3839,6 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
     except Exception as e:
         log.debug("Không đọc được bài %s: %s", _sk(url), _sk(str(e)))
         return ""
-
 
 
 def fetch_text(item):
@@ -6165,10 +6157,6 @@ def edit(cid, mid, text, markup=None):
     return res
 
 
-
-
-
-
 _event_cache = {}   # id -> {"start","end","prec"} nếu bài nói rõ thời điểm sự kiện, None nếu không xác định được
 
 
@@ -6435,27 +6423,12 @@ def should_ring(c, it):
     return ring
 
 
-
-
 HELP = ("Bot tự gửi tin Campuchia khi đang bật.\n"
         "Gõ /bat để bật, /tat để tắt.\n"
         "Theo dõi tạm thời: /theodoi &lt;chủ đề&gt; · /ngungtheodoi &lt;chủ đề&gt; · /dangtheodoi\n"
         "Tra cứu kho tin: /hoi &lt;từ khóa hoặc câu hỏi&gt;")
 
 MAIN_KB = {"remove_keyboard": True}
-BUTTONS = {}
-
-
-
-NOTIFY_NAMES = {"all": "🔔 Chuông: mọi tin", "hot": "🔔 Chuông: chỉ tin nóng", "off": "🔕 Chuông: tắt hết"}
-
-
-
-
-
-
-
-
 
 
 def _is_primary_news_chat(cid):
@@ -6507,28 +6480,6 @@ def ensure_cambodia_preset(cid=None):
             apply_cambodia_preset(chat_id)
 
 
-
-URL_RE = re.compile(r"^(https?://)?([a-z0-9\-]+\.)+[a-z]{2,}(/\S*)?$", re.IGNORECASE)
-
-
-
-
-TG_SETUP = ("📣 <b>Đọc kênh Telegram chính thức</b> cần 1 tài khoản Telegram PHỤ làm \"người đọc\" (cài 1 lần):\n"
-            "1. Vào <b>my.telegram.org</b> (đăng nhập tài khoản phụ) → <b>API development tools</b> → tạo app → "
-            "chép <b>api_id</b> và <b>api_hash</b>.\n"
-            "2. Mở file <b>.env</b> trong thư mục bot, thêm 2 dòng:\n<code>TG_API_ID=...</code>\n<code>TG_API_HASH=...</code>\n"
-            "3. Tắt bot, nháy đúp <b>DANG_NHAP_TELEGRAM.bat</b>, nhập số điện thoại tài khoản phụ và mã Telegram gửi về.\n"
-            "4. Chạy lại bot, vào ⚙️ Cài đặt → 📣 Kênh Telegram → 🔍 Gợi ý kênh chính thức.")
-
-
-
-
-
-
-
-
-
-
 def _valid_owner_id(value):
     """ID người dùng Telegram dương dạng ASCII (cùng quy tắc watchdog.owner_id_from_env); loại '*', nhóm/kênh, chữ."""
     if value is None or isinstance(value, bool):
@@ -6555,8 +6506,6 @@ def can_use(user_id):
     owner = _current_owner()
     return ("*" in ALLOWED_USERS or uid in ALLOWED_USERS or (owner is not None and uid == owner)
             or uid in STATE.get("users", {}))
-
-
 
 
 def claim_owner(user_id):
@@ -6608,64 +6557,10 @@ def request_access(msg):
     send(cid, "Bot riêng, chưa mở cho người ngoài.")
 
 
-GENERIC_RE = re.compile(r"^(gửi|cho|xem|lấy|có)?\s*(\d+\s*)?(cái\s*)?(tin|tin tức|bài|bản tin|thời sự)?\s*"
-                        r"(mới nhất|mới|hot|nóng|hôm nay|nổi bật)(\s*(đi|nào|với|ạ|nhé|nha))?\W*$", re.IGNORECASE)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ---- quản lý từ khoá: xem, xoá 1, chọn nhiều để xoá, xoá hết
 
 
-
-
-
-
-
-
-
-
-
-
 # ---- nút dưới mỗi tin
-
-
-
-
-
-
-
-
-
-
-# ---- xuất Excel
-EXPORT_MODES = {"today": "hôm nay", "24h": "24 giờ qua", "7d": "7 ngày qua", "saved": "tin đã lưu"}
-
-
-
-
-
-
-
-
-
-
-EXPORT_KB = {"inline_keyboard": [[{"text": "📅 Hôm nay", "callback_data": "xl:today"},
-                                  {"text": "🕐 24 giờ qua", "callback_data": "xl:24h"}],
-                                 [{"text": "🗓 7 ngày qua", "callback_data": "xl:7d"},
-                                  {"text": "⭐ Tin đã lưu", "callback_data": "xl:saved"}]]}
 
 
 def _query_state_items(query: str, days: int = 45, limit: int = 10) -> list[dict]:
@@ -6924,7 +6819,6 @@ def handle_message(msg):
         send(cid, "Lệnh chưa được nhận diện. Dùng /bat, /tat, /theodoi, /ngungtheodoi, /dangtheodoi, /hoi, /sukien, /chuthe, /canhbao, /baocao, /doichieu, /lich hoặc /imlang.")
 
 
-
 def handle_callback(cq):
     """Nút chấm tin đã bỏ (thay bằng thả 👎/❤): bấm nút cũ chỉ báo và gỡ bàn phím khỏi tin đó."""
     note = ""
@@ -6959,8 +6853,6 @@ def feed_label(url):
         return "Google News: " + q
     p = urlparse(url)
     return domain_of(url) + " › " + p.path.rsplit("/", 1)[-1].replace(".rss", "")
-
-
 
 
 def source_health_alert_message(newly):
@@ -7555,8 +7447,6 @@ def log_dropped(cs, items, reason):
                     "s": _sk(it.get("source", "")),
                     "r": reason, "ts": time.time()})
     del lst[:-60]
-
-
 
 
 def apply_hot_filter(cs, c, entries, now):
@@ -8747,8 +8637,6 @@ def revalidate_dispatch(cid, snapshot, entries, fetched, now):
         live_tags = {tag for _key, tag, _items in chat_subs(current, fetched, now)}
         filtered = [(it, set(tags) & live_tags) for it, tags in entries if set(tags) & live_tags]
         return current, filtered
-
-
 
 
 def _owner_target():
