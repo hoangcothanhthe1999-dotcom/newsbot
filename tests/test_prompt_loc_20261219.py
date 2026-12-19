@@ -113,11 +113,11 @@ def test_relevance_uses_highest_model_without_changing_other_stages(monkeypatch)
     assert calls[-1] == ("K1", LITE)
 
 
-def test_quota_steps_down_pro_flash_lite_on_same_key(monkeypatch):
+def test_each_tier_is_used_on_every_key_before_stepping_down(monkeypatch):
     calls = _setup(monkeypatch, quota_out=(PRO, FLASH))
     _prefer(monkeypatch)
     assert bot._gemini_call("p") == "[]"
-    assert calls == [("K1", PRO), ("K1", FLASH), ("K1", LITE)]
+    assert calls == [("K1", PRO), ("K2", PRO), ("K1", FLASH), ("K2", FLASH), ("K1", LITE)]
     assert not bot._gem_key_cool and not bot.STATE["gemini_key_cool"]     # key không bị cho nghỉ
     bot._gemini_call("p")
     assert calls[-1] == ("K1", LITE)                                     # model đang nghỉ thì khỏi thử lại
@@ -136,8 +136,28 @@ def test_pro_not_in_free_tier_falls_to_flash(monkeypatch):
 
     monkeypatch.setattr(bot.requests, "post", post)
     assert bot._gemini_call("p") == "[]"
-    assert calls == [("K1", PRO), ("K1", FLASH)]
+    assert calls == [("K1", PRO), ("K2", PRO), ("K1", FLASH)]
     assert not bot._gem_key_cool
+
+
+def test_pro_left_on_second_key_is_used_before_flash(monkeypatch):
+    calls = _setup(monkeypatch)
+    _prefer(monkeypatch)
+
+    def post(url, *, headers, **_k):
+        model = url.split("models/")[1].split(":")[0]
+        key = headers["x-goog-api-key"]
+        calls.append((key, model))
+        if model == PRO and key == "K1":
+            return _Resp(429, {"error": {"code": 429, "message": "Daily quota exceeded"}})
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]})
+
+    monkeypatch.setattr(bot.requests, "post", post)
+    assert bot._gemini_call("p") == "[]"
+    assert calls == [("K1", PRO), ("K2", PRO)]
+    bot._gemini_call("p")
+    assert calls[-1] == ("K2", PRO)                     # K1 hết Pro thì khỏi thử lại, dùng Pro của K2
+    assert bot._tls.gemini_prefer_models == bot.RELEVANCE_GEMINI_MODELS
 
 
 def test_slow_pro_is_skipped_for_all_keys(monkeypatch):

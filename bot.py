@@ -4682,7 +4682,8 @@ def model_candidates():
 GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần giây cho phần Gemini của 1 lần gọi AI (giữ _ai_lock)
 
 
-def _gemini_call_with_key(prompt, api_key, deadline):
+def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
+    """only_models: chỉ thử các model này (bậc ưu tiên của khâu lọc), không tự dò model khác."""
     _tls.gemini_key_fp = _gemini_key_fp(api_key)
     key_errors = 0
     denied = dead = 0     # số model trả 403 / đã ngừng (404)
@@ -4692,7 +4693,12 @@ def _gemini_call_with_key(prompt, api_key, deadline):
     rate_limited = False
     last_cooldown = 300.0
     while True:
-        models = [m for m in model_candidates() if m not in tried]
+        if only_models is not None:
+            models = [m for m in only_models if m not in tried and m in _preferred_models()]
+            if not models:
+                break
+        else:
+            models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"] and time.time() >= _models.get("discover_retry_at", 0.0):
             _models["list"] = discover_models(api_key=api_key)
             models = [m for m in model_candidates() if m not in tried]
@@ -4793,6 +4799,33 @@ def _gemini_call(prompt):
     if not keys:
         return None
     deadline = time.time() + GEMINI_BUDGET   # hết trần thì trả None để gemini() chuyển ngay sang AI dự phòng
+    raw_prefs = getattr(_tls, "gemini_prefer_models", None)
+    prefs: tuple[str, ...] = tuple(str(m) for m in raw_prefs) if isinstance(raw_prefs, (tuple, list)) else ()
+    if not prefs:
+        return _gemini_call_keys(prompt, keys, deadline)
+    # 19/12 Boss: bậc cao dùng hết trên mọi key rồi mới hạ bậc: Pro trên K1..K4, rồi Flash trên K1..K4,
+    # sau đó mới tới model thường (flash-lite) theo vòng xoay key như cũ.
+    for tier in prefs:
+        for key in keys:
+            if time.time() >= deadline - 1:
+                break
+            _tls.gemini_key_fp = _gemini_key_fp(key)
+            if tier not in _preferred_models():
+                continue
+            text, status, _cool = _gemini_call_with_key(prompt, key, deadline, only_models=(tier,))
+            if status == "ok":
+                return text
+            if status == "empty":
+                _tls.gemini_soft_fail = True
+                return None
+    _tls.gemini_prefer_models = ()
+    try:
+        return _gemini_call_keys(prompt, keys, deadline)
+    finally:
+        _tls.gemini_prefer_models = prefs
+
+
+def _gemini_call_keys(prompt, keys, deadline):
     saw_rate_limit = False
     saw_key_error = False
     for idx, key in enumerate(keys):
