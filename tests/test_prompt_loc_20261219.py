@@ -158,3 +158,28 @@ def test_slow_pro_is_skipped_for_all_keys(monkeypatch):
     monkeypatch.setattr(bot, "_gemini_keys", lambda: ["K2"])
     bot._gemini_call("p")
     assert calls[-1] == ("K2", FLASH)
+
+
+# 6. Log và RUNSUM cho biết model nào đã chấm (Boss 19/12)
+def test_recorded_model_is_the_one_that_answered(monkeypatch):
+    calls = _setup(monkeypatch, quota_out=(PRO,))
+    _prefer(monkeypatch)
+    monkeypatch.setattr(bot._tls, "ai_attempts", [], raising=False)
+    bot.ai_track("gemini", bot._gemini_call, "p")
+    assert calls[-1] == ("K1", FLASH)
+    assert bot._tls.ai_attempts[-1]["model"] == FLASH
+
+
+def test_keep_log_and_runsum_show_model(monkeypatch, caplog):
+    monkeypatch.setitem(bot.SESSION_STATS, "rel_model", {})
+    bot._count_rel_model(FLASH)
+    bot._count_rel_model(FLASH)
+    bot._count_rel_model(LITE)
+    with caplog.at_level(logging.INFO, logger=bot.log.name):
+        bot._log_ai_keep({"id": "m1", "title": "t"}, [{"route_reason": "ai_relevant", "score": 5, "confidence": "hi",
+                                                     "level": "A", "domain_cat": "1", "model": FLASH, "rationale": "x"}])
+        bot.log_run_ledger()
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("AI GIỮ|") and f"|model={FLASH}|" in m for m in msgs)
+    runsum = json.loads(next(m for m in msgs if m.startswith("RUNSUM "))[7:])
+    assert runsum["rel_model"] == {FLASH: 2, LITE: 1}
