@@ -91,6 +91,9 @@ from filter_rules import (  # noqa: F401
     _item_text,
     _source_country_context,
     _strip_publisher_suffix,
+    has_pdf_attachment,
+    is_leader_live_item,
+    is_top_leader_speech,
 )
 from global_discovery import (
     GOOGLE_NEWS_DISCOVERY_QUERIES,
