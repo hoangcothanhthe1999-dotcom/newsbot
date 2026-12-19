@@ -608,6 +608,12 @@ COURTESY_PHRASES = (
 )
 # Động từ chúc mừng đứng riêng (không phải tiếng Anh: tiếng Anh vẫn cần mốc lễ/cụm thư như cũ).
 COURTESY_CONGRATS_VERBS = ("អបអរសាទរ", "chúc mừng", "祝贺", "祝賀", "แสดงความยินดี")
+# 19/12 (soát mã): chúc mừng lãnh đạo MỚI/vừa đắc cử là tin đối ngoại, không để luật chúc mừng trơn chặn trước AI.
+COURTESY_NEW_LEADER_MARKERS = (
+    "នាយករដ្ឋមន្ត្រីថ្មី", "ប្រធានាធិបតីថ្មី", "ជាប់ឆ្នោត", "ឡើងកាន់តំណែង", "តែងតាំងជានាយករដ្ឋមន្ត្រី",
+    "tân thủ tướng", "thủ tướng mới", "tổng thống mới", "đắc cử", "tái đắc cử", "nhậm chức",
+    "新任", "当选", "就任", "นายกรัฐมนตรีคนใหม่", "ได้รับเลือก",
+)
 COURTESY_CEREMONY_MARKERS = (
     "national day", "independence day", "birthday", "re-election", "reelection",
     "anniversary", "new year", "inauguration", "วันชาติ", "วันเอกราช",
@@ -1046,6 +1052,8 @@ def is_pure_courtesy_title(it: dict) -> bool:
     if not title:
         return False
     # 18/12: "អបអរសាទរស្នាដៃ..." (W0). Tiêu đề có con số (៣០ឆ្នាំ, ១លានតោន) là lễ kỷ niệm/số liệu, không xét ở đây.
+    if any(m in title for m in COURTESY_NEW_LEADER_MARKERS):
+        return False       # 19/12: chúc mừng lãnh đạo mới/đắc cử -> để AI chấm
     bare_congrats = any(v in title for v in COURTESY_CONGRATS_VERBS) and not re.search(r"[0-9០-៩]", title)
     has_courtesy = bare_congrats or any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
         r"(?<![a-z])congratulat(?:e|es|ed|ions)(?![a-z])", title

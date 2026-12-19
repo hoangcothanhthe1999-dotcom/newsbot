@@ -4657,6 +4657,10 @@ RELEVANCE_GEMINI_MODELS = tuple(
     if m.strip())
 _pref_model_cool = {}   # (dấu vân tay key hoặc "*", model ưu tiên) -> mốc hết nghỉ; model khác của key vẫn dùng được
 PREF_MODEL_SLOW_COOL_SEC = 1800   # model ưu tiên quá thời gian/quá tải: tạm bỏ qua cho mọi key
+# 19/12 (soát mã): Pro và Flash từng dùng chung trần GEMINI_BUDGET; Pro chờ 40 giây là Flash chỉ còn ~20 giây và dễ
+# quá giờ theo. Mỗi lần gọi model ưu tiên tối đa ngần này giây, và luôn chừa thời gian cho model thường (flash-lite).
+RELEVANCE_TIER_SEC = float(os.environ.get("RELEVANCE_TIER_SEC", "") or 20.0)
+RELEVANCE_LITE_RESERVE_SEC = float(os.environ.get("RELEVANCE_LITE_RESERVE_SEC", "") or 20.0)
 
 
 def _pref_model_resting(model, now=None):
@@ -4714,10 +4718,12 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
             if left <= 1:
                 log.warning("Gemini quá trần %.0f giây cho một lần gọi – chuyển AI dự phòng", GEMINI_BUDGET)
                 return None, "other", 0.0
+            t_req = time.time()
             try:
                 r = requests.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=max(5.0, min(40.0, left)))
             except Exception as e:
                 if model in _preferred_models():
+                    log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=%s", model, time.time() - t_req, type(e).__name__)
                     _rest_pref_model(model, PREF_MODEL_SLOW_COOL_SEC, all_keys=True, why=type(e).__name__)
                     break      # model cao chậm/quá thời gian: thử ngay model kế tiếp, không coi là lỗi mạng
                 log.warning("Gemini lỗi mạng: %s", type(e).__name__)
@@ -4728,6 +4734,8 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
                 _tls.gemini_last_model = model   # model thật đã trả lời (để ghi sổ/RUNSUM theo model)
+                if only_models is not None:
+                    log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=200", model, time.time() - t_req)
                 ai_set(True, f"hoạt động tốt ({model})")
                 if model not in (getattr(_tls, "gemini_prefer_models", None) or ()):
                     _models["good"] = model   # model ưu tiên của một khâu không thành model chung cho mọi khâu
@@ -4808,14 +4816,16 @@ def _gemini_call(prompt):
         return _gemini_call_keys(prompt, keys, deadline)
     # 19/12 Boss: bậc cao dùng hết trên mọi key rồi mới hạ bậc: Pro trên K1..K4, rồi Flash trên K1..K4,
     # sau đó mới tới model thường (flash-lite) theo vòng xoay key như cũ.
+    tier_stop = deadline - RELEVANCE_LITE_RESERVE_SEC   # sau mốc này chỉ còn thời gian cho model thường
     for tier in prefs:
         for key in keys:
-            if time.time() >= deadline - 1:
+            if time.time() >= tier_stop - 5:
                 break
             _tls.gemini_key_fp = _gemini_key_fp(key)
             if tier not in _preferred_models():
                 continue
-            text, status, _cool = _gemini_call_with_key(prompt, key, deadline, only_models=(tier,))
+            call_deadline = min(tier_stop, time.time() + RELEVANCE_TIER_SEC)
+            text, status, _cool = _gemini_call_with_key(prompt, key, call_deadline, only_models=(tier,))
             if status == "ok":
                 return text
             if status == "empty":
@@ -5192,6 +5202,9 @@ def _norm_rationale_key(text):
 
 
 RELEVANCE_SPLIT_MIN = 6   # lô lọc liên quan từ ngần này bài trở lên mà AI không chấm được bài nào thì chia đôi thử lại một lần
+# 19/12 (soát mã): chỉ chia đôi khi AI có trả lời mà không chấm được, hoặc lời gọi chậm ngần này giây trở lên.
+# AI hết lượt/hỏng nhanh (429, lỗi khóa) thì chia đôi chỉ tốn thêm 2 lượt gọi vô ích.
+RELEVANCE_SPLIT_SLOW_SEC = 30.0
 
 
 def ai_relevant(pairs):
@@ -5237,10 +5250,18 @@ def ai_relevant(pairs):
         )
         _tls.ai_attempts = []
         _tls.gemini_prefer_models = RELEVANCE_GEMINI_MODELS
+        t_call = time.time()
         try:
             raw = gemini(prompt)
         finally:
             _tls.gemini_prefer_models = None
+        # để quyết định có chia đôi lô không: AI có trả lời, hoặc lời gọi chậm (thường vì lô quá lớn)
+        elapsed = time.time() - t_call
+        _tls.rel_chunk_answered = bool(raw)
+        _tls.rel_chunk_slow = elapsed >= RELEVANCE_SPLIT_SLOW_SEC
+        # Đo thời gian chấm một lô theo model (grep "AI_LOC_TIME" qua log) để chỉnh RELEVANCE_TIER_SEC theo số liệu thật.
+        log.info("AI_LOC_TIME|n=%d|model=%s|sec=%.1f|answered=%s", len(chunk),
+                 str(getattr(_tls, "gemini_last_model", None) or "fallback/none")[:40], elapsed, bool(raw))
         provider, is_fallback, ai_used, ai_calls = _resolve_ai_attempt_provider()
         data = ai_json(raw)
         escalate = []
@@ -5339,6 +5360,7 @@ def ai_relevant(pairs):
             chunk = todo[i:i + batch_size]
             escalate_queue.extend(_run_chunk(chunk))
             if (len(chunk) >= RELEVANCE_SPLIT_MIN and ai_available()
+                    and (getattr(_tls, "rel_chunk_answered", False) or getattr(_tls, "rel_chunk_slow", False))
                     and not any((it["id"], kw) in _relevance_cache for it, kw in chunk)):
                 # Cả lô không được chấm (thường do quá thời gian hoặc 413 vì lô quá lớn): chia đôi thử lại một lần.
                 half = (len(chunk) + 1) // 2

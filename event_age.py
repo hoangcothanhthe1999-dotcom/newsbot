@@ -68,6 +68,19 @@ _SKIP_WORDS = re.compile(
     r"anniversar|commemorat|memorial|kỷ niệm|tưởng niệm|ngày truyền thống|ខួប|រំលឹក|ครบรอบ|รำลึก|周年|纪念", re.IGNORECASE)
 
 
+# 19/12 (soát mã): tiêu đề nói về diễn biến MỚI của một sự việc cũ ("bác cáo buộc vụ đụng độ ngày 8/12",
+# "điều tra sau vụ…"): ngày trong tiêu đề là ngày sự việc cũ, không phải ngày đưa tin. Không loại theo tiêu đề;
+# để bước tóm tắt (AI đọc cả bài, lấy ngày của diễn biến mới) quyết định.
+_FOLLOWUP_WORDS = re.compile(
+    r"\b(?:after|following|since|over|denies|denied|rejects|rejected|responds|condemns|investigat\w*|probe|verdict|"
+    r"court|trial|sentenced|compensation|aftermath)\b"
+    r"|sau vụ|sau khi|kể từ|bác bỏ|phản bác|bác cáo buộc|phủ nhận|lên án|đáp trả|phản hồi|điều tra|xét xử|tuyên án|bồi thường"
+    r"|ក្រោយ|បន្ទាប់ពី|ចាប់តាំងពី|បដិសេធ|ច្រានចោល|ឆ្លើយតប|ថ្កោលទោស|ស៊ើបអង្កេត|កាត់ទោស|សំណង"
+    r"|หลังจาก|ตั้งแต่|ปฏิเสธ|ตอบโต้|ประณาม|สอบสวน|ตัดสิน"
+    r"|之后|以来|否认|回应|谴责|调查|判决|赔偿",
+    re.IGNORECASE)
+
+
 def _year(y):
     if not y:
         return None
@@ -141,7 +154,10 @@ def title_event_date(title, ref):
     if _SKIP_WORDS.search(str(title or "")):
         return None
     dates = [d for d in title_dates(title, ref) if (ref - d).days <= TITLE_WINDOW_DAYS]
-    return max(dates) if dates else None
+    latest = max(dates) if dates else None
+    if latest is not None and is_old(latest, ref) and _FOLLOWUP_WORDS.search(str(title or "")):
+        return None        # diễn biến mới của sự việc cũ: để AI đọc cả bài quyết định
+    return latest
 
 
 def is_old(event_day, today):
