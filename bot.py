@@ -5384,6 +5384,9 @@ def pre_decide(tag, it):
         return False        # 17/12: thư chúc mừng Thượng viện lọt qua tag 🔎 vì luật cũ chỉ áp cho CAMBO_TAG
     if not tag.startswith("👁 ") and (is_routine_admin_notice(it) or is_routine_weather_notice(it)):
         return False        # 18/12: EOI/tuyển tư vấn, dự hội thảo APG, bổ nhiệm cấp vụ, thời tiết (W16 W41 W67 W71 W79)
+    if not tag.startswith("👁 ") and (is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it)
+                                      or is_third_country_only_news(it)):
+        return False        # 19/12: tặng quà, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội; báo lá cải; tin nước thứ ba
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
@@ -5439,6 +5442,7 @@ def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
     if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
             or is_out_of_scope_cambo_content(it) or is_routine_admin_notice(it) or is_routine_weather_notice(it)
+            or is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it) or is_third_country_only_news(it)
             or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
     is_econ_priority = is_priority_economic_item(it)
@@ -8283,6 +8287,75 @@ def _event_merge_ids(cid, entries, now):
     return merged
 
 
+LEADER_EVENT_CAP = 2   # 19/12: 5 tin cùng về Thủ tướng ở Sihanoukville dịp Lễ hội Biển trong một buổi sáng
+LEADER_EVENT_MARKERS = {
+    "hun_manet": ("ហ៊ុន ម៉ាណែត", "hun manet", "洪玛奈"),
+    "hun_sen": ("ហ៊ុន សែន", "hun sen", "洪森"),
+}
+# Tỉnh/thành ngoài Phnom Penh (thủ đô có nhiều sự kiện khác nhau mỗi ngày nên không gộp theo nơi).
+LEADER_EVENT_PLACES = {
+    "sihanouk": ("ព្រះសីហនុ", "sihanouk", "xihanúc", "西哈努克"),
+    "siem_reap": ("សៀមរាប", "siem reap", "xiêm riệp", "暹粒"),
+    "battambang": ("បាត់ដំបង", "battambang", "bát-đom-boong", "马德望"),
+    "koh_kong": ("កោះកុង", "koh kong", "戈公"),
+    "kampot": ("កំពត", "kampot", "贡布"),
+    "kep": ("ខេត្តកែប", "kep province", "tỉnh kep", "白马省"),
+    "kandal": ("ខេត្តកណ្តាល", "ខេត្តកណ្ដាល", "kandal", "干丹"),
+    "takeo": ("តាកែវ", "takeo", "茶胶"),
+    "kampong_cham": ("កំពង់ចាម", "kampong cham", "磅湛"),
+    "kampong_chhnang": ("កំពង់ឆ្នាំង", "kampong chhnang", "磅清扬"),
+    "kampong_speu": ("កំពង់ស្ពឺ", "kampong speu", "磅士卑"),
+    "kampong_thom": ("កំពង់ធំ", "kampong thom", "磅同"),
+    "kratie": ("ក្រចេះ", "kratie", "桔井"),
+    "mondulkiri": ("មណ្ឌលគិរី", "mondulkiri", "蒙多基里"),
+    "ratanakiri": ("រតនគិរី", "ratanakiri", "腊塔纳基里"),
+    "stung_treng": ("ស្ទឹងត្រែង", "stung treng", "上丁"),
+    "preah_vihear": ("ព្រះវិហារ", "preah vihear", "柏威夏"),
+    "oddar_meanchey": ("ឧត្តរមានជ័យ", "oddar meanchey", "奥多棉吉"),
+    "banteay_meanchey": ("បន្ទាយមានជ័យ", "banteay meanchey", "班迭棉吉"),
+    "pailin": ("ប៉ៃលិន", "pailin", "拜林"),
+    "pursat": ("ពោធិ៍សាត់", "pursat", "菩萨省"),
+    "prey_veng": ("ព្រៃវែង", "prey veng", "波罗勉"),
+    "svay_rieng": ("ស្វាយរៀង", "svay rieng", "柴桢"),
+    "tbong_khmum": ("ត្បូងឃ្មុំ", "tbong khmum", "特本克蒙"),
+}
+
+
+def _leader_event_keys(text):
+    t = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    leaders = [k for k, ms in LEADER_EVENT_MARKERS.items() if any(m.casefold() in t for m in ms)]
+    places = [k for k, ms in LEADER_EVENT_PLACES.items() if any(m.casefold() in t for m in ms)]
+    return {(ld, pl) for ld in leaders for pl in places}
+
+
+def _leader_event_cap_ids(cid, entries, now):
+    """Mỗi (lãnh đạo, tỉnh) trong một ngày giờ VN chỉ gửi tối đa LEADER_EVENT_CAP tin cho mỗi chat; tính cả tin đã gửi."""
+    if os.environ.get("LEADER_EVENT_CAP", "1").strip() == "0":
+        return set()
+    day = datetime.fromtimestamp(now, VN_TZ).date()
+    counts = {}
+    with state_lock:
+        for past in (STATE.get("items") or {}).values():
+            if not isinstance(past, dict):
+                continue
+            ts = (past.get("to") or {}).get(str(cid))
+            if not isinstance(ts, (int, float)) or isinstance(ts, bool) or datetime.fromtimestamp(ts, VN_TZ).date() != day:
+                continue
+            for key in _leader_event_keys(str(past.get("title") or "") + " " + _final_dedupe_text(past)):
+                counts[key] = counts.get(key, 0) + 1
+    out = set()
+    for it, _tags in sorted(entries, key=lambda e: e[0].get("ts") or 0):
+        keys = _leader_event_keys(str(it.get("title") or "") + " " + _final_dedupe_text(it))
+        if keys and all(counts.get(k, 0) >= LEADER_EVENT_CAP for k in keys):
+            out.add(str(it.get("id") or ""))
+            log.info("BỊ LOẠI | quá %d tin cùng sự kiện lãnh đạo trong ngày | %s | %s", LEADER_EVENT_CAP,
+                     it.get("source", "?"), _sk(str(it.get("title_vi") or it.get("title") or ""))[:110])
+            continue
+        for k in keys:
+            counts[k] = counts.get(k, 0) + 1
+    return out
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
@@ -8311,6 +8384,12 @@ def _pre_send_screen(cid, cs, entries, now):
             drops[item_id] = ("final_dedupe", "duplicate_event")
     except Exception as exc:
         log.warning("Gộp sự kiện lỗi (%s), gửi như thường.", type(exc).__name__)
+    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    try:
+        for item_id in _leader_event_cap_ids(cid, remaining, now):
+            drops[item_id] = ("final_dedupe", "leader_event_cap")
+    except Exception as exc:
+        log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), gửi như thường.", type(exc).__name__)
     held = set()
     with state_lock:
         book = cs.get("dedupe_hold")

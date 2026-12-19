@@ -1235,6 +1235,80 @@ def is_routine_admin_notice(it: dict) -> bool:
     )
 
 
+# 19/12: rác lọt AI sáng 19/12 (tặng quà lính biên giới, tiếp đoàn công ty, họp dự thảo, mời thầu, Lễ hội Biển)
+KH_GIFT_VISIT_MARKERS = (
+    "នាំយកអំណោយ", "ប្រគល់អំណោយ", "ចែកអំណោយ",
+    "brings gifts", "donates gifts", "distributes gifts", "trao quà", "tặng quà", "赠送慰问品",
+)
+KH_COMPANY_DELEGATION_MARKERS = ("គណៈប្រតិភូក្រុមហ៊ុន", "ប្រតិភូក្រុមហ៊ុន", "company delegation", "đoàn doanh nghiệp", "企业代表团")
+KH_DRAFT_MEETING_MARKERS = (
+    "ពិភាក្សាលើសេចក្តីព្រាង", "ពិភាក្សាលើសេចក្ដីព្រាង", "consultation meeting on the draft", "consultation on draft",
+    "họp góp ý dự thảo", "thảo luận dự thảo",
+)
+KH_TENDER_MARKERS = (
+    "ដាក់ឲ្យដេញថ្លៃ", "ដាក់ឱ្យដេញថ្លៃ", "invitation for bids", "invitation to bid", "request for quotation",
+    "request for bids", "mời thầu", "招标公告",
+)
+KH_FESTIVAL_MARKERS = ("បុណ្យសមុទ្រ", "sea festival", "lễ hội biển", "海洋节", "angkor trail")
+KH_JOB_PROMO_MARKERS = ("ផ្សព្វផ្សាយឱកាសការងារ",)
+KH_CLASH_MARKERS = (
+    "ប៉ះទង្គិច", "បាញ់ប្រហារ", "វាយប្រហារ", "clash", "attack", "shelling", "đụng độ", "tấn công", "冲突", "交火",
+    "ឃុំខ្លួន", "ចាប់ខ្លួន", "detained", "prisoner", "tù binh", "bị bắt giữ", "被扣押", "战俘",
+)
+TABLOID_BLOCKED_DOMAINS = ("news-postseven.com",)
+THIRD_COUNTRY_ONLY_MARKERS = (
+    "ukraine", "ukrainian", "crimea", "kremlin", "gaza", "israel", "iran", "cuba", "venezuela", "myanmar",
+    "អ៊ុយក្រែន", "គ្រីមេ", "រុស្ស៊ី", "ហ្គាហ្សា", "អ៊ីស្រាអែល", "អ៊ីរ៉ង់", "គុយបា", "មីយ៉ាន់ម៉ា",
+    "เมียนมา", "ยูเครน", "乌克兰", "克里米亚", "缅甸", "加沙", "伊朗",
+    "ukraina", "crưm", "dải gaza",
+)
+THIRD_COUNTRY_KEEP_EXCEPTIONS = (
+    "cambodia", "cambodian", "khmer", "kampuchea", "campuchia", "កម្ពុជា", "ខ្មែរ", "กัมพูชา", "เขมร", "柬埔寨", "柬",
+    "asean", "អាស៊ាន", "อาเซียน", "东盟", "mekong", "មេគង្គ", "แม่โขง", "湄公",
+    # Thái Lan để AI chấm (Boss giữ chính trị Thái, lính đánh thuê Thái…); lãnh đạo Campuchia gặp nước thứ ba
+    "thai", "thái lan", "ថៃ", "ไทย", "泰国", "hun manet", "hun sen", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "洪玛奈", "洪森",
+)
+
+
+def is_routine_kh_courtesy_event(it: dict) -> bool:
+    """Tặng quà/thăm hỏi, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội, quảng bá việc làm: tin thường lệ."""
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    if any(m.casefold() in title for m in KH_CLASH_MARKERS):
+        return False
+    if any(m.casefold() in title for m in KH_GIFT_VISIT_MARKERS):
+        return True        # chữ "biên giới" không cứu tin tặng quà (Sok Sokhen tặng quà lính biên giới Koh Kong)
+    if any(m.casefold() in title for m in KH_FESTIVAL_MARKERS + KH_JOB_PROMO_MARKERS + KH_DRAFT_MEETING_MARKERS):
+        return not any(w.casefold() in text for w in STRONG_CORE_WORDS)
+    if any(m.casefold() in title for m in KH_TENDER_MARKERS):
+        return True        # mời thầu/mua sắm phụ tùng (EDC Mitsubishi 48 món)
+    if any(m.casefold() in title for m in KH_COMPANY_DELEGATION_MARKERS):
+        return not any(m in text for m in ADMIN_NOTICE_MONEY_MARKERS) and "ពាន់លាន" not in text
+    return False
+
+
+def is_blocked_tabloid_domain(it: dict) -> bool:
+    link = str(it.get("real_link") or it.get("link") or "")
+    try:
+        host = (urlparse(link).hostname or "").lower()
+    except ValueError:
+        host = ""
+    host = host or str(it.get("domain") or "").lower()
+    return any(host == d or host.endswith("." + d) for d in TABLOID_BLOCKED_DOMAINS)
+
+
+def is_third_country_only_news(it: dict) -> bool:
+    """Tin chỉ về nước thứ ba (Ukraine, Myanmar, Trung Đông…) mà tiêu đề và mô tả không nhắc Campuchia/Thái/Mekong.
+    Trang chính phủ nước ngoài vẫn để AI chấm như cũ."""
+    domain = str(it.get("domain") or "").lower()
+    if it.get("official") or re.search(r"\.(?:gov|go\.th|gov\.[a-z]{2}|gouv\.[a-z]{2}|mil)$", domain):
+        return False
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
+    if not any(m.casefold() in text for m in THIRD_COUNTRY_ONLY_MARKERS):
+        return False
+    return not any(m.casefold() in text for m in THIRD_COUNTRY_KEEP_EXCEPTIONS)
+
+
 def is_routine_weather_notice(it: dict) -> bool:
     """Dự báo/thông báo thời tiết thường ngày; giữ thiên tai lớn, El Nino, tin có biên giới."""
     title = _norm_text(it.get("title"))
@@ -1261,7 +1335,8 @@ def is_pure_international_news(it: dict) -> bool:
         path = link
     if not _INTL_NEWS_PATH_RE.search(path):
         return False
-    text = _cambo_text(it)
+    # 19/12: chỉ xét tiêu đề. Mô tả mục quốc tế hay nhắc Campuchia thoáng qua (Ukraine đánh cầu Crimea lọt AI)
+    text = _cambo_text({"title": it.get("title", "")})
     if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS) or re.search(r"(?<![a-z0-9])ream(?![a-z0-9])", text):
         return False
     return re.search(r"\bthai(?:s)?\b", text) is None
