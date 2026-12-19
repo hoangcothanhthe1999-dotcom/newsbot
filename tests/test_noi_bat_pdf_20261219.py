@@ -22,14 +22,13 @@ def test_has_pdf_attachment(it, expected):
     assert fr.has_pdf_attachment(it) is expected
 
 
-def test_official_pdf_is_kept_without_ai_but_courtesy_still_dropped():
+def test_pdf_does_not_bypass_filters():
+    # 19/12 Boss: chỉ làm nổi bật tin đã được gửi; bài kèm PDF vẫn qua luật rác và AI như mọi tin.
     statement = {"title": "សេចក្តីប្រកាសព័ត៌មាន ស្តីពីការពង្រឹងសន្តិសុខព្រំដែន", "desc": "", "official": True,
                  "pdf": True, "link": "https://t.me/modgovkhm/1", "domain": "t.me", "source": "Bộ Quốc phòng"}
-    assert bot.pre_decide(bot.CAMBO_TAG, dict(statement)) is True
+    assert bot.pre_decide(bot.CAMBO_TAG, dict(statement)) is not True
     gift = dict(statement, title="ឯកឧត្តម នាំយកអំណោយជូនកងកម្លាំង")
     assert bot.pre_decide(bot.CAMBO_TAG, gift) is False
-    unofficial = dict(statement, official=False, domain="example.com", link="https://example.com/a.pdf")
-    assert bot.pre_decide(bot.CAMBO_TAG, unofficial) is not True
 
 
 def test_pdf_label_in_message():

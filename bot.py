@@ -91,7 +91,6 @@ from filter_rules import (  # noqa: F401
     _item_text,
     _source_country_context,
     _strip_publisher_suffix,
-    has_pdf_attachment,
     is_leader_live_item,
     is_top_leader_speech,
 )
@@ -5483,8 +5482,6 @@ def pre_decide(tag, it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
         return False        # 13/12: Fresh News /internationalnews/ (Trump-Cuba) không nhắc Campuchia/khu vực
-    if not tag.startswith("👁 ") and has_pdf_attachment(it) and (it.get("official") or item_tier(it) == 1):
-        return True         # 19/12 Boss: thông cáo/báo cáo PDF của nguồn chính thức, không để AI loại vì chú thích ngắn
     if tag != CAMBO_TAG:
         if any(w in _cambo_text(it) for w in ROUTINE_TAX_COMPLIANCE_MARKERS) and is_out_of_scope_cambo_content(it):
             return False
