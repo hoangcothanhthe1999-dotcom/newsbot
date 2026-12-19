@@ -8404,8 +8404,10 @@ def _event_merge_ids(cid, entries, now):
 
 LEADER_EVENT_CAP = 2   # 19/12: 5 tin cùng về Thủ tướng ở Sihanoukville dịp Lễ hội Biển trong một buổi sáng
 LEADER_EVENT_MARKERS = {
-    "hun_manet": ("ហ៊ុន ម៉ាណែត", "hun manet", "洪玛奈"),
-    "hun_sen": ("ហ៊ុន សែន", "hun sen", "洪森"),
+    # 19/12 (soát mã): tiêu đề Khmer hay chỉ ghi danh xưng, không ghi tên ("សម្ដេចធិបតី ៖ ...") nên phải đếm cả danh xưng.
+    "hun_manet": ("ហ៊ុន ម៉ាណែត", "hun manet", "洪玛奈", "洪马内", "សម្ដេចធិបតី", "សម្តេចធិបតី",
+                  "សម្ដេចមហាបវរធិបតី", "សម្តេចមហាបវរធិបតី", "សម្ដេចបវរធិបតី", "សម្តេចបវរធិបតី"),
+    "hun_sen": ("ហ៊ុន សែន", "hun sen", "洪森", "សម្ដេចតេជោ", "សម្តេចតេជោ", "អគ្គមហាសេនាបតីតេជោ"),
 }
 # Tỉnh/thành ngoài Phnom Penh (thủ đô có nhiều sự kiện khác nhau mỗi ngày nên không gộp theo nơi).
 LEADER_EVENT_PLACES = {
