@@ -15,7 +15,6 @@ JUNK_1912 = [
     pytest.param({"title": "ជំនួបពិភាក្សាការងារជាមួយគណៈប្រតិភូក្រុមហ៊ុន Fujian Weihai Trading Co., Ltd. មកពីខេត្តហ្វូជៀន សាធារណរដ្ឋប្រជាមានិតចិន", "source": "Hội đồng Phát triển Camp", "link": "https://cdc.gov.kh/recent-news/%e1%9e%87%e1%9f%86%e1%9e%93%e1%9e%bd%e1%9e%94%e1%9e%96%e1%9e%b7%e1%9e%97%e1%9e%b6%e1%9e%80%e1%9f%92%e1%9e%9f%e1%9e%b6%e1%9e%80%e1%9e%b6%e", "domain": "cdc.gov.kh"}, id='S3'),
     pytest.param({"title": "8 ព័ត៌មានជាតិ ក្រសួងការងារ បន្តផ្សព្វផ្សាយឱកាសការងារ ក្នុងស្រុកជាង ៩ម៉ឺនកន្លែង និងការបណ្តុះបណ្តាលជំនាញវិជ្ជាជីវៈ ដោយឥតគិតថ្លៃ ដល់អតីតពលករ និងយុវជនកំពុងរកការងារធ្វើ ក្នុងខេត្តកោះកុង", "source": "DAP News", "link": "https://dap-news.com/national/2026/12/18/655630/", "domain": "dap-news.com"}, id='S6'),
     pytest.param({"title": "លោក សុខ សូកេន ចុះសួរសុខទុក្ខ និងនាំយកអំណោយជូនកងកម្លាំងការពារព្រំដែនគោក និងទឹកនៅខេត្តកោះកុង អំពាវនាវឱ្យបន្តជឿជាក់លើរាជរដ្ឋាភិបាលក្នុងការដោះស្រាយជម្លោះព្រំដែនកម្ពុជា-ថៃ", "source": "Fresh News", "link": "https://freshnews.com.kh/localnews/451570-2026-12-18-17-01-36-435", "domain": "freshnews.com.kh"}, id='S7'),
-    pytest.param({"title": "សម្តេចបវរធិបតី ហ៊ុន ម៉ាណែត អំពាវនាវដល់ប្រជាពលរដ្ឋខ្មែរ ភ្ញៀវទេសចរអន្តរជាតិ ទៅលេងបុណ្យសមុទ្រនៅខេត្តព្រះសីហនុ ឱ្យបានច្រើនកុះករ (Video inside)", "source": "Fresh News", "link": "https://freshnews.com.kh/localnews/451587-2026-12-18-20-47-40-676", "domain": "freshnews.com.kh"}, id='S10'),
     pytest.param({"title": "អ៊ុយក្រែនវាយប្រហារស្ពានគ្រីមេ មិនដល់មួយសប្តាហ៍មុនបទឈប់បាញ់បុណ្យចុងឆ្នាំ ដែលលោក ត្រាំ ជាអ្នកចរចា", "source": "Fresh News", "link": "https://freshnews.com.kh/internationalnews/451593-2026-12-18-21-39-32-542", "domain": "freshnews.com.kh"}, id='S12'),
     pytest.param({"title": "[MPWT] - កិច្ចប្រជុំពិភាក្សាលើសេចក្តីព្រាងអនុក្រឹត្យស្តីពីការបែងចែកមុខងារ និងភារកិច្ចលើការគ្រប់គ្រងប្រព័ន្ធលូ និងប្រព័ន្ធប្រព្រឹត្តកម្មទឹកកខ្វក់ និងសេចក្តីព្រាងប្រកាសស្តីពីបែបបទ និងនីតិវិធីនៃការធ្វើអធ", "source": "MPWT News – bản tin tổng", "link": "https://t.me/mpwtnews/36907", "domain": "t.me"}, id='S22'),
     pytest.param({"title": "《海外に売られた”元トー横女性”告白》「やる気ないと臓器売られるぞ！！」”海外風俗”のはずが特殊詐欺拠点に…東南 ...", "source": "news-postseven.com", "link": "https://www.news-postseven.com/archives/20261219_2149306.html/2", "domain": "www.news-postseven.com"}, id='S30'),
@@ -100,7 +99,7 @@ def _it(i, title, ts=NOW):
 def test_leader_event_cap_counts_sent_and_batch(_state):
     bot.STATE["items"]["old"] = {"id": "old", "title": "PM Hun Manet in Sihanoukville", "to": {CID: NOW - 3600}}
     batch = [(_it("a", "សម្ដេចធិបតី ហ៊ុន ម៉ាណែត ក្រុងព្រះសីហនុ", NOW - 60), set()),
-             (_it("b", "Hun Manet: Sihanoukville economy slowed", NOW - 30), set()),
+             (_it("b", "Hun Manet tours Sihanoukville port", NOW - 30), set()),
              (_it("c", "Hun Manet visits Siem Reap"), set())]
     assert bot._leader_event_cap_ids(CID, batch, NOW) == {"b"}
 

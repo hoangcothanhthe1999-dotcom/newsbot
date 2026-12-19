@@ -1270,8 +1270,56 @@ THIRD_COUNTRY_KEEP_EXCEPTIONS = (
 )
 
 
+# 19/12 Boss: đặc biệt quan tâm phát biểu/phát trực tiếp của Hun Manet, Hun Sen.
+TOP_LEADER_MARKERS = (
+    "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្ដេចធិបតី", "សម្តេចធិបតី", "សម្ដេចមហាបវរធិបតី", "សម្តេចមហាបវរធិបតី",
+    "សម្តេចបវរធិបតី", "សម្ដេចបវរធិបតី", "សម្ដេចតេជោ", "សម្តេចតេជោ",
+    "hun manet", "hun sen", "洪玛奈", "洪马内", "洪森",
+)
+TOP_LEADER_SOURCE_MARKERS = ("hun manet", "hun sen", "hunmanet", "hunsen")
+LIVE_MARKERS = (
+    "ផ្សាយបន្តផ្ទាល់", "ផ្សាយផ្ទាល់", "[live]", "live:", "live ៖", "🔴 live", "livestream", "live stream:",
+    "trực tiếp:", "phát trực tiếp", "直播",
+)
+LIVE_PLACEHOLDER_RE = re.compile(r"^\s*live stream (?:finished|started|scheduled)\b", re.IGNORECASE)
+GOV_STATEMENT_MARKERS = ("សេចក្តីថ្លែងការណ៍", "សេចក្ដីថ្លែងការណ៍", "statement", "tuyên bố", "声明")
+BORDER_MARKERS = ("ព្រំដែន", "border", "biên giới", "边境", "ชายแดน")
+LEADER_SPEECH_MARKERS = (
+    "៖", ":", "ថ្លែង", "ប្រសាសន៍", "អំពាវនាវ", "បញ្ជាក់", "ស្នើ", "says", "said", "urges", "calls on", "speech",
+    "phát biểu", "kêu gọi", "khẳng định", "表示", "称", "呼吁",
+)
+
+
+def is_top_leader_item(it: dict) -> bool:
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
+    source = _norm_text(it.get("source"))
+    return any(m.casefold() in text for m in TOP_LEADER_MARKERS) or any(m in source for m in TOP_LEADER_SOURCE_MARKERS)
+
+
+def is_leader_live_item(it: dict) -> bool:
+    """Phát trực tiếp của Hun Manet/Hun Sen (kênh của hai ông hoặc nhắc tên) hoặc tuyên bố chính phủ về biên giới."""
+    title = _norm_text(it.get("title"))
+    if not title or LIVE_PLACEHOLDER_RE.match(title) or not any(m in title for m in LIVE_MARKERS):
+        return False
+    if is_top_leader_item(it):
+        return True
+    return any(m.casefold() in title for m in GOV_STATEMENT_MARKERS) and any(m.casefold() in title for m in BORDER_MARKERS)
+
+
+def is_top_leader_speech(it: dict) -> bool:
+    """Phát biểu/lời của Hun Manet, Hun Sen (kể cả phát trực tiếp): không để luật lễ hội/tặng quà/giới hạn chặn."""
+    if is_leader_live_item(it):
+        return True
+    if not is_top_leader_item(it):
+        return False
+    title = _norm_text(it.get("title"))
+    return any(m.casefold() in title for m in LEADER_SPEECH_MARKERS)
+
+
 def is_routine_kh_courtesy_event(it: dict) -> bool:
     """Tặng quà/thăm hỏi, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội, quảng bá việc làm: tin thường lệ."""
+    if is_top_leader_speech(it):
+        return False       # 19/12: phát biểu của Hun Manet/Hun Sen (kể cả ở Lễ hội Biển) không bị luật này chặn
     title = _norm_text(it.get("title"))
     text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
     if any(m.casefold() in title for m in KH_CLASH_MARKERS):

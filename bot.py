@@ -5467,6 +5467,8 @@ def pre_decide(tag, it):
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_vietnamese_edition(it):
         return False        # 17/12: msn.com/vi-vn là bản tiếng Việt, domain không phải .vn
+    if not tag.startswith("👁 ") and is_leader_live_item(it):
+        return True         # 19/12 Boss: phát trực tiếp của Hun Manet/Hun Sen, tuyên bố chính phủ về biên giới
     if not tag.startswith("👁 ") and is_pure_courtesy_title(it):
         return False        # 17/12: thư chúc mừng Thượng viện lọt qua tag 🔎 vì luật cũ chỉ áp cho CAMBO_TAG
     if not tag.startswith("👁 ") and (is_routine_admin_notice(it) or is_routine_weather_notice(it)):
@@ -6741,8 +6743,8 @@ def should_ring(c, it):
     mode = c.get("notify", "all")
     if mode == "off":
         return False
-    if is_statement(it):
-        return True   # thông cáo chính thức luôn reo chuông
+    if is_statement(it) or is_leader_live_item(it):
+        return True   # thông cáo chính thức và phát trực tiếp của lãnh đạo luôn reo chuông
     ring = mode == "all" or (mode == "hot" and (hot >= 4 or not hot))
     if ring and c.get("quiet") and is_quiet_now() and hot < 5:
         ring = False
@@ -8456,6 +8458,8 @@ def _leader_event_cap_ids(cid, entries, now):
                 counts[key] = counts.get(key, 0) + 1
     out = set()
     for it, _tags in sorted(entries, key=lambda e: e[0].get("ts") or 0):
+        if is_top_leader_speech(it):
+            continue        # 19/12 Boss: phát biểu/phát trực tiếp của Hun Manet, Hun Sen không bị giới hạn
         keys = _leader_event_keys(str(it.get("title") or "") + " " + _final_dedupe_text(it))
         if keys and all(counts.get(k, 0) >= LEADER_EVENT_CAP for k in keys):
             out.add(str(it.get("id") or ""))
@@ -8484,6 +8488,8 @@ def _pre_send_screen(cid, cs, entries, now):
         elif _event_date_is_old(it, now):
             drops[str(it.get("id") or "")] = ("event_date", "event_date_old")
     remaining = [e for e in entries if str(e[0].get("id") or "") not in drops]
+    # 19/12 Boss: bản phát trực tiếp của lãnh đạo không bị soát trùng/gộp sự kiện loại chỉ vì đã có tin báo trước.
+    remaining = [e for e in remaining if not is_leader_live_item(e[0])]
     try:
         for item_id in _final_dedupe_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "duplicate_event")
