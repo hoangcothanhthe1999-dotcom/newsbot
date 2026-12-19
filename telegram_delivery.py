@@ -11,6 +11,7 @@ from ai_pipeline import (
     _resolve_category,
     _valid_vietnamese_translation,
 )
+from filter_rules import is_leader_live_item
 
 _BORDER_A = ("biên giới", "border", "ព្រំដែន", "ชายแดน", "边境", "边界", "frontière", "frontera")
 _BORDER_B = (
@@ -75,6 +76,8 @@ def render_telegram_item(
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         published = "không rõ giờ"
     mark = "[Biên giới] " if is_border_fn(it) else ""
+    if is_leader_live_item(it):
+        mark = "🔴 Trực tiếp " + mark
     sections = []
     category = _resolve_category(it, info)
     if category and category != _CATEGORY_DEFAULT:
