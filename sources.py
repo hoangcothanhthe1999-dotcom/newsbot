@@ -442,6 +442,9 @@ DEFAULT_CHANNELS = [
     {"u": "royalcambodianarmy", "title": "Lục quân Hoàng gia Campuchia", "official": True},
     {"u": "Dr_Hunmanetofcambodia", "title": "Thủ tướng Hun Manet", "official": True},
     {"u": "SarSokha_Speech", "title": "Phó Thủ tướng Sar Sokha", "official": True},
+    # 19/12: kênh Telegram chính thức của Press OCM (Văn phòng Hội đồng Bộ trưởng), đăng bài phát biểu của Thủ tướng;
+    # đối chiếu từ liên kết Telegram trên chính trang pressocm.gov.kh. Thay cho trang Facebook của Press OCM.
+    {"u": "PressOCMOfficial", "title": "Văn phòng Chính phủ – Press OCM", "official": True},
 
     # Kênh cơ quan chính thức đã đối chiếu danh tính/nguồn liên kết; kiểm tra t.me/s ngày 01/12/2026.
     {"u": "mcsgovkh", "title": "Bộ Công vụ Campuchia", "official": True},
