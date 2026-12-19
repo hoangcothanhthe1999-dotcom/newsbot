@@ -78,10 +78,17 @@ class Reader:
         out = []
         for m in msgs:
             text = (m.message or "").strip()
+            f = getattr(m, "file", None)
+            fname = str(getattr(f, "name", "") or "")
+            is_pdf = bool(m.document) and (str(getattr(f, "mime_type", "") or "").lower() == "application/pdf"
+                                           or fname.lower().endswith(".pdf"))
+            if not text and is_pdf:
+                text = fname or "Tài liệu PDF"   # 19/12: thông cáo/báo cáo gửi dạng PDF không chú thích vẫn được nhận
             if not text:
                 continue
             out.append({"id": m.id, "ts": m.date.timestamp() if m.date and m.date.tzinfo else None,
-                        "published_raw": m.date.isoformat() if m.date and m.date.tzinfo else None, "text": text, "photo": bool(m.photo or m.document),
+                        "published_raw": m.date.isoformat() if m.date and m.date.tzinfo else None, "text": text,
+                        "photo": bool(m.photo or m.document), "pdf": is_pdf,
                         "channel": getattr(ent, "title", username), "verified": bool(getattr(ent, "verified", False))})
         return out
 

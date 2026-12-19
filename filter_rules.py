@@ -1290,6 +1290,23 @@ LEADER_SPEECH_MARKERS = (
 )
 
 
+_PDF_LINK_RE = re.compile(r"https?://[^\s\"'<>]+?\.pdf(?:[?#][^\s\"'<>]*)?(?=$|[\s\"'<>)\]])", re.IGNORECASE)
+
+
+def has_pdf_attachment(it: dict) -> bool:
+    """19/12 Boss: bài kèm file PDF (tệp PDF trên Telegram, link thẳng tới PDF, link PDF trong mô tả)."""
+    if it.get("pdf"):
+        return True
+    for key in ("real_link", "link"):
+        try:
+            path = urlparse(str(it.get(key) or "")).path
+        except ValueError:
+            path = ""
+        if path.lower().endswith(".pdf"):
+            return True
+    return bool(_PDF_LINK_RE.search(str(it.get("desc") or "")))
+
+
 def is_top_leader_item(it: dict) -> bool:
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
     source = _norm_text(it.get("source"))
