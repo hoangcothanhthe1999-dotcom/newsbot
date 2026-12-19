@@ -4647,8 +4647,22 @@ def discover_models(api_key=None):
         return []
 
 
+RELEVANCE_GEMINI_MODEL = os.environ.get("RELEVANCE_GEMINI_MODEL", "").strip() or "gemini-flash-latest"
+_pref_model_cool = {}   # (dấu vân tay key, model ưu tiên) -> mốc hết nghỉ; model khác của key đó vẫn dùng được
+
+
+def _preferred_model():
+    """Model ưu tiên của khâu đang gọi (19/12: khâu lọc liên quan dùng bản flash tốt hơn flash-lite), nếu còn lượt."""
+    pref = getattr(_tls, "gemini_prefer_model", None)
+    if not pref or pref in _models["dead"]:
+        return None
+    if time.time() < _pref_model_cool.get((getattr(_tls, "gemini_key_fp", ""), pref), 0.0):
+        return None
+    return pref
+
+
 def model_candidates():
-    base = [_models["good"], GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest"] + _models["list"]
+    base = [_preferred_model(), _models["good"], GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest"] + _models["list"]
     return [m for m in dict.fromkeys(x for x in base if x) if m not in _models["dead"]]
 
 
@@ -4656,6 +4670,7 @@ GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần gi
 
 
 def _gemini_call_with_key(prompt, api_key, deadline):
+    _tls.gemini_key_fp = _gemini_key_fp(api_key)
     key_errors = 0
     denied = dead = 0     # số model trả 403 / đã ngừng (404)
     body = {"contents": [{"parts": [{"text": prompt}]}],
@@ -4689,11 +4704,20 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
                 ai_set(True, f"hoạt động tốt ({model})")
-                _models["good"] = model
+                if model != getattr(_tls, "gemini_prefer_model", None):
+                    _models["good"] = model   # model ưu tiên của một khâu không thành model chung cho mọi khâu
                 try:
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"], "ok", 0.0
                 except Exception:
                     return None, "empty", 0.0     # 200 nhưng không có chữ (vd bị chặn an toàn): không phải lỗi dịch vụ
+            if r.status_code == 429 and model == _preferred_model():
+                # Hết lượt riêng model ưu tiên (hạn mức tính theo model): nghỉ model đó cho key này, thử model thường.
+                cool = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
+                if cool >= 3600:
+                    cool = min(cool, _next_gemini_quota_reset() - time.time())
+                _pref_model_cool[(_tls.gemini_key_fp, model)] = time.time() + max(60.0, cool)
+                log.info("Gemini %s hết lượt cho key này – khâu lọc tạm dùng model thường", model)
+                break   # ra vòng ngoài: thử model kế tiếp với cùng key, không cho key nghỉ
             if r.status_code == 429:
                 ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
                 last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
@@ -5127,13 +5151,13 @@ def ai_relevant(pairs):
         prompt = (
             "LỌC TIN THẬT KỸ cho bot theo dõi từ khoá/chủ đề: trên MỌI chủ đề, chỉ giữ tin QUAN TRỌNG, tác động vĩ mô/tầm quốc gia (chính sách, luật, kinh tế–TM, đối ngoại cấp cao, QP–AN, hạ tầng trọng điểm) HOẶC dự án/FDI lớn.\n"
             "TRUNG TÂM CAMPUCHIA: Không giữ chỉ vì nguồn Thái/TQ/ASEAN/chính phủ hay chứa từ Cambodia.\n"
-            "- Cấp độ A (Trực tiếp: Campuchia là chủ thể/địa điểm/bên chính: biên giới, ADB/WB/GDP, QP) => GIỮ.\n"
+            "- Cấp độ A (Trực tiếp, TẦM QUỐC GIA: biên giới, QP, đối ngoại, luật/chính sách mới, GDP/XNK/FDI/SEZ, vay ADB/WB/IMF/AIIB/JICA — kể cả thiếu 'Cambodia') => GIỮ. Campuchia chỉ là địa điểm của việc tỉnh/huyện, việc nhỏ => KHÔNG.\n"
             "- Cấp độ B (Gián tiếp tác động Campuchia: Thái đổi chính sách/an ninh biên giới với Campuchia, Mỹ áp thuế dệt may/xuất khẩu ảnh hưởng Campuchia, TQ/ASEAN đổi đầu tư/thương mại trực tiếp tác động Campuchia) => GIỮ. LOẠI tin nội bộ Thái/Myanmar (quy định MXH quân đội, phí du lịch, lính đánh thuê sang Nga, so sánh thuế Thái–Việt) và tin nước thứ 3 (Mỹ–Việt Nam, Philippines–Nga) nếu không nêu tác động trực tiếp tới Campuchia.\n"
             "- Cấp độ C (Không liên quan, nội bộ nước khác: Ngày Trẻ em Thái, lễ hội, bổ nhiệm tỉnh, thể thao/đời sống) => LOẠI.\n"
-            "PHÂN LOẠI 8 LĨNH VỰC: 1.Chính trị–đối ngoại | 2.QP–AN | 3.Kinh tế–tài chính–TM (ADB/WB/IMF/AIIB/JICA, vay/viện trợ, GDP/lạm phát/nợ công/ngân sách, XNK, MEF/GDCE/NBC/CDC, FDI/SEZ, thuế quan/trừng phạt — kể cả thiếu 'Cambodia') | 4.Xã hội–lao động–y tế (lao động nước ngoài, hồi hương, dịch lớn; loại đời sống nội địa) | 5.Pháp luật–tội phạm (luật Campuchia, xuyên quốc gia, scam, buôn người lớn, rửa tiền/FATF, trừng phạt) | 6.Hạ tầng–năng lượng–MT (Funan Techo, cảng, sân bay, đường sắt, điện, Mekong, thiên tai lớn) | 7.KHCN–CĐS (AI, viễn thông, ANM, công nghệ QP) | 8.Quốc tế–khu vực (Mỹ–Trung, Biển Đông, ASEAN, xung đột tác động Campuchia).\n"
+            "PHÂN LOẠI 8 LĨNH VỰC (chỉ để gán domain, KHÔNG phải lý do giữ): 1.Chính trị–đối ngoại | 2.QP–AN | 3.Kinh tế–tài chính–TM | 4.Xã hội–lao động–y tế | 5.Pháp luật–tội phạm | 6.Hạ tầng–năng lượng–MT | 7.KHCN–CĐS | 8.Quốc tế–khu vực.\n"
             "QUY TẮC BẮT BUỘC (Tuyệt đối không suy diễn ngoài văn bản; hỗ trợ Khmer, Thái, Trung, Anh):\n"
             "- Tin nhỏ lẻ, hành chính định kỳ (hạn nộp thuế/hồ sơ, tập huấn, dịch vụ công), nhắc tên nước thoáng qua hay trùng chữ ('Vịnh Thái Lan') => KHÔNG. Lưng chừng => c=lo.\n"
-            "- Quốc vương, Thủ tướng, PTT, Chủ tịch TV/QH, Tổng tư lệnh: tên/chức vụ hoặc việc trực tiếp dự sự kiện KHÔNG đủ để giữ. Chỉ giữ khi phát biểu/chỉ đạo/ký kết/chuyến thăm có kết quả thực chất (kể cả TTg/Bộ trưởng Campuchia nêu mục tiêu kinh tế/xuất khẩu tại hội chợ, triển lãm quốc tế => CÓ); Chỉ dự/chủ trì nghi lễ, tưởng niệm/viếng, dâng lễ/tôn giáo, lễ hội/văn hoá, chúc mừng/sinh nhật, thông điệp ngày quốc tế (សារលិខិត / អបអរសាទរ), xã giao => KHÔNG. Bộ trưởng: giữ khi chỉ đạo thực chất; loại nếu chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất. Lãnh đạo tỉnh dự hội chợ/họp chung => KHÔNG.\n"
+            "- Quốc vương, Thủ tướng, PTT, Chủ tịch TV/QH, Tổng tư lệnh: tên/chức vụ hoặc việc trực tiếp dự sự kiện KHÔNG đủ để giữ. Chỉ giữ khi phát biểu/chỉ đạo/ký kết/chuyến thăm có kết quả thực chất (kể cả TTg/Bộ trưởng Campuchia nêu mục tiêu kinh tế/xuất khẩu tại hội chợ, triển lãm quốc tế => CÓ); Chỉ dự/chủ trì nghi lễ, tưởng niệm/viếng, dâng lễ/tôn giáo, lễ hội/văn hoá, chúc mừng/sinh nhật, thông điệp ngày quốc tế (សារលិខិត / អបអរសាទរ), xã giao => KHÔNG. Bộ trưởng: giữ khi có quyết định/chính sách/số liệu mới; loại lời kêu gọi/thúc đẩy chung (ជំរុញ/អំពាវនាវ: chuyển đổi số, nhân lực, kinh tế xanh, dùng riel) và nếu chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất. Lãnh đạo tỉnh dự hội chợ/họp chung => KHÔNG.\n"
             "- Biên giới Campuchia–Thái, quân đội Thái Lan mua sắm vũ khí/triển khai quân/AN biên giới => CÓ (ƯU TIÊN hơn LOẠI); GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách; LOẠI hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính, nhân đạo/khám chữa bệnh (កម្មវិធីមនុស្សធម៌ / ពិនិត្យសុខភាព, kể cả khi diễn tập), quy định/cấm đám cưới trong doanh trại (អាពាហ៍ពិពាហ៍).\n"
             "- Tin nội bộ nước KHÁC (Lào, Thái, Myanmar, VN…) KHÔNG nhắc Campuchia/biên giới/QP (vd lộ trình xe điện của Lào) => KHÔNG. NGOẠI LỆ THÁI: bỏ phiếu tín nhiệm/bất tín nhiệm TTg, giải tán QH, tổng tuyển cử, từ chức/bổ nhiệm TTg, đổi liên minh/cải tổ nội các => CÓ khi xác nhận kết quả, dù bài không nhắc Campuchia.\n"
             "- Tin quốc tế thuần túy (kể cả báo Campuchia .kh) ngoài khu vực (Mỹ, Cuba, Nga, Ukraine, Trung Đông, châu Âu, chứng khoán châu Á, ICC–EU) KHÔNG nhắc Campuchia/Thái/tác động ĐNA => KHÔNG. Loại livestream YouTube thường (không phát biểu lãnh đạo/biên giới/kinh tế), trao danh hiệu học sinh, thông báo làm đường địa phương.\n"
@@ -5148,7 +5172,11 @@ def ai_relevant(pairs):
             'JSON: [{"i":1,"ok":true,"c":"hi","s":5,"level":"A","domain":3,"r":"..."},...]\n\n' + "\n".join(lines)
         )
         _tls.ai_attempts = []
-        raw = gemini(prompt)
+        _tls.gemini_prefer_model = RELEVANCE_GEMINI_MODEL
+        try:
+            raw = gemini(prompt)
+        finally:
+            _tls.gemini_prefer_model = None
         provider, is_fallback, ai_used, ai_calls = _resolve_ai_attempt_provider()
         data = ai_json(raw)
         escalate = []
@@ -5657,6 +5685,18 @@ def note_dropped(reason, it):
         pass
 
 
+def _log_ai_keep(it, review_rows):
+    """19/12: in điểm, độ chắc và lý do AI cho tin được giữ, để soát tin rác bằng log (không cần tải artifact)."""
+    for row in review_rows:
+        if not str(row.get("route_reason") or "").startswith("ai_relevant"):
+            continue
+        reason = re.sub(r"[\r\n|]+", " ", str(row.get("rationale") or ""))[:100]
+        log.info("AI GIỮ|%s|s=%s|c=%s|level=%s|domain=%s|%s|%s", str(it.get("id") or "")[:8], row.get("score"),
+                 row.get("confidence"), row.get("level"), str(row.get("domain_cat") or "")[:20], _sk(reason),
+                 _sk(str(it.get("title") or ""))[:90])
+        return
+
+
 def drop_irrelevant(entries, review_candidates=None):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
     review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
@@ -5741,6 +5781,7 @@ def drop_irrelevant(entries, review_candidates=None):
             kept.append((it, new))
             first = min(new)
             trace("relevance", "passed", res[first][1], it, tags=sorted(new), **audit_extra)
+            _log_ai_keep(it, review_rows)
         else:
             dropped.append(it)
             why[it["id"]] = min(r for _, r in res.values()) if res else "no_tags"
