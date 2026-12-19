@@ -1487,7 +1487,8 @@ def ai_track(name, fn, prompt):
     out = fn(prompt)
     try:
         model = {
-            "gemini": (_models.get("good") if "_models" in globals() else None) or GEMINI_MODEL,
+            "gemini": getattr(_tls, "gemini_last_model", None)
+                      or (_models.get("good") if "_models" in globals() else None) or GEMINI_MODEL,
             "groq": GROQ_MODEL,
             "cerebras": CEREBRAS_MODEL,
             "openrouter": OPENROUTER_MODEL,
@@ -1595,6 +1596,7 @@ def log_run_ledger():
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
                   "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
+                  "rel_model": dict(sorted(S.get("rel_model", {}).items(), key=lambda kv: -kv[1])[:10]),
                   "ai_stage": dict(sorted(S.get("ai_stage", {}).items(), key=lambda kv: -kv[1])[:20]),
                   "latency": _LATENCY_TRACKER.snapshot(),
                   "passed": sum(v for k, v in TRACE_COUNTS.items() if k.startswith("relevance/passed/")),
@@ -4680,7 +4682,8 @@ def model_candidates():
 GEMINI_BUDGET = float(os.environ.get("GEMINI_BUDGET", "") or 60.0)   # trần giây cho phần Gemini của 1 lần gọi AI (giữ _ai_lock)
 
 
-def _gemini_call_with_key(prompt, api_key, deadline):
+def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
+    """only_models: chỉ thử các model này (bậc ưu tiên của khâu lọc), không tự dò model khác."""
     _tls.gemini_key_fp = _gemini_key_fp(api_key)
     key_errors = 0
     denied = dead = 0     # số model trả 403 / đã ngừng (404)
@@ -4690,7 +4693,12 @@ def _gemini_call_with_key(prompt, api_key, deadline):
     rate_limited = False
     last_cooldown = 300.0
     while True:
-        models = [m for m in model_candidates() if m not in tried]
+        if only_models is not None:
+            models = [m for m in only_models if m not in tried and m in _preferred_models()]
+            if not models:
+                break
+        else:
+            models = [m for m in model_candidates() if m not in tried]
         if not models and not _models["discovered"] and time.time() >= _models.get("discover_retry_at", 0.0):
             _models["list"] = discover_models(api_key=api_key)
             models = [m for m in model_candidates() if m not in tried]
@@ -4717,6 +4725,7 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                     continue
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
+                _tls.gemini_last_model = model   # model thật đã trả lời (để ghi sổ/RUNSUM theo model)
                 ai_set(True, f"hoạt động tốt ({model})")
                 if model not in (getattr(_tls, "gemini_prefer_models", None) or ()):
                     _models["good"] = model   # model ưu tiên của một khâu không thành model chung cho mọi khâu
@@ -4785,10 +4794,38 @@ def _gemini_call_with_key(prompt, api_key, deadline):
 
 
 def _gemini_call(prompt):
+    _tls.gemini_last_model = None
     keys = _active_gemini_keys()
     if not keys:
         return None
     deadline = time.time() + GEMINI_BUDGET   # hết trần thì trả None để gemini() chuyển ngay sang AI dự phòng
+    raw_prefs = getattr(_tls, "gemini_prefer_models", None)
+    prefs: tuple[str, ...] = tuple(str(m) for m in raw_prefs) if isinstance(raw_prefs, (tuple, list)) else ()
+    if not prefs:
+        return _gemini_call_keys(prompt, keys, deadline)
+    # 19/12 Boss: bậc cao dùng hết trên mọi key rồi mới hạ bậc: Pro trên K1..K4, rồi Flash trên K1..K4,
+    # sau đó mới tới model thường (flash-lite) theo vòng xoay key như cũ.
+    for tier in prefs:
+        for key in keys:
+            if time.time() >= deadline - 1:
+                break
+            _tls.gemini_key_fp = _gemini_key_fp(key)
+            if tier not in _preferred_models():
+                continue
+            text, status, _cool = _gemini_call_with_key(prompt, key, deadline, only_models=(tier,))
+            if status == "ok":
+                return text
+            if status == "empty":
+                _tls.gemini_soft_fail = True
+                return None
+    _tls.gemini_prefer_models = ()
+    try:
+        return _gemini_call_keys(prompt, keys, deadline)
+    finally:
+        _tls.gemini_prefer_models = prefs
+
+
+def _gemini_call_keys(prompt, keys, deadline):
     saw_rate_limit = False
     saw_key_error = False
     for idx, key in enumerate(keys):
@@ -5264,6 +5301,7 @@ def ai_relevant(pairs):
                     ],
                 }
                 _relevance_audit[key] = audit_row
+                _count_rel_model(audit_row["model"] or provider)
                 if low_confidence and decision:
                     _relevance_pending.add(key)
                     _relevance_cache.pop(key, None)
@@ -5706,14 +5744,25 @@ def note_dropped(reason, it):
         pass
 
 
+def _count_rel_model(model):
+    """Đếm số tin khâu lọc liên quan đã chấm theo từng model (RUNSUM rel_model)."""
+    try:
+        book = SESSION_STATS.setdefault("rel_model", {})
+        name = str(model or "?")[:40]
+        book[name] = int(book.get(name, 0)) + 1
+    except Exception:
+        pass
+
+
 def _log_ai_keep(it, review_rows):
     """19/12: in điểm, độ chắc và lý do AI cho tin được giữ, để soát tin rác bằng log (không cần tải artifact)."""
     for row in review_rows:
         if not str(row.get("route_reason") or "").startswith("ai_relevant"):
             continue
         reason = re.sub(r"[\r\n|]+", " ", str(row.get("rationale") or ""))[:100]
-        log.info("AI GIỮ|%s|s=%s|c=%s|level=%s|domain=%s|%s|%s", str(it.get("id") or "")[:8], row.get("score"),
-                 row.get("confidence"), row.get("level"), str(row.get("domain_cat") or "")[:20], _sk(reason),
+        log.info("AI GIỮ|%s|s=%s|c=%s|level=%s|domain=%s|model=%s|%s|%s", str(it.get("id") or "")[:8],
+                 row.get("score"), row.get("confidence"), row.get("level"), str(row.get("domain_cat") or "")[:20],
+                 str(row.get("model") or row.get("provider") or "?")[:40], _sk(reason),
                  _sk(str(it.get("title") or ""))[:90])
         return
 
