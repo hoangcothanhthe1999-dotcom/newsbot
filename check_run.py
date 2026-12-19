@@ -56,7 +56,8 @@ def analyse(text, show_all=False):
     for s in sums[-1:]:
         def g(k, s=s):
             return s.get(k, "?")
-        out.append(f"ℹ gửi={g('sent')} AI-loại-lạc-đề={g('ai_offtopic')} AI-trùng={g('ai_dup')} quá-tuổi={g('stale')} nguồn-lỗi={g('src_fail')}/{g('src_total')}")
+        out.append(f"ℹ gửi={g('sent')} AI-loại-lạc-đề={g('ai_offtopic')} AI-trùng={g('ai_dup')} quá-tuổi={g('stale')} nguồn-lỗi={g('src_fail')}/{g('src_total')}"
+                   + (f" (lấy-bù={s['src_fallback']} chập-chờn={s['src_flaky']})" if "src_flaky" in s else ""))
         if s.get("sent", 0) > SENT_FLOOD:
             out.append(f"🔴 Gửi {s['sent']} tin trong 1 phiên (ngưỡng {SENT_FLOOD}): nghi lọt bộ lọc")
         if s.get("src_fail", 0) >= SRC_FAIL_WARN:
