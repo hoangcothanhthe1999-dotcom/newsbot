@@ -8501,6 +8501,90 @@ def _leader_event_cap_ids(cid, entries, now):
     return out
 
 
+# 19/12 Boss: buổi phát trực tiếp có Hun Manet/Hun Sen vẫn giữ (kể cả lễ thường), nhưng mỗi buổi chỉ ra nhóm MỘT lần.
+# Cùng một buổi = cùng video YouTube, hoặc cùng lãnh đạo + (cùng tỉnh/địa điểm hoặc một bên không nêu nơi) trong 3 giờ.
+# Ưu tiên trang chính chủ (kênh Hun Manet/Hun Sen, Press OCM); không có thì giữ tin đến trước. So bằng luật, không gọi AI.
+LEADER_LIVE_DEDUPE_SEC = 3 * 3600
+LIVE_EXTRA_PLACES = {"phnom_penh": ("ភ្នំពេញ", "phnom penh", "金边", "phnôm pênh", "nom pênh")}
+LIVE_OWNER_SOURCE_MARKERS = ("hun manet", "hunmanet", "hun sen", "hunsen", "press ocm", "pressocm",
+                             "thủ tướng hun manet", "văn phòng chính phủ")
+_LIVE_SOURCE_LEADERS = {"hun_manet": ("hun manet", "hunmanet"), "hun_sen": ("hun sen", "hunsen")}
+_YT_VIDEO_RE = re.compile(r"(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|live/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+
+
+def _live_norm(value):
+    return unicodedata.normalize("NFKC", str(value or "")).casefold()
+
+
+def _live_leaders(it):
+    text = _live_norm(it.get("title")) + " " + _live_norm(str(it.get("desc") or "")[:300])
+    source = _live_norm(it.get("source"))
+    found = {k for k, ms in LEADER_EVENT_MARKERS.items() if any(m.casefold() in text for m in ms)}
+    found |= {k for k, ms in _LIVE_SOURCE_LEADERS.items() if any(m in source for m in ms)}
+    return found or {"gov"}      # tuyên bố chính phủ về biên giới phát trực tiếp: không gắn tên lãnh đạo
+
+
+def _live_places(it):
+    text = _live_norm(it.get("title")) + " " + _live_norm(str(it.get("desc") or "")[:300])
+    places = dict(LEADER_EVENT_PLACES, **LIVE_EXTRA_PLACES)
+    return {k for k, ms in places.items() if any(m.casefold() in text for m in ms)}
+
+
+def _live_video_id(it):
+    for key in ("real_link", "link"):
+        m = _YT_VIDEO_RE.search(str(it.get(key) or ""))
+        if m:
+            return m.group(1)
+    return None
+
+
+def _is_live_owner(it):
+    source = _live_norm(it.get("source"))
+    return any(m in source for m in LIVE_OWNER_SOURCE_MARKERS)
+
+
+def _same_live(a, b):
+    va, vb = _live_video_id(a), _live_video_id(b)
+    if va and vb and va == vb:
+        return True
+    if not (_live_leaders(a) & _live_leaders(b)):
+        return False
+    pa, pb = _live_places(a), _live_places(b)
+    return not (pa and pb and not (pa & pb))
+
+
+def _leader_live_dup_ids(cid, entries, now):
+    """Tin phát trực tiếp lãnh đạo trùng buổi với tin đã gửi trong 3 giờ hoặc tin khác trong cùng loạt: trả id bị bỏ.
+    Tắt: LEADER_LIVE_DEDUPE=0."""
+    if os.environ.get("LEADER_LIVE_DEDUPE", "1").strip() == "0":
+        return set()
+    lives = [it for it, _tags in entries if is_leader_live_item(it)]
+    if not lives:
+        return set()
+    sent = []
+    with state_lock:
+        for past in (STATE.get("items") or {}).values():
+            if not isinstance(past, dict):
+                continue
+            ts = (past.get("to") or {}).get(str(cid))
+            if (isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts <= LEADER_LIVE_DEDUPE_SEC
+                    and is_leader_live_item(past)):
+                sent.append(dict(past))
+    lives.sort(key=lambda it: (not _is_live_owner(it), it.get("ts") or 0))
+    kept, out = [], set()
+    for it in lives:
+        ts = it.get("ts") or now
+        twin = next((p for p in sent if _same_live(it, p)), None) or next(
+            (k for k in kept if abs((k.get("ts") or now) - ts) <= LEADER_LIVE_DEDUPE_SEC and _same_live(it, k)), None)
+        if twin is not None:
+            out.add(str(it.get("id") or ""))
+            log.info("BỊ LOẠI | trùng buổi phát trực tiếp | %s | %s | đã có: %s", it.get("source", "?"),
+                     _sk(str(it.get("title") or ""))[:110], _sk(str(twin.get("source") or "?"))[:40])
+            continue
+        kept.append(it)
+    return out
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
@@ -8537,6 +8621,12 @@ def _pre_send_screen(cid, cs, entries, now):
             drops[item_id] = ("final_dedupe", "leader_event_cap")
     except Exception as exc:
         log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), gửi như thường.", type(exc).__name__)
+    try:
+        lives = [e for e in entries if str(e[0].get("id") or "") not in drops]
+        for item_id in _leader_live_dup_ids(cid, lives, now):
+            drops[item_id] = ("final_dedupe", "leader_live_dup")
+    except Exception as exc:
+        log.warning("Soát trùng phát trực tiếp lỗi (%s), gửi như thường.", type(exc).__name__)
     held = set()
     with state_lock:
         book = cs.get("dedupe_hold")
