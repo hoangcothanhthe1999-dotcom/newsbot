@@ -135,6 +135,7 @@ def _pairs(n):
 
 def test_unscored_large_relevance_batch_is_split_once(monkeypatch):
     monkeypatch.setattr(bot, "ai_fallback_batch_size", lambda n: n)
+    monkeypatch.setattr(bot, "RELEVANCE_SPLIT_SLOW_SEC", 0.0)   # 19/12: chỉ chia khi lời gọi chậm; giả lập quá thời gian
     monkeypatch.setattr(bot, "_relevance_cache", {})
     monkeypatch.setattr(bot, "_relevance_cache_provider", {})
     sizes = []
