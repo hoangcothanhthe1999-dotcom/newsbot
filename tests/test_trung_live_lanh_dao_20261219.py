@@ -69,6 +69,44 @@ def test_same_youtube_video_is_one_live_even_with_other_link_form(_state):
     assert _ids([a, b]) == {"a"}
 
 
+def test_distinct_government_border_lives_without_leader_are_kept(_state):
+    ministry = _live(
+        "ministry",
+        "Fresh News",
+        "ផ្សាយបន្តផ្ទាល់៖ សេចក្តីថ្លែងការណ៍របស់ក្រសួងការពារជាតិអំពីព្រំដែន",
+        "https://www.youtube.com/watch?v=GGGGGGGGGGG",
+    )
+    government = _live(
+        "government",
+        "BTV News Cambodia",
+        "ផ្សាយបន្តផ្ទាល់៖ សេចក្តីថ្លែងការណ៍របស់រាជរដ្ឋាភិបាលអំពីព្រំដែន",
+        "https://www.youtube.com/watch?v=HHHHHHHHHHH",
+        NOW - 60,
+    )
+    assert bot.is_leader_live_item(ministry)
+    assert bot.is_leader_live_item(government)
+    assert _ids([ministry, government]) == set()
+
+
+def test_same_government_live_video_is_still_deduplicated(_state):
+    first = _live(
+        "gov-first",
+        "Fresh News",
+        "ផ្សាយបន្តផ្ទាល់៖ សេចក្តីថ្លែងការណ៍របស់រាជរដ្ឋាភិបាលអំពីព្រំដែន",
+        "https://www.youtube.com/watch?v=IIIIIIIIIII",
+    )
+    copy = _live(
+        "gov-copy",
+        "BTV News Cambodia",
+        "ផ្សាយបន្តផ្ទាល់៖ សេចក្តីថ្លែងការណ៍អំពីព្រំដែន",
+        "https://youtu.be/IIIIIIIIIII",
+        NOW - 60,
+    )
+    assert bot.is_leader_live_item(first)
+    assert bot.is_leader_live_item(copy)
+    assert _ids([first, copy]) == {"gov-copy"}
+
+
 def test_non_live_items_are_untouched(_state):
     speech = {"id": "s", "source": "Fresh News", "title": "សម្ដេចធិបតី ៖ ត្រូវរួមគ្នា នៅខេត្តកំពត", "desc": "",
               "ts": NOW, "link": "https://example.com/s"}
