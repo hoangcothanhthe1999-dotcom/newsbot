@@ -94,6 +94,7 @@ def test_same_government_live_video_is_still_deduplicated(_state):
         "Fresh News",
         "ផ្សាយបន្តផ្ទាល់៖ សេចក្តីថ្លែងការណ៍របស់រាជរដ្ឋាភិបាលអំពីព្រំដែន",
         "https://www.youtube.com/watch?v=IIIIIIIIIII",
+        NOW - 120,
     )
     copy = _live(
         "gov-copy",
