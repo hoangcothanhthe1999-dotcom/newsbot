@@ -8521,7 +8521,9 @@ def _live_leaders(it):
     source = _live_norm(it.get("source"))
     found = {k for k, ms in LEADER_EVENT_MARKERS.items() if any(m.casefold() in text for m in ms)}
     found |= {k for k, ms in _LIVE_SOURCE_LEADERS.items() if any(m in source for m in ms)}
-    return found or {"gov"}      # tuyên bố chính phủ về biên giới phát trực tiếp: không gắn tên lãnh đạo
+    # Livestream tuyên bố chính phủ không mặc định là cùng một lãnh đạo/sự kiện.
+    # Chỉ khử trùng loại này khi có cùng YouTube video ID (xử lý ở _same_live); thiếu bằng chứng thì giữ cả hai.
+    return found
 
 
 def _live_places(it):
