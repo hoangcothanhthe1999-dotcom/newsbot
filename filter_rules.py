@@ -1293,9 +1293,14 @@ LIVE_PLACEHOLDER_RE = re.compile(r"^\s*live stream (?:finished|started|scheduled
 GOV_STATEMENT_MARKERS = ("សេចក្តីថ្លែងការណ៍", "សេចក្ដីថ្លែងការណ៍", "statement", "tuyên bố", "声明")
 BORDER_MARKERS = ("ព្រំដែន", "border", "biên giới", "边境", "ชายแดน")
 LEADER_SPEECH_MARKERS = (
-    "៖", ":", "ថ្លែង", "ប្រសាសន៍", "អំពាវនាវ", "បញ្ជាក់", "ស្នើ", "says", "said", "urges", "calls on", "speech",
+    "ថ្លែង", "ប្រសាសន៍", "អំពាវនាវ", "បញ្ជាក់", "ស្នើ", "says", "said", "urges", "calls on", "speech",
     "phát biểu", "kêu gọi", "khẳng định", "表示", "称", "呼吁",
 )
+
+# 19/12 (soát mã): dấu ":"/"៖" chỉ là lời của lãnh đạo khi đứng ngay sau tên/danh xưng ("សម្ដេចធិបតី ៖ ...",
+# "Hun Manet: ..."). Dấu hai chấm ở chỗ khác ("ព័ត៌មានជាតិ៖", "Sihanoukville: Hun Manet tours...") không phải phát biểu.
+_LEADER_QUOTE_RE = re.compile(
+    "(?:" + "|".join(re.escape(m.casefold()) for m in sorted(TOP_LEADER_MARKERS, key=len, reverse=True)) + r")\s*[:៖]")
 
 
 _PDF_LINK_RE = re.compile(r"https?://[^\s\"'<>]+?\.pdf(?:[?#][^\s\"'<>]*)?(?=$|[\s\"'<>)\]])", re.IGNORECASE)
@@ -1338,7 +1343,7 @@ def is_top_leader_speech(it: dict) -> bool:
     if not is_top_leader_item(it):
         return False
     title = _norm_text(it.get("title"))
-    return any(m.casefold() in title for m in LEADER_SPEECH_MARKERS)
+    return any(m.casefold() in title for m in LEADER_SPEECH_MARKERS) or bool(_LEADER_QUOTE_RE.search(title))
 
 
 def is_routine_kh_courtesy_event(it: dict) -> bool:
