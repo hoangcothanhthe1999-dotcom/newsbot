@@ -4647,22 +4647,33 @@ def discover_models(api_key=None):
         return []
 
 
-RELEVANCE_GEMINI_MODEL = os.environ.get("RELEVANCE_GEMINI_MODEL", "").strip() or "gemini-flash-latest"
-_pref_model_cool = {}   # (dấu vân tay key, model ưu tiên) -> mốc hết nghỉ; model khác của key đó vẫn dùng được
+# 19/12 Boss: khâu lọc dùng model cao nhất gọi được, lần lượt hạ bậc: Pro -> Flash -> model thường (flash-lite) -> AI dự phòng.
+RELEVANCE_GEMINI_MODELS = tuple(
+    m.strip() for m in (os.environ.get("RELEVANCE_GEMINI_MODELS", "") or "gemini-pro-latest,gemini-flash-latest").split(",")
+    if m.strip())
+_pref_model_cool = {}   # (dấu vân tay key hoặc "*", model ưu tiên) -> mốc hết nghỉ; model khác của key vẫn dùng được
+PREF_MODEL_SLOW_COOL_SEC = 1800   # model ưu tiên quá thời gian/quá tải: tạm bỏ qua cho mọi key
 
 
-def _preferred_model():
-    """Model ưu tiên của khâu đang gọi (19/12: khâu lọc liên quan dùng bản flash tốt hơn flash-lite), nếu còn lượt."""
-    pref = getattr(_tls, "gemini_prefer_model", None)
-    if not pref or pref in _models["dead"]:
-        return None
-    if time.time() < _pref_model_cool.get((getattr(_tls, "gemini_key_fp", ""), pref), 0.0):
-        return None
-    return pref
+def _pref_model_resting(model, now=None):
+    ts = time.time() if now is None else now
+    fp = getattr(_tls, "gemini_key_fp", "")
+    return ts < max(_pref_model_cool.get((fp, model), 0.0), _pref_model_cool.get(("*", model), 0.0))
+
+
+def _preferred_models():
+    """Các model ưu tiên của khâu đang gọi còn dùng được với key hiện tại, theo thứ tự cao xuống thấp."""
+    prefs = getattr(_tls, "gemini_prefer_models", None) or ()
+    return [m for m in prefs if m not in _models["dead"] and not _pref_model_resting(m)]
+
+
+def _rest_pref_model(model, seconds, all_keys=False, why=""):
+    _pref_model_cool[("*" if all_keys else getattr(_tls, "gemini_key_fp", ""), model)] = time.time() + max(60.0, seconds)
+    log.info("Gemini %s tạm nghỉ ở khâu lọc (%s) – hạ xuống model kế tiếp", model, why)
 
 
 def model_candidates():
-    base = [_preferred_model(), _models["good"], GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest"] + _models["list"]
+    base = [*_preferred_models(), _models["good"], GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest"] + _models["list"]
     return [m for m in dict.fromkeys(x for x in base if x) if m not in _models["dead"]]
 
 
@@ -4696,6 +4707,9 @@ def _gemini_call_with_key(prompt, api_key, deadline):
             try:
                 r = requests.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=max(5.0, min(40.0, left)))
             except Exception as e:
+                if model in _preferred_models():
+                    _rest_pref_model(model, PREF_MODEL_SLOW_COOL_SEC, all_keys=True, why=type(e).__name__)
+                    break      # model cao chậm/quá thời gian: thử ngay model kế tiếp, không coi là lỗi mạng
                 log.warning("Gemini lỗi mạng: %s", type(e).__name__)
                 ai_set(False, f"lỗi mạng: {type(e).__name__}")
                 if attempt == 0:
@@ -4704,20 +4718,27 @@ def _gemini_call_with_key(prompt, api_key, deadline):
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
                 ai_set(True, f"hoạt động tốt ({model})")
-                if model != getattr(_tls, "gemini_prefer_model", None):
+                if model not in (getattr(_tls, "gemini_prefer_models", None) or ()):
                     _models["good"] = model   # model ưu tiên của một khâu không thành model chung cho mọi khâu
                 try:
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"], "ok", 0.0
                 except Exception:
                     return None, "empty", 0.0     # 200 nhưng không có chữ (vd bị chặn an toàn): không phải lỗi dịch vụ
-            if r.status_code == 429 and model == _preferred_model():
-                # Hết lượt riêng model ưu tiên (hạn mức tính theo model): nghỉ model đó cho key này, thử model thường.
-                cool = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
-                if cool >= 3600:
-                    cool = min(cool, _next_gemini_quota_reset() - time.time())
-                _pref_model_cool[(_tls.gemini_key_fp, model)] = time.time() + max(60.0, cool)
-                log.info("Gemini %s hết lượt cho key này – khâu lọc tạm dùng model thường", model)
-                break   # ra vòng ngoài: thử model kế tiếp với cùng key, không cho key nghỉ
+            if model in _preferred_models():
+                # Model ưu tiên lỗi (hết lượt riêng model, không có ở gói miễn phí, quá tải): nghỉ model đó,
+                # thử model kế tiếp với cùng key, không cho key nghỉ.
+                if r.status_code == 429:
+                    cool = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
+                    if cool >= 3600:
+                        cool = min(cool, _next_gemini_quota_reset() - time.time())
+                    _rest_pref_model(model, cool, why="hết lượt")
+                    break
+                if r.status_code in (400, 403):
+                    _rest_pref_model(model, _next_gemini_quota_reset() - time.time(), why=f"HTTP {r.status_code}")
+                    break
+                if r.status_code >= 500:
+                    _rest_pref_model(model, PREF_MODEL_SLOW_COOL_SEC, all_keys=True, why=f"HTTP {r.status_code}")
+                    break
             if r.status_code == 429:
                 ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
                 last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
@@ -5172,11 +5193,11 @@ def ai_relevant(pairs):
             'JSON: [{"i":1,"ok":true,"c":"hi","s":5,"level":"A","domain":3,"r":"..."},...]\n\n' + "\n".join(lines)
         )
         _tls.ai_attempts = []
-        _tls.gemini_prefer_model = RELEVANCE_GEMINI_MODEL
+        _tls.gemini_prefer_models = RELEVANCE_GEMINI_MODELS
         try:
             raw = gemini(prompt)
         finally:
-            _tls.gemini_prefer_model = None
+            _tls.gemini_prefer_models = None
         provider, is_fallback, ai_used, ai_calls = _resolve_ai_attempt_provider()
         data = ai_json(raw)
         escalate = []

@@ -91,22 +91,70 @@ def _setup(monkeypatch, quota_out=()):
     return calls
 
 
-def test_relevance_uses_stronger_model_without_changing_other_stages(monkeypatch):
+PRO, FLASH, LITE = "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest"
+
+
+def _prefer(monkeypatch, models=None):
+    monkeypatch.setattr(bot._tls, "gemini_prefer_models", models or bot.RELEVANCE_GEMINI_MODELS, raising=False)
+
+
+def test_default_chain_is_pro_then_flash():
+    assert bot.RELEVANCE_GEMINI_MODELS == (PRO, FLASH)
+
+
+def test_relevance_uses_highest_model_without_changing_other_stages(monkeypatch):
     calls = _setup(monkeypatch)
-    monkeypatch.setattr(bot._tls, "gemini_prefer_model", bot.RELEVANCE_GEMINI_MODEL, raising=False)
+    _prefer(monkeypatch)
     assert bot._gemini_call("p") == "[]"
-    assert calls == [("K1", "gemini-flash-latest")]
+    assert calls == [("K1", PRO)]
     assert bot._models["good"] is None                 # khâu khác vẫn dùng model mặc định
-    monkeypatch.setattr(bot._tls, "gemini_prefer_model", None)
+    monkeypatch.setattr(bot._tls, "gemini_prefer_models", None)
     bot._gemini_call("p")
-    assert calls[-1] == ("K1", "gemini-flash-lite-latest")
+    assert calls[-1] == ("K1", LITE)
 
 
-def test_stronger_model_quota_falls_back_to_lite_on_same_key(monkeypatch):
-    calls = _setup(monkeypatch, quota_out=("gemini-flash-latest",))
-    monkeypatch.setattr(bot._tls, "gemini_prefer_model", bot.RELEVANCE_GEMINI_MODEL, raising=False)
+def test_quota_steps_down_pro_flash_lite_on_same_key(monkeypatch):
+    calls = _setup(monkeypatch, quota_out=(PRO, FLASH))
+    _prefer(monkeypatch)
     assert bot._gemini_call("p") == "[]"
-    assert calls == [("K1", "gemini-flash-latest"), ("K1", "gemini-flash-lite-latest")]
+    assert calls == [("K1", PRO), ("K1", FLASH), ("K1", LITE)]
     assert not bot._gem_key_cool and not bot.STATE["gemini_key_cool"]     # key không bị cho nghỉ
     bot._gemini_call("p")
-    assert calls[-1] == ("K1", "gemini-flash-lite-latest")               # model ưu tiên đang nghỉ thì khỏi thử lại
+    assert calls[-1] == ("K1", LITE)                                     # model đang nghỉ thì khỏi thử lại
+
+
+def test_pro_not_in_free_tier_falls_to_flash(monkeypatch):
+    calls = _setup(monkeypatch)
+    _prefer(monkeypatch)
+
+    def post(url, *, headers, **_k):
+        model = url.split("models/")[1].split(":")[0]
+        calls.append((headers["x-goog-api-key"], model))
+        if model == PRO:
+            return _Resp(403, {"error": {"code": 403, "message": "not available on free tier"}})
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]})
+
+    monkeypatch.setattr(bot.requests, "post", post)
+    assert bot._gemini_call("p") == "[]"
+    assert calls == [("K1", PRO), ("K1", FLASH)]
+    assert not bot._gem_key_cool
+
+
+def test_slow_pro_is_skipped_for_all_keys(monkeypatch):
+    calls = _setup(monkeypatch)
+    _prefer(monkeypatch)
+
+    def post(url, *, headers, **_k):
+        model = url.split("models/")[1].split(":")[0]
+        calls.append((headers["x-goog-api-key"], model))
+        if model == PRO:
+            raise bot.requests.Timeout()
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]})
+
+    monkeypatch.setattr(bot.requests, "post", post)
+    monkeypatch.setattr(bot.time, "sleep", lambda s: None)
+    assert bot._gemini_call("p") == "[]"
+    assert calls == [("K1", PRO), ("K1", FLASH)]
+    monkeypatch.setattr(bot, "_gemini_keys", lambda: ["K2"])
+    bot._gemini_call("p")
+    assert calls[-1] == ("K2", FLASH)
