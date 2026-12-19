@@ -4718,10 +4718,12 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
             if left <= 1:
                 log.warning("Gemini quá trần %.0f giây cho một lần gọi – chuyển AI dự phòng", GEMINI_BUDGET)
                 return None, "other", 0.0
+            t_req = time.time()
             try:
                 r = requests.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=max(5.0, min(40.0, left)))
             except Exception as e:
                 if model in _preferred_models():
+                    log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=%s", model, time.time() - t_req, type(e).__name__)
                     _rest_pref_model(model, PREF_MODEL_SLOW_COOL_SEC, all_keys=True, why=type(e).__name__)
                     break      # model cao chậm/quá thời gian: thử ngay model kế tiếp, không coi là lỗi mạng
                 log.warning("Gemini lỗi mạng: %s", type(e).__name__)
@@ -4732,6 +4734,8 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
                 _tls.gemini_last_model = model   # model thật đã trả lời (để ghi sổ/RUNSUM theo model)
+                if only_models is not None:
+                    log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=200", model, time.time() - t_req)
                 ai_set(True, f"hoạt động tốt ({model})")
                 if model not in (getattr(_tls, "gemini_prefer_models", None) or ()):
                     _models["good"] = model   # model ưu tiên của một khâu không thành model chung cho mọi khâu
@@ -5252,8 +5256,12 @@ def ai_relevant(pairs):
         finally:
             _tls.gemini_prefer_models = None
         # để quyết định có chia đôi lô không: AI có trả lời, hoặc lời gọi chậm (thường vì lô quá lớn)
+        elapsed = time.time() - t_call
         _tls.rel_chunk_answered = bool(raw)
-        _tls.rel_chunk_slow = time.time() - t_call >= RELEVANCE_SPLIT_SLOW_SEC
+        _tls.rel_chunk_slow = elapsed >= RELEVANCE_SPLIT_SLOW_SEC
+        # Đo thời gian chấm một lô theo model (grep "AI_LOC_TIME" qua log) để chỉnh RELEVANCE_TIER_SEC theo số liệu thật.
+        log.info("AI_LOC_TIME|n=%d|model=%s|sec=%.1f|answered=%s", len(chunk),
+                 str(getattr(_tls, "gemini_last_model", None) or "fallback/none")[:40], elapsed, bool(raw))
         provider, is_fallback, ai_used, ai_calls = _resolve_ai_attempt_provider()
         data = ai_json(raw)
         escalate = []
