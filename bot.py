@@ -2014,7 +2014,7 @@ def fetch_channel(username):
                 "domain": domain_of(link), "gnews": False, "vn": False,
                 # kênh không có trong cấu hình (vd tới từ chuỗi dự phòng) không được tự coi là nguồn chính thức
                 "lang": detect_lang(m["text"][:300]), "official": bool(conf.get("official", True)) if conf else False,
-                "photo": m["photo"]}
+                "photo": m["photo"], "pdf": bool(m.get("pdf"))}
         # Telegram cho giờ chính xác đến giây (có múi giờ): giữ nguyên làm giờ đăng. Chỉ khi thiếu/sai mới dùng lúc phát hiện.
         stamp_feed_time(item, key, m.get("published_raw"), m.get("ts"), tg_now, precise=True)
         items.append(item)
@@ -5480,6 +5480,8 @@ def pre_decide(tag, it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
         return False        # 13/12: Fresh News /internationalnews/ (Trump-Cuba) không nhắc Campuchia/khu vực
+    if not tag.startswith("👁 ") and has_pdf_attachment(it) and (it.get("official") or item_tier(it) == 1):
+        return True         # 19/12 Boss: thông cáo/báo cáo PDF của nguồn chính thức, không để AI loại vì chú thích ngắn
     if tag != CAMBO_TAG:
         if any(w in _cambo_text(it) for w in ROUTINE_TAX_COMPLIANCE_MARKERS) and is_out_of_scope_cambo_content(it):
             return False
