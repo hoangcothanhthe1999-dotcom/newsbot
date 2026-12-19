@@ -4754,6 +4754,7 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                 ai_set(False, "hết lượt miễn phí / bị giới hạn tốc độ (HTTP 429)")
                 last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
                 daily_quota = _is_daily_quota_error(r.text)
+                _tls.gemini_daily_quota = daily_quota
                 rate_limited = True
                 log.warning("Gemini %s; cooldown %.0f seconds",
                             "daily quota exhausted" if daily_quota else "rate limited", last_cooldown)
@@ -4831,13 +4832,16 @@ def _gemini_call_keys(prompt, keys, deadline):
     saw_rate_limit = False
     saw_key_error = False
     for idx, key in enumerate(keys):
+        _tls.gemini_daily_quota = False
         text, status, cooldown = _gemini_call_with_key(prompt, key, deadline)
         if status == "ok":
             return text
         if status == "rate_limited":
             saw_rate_limit = True
             until = time.time() + cooldown
-            if cooldown >= 3600:   # hết lượt ngày: nghỉ đến mốc làm mới thật và nhớ qua lần chạy sau
+            # Chỉ hết lượt NGÀY mới cắt ở mốc làm mới 0 giờ Thái Bình Dương; Retry-After dài thông thường giữ nguyên
+            # (trước đây cắt cả hai, nên test Retry-After 7200 hỏng khi chạy trong 2 giờ trước nửa đêm giờ Mỹ).
+            if cooldown >= 3600 and getattr(_tls, "gemini_daily_quota", False):
                 until = min(until, _next_gemini_quota_reset())
                 _persist_gemini_key_cool(key, until)
             _gem_key_cool[key] = max(float(_gem_key_cool.get(key, 0.0)), until)
@@ -8404,8 +8408,10 @@ def _event_merge_ids(cid, entries, now):
 
 LEADER_EVENT_CAP = 2   # 19/12: 5 tin cùng về Thủ tướng ở Sihanoukville dịp Lễ hội Biển trong một buổi sáng
 LEADER_EVENT_MARKERS = {
-    "hun_manet": ("ហ៊ុន ម៉ាណែត", "hun manet", "洪玛奈"),
-    "hun_sen": ("ហ៊ុន សែន", "hun sen", "洪森"),
+    # 19/12 (soát mã): tiêu đề Khmer hay chỉ ghi danh xưng, không ghi tên ("សម្ដេចធិបតី ៖ ...") nên phải đếm cả danh xưng.
+    "hun_manet": ("ហ៊ុន ម៉ាណែត", "hun manet", "洪玛奈", "洪马内", "សម្ដេចធិបតី", "សម្តេចធិបតី",
+                  "សម្ដេចមហាបវរធិបតី", "សម្តេចមហាបវរធិបតី", "សម្ដេចបវរធិបតី", "សម្តេចបវរធិបតី"),
+    "hun_sen": ("ហ៊ុន សែន", "hun sen", "洪森", "សម្ដេចតេជោ", "សម្តេចតេជោ", "អគ្គមហាសេនាបតីតេជោ"),
 }
 # Tỉnh/thành ngoài Phnom Penh (thủ đô có nhiều sự kiện khác nhau mỗi ngày nên không gộp theo nơi).
 LEADER_EVENT_PLACES = {
