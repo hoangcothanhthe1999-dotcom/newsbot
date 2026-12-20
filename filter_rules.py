@@ -1336,10 +1336,11 @@ TOP_LEADER_MARKERS = (
 )
 TOP_LEADER_SOURCE_MARKERS = ("hun manet", "hun sen", "hunmanet", "hunsen")
 LIVE_MARKERS = (
-    "ផ្សាយបន្តផ្ទាល់", "ផ្សាយផ្ទាល់", "[live]", "live:", "live ៖", "🔴 live", "livestream", "live stream:",
+    "ផ្សាយបន្តផ្ទាល់", "ផ្សាយផ្ទាល់", "[live]", "live:", "live ៖", "🔴 live", "livestream", "live stream",
     "trực tiếp:", "phát trực tiếp", "直播",
 )
 LIVE_PLACEHOLDER_RE = re.compile(r"^\s*live stream (?:finished|started|scheduled)\b", re.IGNORECASE)
+_YT_LIVE_URL_RE = re.compile(r"(?:www\.|m\.)?youtube\.com/live/[A-Za-z0-9_-]{11}", re.IGNORECASE)
 GOV_STATEMENT_MARKERS = ("សេចក្តីថ្លែងការណ៍", "សេចក្ដីថ្លែងការណ៍", "statement", "tuyên bố", "声明")
 BORDER_MARKERS = ("ព្រំដែន", "border", "biên giới", "边境", "ชายแดน")
 LEADER_SPEECH_MARKERS = (
@@ -1417,7 +1418,10 @@ def is_keyword_gate_priority(it: dict) -> bool:
 def is_leader_live_item(it: dict) -> bool:
     """Phát trực tiếp của Hun Manet/Hun Sen (kênh của hai ông hoặc nhắc tên) hoặc tuyên bố chính phủ về biên giới."""
     title = _norm_text(it.get("title"))
-    if not title or LIVE_PLACEHOLDER_RE.match(title) or not any(m in title for m in LIVE_MARKERS):
+    if not title or LIVE_PLACEHOLDER_RE.match(title):
+        return False
+    url = str(it.get("real_link") or it.get("link") or "")
+    if not any(m in title for m in LIVE_MARKERS) and not _YT_LIVE_URL_RE.search(url):
         return False
     if is_top_leader_item(it):
         return True
