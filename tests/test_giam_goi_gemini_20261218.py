@@ -39,18 +39,26 @@ def _sent(item_id, title_vi):
 FAIR = "Khai mạc Hội chợ Thương mại Campuchia lần thứ 19"
 
 
-# 1. Chat đã nâng cấp: không soát AI, không gửi, tin vẫn trong hàng chờ, không đổi Secret
-def test_migrated_chat_pauses_pre_send_screen_without_ai(monkeypatch):
-    calls = []
-    monkeypatch.setattr(bot, "gemini", lambda p: calls.append(p))
+# 1. Chat đã nâng cấp: 20/12 gửi thẳng tới ID mới Telegram báo (không đổi Secret); chỉ tạm dừng khi ID mới
+#    cũng đã báo nâng cấp (gửi chắc chắn lỗi): không soát AI, tin vẫn trong hàng chờ.
+def test_migrated_chat_is_forwarded_to_new_id(monkeypatch):
     monkeypatch.setattr(bot, "_owner_target", lambda: None)
     bot._alert_permanent_tg_error(CID, {"migrate_to_chat_id": -1009})
     assert bot._chat_migrated(CID) == "-1009"
+    assert str(bot.news_target(CID)) == "-1009"
+    assert bot._chat_migrated(CID, now=bot.time.time() + bot.TG_MIGRATED_PAUSE_SEC + 1) is None
+
+
+def test_migrated_chain_pauses_pre_send_screen_without_ai(monkeypatch):
+    calls = []
+    monkeypatch.setattr(bot, "gemini", lambda p: calls.append(p))
+    monkeypatch.setattr(bot, "_owner_target", lambda: None)
+    monkeypatch.setattr(bot, "news_target", lambda cid: "-1009")
+    bot._alert_permanent_tg_error("-1009", {"migrate_to_chat_id": -1010})
     _sent("old", "Hội chợ Thương mại Campuchia lần thứ 19 khai mạc")
     cs = {"pending": {"new": {}}}
     assert bot._pre_send_screen(CID, cs, [(_item("new", FAIR), set())], bot.time.time()) == []
     assert calls == [] and "new" in cs["pending"]
-    assert bot._chat_migrated(CID, now=bot.time.time() + bot.TG_MIGRATED_PAUSE_SEC + 1) is None
 
 
 def test_other_chats_are_not_paused():

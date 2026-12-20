@@ -66,12 +66,6 @@ class _FakeResp:
         {"ok": False, "error_code": 403, "description": "Forbidden: bot was kicked from the group chat"},
         {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"},
         {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"},
-        {
-            "ok": False,
-            "error_code": 400,
-            "description": "Bad Request: group chat was upgraded to a supergroup chat",
-            "parameters": {"migrate_to_chat_id": -100999888777},
-        },
     ],
 )
 def test_permanent_errors_do_not_count_send_max_fails_or_remember_sent_in_deliver(
@@ -195,12 +189,16 @@ def test_migrate_to_chat_id_alerts_owner_with_new_id_and_does_not_mutate_secret(
 
     monkeypatch.setattr(bot_mod.HTTP, "post", _fake_post)
 
-    assert bot_mod.send("-100555", "Tin test migrate") is None
+    # 20/12: tin được gửi lại ngay tới ID mới Telegram báo; Boss vẫn nhận cảnh báo để tự đổi Secret.
+    assert bot_mod.send("-100555", "Tin test migrate") == {"message_id": 101}
     assert bot_mod.NEWS_CHAT_ID == "-100555"
-    assert len(owner_msgs) == 1
-    assert owner_msgs[0][0] == "111"
-    assert "-100999888777" in owner_msgs[0][1]
-    assert "NEWS_CHAT_ID" in owner_msgs[0][1]
+    alerts = [m for m in owner_msgs if m[0] == "111"]
+    assert len(alerts) == 1
+    assert "-100999888777" in alerts[0][1]
+    assert "NEWS_CHAT_ID" in alerts[0][1]
+    resent = [m for m in owner_msgs if m[0] == "-100999888777"]
+    assert len(resent) == 1 and resent[0][1].strip() == "Tin test migrate"
+    assert str(bot_mod.news_target("111")) == "-100999888777"     # các lượt sau đi thẳng tới ID mới
 
 
 def test_tg_send_message_does_not_retry_on_read_timeout(bot_mod, monkeypatch):
@@ -272,3 +270,31 @@ def test_read_timeout_allows_one_resend_then_marks_sent_uncertain(bot_mod, monke
     assert bot_mod._send_fail.get(("111", "rt-1"), 0) == 0
     timeout_traces = [args for args, _kw in traces if args[:3] == ("send", "error", "send_error_timeout")]
     assert len(timeout_traces) == 2
+
+
+def test_deliver_resends_to_supergroup_after_migration(bot_mod, monkeypatch):
+    """20/12 (đo bỏ sót): nhóm nâng cấp lên supergroup giữa phiên -> tin vẫn tới ID mới, ghi đã gửi, không mất."""
+    now = 1_796_700_000.0
+    monkeypatch.setattr(bot_mod.time, "time", lambda: now)
+    delivered = []
+
+    def _fake_post(url, json=None, timeout=None):
+        payload = json or {}
+        cid = str(payload.get("chat_id"))
+        if cid == "-100555":
+            return _FakeResp({"ok": False, "error_code": 400,
+                              "description": "Bad Request: group chat was upgraded to a supergroup chat",
+                              "parameters": {"migrate_to_chat_id": -100999888777}})
+        delivered.append(cid)
+        return _FakeResp({"ok": True, "result": {"message_id": 7}})
+
+    monkeypatch.setattr(bot_mod.HTTP, "post", _fake_post)
+    cs = bot_mod.chat_state("111")
+    cs["topics"] = ["campuchia"]
+    cs["summary"] = False
+    first = _make_item("mig-1", "Cambodia border statement", now - 30)
+    second = _make_item("mig-2", "Cambodia trade figures", now - 20)
+    bot_mod.deliver("111", cs, {"summary": False}, [(first, {"campuchia"})], now)
+    bot_mod.deliver("111", cs, {"summary": False}, [(second, {"campuchia"})], now)
+    assert "mig-1" in cs["sent"] and "mig-2" in cs["sent"]
+    assert delivered.count("-100999888777") == 2

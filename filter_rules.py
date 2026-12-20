@@ -1326,6 +1326,30 @@ def is_top_leader_item(it: dict) -> bool:
     return any(m.casefold() in text for m in TOP_LEADER_MARKERS) or any(m in source for m in TOP_LEADER_SOURCE_MARKERS)
 
 
+# 20/12 (đo bỏ sót): địa danh biên giới Campuchia–Thái; tin nhắc tên lãnh đạo hoặc địa danh này không bị cổng
+# từ khóa loại trước AI (vẫn qua luật rác, lọc tin cũ và AI chấm như mọi tin khác).
+BORDER_PLACE_MARKERS = (
+    "preah vihear", "ta moan", "ta muen", "ta krabey", "ta kwai", "nong chan", "an ses", "choam ksan",
+    "chong chom", "chong bok", "hat lek", "aranyaprathet", "sa kaeo", "koh kut", "ban khlong phaeng",
+    "ប្រាសាទព្រះវិហារ", "ប្រាសាទតាមាន់", "ប្រាសាទតាក្របី", "អានសេះ", "ជាំក្សាន្ត", "ព្រំដែនកម្ពុជា-ថៃ",
+    "พระวิหาร", "ตาเมือน", "ตาควาย", "หนองจาน", "ช่องจอม", "ช่องบก", "บ้านหาดเล็ก", "อรัญประเทศ",
+    "สระแก้ว", "เกาะกูด", "ชายแดนไทย-กัมพูชา", "ชายแดนกัมพูชา",
+)
+
+
+def is_border_place_item(it: dict) -> bool:
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
+    return any(m.casefold() in text for m in BORDER_PLACE_MARKERS)
+
+
+def is_keyword_gate_priority(it: dict) -> bool:
+    """20/12: tin nhắc Hun Manet/Hun Sen hoặc địa danh biên giới Campuchia–Thái được đưa tới AI chấm thay vì bị
+    cổng từ khóa loại (đo bỏ sót 8–18/12: lời Hun Manet bằng tiếng Khmer và tin Ban Nong Chan bị loại ở đây)."""
+    if is_image_only_item(it) or is_calendar_only_title(it):
+        return False
+    return is_top_leader_item(it) or is_border_place_item(it)
+
+
 def is_leader_live_item(it: dict) -> bool:
     """Phát trực tiếp của Hun Manet/Hun Sen (kênh của hai ông hoặc nhắc tên) hoặc tuyên bố chính phủ về biên giới."""
     title = _norm_text(it.get("title"))
