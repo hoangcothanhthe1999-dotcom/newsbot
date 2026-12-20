@@ -307,10 +307,8 @@ def test_telegram_reader_fetch_failure_does_not_increment_reader_ok(bot, monkeyp
     monkeypatch.setattr(bot, "tg_reader", SimpleNamespace(get_reader=lambda: Reader()))
     monkeypatch.setattr(bot, "web_reader", None)
     assert bot.fetch_channel(username) == []
-    reader_health = bot.STATE["health"]["tgreader:reader"]
-    assert reader_health["ok"] == 0
-    assert reader_health["fail"] == 1
-    assert bot.source_health_status({"key": "tgreader:reader", "kind": "telegram_reader"}) == "failed"
+    assert "tgreader:reader" not in bot.STATE["health"]  # one channel failure is not a reader-wide outage
+    assert bot.STATE["health"]["tgch:" + username]["fail"] == 1
 
 
 def test_telegram_reader_cache_hit_does_not_count_as_poll(bot, monkeypatch):

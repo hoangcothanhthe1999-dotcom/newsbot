@@ -292,10 +292,31 @@ def extract_entities_and_relations(
             dst_id = ordered_ids[1]
             # Prefer person/organization/agency as subject when financing/appointing/leading
             if predicate == "financed_or_loaned":
-                orgs = [eid for eid in ordered_ids if matched[eid]["entity_type"] in ("organization", "state")]
-                targets = [eid for eid in ordered_ids if eid not in orgs] or [eid for eid in ordered_ids if eid != (orgs[0] if orgs else "")]
-                if orgs and targets:
-                    src_id, dst_id = orgs[0], targets[0]
+                # Infer direction from the financing clause, not entity mention
+                # order alone. "receives ... from ADB" reverses the headline order.
+                receive = re.search(r"\b(?:receives?|secured?)\b.*?\bfrom\b", low)
+                if receive:
+                    lenders = [eid for eid in ordered_ids if first_pos[eid] > receive.end()
+                               and matched[eid]["entity_type"] in ("organization", "agency")]
+                    recipients = [eid for eid in ordered_ids if first_pos[eid] < receive.start()]
+                    if lenders and recipients:
+                        src_id, dst_id = lenders[0], recipients[0]
+                else:
+                    verbs = list(re.finditer(r"\b(?:approves?|approved|grants?|granted|disburses?|disbursed|finances?|loan|credit)\b", low))
+                    if verbs:
+                        verb_pos = verbs[0].start()
+                        funders = [eid for eid in ordered_ids if first_pos[eid] <= verb_pos
+                                   and matched[eid]["entity_type"] in ("organization", "agency", "state")]
+                        tail_target = re.search(r"\b(?:for|to)\b", low[verb_pos:])
+                        if tail_target:
+                            target_pos = verb_pos + tail_target.end()
+                            targets = [eid for eid in ordered_ids if first_pos[eid] >= target_pos and eid not in funders]
+                            if targets:
+                                targets = [targets[-1]]  # deepest named beneficiary (e.g. MEF after Cambodia)
+                        else:
+                            targets = [eid for eid in ordered_ids if eid not in funders]
+                        if funders and targets:
+                            src_id, dst_id = funders[0], targets[0]
             if src_id != dst_id:
                 rel_id = add_evidenced_relation(
                     db,

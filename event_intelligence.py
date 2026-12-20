@@ -477,13 +477,7 @@ class EventIntelligenceEngine:
                         c_actors = set(json.loads(cand["primary_actors_json"] or "[]"))
                     except ValueError:
                         c_actors = set()
-                    border_axis_pair = (
-                        sig["topic"] == "defense_border"
-                        and my_actors <= {"cambodia", "thailand"}
-                        and c_actors <= {"cambodia", "thailand"}
-                        and (ts_now - float(cand["last_updated_at"] or 0)) <= 48 * 3600.0
-                    )
-                    if not (my_actors & c_actors) and not border_axis_pair:
+                    if not (my_actors & c_actors):
                         continue
                     ctitle = str(cand["canonical_title"] or "").lower()
                     cand_places = {
@@ -492,12 +486,11 @@ class EventIntelligenceEngine:
                     }
                     if named_places and cand_places and not (named_places & cand_places):
                         continue
-                    if not border_axis_pair:
-                        # chung actor ("cambodia") chưa đủ: cần chung ít nhất một khái niệm không phải actor
-                        actor_names = {"cambodia", "thailand", "china", "vietnam", "asean"}
-                        c_concepts = set(extract_multilingual_event_signature({"title": ctitle})["concepts"])
-                        if not (set(sig["concepts"]) & c_concepts) - actor_names:
-                            continue
+                    # Sharing the Cambodia-Thailand axis alone is not event identity.
+                    actor_names = {"cambodia", "thailand", "china", "vietnam", "asean"}
+                    c_concepts = set(extract_multilingual_event_signature({"title": ctitle})["concepts"])
+                    if not (set(sig["concepts"]) & c_concepts) - actor_names:
+                        continue
                     ev_row = cand
                     break
             if ev_row is None:

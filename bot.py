@@ -646,6 +646,10 @@ def stamp_feed_time(item, store_key, raw, parsed_ts, now, precise=False):
     """Gán published_at / discovered_at / effective_published_at / ts cho tin từ nguồn có chuỗi thời gian thô `raw`.
     Quy tắc ở item_time.py; chỉ tin không có giờ đăng chính xác mới dùng mốc phát hiện lần đầu (lưu bền)."""
     src = item_time.classify(raw, parsed_ts, precise)
+    if src["kind"] in ("none", "invalid"):
+        url_day = item_time.extract_url_date(item.get("real_link") or item.get("link") or item.get("url"))
+        if url_day is not None:
+            src = {"kind": "date_only", "date": url_day.isoformat(), "flags": ["url_date"], "raw": raw}
     needs_discovery = src["kind"] != "exact" or src["ts"] > now + item_time.FUTURE_TOLERANCE_SEC
     first = first_discovery(store_key, item["id"], now) if needs_discovery else None
     return item_time.apply(item, item_time.resolve(src, now, first))
@@ -1920,6 +1924,13 @@ def fetch_source(home, name="", allow_fallback=True):
                 mark_fail(key, "RSS endpoint lỗi: " + endpoint_error)
                 stat_src(key, err=endpoint_error)
                 items = cache.get("items", items)
+                if allow_fallback:
+                    seen = {str(it.get("link") or it.get("id") or "") for it in items}
+                    fb_items = _fetch_fallback_items(key, reason=endpoint_error, seen_links=seen)
+                    items = list(items) + [it for it in fb_items
+                                           if str(it.get("link") or it.get("id") or "") not in seen]
+                    if fb_items:
+                        mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
                 _feed_cache[key] = {"items": items, "at": time.time()}
                 return items
             stat_src("rss:" + res["url"], items=items)
@@ -1997,13 +2008,29 @@ def fetch_channel(username):
         return cache["items"]
     conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
-        msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)   # không có tài khoản phụ -> đọc qua t.me/s
+        msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)
     except Exception as e:
-        mark_fail("tgreader:reader", e)
-        mark_fail(key, e)
-        stat_src(key, err=e)
-        log.warning("Lỗi đọc kênh @%s: %s", username, e)
-        return cache.get("items", [])
+        if r is not None:
+            try:
+                r.ok = False
+                r.error = str(e)[:150]
+            except Exception:
+                pass
+        if web_reader is not None and r is not None:
+            try:
+                msgs = cast(Any, web_reader).fetch(username, 25)
+                log.warning("Telethon lỗi khi đọc @%s; dùng web_reader dự phòng.", username)
+            except Exception as fallback_error:
+                mark_fail(key, fallback_error)
+                stat_src(key, err=fallback_error)
+                log.warning("Cả Telethon và web_reader đều lỗi với @%s (%s/%s).", username,
+                            type(e).__name__, type(fallback_error).__name__)
+                return cache.get("items", [])
+        else:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi đọc kênh @%s: %s", username, e)
+            return cache.get("items", [])
     mark_ok("tgreader:reader")
     items = []
     tg_now = time.time()
@@ -3429,7 +3456,7 @@ _kx_tried = {}
 def configured_ai_providers():
     """Danh sách provider đã cấu hình; không đồng nghĩa provider đang khỏe."""
     return tuple(name for name, key in (
-        ("gemini", GEMINI_KEY),
+        ("gemini", _gemini_keys()),
         ("groq", GROQ_KEY),
         ("cerebras", CEREBRAS_KEY),
         ("openrouter", OPENROUTER_KEY),
@@ -3643,7 +3670,7 @@ def _filtered_feed_bypass_ok(it):
     return bool(_THAI_FEED_BYPASS_RE.search(f"{it.get('title') or ''} {it.get('desc') or ''}"))
 
 
-def collect_topic(key, fetched, now, max_age=None, intl=True):
+def collect_topic(key, fetched, now, max_age=None, intl=True, langs=()):
     t = TOPICS[key]
     flt = t.get("filter")
     res = []
@@ -3660,6 +3687,9 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
                     continue
             res.append(it)
+    if key == "campuchia":
+        for u in lang_source_urls(langs):
+            res.extend(fetched.get(u, []))
     for u in t.get("filtered_feeds", []):
         for it in fetched.get(u, []):
             if any_match_ml(flt or [], it["title"] + " " + it["desc"]):
@@ -3810,16 +3840,18 @@ def chat_urls(c):
     for kw in keywords:
         urls += keyword_gnews_urls(kw, "1d", intl, langs)
     if keywords:
-        urls += ALL_FEEDS + lang_source_urls(langs) + channel_urls()
+        urls += ALL_FEEDS + channel_urls()
         # Chat chỉ theo dõi từ khóa vẫn poll ALL_FEEDS; phải có đường bù cho nguồn chính thức lỗi.
         urls += official_gnews_fallback_urls()
+    if langs:
+        urls += lang_source_urls(langs)
     urls += custom_source_urls(c)
     return list(dict.fromkeys(urls))
 
 
 def chat_subs(c, fetched, now, max_age=None):
     langs = c.get("langs", []) if c["scope"].get("intl", True) else []
-    subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True)))
+    subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True), langs))
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw,
               collect_keyword(kw, fetched, now, "1d", max_age, langs,
@@ -4086,7 +4118,7 @@ def ai_provider_health_snapshot(now=None):
     """Trạng thái sẵn sàng / cooldown của từng nhà cung cấp AI (Gemini, Groq, Cerebras, OpenRouter, Cloudflare)."""
     ts_now = float(now if now is not None else time.time())
     specs = (
-        ("gemini", bool(GEMINI_KEY), max(float(_gem_cool[0] or 0.0), float(AI.get("disabled_until") or 0.0))),
+        ("gemini", bool(_gemini_keys()), max(float(_gem_cool[0] or 0.0), float(AI.get("disabled_until") or 0.0))),
         ("groq", bool(GROQ_KEY), float(_groq.get("off_until") or 0.0)),
         ("cerebras", bool(CEREBRAS_KEY), float(_cerebras.get("off_until") or 0.0)),
         ("openrouter", bool(OPENROUTER_KEY), float(_orr.get("off_until") or 0.0)),
@@ -4174,7 +4206,7 @@ def ai_review_queue_metrics(now=None):
 def _is_small_fallback_active():
     """Return True when Gemini is unavailable and Groq/Cerebras is the next fallback."""
     gemini_unavailable = (
-        not GEMINI_KEY
+        not _active_gemini_keys()
         or time.time() < _gem_cool[0]
         or time.time() < AI["disabled_until"]
     )
@@ -4312,6 +4344,7 @@ def _openrouter_call(prompt):
     if not OPENROUTER_MODEL.endswith(":free"):
         log.error("OpenRouter bị chặn: model cấu hình không có hậu tố :free")
         return None
+    prompt = _compact_prompt_for_limit(prompt, GROQ_MAX_PROMPT_CHARS)
     wait = _orr["last"] + 3.0 - time.time()
     if wait > 0:
         time.sleep(wait)
@@ -4355,6 +4388,7 @@ def _cf_call(prompt):
     """AI dự phòng thứ tư (Cloudflare Workers AI). Trả về văn bản hoặc None."""
     if not CF_KEY or time.time() < _cf["off_until"]:
         return None
+    prompt = _compact_prompt_for_limit(prompt, GROQ_MAX_PROMPT_CHARS)
     wait = _cf["last"] + 2.5 - time.time()
     if wait > 0:
         time.sleep(wait)
@@ -4512,6 +4546,50 @@ def _compact_prompt_for_limit(prompt, max_chars):
             if len(compact) <= limit:
                 return compact
 
+    blocks = list(re.finditer(r"(?m)^### BÀI (\d+)\b", compact))
+    if blocks:
+        prefix = compact[:blocks[0].start()].rstrip()
+        headings = []
+        bodies = []
+        for i, match in enumerate(blocks):
+            end = blocks[i + 1].start() if i + 1 < len(blocks) else len(compact)
+            section = compact[match.start():end]
+            first, _, body = section.partition("\n")
+            headings.append(first)
+            bodies.append(body.strip())
+        room = max(0, limit - len(prefix) - sum(len(h) + 24 for h in headings))
+        per_block = room // max(1, len(blocks))
+        candidate = (prefix + "\n\n" if prefix else "") + "\n\n".join(
+            h + (("\n" + b[:per_block].rstrip()) if per_block else "")
+            for h, b in zip(headings, bodies)
+        )
+        if len(candidate) <= limit:
+            return candidate
+    relevance_items = list(re.finditer(r"(?m)^\d+\. Theo dõi:", compact))
+    if relevance_items:
+        prefix = compact[:relevance_items[0].start()].rstrip()
+        lines = []
+        for match in relevance_items:
+            end = compact.find("\n", match.start())
+            lines.append(compact[match.start():end if end >= 0 else len(compact)])
+        last_end = compact.find("\n", relevance_items[-1].start())
+        suffix = compact[last_end + 1:] if last_end >= 0 else ""
+        fixed = len(prefix) + len(suffix) + sum(min(len(line), 80) for line in lines) + 32
+        per_line = max(80, (limit - fixed) // max(1, len(lines)) + 80)
+        kept_lines = [line[:per_line].rstrip() for line in lines]
+        candidate = prefix + "\n" + "\n".join(kept_lines) + ("\n" + suffix if suffix else "")
+        if len(candidate) <= limit:
+            return candidate
+    new_items = re.search(r"(?m)^B\. Các tin MỚI:\s*", compact)
+    if new_items:
+        prefix = compact[:new_items.start()]
+        suffix = compact[new_items.start():]
+        room = max(0, limit - len(suffix) - 64)
+        # History is context only. Preserve the entire B1..Bn list and output contract.
+        prefix = prefix[:room].rstrip()
+        candidate = prefix + "\n...[lịch sử rút gọn]...\n" + suffix
+        if len(candidate) <= limit:
+            return candidate
     marker = "\n...[rút gọn bớt nội dung dài]...\n"
     avail = max(128, limit - len(marker))
     head_len = int(avail * 0.65)
@@ -4536,6 +4614,7 @@ def _groq_call(prompt):
 
 def _cerebras_call(prompt):
     """AI dự phòng miễn phí (Cerebras Cloud, tương thích OpenAI). Trả về văn bản hoặc None."""
+    prompt = _compact_prompt_for_limit(prompt, GROQ_MAX_PROMPT_CHARS)
     return _openai_compat_call(
         "Cerebras",
         "https://api.cerebras.ai/v1/chat/completions",
@@ -4549,7 +4628,7 @@ def _cerebras_call(prompt):
 
 
 def _try_gemini_provider(prompt):
-    if not (GEMINI_KEY and time.time() >= AI["disabled_until"] and time.time() >= _gem_cool[0]):
+    if not (_active_gemini_keys() and time.time() >= AI["disabled_until"] and time.time() >= _gem_cool[0]):
         return None
     wait = _ai_last[0] + AI_GAP - time.time()
     if wait > 0:
@@ -4588,7 +4667,7 @@ def _count_ai_stage(stage):
 
 def gemini(prompt):
     """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare (hoặc ngược lại khi prefer_fallback)."""
-    if not GEMINI_KEY and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
+    if not _gemini_keys() and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
         return None
     _count_ai_stage(sys._getframe(1).f_code.co_name)
     if not getattr(_tls, "urgent", False):
@@ -4707,7 +4786,7 @@ def discover_models(api_key=None):
 RELEVANCE_GEMINI_MODELS = tuple(
     m.strip() for m in (os.environ.get("RELEVANCE_GEMINI_MODELS", "") or "gemini-pro-latest,gemini-flash-latest").split(",")
     if m.strip())
-_pref_model_cool = {}   # (dấu vân tay key hoặc "*", model ưu tiên) -> mốc hết nghỉ; model khác của key vẫn dùng được
+_pref_model_cool = {}   # (dấu vân tay key hoặc "*", model) -> mốc hết nghỉ; model khác của key vẫn dùng được
 PREF_MODEL_SLOW_COOL_SEC = 1800   # model ưu tiên quá thời gian/quá tải: tạm bỏ qua cho mọi key
 # 19/12 (soát mã): Pro và Flash từng dùng chung trần GEMINI_BUDGET; Pro chờ 40 giây là Flash chỉ còn ~20 giây và dễ
 # quá giờ theo. Mỗi lần gọi model ưu tiên tối đa ngần này giây, và luôn chừa thời gian cho model thường (flash-lite).
@@ -4724,11 +4803,27 @@ def _pref_model_resting(model, now=None):
 def _preferred_models():
     """Các model ưu tiên của khâu đang gọi còn dùng được với key hiện tại, theo thứ tự cao xuống thấp."""
     prefs = getattr(_tls, "gemini_prefer_models", None) or ()
-    return [m for m in prefs if m not in _models["dead"] and not _pref_model_resting(m)]
+    fp = getattr(_tls, "gemini_key_fp", "")
+    return [m for m in prefs if m not in _models["dead"] and not _pref_model_resting(m)
+            and not _gemini_model_is_cooled(fp, m)]
+
+
+def _gemini_model_is_cooled(fp, model, now=None):
+    ts = time.time() if now is None else float(now)
+    saved = STATE.get("gemini_model_cool")
+    until = saved.get(f"{fp}:{model}", 0.0) if isinstance(saved, dict) else 0.0
+    return ts < max(float(until or 0.0), float(_pref_model_cool.get((fp, model), 0.0)))
 
 
 def _rest_pref_model(model, seconds, all_keys=False, why=""):
-    _pref_model_cool[("*" if all_keys else getattr(_tls, "gemini_key_fp", ""), model)] = time.time() + max(60.0, seconds)
+    until = time.time() + max(60.0, seconds)
+    fp = getattr(_tls, "gemini_key_fp", "")
+    _pref_model_cool[("*" if all_keys else fp, model)] = until
+    if fp and not all_keys:
+        with state_lock:
+            model_cool = STATE.setdefault("gemini_model_cool", {})
+            key = f"{fp}:{model}"
+            model_cool[key] = max(float(model_cool.get(key, 0.0)), until)
     log.info("Gemini %s tạm nghỉ ở khâu lọc (%s) – hạ xuống model kế tiếp", model, why)
 
 
@@ -4815,6 +4910,10 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                 last_cooldown = _rate_limit_cooldown(r.headers, default=300.0, body=r.text)
                 daily_quota = _is_daily_quota_error(r.text)
                 _tls.gemini_daily_quota = daily_quota
+                if daily_quota:
+                    quota_cool = max(60.0, _next_gemini_quota_reset() - time.time())
+                    _rest_pref_model(model, quota_cool, why="daily quota/model")
+                    break
                 rate_limited = True
                 log.warning("Gemini %s; cooldown %.0f seconds",
                             "daily quota exhausted" if daily_quota else "rate limited", last_cooldown)
@@ -4882,7 +4981,8 @@ def _gemini_call(prompt):
                 return text
             if status == "empty":
                 _tls.gemini_soft_fail = True
-                return None
+                _rest_pref_model(tier, PREF_MODEL_SLOW_COOL_SEC, why="empty response")
+                continue
     _tls.gemini_prefer_models = ()
     try:
         return _gemini_call_keys(prompt, keys, deadline)
@@ -4918,6 +5018,10 @@ def _gemini_call_keys(prompt, keys, deadline):
             continue
         if status == "empty":
             _tls.gemini_soft_fail = True
+            continue
+        if status == "other":
+            log.info("Gemini key #%d lỗi tạm; thử key Gemini kế tiếp.", idx + 1)
+            continue
         return None
     if not _active_gemini_keys():
         if saw_rate_limit:
@@ -5276,7 +5380,7 @@ RELEVANCE_SPLIT_SLOW_SEC = 30.0
 
 def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
-    gemini_ready = bool(GEMINI_KEY) and time.time() >= _gem_cool[0] and time.time() >= AI["disabled_until"]
+    gemini_ready = bool(_active_gemini_keys()) and time.time() >= _gem_cool[0] and time.time() >= AI["disabled_until"]
     if gemini_ready:
         for it, kw in pairs:
             key = (it["id"], kw)
@@ -7339,7 +7443,7 @@ def handle_message(msg):
                             send(cid, safe_truncate_html("\n\n".join(parts), 3800))
                 elif cmd == "/baocao":
                     asst = osint_assistant.OSINTAssistant(idb)
-                    out = asst.answer_query("tình hình biên giới kinh tế ADB Campuchia Thái Lan", days=30)
+                    out = asst.answer_query("tình hình biên giới kinh tế ADB Campuchia Thái Lan", days=30, llm_fn=gemini)
                     st_counts = idb.stats()
                     header = f"<b>Báo cáo OSINT 30 ngày</b> (bài={st_counts['article']}, sự kiện={st_counts['event']}, claim={st_counts['claim']}, quan hệ={st_counts['relation']})\n\n"
                     send(cid, safe_truncate_html(header + html.escape(out["answer"]), 3800))
@@ -7351,7 +7455,7 @@ def handle_message(msg):
                         send(cid, "Cú pháp: /hoi &lt;câu hỏi OSINT&gt;")
                     else:
                         asst = osint_assistant.OSINTAssistant(idb)
-                        out = asst.answer_query(arg, days=30)
+                        out = asst.answer_query(arg, days=30, llm_fn=gemini)
                         send(cid, safe_truncate_html(html.escape(out["answer"]), 3800))
         except Exception as exc:
             log.warning("OSINT command error: %s", type(exc).__name__)
@@ -7768,7 +7872,15 @@ def intelligence_observe(entries):
         return
     try:
         from intelligence_ingest import submit
-        submit([it for it, _tags in entries])
+        enriched = []
+        for it, _tags in entries:
+            payload = dict(it)
+            cached = _summary_cache.get(str(it.get("id") or ""), {}) or {}
+            for field in ("title_vi", "summary"):
+                if not payload.get(field) and cached.get(field):
+                    payload[field] = cached[field]
+            enriched.append(payload)
+        submit(enriched)
     except Exception as exc:
         log.warning("intelligence_ingest: bỏ qua do lỗi (%s)", type(exc).__name__)
 
@@ -8237,7 +8349,7 @@ def include_pending_chats_for_morning_release(plan, active, now):
     return plan
 
 
-MORNING_QUEUE_MAX_SEND = 5
+MORNING_QUEUE_MAX_SEND = 0  # render the screened queue as a complete grouped digest
 
 
 def _is_economic_morning_item(it, tags=None):
@@ -8897,7 +9009,8 @@ def _pre_send_screen(cid, cs, entries, now):
         log.warning("Tạm dừng gửi tới chat %s (đã nâng cấp): giữ %d tin trong hàng chờ, không soát AI.",
                     target, len(entries))
         return []
-    drops = {}
+    drops = {str(it.get("id") or ""): ("final_dedupe", "duplicate_event")
+             for it, _tags in entries if it.get("_event_duplicate")}
     drop_extras = {}
     for it, _tags in entries:
         if _undated_content_is_old(it, now):
@@ -8960,6 +9073,8 @@ def _pre_send_screen(cid, cs, entries, now):
     kept = []
     for it, tags in entries:
         item_id = str(it.get("id") or "")
+        if it.pop("_event_duplicate", False):
+            drops[item_id] = ("final_dedupe", "duplicate_event")
         verdict = drops.get(item_id)
         if item_id in held:
             continue
@@ -9168,6 +9283,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if not sendable:
         save_state()
         return
+    intelligence_observe(sendable)
 
     def current_entries(group):
         if dispatch_guard is None:
@@ -9331,6 +9447,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     if not entries:
         save_state()
         return
+    intelligence_observe(entries)
     sent_before = SESSION_STATS["sent"]
 
     def current_entries(group):
@@ -9345,13 +9462,13 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
-    if should_release_morning_queue(now):
-        night = []
-    else:
+    if _in_morning_flush_window(now):
         night = [e for e in lst if is_night_item(e[0])]
         lst = [e for e in lst if not is_night_item(e[0])]
-        night += [e for e in overflow if is_night_item(e[0])]     # tin đêm tràn cũng vào danh sách đêm
+        night += [e for e in overflow if is_night_item(e[0])]
         overflow = [e for e in overflow if not is_night_item(e[0])]
+    else:
+        night = []
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error", current_entries)
@@ -9529,8 +9646,6 @@ def run_cycle():
                     cand[item_id] = [it, {tag}]
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
-        if out:
-            intelligence_observe(out)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
         if new_tags:
             # chủ đề / từ khoá mới đăng ký: chỉ giữ INIT_COUNT tin mới nhất mỗi mục
@@ -9570,8 +9685,20 @@ def run_cycle():
     if not plan:
         return
 
+    # Merge source context before summarization, while preserving the existing
+    # final screen as the place that commits duplicate drops to chat state.
+    for cid, entries in plan.items():
+        try:
+            merged_ids = _event_merge_ids(cid, entries, now)
+            for it, _tags in entries:
+                if str(it.get("id") or "") in merged_ids:
+                    it["_event_duplicate"] = True
+        except Exception as exc:
+            log.warning("Gộp sự kiện trước tóm tắt lỗi (%s).", type(exc).__name__)
+
     need = {it["id"]: it for cid, lst in plan.items() if active[cid]["summary"] or active[cid]["hot_only"]
-            for it, _ in lst[-MAX_PER_CYCLE:]}
+            for it, _ in sorted((e for e in lst if not e[0].get("_event_duplicate")),
+                                key=lambda e: prio_key(e[0], active[cid]), reverse=True)[:MAX_PER_CYCLE]}
     if need:
         t0 = time.time()
         summarize(list(need.values()))
@@ -9596,7 +9723,7 @@ def run_cycle():
                     log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
             else:
                 if _in_morning_flush_window(dispatch_now) and cs.get("pending"):
-                    pending = pending_entries(cs)
+                    pending = pending_entries(cs, dispatch_now)
                     current, pending = guard(pending)
                     if current is not None:
                         active[cid] = current

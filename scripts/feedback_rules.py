@@ -199,6 +199,12 @@ def main(argv=None):
         f.writelines(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n" for rec in sorted(history.values(), key=lambda r: r["id"]))
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(report(history, props, state, new, today))
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(errors="backslashreplace")
+        except (OSError, ValueError):
+            pass
     print(f"Nhãn: {len(history)} (mới {new}); đề xuất: {len(props)}")
     return 0
 

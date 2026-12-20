@@ -92,7 +92,16 @@ def classify(answers, rows, today, known_domains=()):
         ev, _why = event_time.parse_entry(d, pub, haystack)
         if not ev:
             continue
-        group = str(item.get("ev") or "")
+        # Event shadow stores per-chat verdict dictionaries. Independent events all
+        # have the same shape, so the dict itself is not an event identity.
+        ev_value = item.get("ev")
+        if isinstance(ev_value, str):  # legacy callers may pass a canonical event id
+            group = ev_value
+        else:
+            ev_state = ev_value if isinstance(ev_value, dict) else {}
+            linked = sorted(str(v.get("of")) for v in ev_state.values()
+                            if isinstance(v, dict) and v.get("v") in ("same", "update") and v.get("of"))
+            group = "|".join(linked)
         if group and group in seen_ev:        # nhiều bài cùng một sự kiện đã gộp: chỉ nêu một lần
             continue
         entry = {"item": item, "ev": ev, "org": event_time.clean((d or {}).get("org"), 80),

@@ -288,15 +288,23 @@ def detect_contradictions(
             })
 
     # 2. Same actor stance reversal on same predicate (e.g. commits -> denies or proposes -> rejects)
-    by_actor_pred: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_actor_pred: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for it in items:
-        key = (str(it.get("subject_entity_id") or it["subject_name"]), str(it["predicate"]))
+        # Stance reversal only makes sense within the same event; unrelated claims
+        # by one actor share broad predicates such as "commits" and "denies".
+        event_scope = str(it.get("event_id") or "")
+        if not event_scope:
+            # Legacy claims without an event id only pair when their normalized
+            # article title is identical; broad actor/predicate matches are unsafe.
+            event_scope = "title:" + " ".join(str(it.get("article_title") or "").casefold().split())
+        key = (event_scope, str(it.get("subject_entity_id") or it["subject_name"]), str(it["predicate"]))
         by_actor_pred.setdefault(key, []).append(it)
-    for (actor_key, pred), clms in by_actor_pred.items():
+    for (event_id, actor_key, pred), clms in by_actor_pred.items():
         for a, b in itertools.pairwise(clms):
             if (a["stance"] in ("commits", "asserts") and b["stance"] == "denies") or (a["stance"] == "denies" and b["stance"] in ("commits", "asserts")):
                 contradictions.append({
                     "type": "actor_stance_reversal",
+                    "event_id": event_id,
                     "actor": actor_key,
                     "predicate": pred,
                     "claim_a": {"claim_id": a["claim_id"], "stance": a["stance"], "article_id": a["article_id"], "title": a["article_title"], "url": a["canonical_url"]},

@@ -73,6 +73,7 @@ def _setup(monkeypatch, quota_out=()):
     monkeypatch.setattr(bot, "_gem_key_cool", {})
     monkeypatch.setattr(bot, "_pref_model_cool", {})
     monkeypatch.setitem(bot.STATE, "gemini_key_cool", {})
+    monkeypatch.setitem(bot.STATE, "gemini_model_cool", {})
     monkeypatch.setitem(bot._models, "discovered", True)
     monkeypatch.setitem(bot._models, "good", None)
     monkeypatch.setitem(bot._models, "list", [])

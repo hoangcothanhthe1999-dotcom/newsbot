@@ -80,6 +80,12 @@ def test_same_merged_event_listed_once():
     assert len(dd.classify(answers, rows, TODAY)["today"]) == 1
 
 
+def test_independent_event_shadow_verdicts_are_not_treated_as_same_event():
+    rows = [_row(f"Sự kiện {i}", "họp báo sáng nay", ev={"999": {"v": "new"}}) for i in range(3)]
+    answers = [_ans(i, "2026-12-18", "sáng nay") for i in range(1, 4)]
+    assert len(dd.classify(answers, rows, TODAY)["today"]) == 3
+
+
 def test_empty_sections_have_plain_lines_and_html_is_escaped():
     out = dd.classify([], [], TODAY)
     text = dd.render(out, TODAY)

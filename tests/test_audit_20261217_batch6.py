@@ -667,11 +667,14 @@ def test_13_bare_base64_is_masked_right_after_the_header(name, count):
 
 
 def test_13_mask_expansion_yields_only_the_base64_part():
+    if os.name == "nt":
+        pytest.skip("GitHub Actions environment masking runs under Linux Bash")
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash not available")
+    env = dict(os.environ, GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ZmFrZQ==")
     out = subprocess.run([bash, "-c", 'echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"'],
-                         env={"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic ZmFrZQ=="},
+                         env=env,
                          capture_output=True, text=True, check=True).stdout
     assert out == "::add-mask::ZmFrZQ==\n"
 

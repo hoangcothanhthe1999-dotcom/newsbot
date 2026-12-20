@@ -286,7 +286,8 @@ def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
 
     state_file.write_text(_valid_state(77), encoding="utf-8")
-    proc = subprocess.run([bash_bin, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True, capture_output=True, text=True)
+    proc = subprocess.run([bash_bin, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     # Xác nhận token không bị ghi vào .git/config của .newsbot-state hay SYNC_REPO
     assert "tok_test_should_not_leak" not in (state_repo / ".git" / "config").read_text(encoding="utf-8")

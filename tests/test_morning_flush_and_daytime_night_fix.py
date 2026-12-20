@@ -44,8 +44,8 @@ def test_deliver_during_daytime_does_not_send_night_list_or_moon(monkeypatch):
     assert ("send", "sent", "sent_night_list", "late-night-1") not in traced
 
 
-def test_morning_queue_caps_at_5_prioritizing_border_then_economy(monkeypatch):
-    assert bot.MORNING_QUEUE_MAX_SEND == 5
+def test_morning_queue_keeps_all_valid_items_in_grouped_digest(monkeypatch):
+    assert bot.MORNING_QUEUE_MAX_SEND == 0
 
     sent_ids = []
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
@@ -85,9 +85,8 @@ def test_morning_queue_caps_at_5_prioritizing_border_then_economy(monkeypatch):
 
     bot.deliver_deferred("123", cs, entries, _vn_ts(6, 5, day=20))
 
-    assert len(sent_ids) == 5
-    # Both border items and all 3 economic items must be selected over general items
-    assert set(sent_ids) == {"border-1", "border-2", "econ-1", "econ-2", "econ-3"}
+    assert len(sent_ids) == len(items)
+    assert set(sent_ids) == {it["id"] for it in items}
     assert cs["pending"] == {}
 
 
