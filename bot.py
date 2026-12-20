@@ -185,6 +185,7 @@ GEMINI_KEYS_EXTRA_2 = os.environ.get("GEMINI_API_KEYS_EXTRA", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi Gemini hết lượt miễn phí
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
+GROQ_MAX_PROMPT_CHARS = max(1000, int(os.environ.get("GROQ_MAX_PROMPT_CHARS", "9500") or 9500))
 CEREBRAS_KEY = os.environ.get("CEREBRAS_API_KEY", "").strip()   # AI dự phòng miễn phí không cần thẻ (1M token/ngày)
 CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "").strip() or "gpt-oss-120b"
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng kế tiếp (chỉ dùng khi các tầng trước hết lượt)
@@ -4476,15 +4477,58 @@ def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, pro
     return None
 
 
+def _compact_prompt_for_limit(prompt, max_chars):
+    """Rút gọn prompt vượt giới hạn payload/TPM nhưng vẫn giữ chỉ dẫn đầu và schema JSON cuối."""
+    text = str(prompt or "")
+    limit = max(256, int(max_chars))
+    if len(text) <= limit:
+        return text
+
+    compact = re.sub(r"[ \t]{2,}", " ", text)
+    compact = re.sub(r"\n{3,}", "\n\n", compact)
+    if len(compact) <= limit:
+        return compact
+
+    body_marker = "Nội dung nguồn: "
+    count = compact.count(body_marker)
+    if count > 0:
+        excess = len(compact) - limit
+        per_body_trim = (excess // count) + 80
+        if per_body_trim > 0:
+            def _trim_body(match):
+                body = match.group(1)
+                if len(body) <= 240:
+                    return match.group(0)
+                keep = max(240, len(body) - per_body_trim)
+                if keep >= len(body):
+                    return match.group(0)
+                return f"{body_marker}{body[:keep].rstrip()}… [rút gọn]"
+
+            compact = re.sub(
+                r"Nội dung nguồn: ([^\n]*(?:\n(?!### BÀI |\n|ĐA NGUỒN CÙNG ĐƯA TIN:)[^\n]*)*)",
+                _trim_body,
+                compact,
+            )
+            if len(compact) <= limit:
+                return compact
+
+    marker = "\n...[rút gọn bớt nội dung dài]...\n"
+    avail = max(128, limit - len(marker))
+    head_len = int(avail * 0.65)
+    tail_len = avail - head_len
+    return compact[:head_len].rstrip() + marker + compact[-tail_len:].lstrip()
+
+
 def _groq_call(prompt):
     """AI dự phòng (Groq, tương thích OpenAI). Trả về văn bản hoặc None."""
+    compact_prompt = _compact_prompt_for_limit(prompt, GROQ_MAX_PROMPT_CHARS)
     return _openai_compat_call(
         "Groq",
         "https://api.groq.com/openai/v1/chat/completions",
         GROQ_KEY,
         GROQ_MODEL,
         _groq,
-        prompt,
+        compact_prompt,
         gap=2.5,
         timeout=40,
     )
