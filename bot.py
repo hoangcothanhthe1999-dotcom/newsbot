@@ -2266,12 +2266,11 @@ def _proxy_fetch(url):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodia-thailand", "observer team", "border"],
-           "MOD Thailand": _KH_WORDS + ["ชายแดน", "ชายแดนไทย", "cambodia"]}
+PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodia-thailand", "observer team", "border"]}
 # Endpoint con của Apps Script đã thôi dùng: luôn trả "0 items" (98/98 lần ngày 18/12) và đã có đường khác thay thế
 # (Kiripost: kênh Telegram kiripostmedia/kiripostkhmer + Google News; Nation: nguồn trực tiếp nationthailand.com/category/news).
 # Bỏ qua bản ghi của các endpoint này để không đếm thành nguồn lỗi; gỡ khỏi Apps Script khi tiện.
-PX_RETIRED = {"kiripost", "nation thailand"}
+PX_RETIRED = {"kiripost", "nation thailand", "mod thailand"}   # MOD Thailand: 0 bài nhiều ngày; thay bằng Google News site:mod.go.th
 
 
 def fetch_proxy(url):
