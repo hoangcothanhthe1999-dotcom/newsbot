@@ -143,7 +143,7 @@ def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
     monkeypatch.setattr(
         bot,
         "translate_titles",
-        lambda items: {it.update(title_vi=f"Tin {it['id']}") or it["id"] for it in items},
+        lambda items: {it.update(title_vi=f"Bản tin Campuchia số {it['id']}") or it["id"] for it in items},
     )
     sent_items = []
     monkeypatch.setattr(
@@ -180,8 +180,6 @@ def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
         cs["pending"][it["id"]] = {"item": it, "tags": ["campuchia"], "queued_at": 1_700_000_000.0}
 
     bot.deliver_deferred("123", cs, entries, 1_700_010_000.0)
-    assert messages == [("day du", True), ("gon", True)]
-    assert len(sent_items) == len(set(sent_items)) == 35
-    # tin ưu tiên (ở đây: mới nhất) nằm trong phần đầy đủ, phần dư đi sau
-    assert set(sent_items[bot.MORNING_QUEUE_MAX_SEND:]) == {f"q-{i}" for i in range(10)}
+    assert len(sent_items) == len(set(sent_items)) == bot.MORNING_QUEUE_MAX_SEND == 5
+    assert set(sent_items) == {f"q-{i}" for i in range(30, 35)}
     assert cs["pending"] == {}

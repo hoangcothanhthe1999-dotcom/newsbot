@@ -7974,6 +7974,13 @@ def should_release_morning_queue(now):
     return 6 * 60 <= minute_of_day < 16 * 60
 
 
+def _in_morning_flush_window(now):
+    """Cửa sổ xả hàng đợi đêm lúc 06:00 (06:00 đến trước NIGHT_MORNING_UNTIL_HOUR giờ VN)."""
+    local = datetime.fromtimestamp(float(now), VN_TZ)
+    minute_of_day = local.hour * 60 + local.minute
+    return 6 * 60 <= minute_of_day < NIGHT_MORNING_UNTIL_HOUR * 60
+
+
 def queue_deferred_entries(cs, entries, now):
     """Lưu bền vững các tin đủ điều kiện được phát hiện ngoài khung gửi ban ngày."""
     added = 0
@@ -8125,6 +8132,27 @@ def restore_translation_pending_entries(plan, active, now=None):
                     planned_ids.add(item_id)
     return plan
 
+def _expire_closed_morning_queue(cs, now):
+    """Đóng hàng đợi đêm sau cửa sổ sáng để tránh xả lắt nhắt sang ban ngày."""
+    dropped = 0
+    with state_lock:
+        pending = cs.get("pending")
+        if not isinstance(pending, dict) or not pending:
+            return 0
+        sent = cs.setdefault("sent", {})
+        for item_id, record in list(pending.items()):
+            pending.pop(item_id, None)
+            if item_id:
+                sent[item_id] = now
+            it = record.get("item") if isinstance(record, dict) else None
+            if isinstance(it, dict):
+                trace("queue", "dropped", "morning_window_closed", it, chat=str(cs.get("_id", "")))
+            dropped += 1
+    if dropped:
+        save_state()
+    return dropped
+
+
 def release_pending_queues(active, now):
     """Phát hàng đợi ngay đầu vòng quét đầu tiên từ 06:00; lỗi gửi thì giữ lại để thử ở vòng sau."""
     if not should_release_morning_queue(now):
@@ -8140,8 +8168,8 @@ def release_pending_queues(active, now):
 
 
 def include_pending_chats_for_morning_release(plan, active, now):
-    """Bảo đảm hàng đợi được xả sau 06:00 kể cả khi vòng quét bắt đầu trước 06:00."""
-    if should_release_morning_queue(now):
+    """Bảo đảm hàng đợi được xả trong cửa sổ sáng kể cả khi vòng quét bắt đầu trước 06:00."""
+    if _in_morning_flush_window(now):
         with state_lock:
             for cid in active:
                 if chat_state(cid).get("pending"):
@@ -8149,7 +8177,21 @@ def include_pending_chats_for_morning_release(plan, active, now):
     return plan
 
 
-MORNING_QUEUE_MAX_SEND = 25
+MORNING_QUEUE_MAX_SEND = 5
+
+
+def _is_economic_morning_item(it, tags=None):
+    """Xác định tin kinh tế để ưu tiên trong đợt xả hàng đợi lúc 06:00."""
+    if is_priority_economic_item(it):
+        return True
+    if economic_audit.classify_economic_category(it) != "none":
+        return True
+    if economic_audit.classify_domain_category(it).startswith("Kinh tế"):
+        return True
+    cached = _summary_cache.get(str(it.get("id") or ""), {}) or {}
+    if _normalize_category(it.get("category") or cached.get("category")) == "Kinh tế":
+        return True
+    return any("kinh tế" in str(t).lower() for t in (tags or ()))
 
 
 def _dedupe_morning_batch(cid, cs, entries, now):
@@ -8983,16 +9025,27 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if max_send and len(sendable) > max_send:
         sendable.sort(
             key=lambda e: (
-                1 if item_tier(e[0]) == 1 else 0,
                 1 if is_border_news(e[0]) else 0,
-                1 if is_priority_economic_item(e[0]) else 0,
+                1 if _is_economic_morning_item(e[0], e[1]) else 0,
+                1 if item_tier(e[0]) == 1 else 0,
+                1 if is_statement(e[0]) else 0,
+                int(e[0].get("hot") or (_summary_cache.get(str(e[0].get("id") or ""), {}) or {}).get("hot") or 0),
                 float(e[0].get("ts") or 0),
             ),
             reverse=True,
         )
-        # Phần dư không bị bỏ: gửi sau cùng thành danh sách gọn (tiêu đề + link, không tóm tắt).
-        compact_ids = {str(it.get("id") or "") for it, _tags in sendable[max_send:]}
-        log.info("Hàng đợi sáng chat %s: %d tin đầy đủ, %d tin dạng danh sách gọn.", cid, max_send, len(compact_ids))
+        dropped_excess = sendable[max_send:]
+        sendable = sendable[:max_send]
+        for it, tags in dropped_excess:
+            release_send_claim(cs, it)
+            item_id = str(it.get("id") or "")
+            with state_lock:
+                cs.setdefault("pending", {}).pop(item_id, None)
+                if item_id:
+                    cs.setdefault("sent", {})[item_id] = now
+            trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
+        log.info("Hàng đợi sáng chat %s: giữ %d tin quan trọng nhất, bỏ %d tin kém ưu tiên hơn.",
+                 cid, len(sendable), len(dropped_excess))
     translated_ids = translate_titles([it for it, _tags in sendable])
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     if untranslated:
@@ -9203,10 +9256,13 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
-    night = [e for e in lst if is_night_item(e[0])]
-    lst = [e for e in lst if not is_night_item(e[0])]
-    night += [e for e in overflow if is_night_item(e[0])]     # tin đêm tràn cũng vào danh sách đêm
-    overflow = [e for e in overflow if not is_night_item(e[0])]
+    if should_release_morning_queue(now):
+        night = []
+    else:
+        night = [e for e in lst if is_night_item(e[0])]
+        lst = [e for e in lst if not is_night_item(e[0])]
+        night += [e for e in overflow if is_night_item(e[0])]     # tin đêm tràn cũng vào danh sách đêm
+        overflow = [e for e in overflow if not is_night_item(e[0])]
     if night:
         night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
         send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error", current_entries)
@@ -9296,6 +9352,12 @@ def run_cycle():
               and not STATE["chats"][cid].get("revoked")}
     if not active:
         return
+    if should_release_morning_queue(now) and not _in_morning_flush_window(now):
+        for cid in active:
+            try:
+                _expire_closed_morning_queue(chat_state(cid), now)
+            except Exception:
+                log.exception("Đóng hàng đợi sáng lỗi cho chat %s; chat khác vẫn chạy tiếp.", cid)
     # Xả hàng đợi trước khi tải nguồn/AI để không bị trễ bởi một vòng quét dài.
     release_pending_queues(active, now)
     try:
@@ -9444,7 +9506,7 @@ def run_cycle():
                 if queued:
                     log.info("Chat %s: đã xếp %d tin vào hàng đợi gửi lúc 06:04.", cid, queued)
             else:
-                if should_release_morning_queue(dispatch_now) and cs.get("pending"):
+                if _in_morning_flush_window(dispatch_now) and cs.get("pending"):
                     pending = pending_entries(cs)
                     current, pending = guard(pending)
                     if current is not None:
