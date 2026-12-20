@@ -16,8 +16,9 @@ import os
 import re
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 
 VN_TZ = timezone(timedelta(hours=7))
 BAD_LABELS = {"bad", "junk", "dup", "trung", "rac"}
@@ -89,7 +90,7 @@ def merge(state, history):
 def _terms(text):
     words = [w for w in re.findall(r"\w+", str(text or "").lower()) if not w.isdigit()]
     out = set()
-    for a, b in zip(words, words[1:]):
+    for a, b in pairwise(words):
         if a in _STOP or b in _STOP:
             continue
         out.add(f"{a} {b}")
@@ -150,8 +151,8 @@ def report(history, props, state, new, today):
              "Tệp này chỉ là ĐỀ XUẤT. Bot không tự áp dụng; C kiểm từng dòng rồi mới sửa luật lọc nếu đáng.", "",
              "## Dữ liệu", "",
              f"- Nhãn cộng dồn: {labels.get('bad', 0)} tin 👎, {labels.get('good', 0)} tin ❤ (mới trong tuần: {new}).",
-             f"- Telegram đã báo {int(rs.get('seen') or 0)} lần thả biểu tượng, khớp được {int(rs.get('matched') or 0)} tin"
-             f" (lần gần nhất {_fmt_time(rs.get('last_at'))}).",
+             (f"- Telegram đã báo {int(rs.get('seen') or 0)} lần thả biểu tượng, khớp được {int(rs.get('matched') or 0)} tin"
+              f" (lần gần nhất {_fmt_time(rs.get('last_at'))})."),
              ]
     if ra:
         ok = "có" if ra.get("ok") else "KHÔNG"
@@ -176,7 +177,7 @@ def report(history, props, state, new, today):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description="Đề xuất luật lọc từ ❤/👎 (không tự áp dụng)")
     ap.add_argument("--state", required=True)
     ap.add_argument("--history", required=True)
     ap.add_argument("--out", required=True)
@@ -195,8 +196,7 @@ def main(argv=None):
         if d:
             os.makedirs(d, exist_ok=True)
     with open(a.history, "w", encoding="utf-8") as f:
-        for rec in sorted(history.values(), key=lambda r: r["id"]):
-            f.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+        f.writelines(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n" for rec in sorted(history.values(), key=lambda r: r["id"]))
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(report(history, props, state, new, today))
     print(f"Nhãn: {len(history)} (mới {new}); đề xuất: {len(props)}")
