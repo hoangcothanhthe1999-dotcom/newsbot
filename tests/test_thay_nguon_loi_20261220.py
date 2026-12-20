@@ -1,7 +1,13 @@
 """20/12/2026: nguồn hỏng kéo dài (WAF, robots 403, timeout, trang JS 0 bài) được gỡ và thay bằng
 kênh Telegram do chính website của họ dẫn tới, hoặc truy vấn Google News theo tên miền."""
 import source_intelligence as si
-from sources import DEFAULT_CHANNELS, LANG_SOURCES, OFFICIAL_SITES, PROBATION_URLS, TOPICS
+from sources import (
+    DEFAULT_CHANNELS,
+    LANG_SOURCES,
+    OFFICIAL_SITES,
+    PROBATION_URLS,
+    TOPICS,
+)
 
 REMOVED = {
     "https://www.senate.gov.kh/", "https://ccc.gov.kh/", "https://mlmupc.gov.kh/", "https://misti.gov.kh/",
