@@ -288,7 +288,7 @@ def detect_contradictions(
             })
 
     # 2. Same actor stance reversal on same predicate (e.g. commits -> denies or proposes -> rejects)
-    by_actor_pred: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_actor_pred: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for it in items:
         # Stance reversal only makes sense within the same event; unrelated claims
         # by one actor share broad predicates such as "commits" and "denies".

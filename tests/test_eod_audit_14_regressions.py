@@ -32,7 +32,7 @@ def test_feed_url_date_is_used_when_published_time_is_missing():
     now = datetime(2026, 12, 20, tzinfo=UTC).timestamp()
     bot.stamp_feed_time(item, "test", None, None, now)
     assert item["time_basis"] == "date_noon"
-    assert item["ts"] < now - 365 * 86400
+    assert float(item["ts"]) < now - 365 * 86400
 
 
 def test_intelligence_fts_indexes_vietnamese_title_and_summary(tmp_path):
