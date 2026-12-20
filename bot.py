@@ -5053,8 +5053,23 @@ def summarize(items):
                     if category:
                         entry["category"] = category
                     src_it, src_content = chunk[n - 1]
+                    src_pub = _item_pub_date(src_it)
+                    if not src_pub and isinstance(src_it.get("ts"), (int, float)) and not isinstance(src_it.get("ts"), bool):
+                        try:
+                            src_pub = datetime.fromtimestamp(float(src_it["ts"]), VN_TZ).date()
+                        except (ValueError, OverflowError, OSError):
+                            src_pub = None
+                    merged_text = " ".join(
+                        f"{ms.get('title') or ''} {ms.get('desc') or ''}"
+                        for ms in (src_it.get("_merged_sources") or [])[:4]
+                        if isinstance(ms, dict)
+                    )
+                    grounding_text = f"{src_it.get('title') or ''}\n{src_content}\n{merged_text}"
+                    entry["summary"] = ai_pipeline.sanitize_ungrounded_pub_date(
+                        entry["summary"], grounding_text, src_pub
+                    )
                     ev_day = event_age.ai_event_date(
-                        d, _item_pub_date(src_it) or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
+                        d, src_pub or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
                     if ev_day:
                         entry["event_date"] = ev_day.isoformat()
                     old_title_vi = (_summary_cache.get(chunk[n - 1][0]["id"]) or {}).get("title_vi")

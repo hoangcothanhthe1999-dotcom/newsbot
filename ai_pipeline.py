@@ -6,6 +6,7 @@ import json
 import re
 import time
 import unicodedata
+from datetime import date
 
 AI_PROMPT_VERSION = "rnd-v2-abc-8d"
 AI_CACHE_TTL_SEC = 48 * 3600
@@ -208,11 +209,12 @@ def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_conte
         glossary_prefix +
         "Bạn là biên tập viên tin tức. Với MỖI bài báo dưới đây, hãy:\n"
         "1) Tóm tắt bằng TIẾNG VIỆT trong 2-3 câu ngắn gọn: ai, cái gì, ở đâu, khi nào, số liệu "
-        "quan trọng. Nếu tiêu đề chưa nêu rõ thời gian diễn ra sự kiện mà nội dung nguồn có ghi "
-        "(hoặc ghi mốc tương đối như hôm nay/sáng nay/hôm qua có thể đối chiếu với Ngày đăng bài), "
-        "phải nêu rõ ngày cụ thể trong phần tóm tắt (ví dụ: 'Vào ngày 11/12/2026, ...'). "
-        "Nếu nội dung nguồn KHÔNG nói về thời gian diễn ra sự kiện thì KHÔNG viết thời gian vào phần tóm tắt; "
-        "tuyệt đối không dùng các cụm mơ hồ như 'Vào thời điểm hiện tại', 'hiện tại', 'mới đây'. "
+        "quan trọng. Nếu tiêu đề chưa nêu rõ thời gian diễn ra sự kiện mà nội dung nguồn có ghi ngày cụ thể "
+        "(hoặc ghi mốc tương đối rõ ràng như 'hôm nay'/'sáng nay'/'hôm qua' có thể đối chiếu với Ngày đăng bài), "
+        "có thể nêu rõ ngày đó trong phần tóm tắt. "
+        "TUYỆT ĐỐI KHÔNG tự lấy Ngày đăng bài để ghép thành 'Vào ngày DD/MM/YYYY, ...' hoặc 'Ngày DD/MM/YYYY, ...' "
+        "nếu tiêu đề và nội dung nguồn không nêu thời gian diễn ra sự kiện; "
+        "nếu bài không nói thời gian diễn ra sự kiện thì bỏ qua thời gian và tuyệt đối không bịa hoặc dùng các cụm mơ hồ như 'Vào thời điểm hiện tại', 'hiện tại', 'mới đây'. "
         "TUYỆT ĐỐI KHÔNG SUY DIỄN: chỉ dùng thông tin có trực tiếp trong bài, không tự thêm bối cảnh, "
         "không tự ghép hay đoán ngày tháng/số liệu; nếu bài không ghi rõ tên quốc gia thì KHÔNG tự thêm tên nước "
         "(ví dụ chỉ ghi 'Tổng cục Thuế', không tự thêm 'Việt Nam' hay quốc gia khác). "
@@ -245,6 +247,88 @@ def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_conte
         + history_block
         + "\n\n".join(parts)
     )
+
+
+_EN_MONTH_ABBR = {
+    1: ("jan", "january"),
+    2: ("feb", "february"),
+    3: ("mar", "march"),
+    4: ("apr", "april"),
+    5: ("may", "may"),
+    6: ("jun", "june"),
+    7: ("jul", "july"),
+    8: ("aug", "august"),
+    9: ("sep", "sept", "september"),
+    10: ("oct", "october"),
+    11: ("nov", "november"),
+    12: ("dec", "december"),
+}
+
+_RELATIVE_TIME_RE = re.compile(
+    r"(?:"
+    r"\b(?:hôm\s+nay|hôm\s+qua|sáng\s+nay|trưa\s+nay|chiều\s+nay|tối\s+nay|tối\s+qua|đêm\s+qua|rạng\s+sáng\s+nay|"
+    r"today|yesterday|this\s+morning|this\s+afternoon|this\s+evening|tonight|last\s+night)\b"
+    r"|ថ្ងៃនេះ|ម្សិលមិញ|យប់មិញ|ព្រឹកមិញ"
+    r"|วันนี้|เมื่อวาน|คืนวาน|เช้านี้"
+    r"|今天|今日|昨天|昨日|昨晚|今早"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _has_date_or_relative_time_grounding(source_text: str, pub_date: date) -> bool:
+    """Return True when source_text explicitly contains pub_date or a relative time cue."""
+    if not source_text:
+        return False
+    if _RELATIVE_TIME_RE.search(source_text):
+        return True
+    d, m, y = pub_date.day, pub_date.month, pub_date.year
+    d_pat = rf"0?{d}" if d < 10 else str(d)
+    m_pat = rf"0?{m}" if m < 10 else str(m)
+    months = "|".join(re.escape(name) for name in _EN_MONTH_ABBR.get(m, ()))
+    date_re = re.compile(
+        rf"(?:"
+        rf"\b{d_pat}[/\-\.]{m_pat}(?:[/\-\.]{y})?\b"
+        rf"|\b{y}[/\-\.]{m_pat}[/\-\.]{d_pat}\b"
+        rf"|\bngày\s+{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?\b"
+        rf"|\b(?:{months})\.?\s+{d_pat}(?:,?\s+{y})?\b"
+        rf"|\b{d_pat}\s+(?:{months})\.?(?:\s+{y})?\b"
+        rf")",
+        re.IGNORECASE,
+    )
+    return bool(date_re.search(source_text))
+
+
+def sanitize_ungrounded_pub_date(summary: str, source_text: str, pub_date: date | None) -> str:
+    """Strip an invented pub_date prefix from summary when source_text has no date or relative time cue."""
+    text = str(summary or "").strip()
+    if not text or pub_date is None:
+        return text
+    if _has_date_or_relative_time_grounding(source_text, pub_date):
+        return text
+
+    d, m, y = pub_date.day, pub_date.month, pub_date.year
+    d_pat = rf"0?{d}" if d < 10 else str(d)
+    m_pat = rf"0?{m}" if m < 10 else str(m)
+    date_alt = (
+        rf"(?:{d_pat}[/\-\.]{m_pat}(?:[/\-\.]{y})?"
+        rf"|{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?)"
+    )
+    lead_re = re.compile(
+        rf"^(?:vào\s+ngày|vào\s+hôm|ngày|hôm)\s+{date_alt}\s*[,:\-–]?\s*",
+        re.IGNORECASE,
+    )
+    cleaned = lead_re.sub("", text, count=1).lstrip(" ,:-–")
+    mid_re = re.compile(
+        rf"\s*,?\s*(?:vào\s+ngày|vào\s+hôm)\s+{date_alt}\s*,?\s*",
+        re.IGNORECASE,
+    )
+    cleaned = mid_re.sub(" ", cleaned).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
 
 
 def build_dedupe_prompt(a: str, b: str) -> str:
