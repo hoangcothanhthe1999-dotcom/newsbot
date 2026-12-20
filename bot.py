@@ -3704,6 +3704,11 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
 
 
 CAMBODIA_ANCHORS = ["Cambodia", "Cambodian", "Cambodians", "Khmer", "Phnom Penh", "Hun Manet", "Hun Sen"]
+# 20/12 (đo bỏ sót): bản dịch tiếng Thái của từ khóa chủ đề là cả cụm dài ("กัมพูชา: การเมือง การทหาร ...") nên tin báo
+# Thái nhắc Campuchia bị cổng từ khóa loại hết (19/12 đêm ~30 tin: Mỹ trừng phạt sĩ quan CPC, IMF hạ GDP CPC...).
+# Chỉ thêm neo tiếng Thái; không thêm neo Khmer/Trung vì báo Khmer/Hoa ngữ ở CPC nhắc "Campuchia" ở gần như mọi tin
+# (cổng Khmer có cơ chế riêng khmer_keyword_gate).
+CAMBODIA_ANCHORS_TH = ["กัมพูชา", "เขมร", "ฮุน มาเนต", "ฮุนมาเนต", "ฮุน เซน", "ฮุนเซน"]
 
 
 def en_anchors(en_terms):
@@ -3716,7 +3721,7 @@ def en_anchors(en_terms):
     a = firsts.pop()
     if len(a) < 4:
         return []
-    return list(CAMBODIA_ANCHORS) if a == "cambodia" else [a]
+    return list(CAMBODIA_ANCHORS) + CAMBODIA_ANCHORS_TH if a == "cambodia" else [a]
 
 
 def cambodia_en_outlet(it):
