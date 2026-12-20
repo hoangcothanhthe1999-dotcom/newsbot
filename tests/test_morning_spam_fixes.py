@@ -128,8 +128,8 @@ def test_clear_non_news_noise_blocks_morning_spam_without_blocking_cambodia_news
         assert filter_rules.is_clear_non_news_noise(it) is False, f"Must keep: {it['title']}"
 
 
-def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
-    """Chủ repo chốt 17/12/2026: quá trần thì phần dư gửi dạng gọn, không bỏ âm thầm (trước đây bỏ 10/35 tin)."""
+def test_morning_queue_sends_only_five_highest_scoring_items(monkeypatch):
+    """Bản tin sáng chỉ gửi 5 tin đứng đầu theo mức quan trọng đã chốt."""
     monkeypatch.setattr(bot, "save_state", lambda: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
@@ -180,6 +180,6 @@ def test_morning_queue_sends_excess_as_compact_list(monkeypatch):
         cs["pending"][it["id"]] = {"item": it, "tags": ["campuchia"], "queued_at": 1_700_000_000.0}
 
     bot.deliver_deferred("123", cs, entries, 1_700_010_000.0)
-    assert len(sent_items) == len(set(sent_items)) == 35
-    assert set(sent_items) == {f"q-{i}" for i in range(35)}
+    assert len(sent_items) == len(set(sent_items)) == 5
+    assert set(sent_items) == {f"q-{i}" for i in range(30, 35)}
     assert cs["pending"] == {}

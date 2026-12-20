@@ -8349,7 +8349,7 @@ def include_pending_chats_for_morning_release(plan, active, now):
     return plan
 
 
-MORNING_QUEUE_MAX_SEND = 0  # render the screened queue as a complete grouped digest
+MORNING_QUEUE_MAX_SEND = 5  # chỉ giữ 5 tin quan trọng nhất cho bản tin sáng
 
 
 def _is_economic_morning_item(it, tags=None):
@@ -9225,31 +9225,6 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if not sendable:
         save_state()
         return
-    compact_ids = set()
-    if max_send and len(sendable) > max_send:
-        sendable.sort(
-            key=lambda e: (
-                1 if is_border_news(e[0]) else 0,
-                1 if _is_economic_morning_item(e[0], e[1]) else 0,
-                1 if item_tier(e[0]) == 1 else 0,
-                1 if is_statement(e[0]) else 0,
-                int(e[0].get("hot") or (_summary_cache.get(str(e[0].get("id") or ""), {}) or {}).get("hot") or 0),
-                float(e[0].get("ts") or 0),
-            ),
-            reverse=True,
-        )
-        dropped_excess = sendable[max_send:]
-        sendable = sendable[:max_send]
-        for it, tags in dropped_excess:
-            release_send_claim(cs, it)
-            item_id = str(it.get("id") or "")
-            with state_lock:
-                cs.setdefault("pending", {}).pop(item_id, None)
-                if item_id:
-                    cs.setdefault("sent", {})[item_id] = now
-            trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
-        log.info("Hàng đợi sáng chat %s: giữ %d tin quan trọng nhất, bỏ %d tin kém ưu tiên hơn.",
-                 cid, len(sendable), len(dropped_excess))
     translated_ids = translate_titles([it for it, _tags in sendable])
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     if untranslated:
@@ -9283,7 +9258,6 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if not sendable:
         save_state()
         return
-    intelligence_observe(sendable)
 
     def current_entries(group):
         if dispatch_guard is None:
@@ -9295,6 +9269,37 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                 release_send_claim(cs, it)
         return filtered if fresh is not None else []
 
+    sendable = current_entries(sendable)
+    if not sendable:
+        save_state()
+        return
+    # Chỉ giới hạn sau kiểm tra cuối để các tin cũ/trùng/không liên quan
+    # không chiếm chỗ của tin hợp lệ đứng sau trong hàng đợi.
+    if max_send and len(sendable) > max_send:
+        sendable.sort(
+            key=lambda e: (
+                1 if is_border_news(e[0]) else 0,
+                1 if _is_economic_morning_item(e[0], e[1]) else 0,
+                1 if item_tier(e[0]) == 1 else 0,
+                1 if is_statement(e[0]) else 0,
+                int(e[0].get("hot") or (_summary_cache.get(str(e[0].get("id") or ""), {}) or {}).get("hot") or 0),
+                float(e[0].get("ts") or 0),
+            ),
+            reverse=True,
+        )
+        dropped_excess = sendable[max_send:]
+        sendable = sendable[:max_send]
+        for it, tags in dropped_excess:
+            release_send_claim(cs, it)
+            item_id = str(it.get("id") or "")
+            with state_lock:
+                cs.setdefault("pending", {}).pop(item_id, None)
+                if item_id:
+                    cs.setdefault("sent", {})[item_id] = now
+            trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
+        log.info("Hàng đợi sáng chat %s: giữ %d tin quan trọng nhất, bỏ %d tin kém ưu tiên hơn.",
+                 cid, len(sendable), len(dropped_excess))
+    intelligence_observe(sendable)
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
     full_summary = bool(cs.get("summary", True))
     digest_part = []
@@ -9302,8 +9307,8 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         # 20/12: tin đêm ra một bản tin gom (mỗi tin một dòng); tin 🔴 phát trực tiếp của lãnh đạo giữ cách gửi cũ.
         digest_part = [e for e in sendable if not is_leader_live_item(e[0])]
         sendable = [e for e in sendable if is_leader_live_item(e[0])]
-    full_part = [e for e in sendable if str(e[0].get("id") or "") not in compact_ids]
-    compact_part = [e for e in sendable if str(e[0].get("id") or "") in compact_ids]
+    full_part = sendable
+    compact_part = []
     night_part = [e for e in full_part if is_night_item(e[0])]
     day_part = [e for e in full_part if not is_night_item(e[0])]
     halted = False      # Telegram giới hạn tốc độ (429 vượt trần): không gửi tiếp chat này trong vòng này

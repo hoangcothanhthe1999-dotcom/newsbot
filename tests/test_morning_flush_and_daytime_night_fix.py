@@ -44,16 +44,18 @@ def test_deliver_during_daytime_does_not_send_night_list_or_moon(monkeypatch):
     assert ("send", "sent", "sent_night_list", "late-night-1") not in traced
 
 
-def test_morning_queue_keeps_all_valid_items_in_grouped_digest(monkeypatch):
-    assert bot.MORNING_QUEUE_MAX_SEND == 0
+def test_morning_queue_sends_only_five_most_important_valid_items(monkeypatch):
+    assert bot.MORNING_QUEUE_MAX_SEND == 5
 
     sent_ids = []
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
     monkeypatch.setattr(bot, "_dedupe_morning_batch", lambda cid, cs, entries, now: list(entries))
     monkeypatch.setattr(bot, "_ai_dedupe_morning_batch", lambda cid, cs, entries, now: list(entries))
+    monkeypatch.setattr(bot, "_pre_send_screen", lambda cid, cs, entries, now: list(entries))
     monkeypatch.setattr(bot, "translate_titles", _translate_ok)
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
     monkeypatch.setattr(bot, "_tg_chat_cooling", lambda to: False)
+    monkeypatch.setattr(bot, "claim_send", lambda cs, it: True)
     monkeypatch.setattr(bot, "fmt_item", lambda it, tags, summ: f"{it['title_vi']}\n{it['link']}")
     monkeypatch.setattr(bot, "send", lambda to, text, *a, **k: {"message_id": 1})
     monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
@@ -85,9 +87,58 @@ def test_morning_queue_keeps_all_valid_items_in_grouped_digest(monkeypatch):
 
     bot.deliver_deferred("123", cs, entries, _vn_ts(6, 5, day=20))
 
-    assert len(sent_ids) == len(items)
-    assert set(sent_ids) == {it["id"] for it in items}
+    assert len(sent_ids) == 5
+    assert set(sent_ids) == {"econ-1", "econ-2", "econ-3", "border-1", "border-2"}
     assert cs["pending"] == {}
+
+
+def test_morning_cap_runs_after_final_screen(monkeypatch):
+    sent_ids = []
+    observed_ids = []
+    monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
+    monkeypatch.setattr(bot, "_dedupe_morning_batch", lambda cid, cs, entries, now: list(entries))
+    monkeypatch.setattr(bot, "_ai_dedupe_morning_batch", lambda cid, cs, entries, now: list(entries))
+    monkeypatch.setattr(bot, "translate_titles", _translate_ok)
+    monkeypatch.setattr(bot, "news_target", lambda cid: cid)
+    monkeypatch.setattr(bot, "_tg_chat_cooling", lambda to: False)
+    monkeypatch.setattr(bot, "claim_send", lambda cs, it: True)
+    monkeypatch.setattr(bot, "_pre_send_screen", lambda cid, cs, entries, now: [e for e in entries if not e[0].get("reject")])
+    monkeypatch.setattr(bot, "_morning_digest_on", lambda: True)
+    monkeypatch.setattr(bot, "format_morning_digest", lambda entries, **_kwargs: [("digest", list(entries))])
+    monkeypatch.setattr(bot, "intelligence_observe", lambda entries: observed_ids.extend(it["id"] for it, _tags in entries))
+    monkeypatch.setattr(bot, "is_border_news", lambda it: bool(it.get("important")))
+    monkeypatch.setattr(bot, "_is_economic_morning_item", lambda it, tags: False)
+    monkeypatch.setattr(bot, "item_tier", lambda it: 3)
+    monkeypatch.setattr(bot, "is_statement", lambda it: False)
+    monkeypatch.setattr(bot, "send", lambda to, text, *a, **k: {"message_id": 1})
+    monkeypatch.setattr(bot, "store_item", lambda *a, **k: None)
+    monkeypatch.setattr(bot, "save_state", lambda: None)
+    monkeypatch.setattr(bot, "trace", lambda *a, **k: None)
+    orig_complete = bot.complete_send_claim
+    monkeypatch.setattr(
+        bot, "complete_send_claim",
+        lambda cs, it, now: (sent_ids.append(it["id"]), orig_complete(cs, it, now)),
+    )
+
+    cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
+    now = _vn_ts(6, 5, day=20)
+    items = [
+        {"id": f"reject-{i}", "title": "Old duplicate", "link": f"https://x/r{i}", "ts": now - 100 + i,
+         "important": True, "hot": 99, "reject": True}
+        for i in range(3)
+    ] + [
+        {"id": f"keep-{i}", "title": f"Valid news {i}", "link": f"https://x/k{i}", "ts": now - 50 + i}
+        for i in range(8)
+    ]
+    entries = [(it, {"campuchia"}) for it in items]
+    for it, tags in entries:
+        cs["pending"][it["id"]] = {"item": it, "tags": list(tags), "queued_at": now}
+
+    bot.deliver_deferred("123", cs, entries, now)
+
+    assert len(observed_ids) == 5
+    assert all(item_id.startswith("keep-") for item_id in observed_ids)
+    assert all(item_id.startswith("keep-") for item_id in sent_ids)
 
 
 def test_morning_window_closes_stale_pending_after_morning_window(monkeypatch):
