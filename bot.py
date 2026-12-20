@@ -3652,7 +3652,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
             continue
         for it in fetched.get(u, []):
             if flt and not has_filtered and not any_match_ml(flt, it["title"] + " " + it["desc"]):
-                if has_protected_news_signal(it):
+                if has_protected_news_signal(it) or is_keyword_gate_priority(it):
                     trace("collect", "passed", "protected_candidate", it, topic=key)
                 else:
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
@@ -3674,7 +3674,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
             for it in fetched.get(u, []):
                 if it.get("official") or cambodia_en_outlet(it) or any_match_ml(flt or [], it["title"] + " " + it["desc"]):
                     res.append(it)
-                elif has_protected_news_signal(it):
+                elif has_protected_news_signal(it) or is_keyword_gate_priority(it):
                     trace("collect", "passed", "protected_candidate", it, topic=key)
                     res.append(it)
                 else:
@@ -3685,7 +3685,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True):
     for u in dict.fromkeys(_topic_gnews_fetched.get((key, intl), []) + topic_gnews(key, intl)):
         for it in fetched.get(u, []):
             if flt and u not in base and not (key == "campuchia" and cambodia_en_outlet(it)) and not any_match_ml(flt, it["title"]):
-                if has_protected_news_signal(it):
+                if has_protected_news_signal(it) or is_keyword_gate_priority(it):
                     trace("collect", "passed", "protected_candidate", it, topic=key)
                 else:
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
@@ -3765,6 +3765,9 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allo
                     or (not it["vn"] and anchors and any(keyword_match(a, text) for a in anchors))
                     or (not it["vn"] and any(keyword_match(t, text) for t in foreign))
                     or is_priority_economic_item(it)):
+                res.append(it)
+            elif x.get("smart") and is_keyword_gate_priority(it):   # chỉ từ khóa chủ đề (AI mở rộng), không với từ khóa thường như "Bitcoin"
+                trace("keyword", "passed", "leader_or_border_priority", it)
                 res.append(it)
             else:
                 trace("keyword", "dropped", "keyword_mismatch", it)
@@ -6505,6 +6508,18 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
             res = tg("sendMessage", **params)
         if not res:
             perm = _is_last_tg_permanent_error()
+            migrate_id = perm.get("migrate_to_chat_id") if isinstance(perm, dict) else None
+            if perm and migrate_id is not None and str(migrate_id) != str(cid):
+                _alert_permanent_tg_error(cid, perm)
+                log.warning("Chat %s đã nâng cấp: gửi lại tới ID mới %s.", cid, migrate_id)
+                cid = migrate_id                  # các phần sau của tin cũng đi tới ID mới
+                params["chat_id"] = cid
+                res = tg("sendMessage", **params)
+                if not res and _last_tg_error[0] and "parse entities" in _last_tg_error[0]:
+                    params.pop("parse_mode", None)
+                    params["text"] = html_to_plain_preserving_links(part)[:4096]
+                    res = tg("sendMessage", **params)
+                perm = None if res else _is_last_tg_permanent_error()
             if perm:
                 all_ok = False
                 _alert_permanent_tg_error(cid, perm)
@@ -8590,11 +8605,11 @@ def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
     _DEDUPE_HOLD_IDS.clear()
-    new_id = _chat_migrated(cid, now)
-    if new_id is not None:
-        # Gửi chắc chắn lỗi: không soát AI, không gửi; tin vẫn nằm trong hàng chờ, không đổi Secret.
-        log.warning("Tạm dừng gửi tới chat %s (đã nâng cấp sang %s): giữ %d tin trong hàng chờ, không soát AI.",
-                    cid, new_id, len(entries))
+    target = news_target(cid)
+    if target is not None and _chat_migrated(target, now) is not None:
+        # ID mới (đã chuyển tới) lại báo nâng cấp tiếp: gửi chắc chắn lỗi, giữ hàng chờ, không soát AI.
+        log.warning("Tạm dừng gửi tới chat %s (đã nâng cấp): giữ %d tin trong hàng chờ, không soát AI.",
+                    target, len(entries))
         return []
     drops = {}
     for it, _tags in entries:
@@ -8942,12 +8957,16 @@ def news_target(cid):
     """Nơi gửi TIN của chat cid. Chỉ tin của chủ bot được chuyển vào NEWS_CHAT_ID; lệnh và cảnh báo vẫn ở chat riêng,
     sổ "đã gửi" vẫn ghi theo cid nên đổi nơi nhận không làm gửi lại tin cũ.
     Trên GitHub Actions (IS_ACTIONS), nếu thiếu NEWS_CHAT_ID cho chủ bot thì trả về None thay vì âm thầm gửi vào chat riêng."""
+    target = cid
     if str(cid) == str(_owner_target()):
         if NEWS_CHAT_ID:
-            return NEWS_CHAT_ID
-        if IS_ACTIONS:
+            target = NEWS_CHAT_ID
+        elif IS_ACTIONS:
             return None
-    return cid
+    # 20/12 (đo bỏ sót): 18/12 nhóm nâng cấp lên supergroup, ~45 tin đã duyệt gửi lỗi vĩnh viễn rồi mất.
+    # Telegram đã báo ID mới (migrate_to_chat_id) nên gửi thẳng tới ID đó; Secret vẫn để Boss tự đổi.
+    new_id = _chat_migrated(target)
+    return new_id if new_id is not None else target
 
 
 def deliver(cid, cs, c, entries, now, dispatch_guard=None):
