@@ -558,3 +558,83 @@ def test_summarize_uses_stored_history_and_caches_comment(bot, monkeypatch):
     assert "nối tiếp gói 50 triệu USD" in cached["comment"]
     bot.store_item(item)
     assert bot.STATE["items"]["new-adb-2"]["comment"] == cached["comment"]
+
+
+def test_summarize_strips_invented_pub_date_when_source_has_no_date(bot, monkeypatch):
+    import json
+    from datetime import datetime
+
+    bot._summary_cache.clear()
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(
+        bot,
+        "fetch_text",
+        lambda _it: (
+            "Campuchia dự kiến chi 300 triệu USD mua xe tăng và UAV ANTD.VN - "
+            "Chủ tịch Thượng viện Hun Sen cho biết Campuchia đang thúc đẩy kế hoạch phân bổ "
+            "300 triệu USD mua sắm xe tăng, UAV, đạn dược và các khí tài quân sự khác nhằm chuẩn bị cho những tình huống cấp bách."
+        ),
+    )
+    monkeypatch.setattr(
+        bot,
+        "gemini",
+        lambda _prompt: json.dumps([{
+            "i": 1,
+            "summary": "Vào ngày 19/12/2026, Chủ tịch Thượng viện Campuchia Hun Sen cho biết nước này dự kiến chi 300 triệu USD để mua sắm xe tăng, UAV, đạn dược và các khí tài quân sự nhằm chuẩn bị cho tình huống cấp bách.",
+            "hot": 4,
+            "title_vi": "",
+            "category": "QUỐC PHÒNG",
+        }]),
+    )
+    item = {
+        "id": "antd-no-date-1",
+        "source": "anninhthudo.vn",
+        "title": "Campuchia dự kiến chi 300 triệu USD mua xe tăng và UAV",
+        "link": "https://www.anninhthudo.vn/campuchia-du-kien-chi-300-trieu-usd-mua-xe-tang-va-uav-post678339.antd",
+        "ts": datetime(2026, 12, 19, 19, 56, tzinfo=bot.VN_TZ).timestamp(),
+        "desc": "",
+    }
+    bot.summarize([item])
+
+    summary = bot._summary_cache["antd-no-date-1"]["summary"]
+    assert "19/12/2026" not in summary
+    assert summary.startswith("Chủ tịch Thượng viện Campuchia Hun Sen cho biết")
+
+
+def test_summarize_keeps_pub_date_when_source_has_relative_time(bot, monkeypatch):
+    import json
+    from datetime import datetime
+
+    bot._summary_cache.clear()
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(
+        bot,
+        "fetch_text",
+        lambda _it: (
+            "Bộ Quốc phòng Campuchia hôm nay công bố kế hoạch mua sắm thiết bị rà phá bom mìn "
+            "phục vụ công tác nhân đạo dọc biên giới trong năm tới."
+        ),
+    )
+    monkeypatch.setattr(
+        bot,
+        "gemini",
+        lambda _prompt: json.dumps([{
+            "i": 1,
+            "summary": "Vào ngày 19/12/2026, Bộ Quốc phòng Campuchia công bố kế hoạch mua sắm thiết bị rà phá bom mìn dọc biên giới.",
+            "hot": 3,
+            "title_vi": "",
+            "category": "QUỐC PHÒNG",
+        }]),
+    )
+    item = {
+        "id": "rel-time-1",
+        "source": "AKP",
+        "title": "Bộ Quốc phòng công bố kế hoạch mua sắm thiết bị rà phá bom mìn",
+        "link": "https://example.com/demining",
+        "ts": datetime(2026, 12, 19, 15, 0, tzinfo=bot.VN_TZ).timestamp(),
+        "desc": "",
+    }
+    bot.summarize([item])
+
+    summary = bot._summary_cache["rel-time-1"]["summary"]
+    assert summary.startswith("Vào ngày 19/12/2026, Bộ Quốc phòng Campuchia")
