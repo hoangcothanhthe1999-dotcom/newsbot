@@ -9467,16 +9467,6 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
-    if _in_morning_flush_window(now):
-        night = [e for e in lst if is_night_item(e[0])]
-        lst = [e for e in lst if not is_night_item(e[0])]
-        night += [e for e in overflow if is_night_item(e[0])]
-        overflow = [e for e in overflow if not is_night_item(e[0])]
-    else:
-        night = []
-    if night:
-        night.sort(key=lambda e: e[0].get("ts") or 0)         # cũ -> mới
-        send_batch_groups(to, cid, cs, night, now, True, "sent_night_list", "send_error", current_entries)
     if overflow:
         send_batch_groups(to, cid, cs, overflow, now, False, "sent_overflow_list", "send_error", current_entries)
     for n, (it, tags) in enumerate(lst):
