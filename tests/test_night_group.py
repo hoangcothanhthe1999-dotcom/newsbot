@@ -49,7 +49,7 @@ def test_deliver_groups_night_items_into_one_list(monkeypatch):
     monkeypatch.setattr(bot.time, "sleep", lambda s: None)
     mk = lambda i, h, d: ({"id": i, "title": i, "link": "http://x/" + i, "source": "s", "ts": ts_vn(h, d)}, ["t"])
     entries = [mk("day1", 8, 24), mk("night1", 22, 23), mk("night2", 3, 24)]
-    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, entries, 0.0)
+    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, entries, ts_vn(5, 24))
     assert len(sent) == 2
     lst = sent[0]
     assert lst == (
@@ -70,7 +70,7 @@ def test_night_items_are_traced(monkeypatch):
     monkeypatch.setattr(bot, "remember_sent", lambda *a, **k: None)
     monkeypatch.setattr(bot, "save_state", lambda: None)
     it = {"id": "n1", "title": "n1", "link": "http://x/n1", "source": "s", "ts": ts_vn(22, 23)}
-    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [(it, ["t"])], 0.0)
+    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [(it, ["t"])], ts_vn(5, 24))
     assert ("send", "sent", "sent_night_list", "n1") in traced
 
 
@@ -83,7 +83,7 @@ def test_night_send_failure_not_marked_sent(monkeypatch):
     monkeypatch.setattr(bot, "remember_sent", lambda *a, **k: marked.append("remember"))
     monkeypatch.setattr(bot, "save_state", lambda: None)
     it = {"id": "n2", "title": "n2", "link": "http://x/n2", "source": "s", "ts": ts_vn(22, 23)}
-    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [(it, ["t"])], 0.0)
+    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [(it, ["t"])], ts_vn(5, 24))
     assert marked == []
 
 
@@ -101,7 +101,7 @@ def test_ledger_records_all_paths(monkeypatch):
     monkeypatch.setattr(bot, "fmt_item", lambda *a: "x")
     monkeypatch.setattr(bot.time, "sleep", lambda s: None)
     mk = lambda i, h, d: ({"id": i, "title": i, "link": "http://x/" + i, "source": "s", "ts": ts_vn(h, d)}, ["t"])
-    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [mk("d", 8, 24), mk("n", 22, 23)], 0.0)
+    bot.deliver("1", {"titles": [], "sent": {}}, {"summary": False, "topics": []}, [mk("d", 8, 24), mk("n", 22, 23)], ts_vn(5, 24))
     night = next(t for t in traced if t[2] == "sent_night_list")
     assert night[4]["pos"] == 1 and night[4]["of"] == 1 and night[4]["pub"] == "23/11 22:00"
     day = next(t for t in traced if t[2] == "sent")
