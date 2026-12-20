@@ -233,6 +233,8 @@ def build_summarize_prompt(glossary_prefix: str, parts: list[str], history_conte
         "Nếu tin quá bình thường, đơn lẻ và không có góc nhìn nổi bật, hãy để 'comment' rỗng (\"\") — tuyệt đối không viết nhận xét sáo rỗng cho có.\n"
         "6) Ngày diễn ra SỰ VIỆC CHÍNH MỚI được bài đưa tin, ghi vào event_date dạng YYYY-MM-DD (không phải ngày đăng bài). "
         "Lấy ngày của sự việc mới (vd tòa xử hôm nay vụ án xảy ra ngày 10 thì lấy ngày xử), KHÔNG lấy ngày trong phần bối cảnh. "
+        "Với báo cáo thống kê lũy kế/theo kỳ báo cáo (vd '11 tháng năm 2026', '១១ខែ', 'YTD', 'as of September'), KHÔNG lấy "
+        "ngày kết thúc kỳ báo cáo làm event_date — trả event_date = null trừ khi bài nêu rõ ngày công bố/sự kiện cũ hơn hôm qua. "
         "Ngày tương đối (hôm nay/hôm qua/thứ Hai…) tính từ Ngày đăng bài. Sự việc kéo dài nhiều ngày thì lấy ngày CUỐI. "
         "Năm Phật lịch (vd 2569) đổi sang dương lịch (2026). Bài không nêu rõ thì event_date = null, tuyệt đối không đoán "
         "và không mặc định là ngày đăng bài. event_quote = đúng MỘT cụm từ nguyên văn trong bài (ngôn ngữ gốc, tối đa 15 từ) "

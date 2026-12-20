@@ -8265,15 +8265,38 @@ def _undated_content_is_old(it, now):
     return (datetime.fromtimestamp(float(now), VN_TZ).date() - max(dates)).days > UNDATED_CONTENT_MAX_DAYS
 
 
-def _event_date_is_old(it, now):
-    """Chốt trước khi phát (kể cả hàng đợi sáng 06:00): so với ngày PHÁT tin theo giờ VN. Ưu tiên ngày sự việc AI đã
-    soát (đọc cả bài); không có thì dùng ngày trong tiêu đề. Không xác định được ngày thì giữ."""
+_CUMULATIVE_ECON_FRESH_SEC = 48 * 3600
+
+
+def _event_date_verdict(it, now):
+    """Trả (ngày_sự_kiện, nguồn='ai'|'title') nếu bài vi phạm hạn ngày sự kiện, ngược lại None."""
     today = _vn_day(now)
     cached = _summary_cache.get(it.get("id"), {}) or {}
     ev = event_age.stored_date(cached.get("event_date") or it.get("event_date"))
+    ev_src = "ai" if ev is not None else "title"
     if ev is None:
         ev = event_age.title_event_date(it.get("title"), today)
-    return event_age.is_old(ev, today)
+    if not event_age.is_old(ev, today):
+        return None
+    if (
+        ev_src == "ai"
+        and is_priority_economic_item(it)
+        and event_age.is_cumulative_period_report(it.get("title"))
+    ):
+        pub_ts = effective_ts(it) if ("effective_published_at" in it or "ts" in it) else None
+        if (
+            isinstance(pub_ts, (int, float))
+            and not isinstance(pub_ts, bool)
+            and -600 <= float(now) - float(pub_ts) <= _CUMULATIVE_ECON_FRESH_SEC
+        ):
+            return None
+    return ev, ev_src
+
+
+def _event_date_is_old(it, now):
+    """Chốt trước khi phát (kể cả hàng đợi sáng 06:00): so với ngày PHÁT tin theo giờ VN. Ưu tiên ngày sự việc AI đã
+    soát (đọc cả bài); không có thì dùng ngày trong tiêu đề. Không xác định được ngày thì giữ."""
+    return _event_date_verdict(it, now) is not None
 
 
 def _final_dedupe_text(it):
@@ -8815,11 +8838,17 @@ def _pre_send_screen(cid, cs, entries, now):
                     target, len(entries))
         return []
     drops = {}
+    drop_extras = {}
     for it, _tags in entries:
         if _undated_content_is_old(it, now):
             drops[str(it.get("id") or "")] = ("age", "undated_content_too_old")
-        elif _event_date_is_old(it, now):
-            drops[str(it.get("id") or "")] = ("event_date", "event_date_old")
+        else:
+            ev_verdict = _event_date_verdict(it, now)
+            if ev_verdict is not None:
+                ev_day, ev_src = ev_verdict
+                iid = str(it.get("id") or "")
+                drops[iid] = ("event_date", "event_date_old")
+                drop_extras[iid] = {"event": ev_day.isoformat(), "event_src": ev_src}
     remaining = [e for e in entries if str(e[0].get("id") or "") not in drops]
     # 19/12 Boss: bản phát trực tiếp của lãnh đạo không bị soát trùng/gộp sự kiện loại chỉ vì đã có tin báo trước.
     remaining = [e for e in remaining if not is_leader_live_item(e[0])]
@@ -8887,7 +8916,7 @@ def _pre_send_screen(cid, cs, entries, now):
                 SESSION_STATS["ai_dup"] += 1
         if verdict[0] == "event_date":
             _count_event_old(it)
-        trace(verdict[0], "dropped", verdict[1], it, chat=str(cid))
+        trace(verdict[0], "dropped", verdict[1], it, chat=str(cid), **drop_extras.get(item_id, {}))
     return kept
 
 
