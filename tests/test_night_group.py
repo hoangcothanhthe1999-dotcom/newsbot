@@ -1,6 +1,14 @@
 from datetime import datetime
 
+import pytest
+
 import bot
+
+
+@pytest.fixture(autouse=True)
+def _legacy_morning_format(monkeypatch):
+    """Các kiểm thử này đo cách xả tin đêm cũ (MORNING_DIGEST=0); bản tin sáng gom: tests/test_morning_digest.py."""
+    monkeypatch.setenv("MORNING_DIGEST", "0")
 
 
 def _translate_for_test(items):
