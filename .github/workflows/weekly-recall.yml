@@ -1,0 +1,109 @@
+name: WeeklyRecall
+
+# Mỗi tuần: đo bỏ sót trên bộ tin chuẩn golden/recall_gold.jsonl (scripts/weekly_recall.py) và ghi báo cáo ngắn
+# vào do_bo_sot/<ngày>.md của newsbot-ops. Không gọi AI, không gửi Telegram, không sửa state hay mã bot.
+on:
+  schedule:
+    - cron: "30 1 * * 0"     # 08:30 Chủ nhật giờ VN
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-recall
+  cancel-in-progress: false
+
+jobs:
+  recall:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -c constraints.txt
+
+      - name: Kiểm tra secret truy cập kho state
+        env:
+          NEWSBOT_STATE_TOKEN: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$NEWSBOT_STATE_TOKEN" ]; then
+            echo "::error::Thiếu Actions secret NEWSBOT_STATE_TOKEN."
+            exit 1
+          fi
+
+      - name: Checkout kho state riêng tư
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: hoangcothanhthe1999-dotcom/newsbot-ops
+          ref: main
+          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          path: .newsbot-state
+          persist-credentials: false
+
+      - name: Checkout kho thu thập (nhánh shadow-state, chỉ đọc)
+        id: shadow
+        continue-on-error: true
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: hoangcothanhthe1999-dotcom/newsbot-ops
+          ref: shadow-state
+          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          path: .newsbot-shadow
+          persist-credentials: false
+
+      - name: Đo và ghi báo cáo vào newsbot-ops
+        env:
+          NEWSBOT_STATE_TOKEN: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHADOW_ARGS=()
+          if [ -s .newsbot-shadow/shadow/shadow.db.gz ]; then
+            gunzip -c .newsbot-shadow/shadow/shadow.db.gz > "${RUNNER_TEMP}/shadow.db"
+            SHADOW_ARGS=(--shadow "${RUNNER_TEMP}/shadow.db")
+          else
+            echo "::warning::Không có shadow.db; chỉ đo bằng state.json."
+          fi
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          unset NEWSBOT_STATE_TOKEN
+          DAY="$(TZ=Asia/Ho_Chi_Minh date +%Y-%m-%d)"
+          OUT="do_bo_sot/${DAY}.md"
+          git -C .newsbot-state config user.name "newsbot"
+          git -C .newsbot-state config user.email "newsbot@users.noreply.github.com"
+          # Bot cũng đẩy state.json vào main của newsbot-ops: mỗi lần thử lấy main mới nhất rồi đo lại.
+          for i in 1 2 3 4 5; do
+            git -C .newsbot-state fetch origin main
+            git -C .newsbot-state reset --hard origin/main
+            python3 scripts/weekly_recall.py --state .newsbot-state/runtime-state/state.json "${SHADOW_ARGS[@]}" \
+              --out ".newsbot-state/${OUT}"
+            git -C .newsbot-state add -- "$OUT"
+            if git -C .newsbot-state diff --cached --quiet; then
+              echo "Không có gì mới."
+              exit 0
+            fi
+            git -C .newsbot-state commit -m "đo bỏ sót hằng tuần ${DAY} [skip ci]"
+            if git -C .newsbot-state push origin HEAD:main; then
+              cat ".newsbot-state/${OUT}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::Push thất bại lần $i, thử lại."
+            sleep $((i * 10))
+          done
+          echo "::error::Không đẩy được báo cáo vào newsbot-ops."
+          exit 1
