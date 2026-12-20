@@ -1095,6 +1095,30 @@ _TAG_INDEX_PATH_RE = re.compile(
 )
 
 
+_DOMESTIC_MURDER_CRIME_MARKERS = (
+    "涉嫌杀害", "杀害", "杀妻", "杀夫", "murder", "murdered", "killing", "killed",
+    "sát hại", "សម្លាប់", "ฆ่า",
+)
+_DOMESTIC_MURDER_PARTNER_MARKERS = (
+    "女友", "男友", "妻子", "丈夫", "girlfriend", "boyfriend", "wife", "husband",
+    "bạn gái", "bạn trai", "vợ", "chồng", "មិត្តស្រី", "ប្រពន្ធ", "ប្តី", "แฟน",
+)
+_DOMESTIC_MURDER_EXCEPTIONS = (
+    "scam", "fraud", "trafficking", "border", "military", "minister", "senate",
+    "parliament", "sanction", "extradition", "diplomat", "embassy",
+    "电诈", "诈骗", "ឆបោក", "ជួញដូរ", "ព្រំដែន",
+)
+_CULINARY_PROMO_MARKERS = (
+    "cooking show", "culinary identity", "culinary tourism",
+    "food festival", "chương trình nấu ăn", "lễ hội ẩm thực",
+)
+_CULINARY_PROMO_CONTEXT = ("promot", "showcase", "identity", "quảng bá", "festival", "tourism")
+_CULINARY_ECON_EXCEPTIONS = (
+    "export", "exports", "trade", "fdi", "investment", "gdp", "billion", "million",
+    "adb", "world bank", "imf", "border", "tariff", "customs", "xuất khẩu", "thương mại", "នាំចេញ",
+)
+
+
 def is_clear_non_news_noise(it: dict) -> bool:
     raw_url = str(it.get("real_link") or it.get("link") or "").strip()
     if raw_url:
@@ -1106,6 +1130,18 @@ def is_clear_non_news_noise(it: dict) -> bool:
             return True
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
+    if (
+        any(m in text for m in _DOMESTIC_MURDER_CRIME_MARKERS)
+        and any(p in text for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
+        and not any(ex in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(m in text for m in _CULINARY_PROMO_MARKERS)
+        and any(c in text for c in _CULINARY_PROMO_CONTEXT)
+        and not any(ex in text for ex in _CULINARY_ECON_EXCEPTIONS)
+    ):
+        return True
     # xét cả mô tả, nhưng bỏ câu chân trang của báo ("For more Cambodia news, follow Khmer Times")
     desc_body = re.sub(
         r"(?:for more|read more|follow|subscribe)\b[^.!?]*|khmer times", " ",
