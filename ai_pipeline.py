@@ -374,7 +374,7 @@ def hydrate_ai_cache_from_state(
             continue
         ts = row.get("ts")
         if isinstance(ts, (int, float)) and ts_now - ts < AI_CACHE_TTL_SEC:
-            entry = {kk: row[kk] for kk in ("summary", "comment", "hot", "title_vi", "category") if kk in row}
+            entry = {kk: row[kk] for kk in SUM_CACHE_FIELDS if kk in row}
             if entry:
                 sum_cache.setdefault(str(k), entry)
 
@@ -412,9 +412,14 @@ def lookup_persisted_rel(st: dict, item_id: str, criterion: str, now: float | No
     return bool(row.get("ok"))
 
 
+# 20/12: lưu cả ngày sự kiện AI đã soát (event_date) để lượt chạy sau, kể cả hàng chờ sáng 06:00, vẫn loại được tin
+# có sự kiện cũ hơn hôm qua; trước đây trường này mất khi bot sang lượt chạy mới.
+SUM_CACHE_FIELDS = ("summary", "comment", "hot", "title_vi", "category", "event_date")
+
+
 def record_sum_cache(st: dict, item_id: str, entry: dict, now: float | None = None) -> None:
     cache = ensure_ai_cache_state(st)
-    stored = {k: entry[k] for k in ("summary", "comment", "hot", "title_vi", "category") if k in entry}
+    stored = {k: entry[k] for k in SUM_CACHE_FIELDS if k in entry}
     stored["ts"] = int(now or time.time())
     cache["sum"][str(item_id)] = stored
 
