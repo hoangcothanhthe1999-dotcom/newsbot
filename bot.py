@@ -8276,7 +8276,7 @@ def _event_date_verdict(it, now):
     ev_src = "ai" if ev is not None else "title"
     if ev is None:
         ev = event_age.title_event_date(it.get("title"), today)
-    if not event_age.is_old(ev, today):
+    if ev is None or not event_age.is_old(ev, today):
         return None
     if (
         ev_src == "ai"
