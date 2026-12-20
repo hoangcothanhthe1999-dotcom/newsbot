@@ -20,6 +20,7 @@ def test_groq_compacts_oversized_summarize_prompt_preserving_headers_and_footer(
     sent = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        assert json is not None
         sent["content"] = json["messages"][0]["content"]
         return _FakeResp(200, {"choices": [{"message": {"content": "[]"}}]})
 
@@ -47,6 +48,7 @@ def test_groq_compacts_oversized_generic_prompt_preserving_head_and_tail(monkeyp
     sent = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        assert json is not None
         sent["content"] = json["messages"][0]["content"]
         return _FakeResp(200, {"choices": [{"message": {"content": "[]"}}]})
 
@@ -66,6 +68,7 @@ def test_groq_keeps_short_prompt_unchanged(monkeypatch):
     sent = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        assert json is not None
         sent["content"] = json["messages"][0]["content"]
         return _FakeResp(200, {"choices": [{"message": {"content": "[1]"}}]})
 
