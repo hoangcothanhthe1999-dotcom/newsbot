@@ -26,7 +26,7 @@ TITLES = [
     "Kampot pepper growers win geographical award",
 ]
 # Đúng tên biến bot.py đọc (CF cần cả CF_API_TOKEN lẫn CF_ACCOUNT_ID).
-AI_KEYS = ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
+AI_KEYS = ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_API_KEYS_EXTRA", "GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
            "CF_API_TOKEN", "CF_ACCOUNT_ID")
 
 

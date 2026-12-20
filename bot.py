@@ -181,6 +181,7 @@ def env_int(name, default):
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_KEYS_EXTRA = os.environ.get("GEMINI_API_KEYS", "").strip()
+GEMINI_KEYS_EXTRA_2 = os.environ.get("GEMINI_API_KEYS_EXTRA", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi Gemini hết lượt miễn phí
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
@@ -4566,7 +4567,7 @@ GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/"
 def _gemini_keys():
     """Trả về danh sách các Gemini API key đã cấu hình (hỗ trợ ngăn cách bởi dấu phẩy, chấm phẩy hoặc xuống dòng)."""
     raw = []
-    for src in (GEMINI_KEY, GEMINI_KEYS_EXTRA):
+    for src in (GEMINI_KEY, GEMINI_KEYS_EXTRA, GEMINI_KEYS_EXTRA_2):
         if src:
             raw.extend(part.strip() for part in re.split(r"[,;\r\n]+", str(src)) if part.strip())
     return list(dict.fromkeys(raw))
