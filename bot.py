@@ -8385,9 +8385,10 @@ def _event_merge_max_calls():
         return 150
 
 
-def _event_merge_ask(work, now):
+def _event_merge_ask(work, now, updates=None):
     """Một lời gọi AI cho danh sách [(tin, text, [text tin đã gửi])]. Trả {vị trí: text tin gốc} chỉ cho tin AI chấm same
-    với tham chiếu hợp lệ. Hết trần trong ngày => {}; AI lỗi hoặc trả sai dạng => None."""
+    với tham chiếu hợp lệ. Hết trần trong ngày => {}; AI lỗi hoặc trả sai dạng => None.
+    updates (dict, tùy chọn): nhận thêm {vị trí: text tin gốc} cho tin AI chấm update (diễn biến mới của cùng sự kiện)."""
     day = datetime.fromtimestamp(now, VN_TZ).strftime("%Y-%m-%d")
     with state_lock:
         quota = STATE.get("event_merge_calls")
@@ -8412,12 +8413,16 @@ def _event_merge_ask(work, now):
             continue
         if n in seen:                    # AI trả hai nhãn cho một tin: coi là phân vân
             same.pop(n - 1, None)
+            if updates is not None:
+                updates.pop(n - 1, None)
             continue
         seen.add(n)
         ref = re.fullmatch(r"C(\d+)", str(row.get("of", "")).strip().upper())
         refs = work[n - 1][2]
         if row.get("v") == "same" and ref and 1 <= int(ref[1]) <= len(refs):
             same[n - 1] = refs[int(ref[1]) - 1]
+        elif row.get("v") == "update" and ref and 1 <= int(ref[1]) <= len(refs) and updates is not None:
+            updates[n - 1] = refs[int(ref[1]) - 1]
     return same
 
 
@@ -8436,8 +8441,10 @@ def _event_merge_ids(cid, entries, now):
                 continue
             ts = (past.get("to") or {}).get(str(cid))
             if isinstance(ts, (int, float)) and 0 <= now - ts < DEDUPE_HISTORY_HOURS * 3600:
-                sent.append((ts, _final_dedupe_text(past)))
-    history = [t for _ts, t in sorted(sent)]
+                sent.append((ts, _final_dedupe_text(past), str(past.get("id") or "")))
+    sent.sort()
+    history = [t for _ts, t, _id in sent]
+    sent_id_of = {t: pid for _ts, t, pid in sent}     # text tin đã gửi -> id (để nối tin diễn biến mới vào tin cũ)
     ordered = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
     texts = [_final_dedupe_text(it) for it in ordered]
     if not history and len(ordered) < 2:
@@ -8460,10 +8467,14 @@ def _event_merge_ids(cid, entries, now):
     unheld = []
     for start in range(0, len(work), FINAL_DEDUPE_CHUNK):
         chunk = work[start:start + FINAL_DEDUPE_CHUNK]
-        first = _event_merge_ask(chunk, now)
+        updates = {}
+        first = _event_merge_ask(chunk, now, updates)
         if first is None:
             unheld += [it for it, _t, _r in chunk]
             continue
+        for k, ref_text in updates.items():
+            if sent_id_of.get(ref_text):
+                _remember_event_update(chunk[k][0], sent_id_of[ref_text], now)
         if not first:
             continue
         positions = sorted(first)
@@ -8508,6 +8519,45 @@ def _event_merge_ids(cid, entries, now):
                 and not any(str(m.get("source") or "").casefold() == src.casefold() for m in book if isinstance(m, dict))):
             book.append({"source": src, "title": str(it.get("title") or "")[:200], "desc": str(it.get("desc") or "")[:200]})
     return merged
+
+
+EVENT_UPDATE_KEEP = 1000
+EVENT_UPDATE_TTL_SEC = 24 * 3600
+
+
+def _remember_event_update(it, ref_id, now):
+    """Ghi tin `it` là diễn biến mới của tin đã gửi `ref_id` (AI chấm update khi gộp sự kiện, không tốn thêm lời gọi).
+    Lưu cả trong state vì tin có thể bị giữ lại và chỉ được gửi ở vòng sau (khi đó không hỏi AI lại)."""
+    item_id = str(it.get("id") or "")
+    if not item_id or not ref_id or item_id == ref_id:
+        return
+    it["_event_update_of"] = ref_id
+    with state_lock:
+        book = STATE.get("event_update_of")
+        book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
+                if isinstance(v, dict) and 0 <= now - float(v.get("at") or 0) < EVENT_UPDATE_TTL_SEC}
+        book[item_id] = {"of": ref_id, "at": now}
+        STATE["event_update_of"] = dict(sorted(book.items(), key=lambda kv: kv[1]["at"])[-EVENT_UPDATE_KEEP:])
+
+
+def _event_reply_target(it, to):
+    """(id tin gốc, message_id của tin gốc trong chat `to`) nếu tin là diễn biến mới của một tin đã gửi, để gửi dạng
+    trả lời vào tin gốc trên Telegram (Boss thấy cả chuỗi diễn biến). Không biết message_id thì (None, None): gửi như
+    thường. Tắt: EVENT_THREAD=0."""
+    if os.environ.get("EVENT_THREAD", "1").strip() == "0":
+        return None, None
+    item_id = str(it.get("id") or "")
+    with state_lock:
+        ref = str(it.get("_event_update_of") or "")
+        if not ref:
+            rec = (STATE.get("event_update_of") or {}).get(item_id)
+            ref = str(rec.get("of") or "") if isinstance(rec, dict) else ""
+        stored = (STATE.get("items") or {}).get(ref) if ref else None
+        mids = stored.get("mid") if isinstance(stored, dict) else None
+        mid = mids.get(str(to)) if isinstance(mids, dict) else None
+    if not isinstance(mid, int) or isinstance(mid, bool):
+        return None, None
+    return ref, mid
 
 
 LEADER_EVENT_CAP = 2   # 19/12: 5 tin cùng về Thủ tướng ở Sihanoukville dịp Lễ hội Biển trong một buổi sáng
@@ -9114,8 +9164,10 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         if STOP.is_set():
             release_send_claim(cs, it)
             break
+        reply_ref, reply_mid = _event_reply_target(it, to)
         try:
-            r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it))
+            r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it),
+                     **({"reply_to": reply_mid} if reply_mid else {}))
         except Exception:
             log.exception("Lỗi khi gửi tin cho chat %s", cid)
             r = None
@@ -9149,6 +9201,15 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
                 prev_mid = stored.get("mid")
                 prev_mid = prev_mid if isinstance(prev_mid, dict) else {}
                 stored["mid"] = {**prev_mid, str(to): mid}
+            if reply_ref and isinstance(stored, dict):
+                # đã nối vào tin gốc: ghi nhãn sự kiện để chạy thử gộp sự kiện không hỏi AI lại tin này
+                ev = stored.get("ev")
+                stored["ev"] = {**(ev if isinstance(ev, dict) else {}), str(cid): {"v": "update", "of": reply_ref}}
+            book = STATE.get("event_update_of")
+            if isinstance(book, dict):
+                book.pop(str(it.get("id") or ""), None)
+        if reply_mid:
+            trace("send", "threaded", "event_update_reply", it, chat=str(cid), of=reply_ref)
         if r and c["summary"] and not _summary_cache.get(it["id"], {}).get("summary"):
             queue_summary(cid, r.get("message_id"), it, tags)
         if n % 10 == 9:
