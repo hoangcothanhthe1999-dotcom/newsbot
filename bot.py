@@ -6725,15 +6725,45 @@ def _reaction_emojis(new_reaction):
     return out
 
 
+def _reaction_from_owner(mr, chat):
+    """Người thả là chủ bot, hoặc quản trị viên ẩn danh của chính nhóm nhận tin (Telegram khi đó gửi actor_chat = nhóm,
+    không có user). Chỉ quản trị viên mới ẩn danh được, nên chấp nhận trong nhóm nhận tin; nhóm khác thì bỏ qua."""
+    owner = _owner_target()
+    if not owner:
+        return False
+    user = (mr.get("user") or {}).get("id")
+    if user is not None:
+        return str(user) == str(owner)
+    actor = (mr.get("actor_chat") or {}).get("id")
+    return actor is not None and str(actor) == chat and chat in _news_group_ids()
+
+
+def _news_group_ids():
+    ids = set()
+    if NEWS_CHAT_ID:
+        ids.add(str(NEWS_CHAT_ID))
+        moved = _chat_migrated(NEWS_CHAT_ID)
+        if moved is not None:
+            ids.add(str(moved))
+    return ids
+
+
+def _note_reaction(field):
+    """Đếm số lần Telegram báo có thả biểu tượng (để báo cáo tuần biết bot có nhận được không)."""
+    with state_lock:
+        rs = STATE.setdefault("reaction_stats", {})
+        rs[field] = int(rs.get(field) or 0) + 1
+        rs["last_at"] = time.time()
+
+
 def handle_reaction(mr):
     """Chủ bot thả 👎 (rác/trùng) hoặc ❤ (quan trọng) lên một tin gửi lẻ: ghi items[id].fb = bad|good. Bỏ thả thì xóa nhãn."""
-    owner = _owner_target()
-    user = (mr.get("user") or {}).get("id")
-    if not owner or user is None or str(user) != str(owner):
-        return
     chat, mid = str((mr.get("chat") or {}).get("id")), mr.get("message_id")
+    if not _reaction_from_owner(mr, chat):
+        return
     if not isinstance(mid, int) or isinstance(mid, bool):
         return
+    _note_reaction("seen")
     kinds = [FEEDBACK_REACTIONS[e] for e in _reaction_emojis(mr.get("new_reaction")) if e in FEEDBACK_REACTIONS]
     kind = "bad" if "bad" in kinds else ("good" if "good" in kinds else None)
     with state_lock:
@@ -6742,12 +6772,45 @@ def handle_reaction(mr):
             if isinstance(mids, dict) and mids.get(chat) == mid:
                 if kind:
                     stored["fb"] = kind
+                    stored["fb_at"] = time.time()
                 else:
                     stored.pop("fb", None)
+                    stored.pop("fb_at", None)
                 break
         else:
             return
+    _note_reaction("matched")
     save_state()
+
+
+REACTION_ADMIN_ALERT_SEC = 7 * 86400   # nhắc chủ bot tối đa 1 lần mỗi 7 ngày
+
+
+def check_reaction_access(me):
+    """Telegram chỉ gửi cập nhật thả biểu tượng trong nhóm khi bot là quản trị viên nhóm đó. Kiểm 1 lần mỗi phiên,
+    ghi STATE['reaction_access'] cho báo cáo tuần; bot chưa là quản trị thì nhắc chủ bot (tối đa 1 lần/7 ngày)."""
+    owner = _owner_target()
+    if not NEWS_CHAT_ID or not owner or not isinstance(me, dict) or not me.get("id"):
+        return None
+    group = news_target(owner)
+    member = tg("getChatMember", chat_id=group, user_id=me["id"])
+    if not isinstance(member, dict):
+        return None
+    status = str(member.get("status") or "")
+    ok = status in ("administrator", "creator")
+    now = time.time()
+    with state_lock:
+        rec = STATE.setdefault("reaction_access", {})
+        rec.update({"chat": str(group), "status": status, "ok": ok, "at": now})
+        alert = not ok and now - float(rec.get("alert_at") or 0) >= REACTION_ADMIN_ALERT_SEC
+        if alert:
+            rec["alert_at"] = now
+    if alert:
+        send(owner, "⚠️ Bot chưa là quản trị viên của nhóm nhận tin, nên Telegram không báo cho bot khi Boss thả ❤ / 👎. "
+                    "Boss đặt bot làm quản trị viên nhóm (có thể tắt hết các quyền) thì bot mới ghi nhận được để học.",
+             silent=True)
+    save_state()
+    return ok
 
 
 def store_item(it, cid=None, tags=None):
@@ -6774,7 +6837,7 @@ def store_item(it, cid=None, tags=None):
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
-        for kept in ("ev", "fb", "mid"):      # nhãn gộp sự kiện, biểu tượng Boss đã thả, mã tin nhắn Telegram
+        for kept in ("ev", "fb", "fb_at", "mid"):      # nhãn gộp sự kiện, biểu tượng Boss đã thả, mã tin nhắn Telegram
             if old.get(kept):
                 STATE["items"][it["id"]][kept] = old[kept]
 
@@ -9795,6 +9858,10 @@ def main():
         sys.exit(1)
     providers = ", ".join(configured_ai_providers()) or "không có"
     log.info("Bot @%s đã chạy. AI providers đã cấu hình: %s", me.get("username"), providers)
+    try:
+        check_reaction_access(me)
+    except Exception:
+        log.exception("Không kiểm được quyền quản trị nhóm (thả biểu tượng); bỏ qua.")
     try:
         note_session_start()
     except Exception as e:
