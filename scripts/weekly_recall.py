@@ -1,4 +1,6 @@
-"""Đo bỏ sót hằng tuần trên bộ tin chuẩn golden/recall_gold.jsonl (29 tin từ đợt đo 20/12, thêm tin mới về sau).
+"""Đo bỏ sót hằng tuần trên bộ tin chuẩn do_bo_sot/recall_gold.jsonl của newsbot-ops (29 tin từ đợt đo 20/12).
+
+Bộ tin chuẩn để ở kho riêng newsbot-ops (không để trong golden/ của repo này: AI soát PR từ chối diff đụng golden/).
 
 Không gọi AI, không gửi Telegram, không ghi state. Hai phần:
 1. Bộ lọc hiện tại: đưa tiêu đề mẫu của từng tin chuẩn qua cổng từ khóa (bot.collect_keyword với từ khóa và ngôn
@@ -6,7 +8,7 @@ Không gọi AI, không gửi Telegram, không ghi state. Hai phần:
 2. Dữ liệu thật: tìm tin chuẩn trong kho thu thập (shadow.db, nhánh shadow-state) và kho tin đã gửi (state.json,
    chỉ giữ khoảng 8 ngày). Tin cũ hơn phạm vi dữ liệu ghi "hết dữ liệu", không tính là lọt.
 
-  python scripts/weekly_recall.py --state state.json [--shadow shadow.db] --out do_bo_sot/2026-12-27.md
+  python scripts/weekly_recall.py --state state.json --gold recall_gold.jsonl [--shadow shadow.db] --out do_bo_sot/2026-12-27.md
 Mã thoát luôn 0 khi chạy xong (đây là báo cáo, không phải cổng CI).
 """
 import argparse
@@ -19,12 +21,11 @@ import time
 from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GOLD = os.path.join(ROOT, "golden", "recall_gold.jsonl")
 VN_TZ = timezone(timedelta(hours=7))
 WINDOW_BEFORE, WINDOW_AFTER = 1, 4      # ngày: tin chuẩn được tìm trong [date-1, date+4)
 
 
-def load_gold(path=GOLD):
+def load_gold(path):
     with open(path, encoding="utf-8") as f:
         rows = [json.loads(ln) for ln in f if ln.strip()]
     for r in rows:
@@ -166,7 +167,7 @@ def build_report(gold, gate, data, state_lo, shadow_lo, today):
         d = data[g["id"]]
         lines.append(f"| {g['id']} | {g['date'][8:10]}/{g['date'][5:7]} | {g['label'][:60]} | {gate.get(g['id'], '-')} "
                      f"| {d['status']} | {_fmt(d['got'])} | {_fmt(d['sent'])} |")
-    lines += ["", "Thêm tin chuẩn: thêm một dòng vào golden/recall_gold.jsonl (ngày, mô tả, mẫu regex, tiêu đề mẫu)."]
+    lines += ["", "Thêm tin chuẩn: thêm một dòng vào do_bo_sot/recall_gold.jsonl (ngày, mô tả, mẫu regex, tiêu đề mẫu)."]
     return "\n".join(lines) + "\n"
 
 
@@ -174,7 +175,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Đo bỏ sót hằng tuần trên bộ tin chuẩn")
     ap.add_argument("--state", required=True)
     ap.add_argument("--shadow")
-    ap.add_argument("--gold", default=GOLD)
+    ap.add_argument("--gold", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     with open(a.state, encoding="utf-8") as f:

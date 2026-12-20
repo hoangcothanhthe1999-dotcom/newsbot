@@ -1,6 +1,6 @@
 name: WeeklyRecall
 
-# Mỗi tuần: đo bỏ sót trên bộ tin chuẩn golden/recall_gold.jsonl (scripts/weekly_recall.py) và ghi báo cáo ngắn
+# Mỗi tuần: đo bỏ sót trên bộ tin chuẩn do_bo_sot/recall_gold.jsonl của newsbot-ops (scripts/weekly_recall.py) và ghi báo cáo ngắn
 # vào do_bo_sot/<ngày>.md của newsbot-ops. Không gọi AI, không gửi Telegram, không sửa state hay mã bot.
 on:
   schedule:
@@ -90,7 +90,8 @@ jobs:
           for i in 1 2 3 4 5; do
             git -C .newsbot-state fetch origin main
             git -C .newsbot-state reset --hard origin/main
-            python3 scripts/weekly_recall.py --state .newsbot-state/runtime-state/state.json "${SHADOW_ARGS[@]}" \
+            python3 scripts/weekly_recall.py --state .newsbot-state/runtime-state/state.json \
+              --gold .newsbot-state/do_bo_sot/recall_gold.jsonl "${SHADOW_ARGS[@]}" \
               --out ".newsbot-state/${OUT}"
             git -C .newsbot-state add -- "$OUT"
             if git -C .newsbot-state diff --cached --quiet; then

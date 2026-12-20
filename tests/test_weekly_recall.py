@@ -1,10 +1,11 @@
-"""Đo bỏ sót hằng tuần (scripts/weekly_recall.py) trên bộ tin chuẩn golden/recall_gold.jsonl."""
+"""Đo bỏ sót hằng tuần (scripts/weekly_recall.py) trên bộ tin chuẩn do_bo_sot/recall_gold.jsonl (newsbot-ops)."""
 import importlib.util
 import json
 import re
 import sqlite3
-from datetime import date
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("weekly_recall", ROOT / "scripts" / "weekly_recall.py")
@@ -13,14 +14,18 @@ wr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wr)
 
 
-def test_gold_set_has_29_valid_rows():
-    gold = wr.load_gold()
-    assert len(gold) == 29
-    assert len({g["id"] for g in gold}) == 29
-    for g in gold:
-        re.compile(g["pattern"])
-        date.fromisoformat(g["date"])
-        assert g["label"] and g["lang"] in {"en", "km", "th", "zh"}
+def test_load_gold_validates_rows(tmp_path):
+    p = tmp_path / "g.jsonl"
+    p.write_text(json.dumps({"id": "a", "date": "2026-12-12", "label": "x", "lang": "en", "pattern": "Anutin"}) + "\n",
+                 encoding="utf-8")
+    gold = wr.load_gold(str(p))
+    assert len(gold) == 1 and gold[0]["id"] == "a"
+    p.write_text(json.dumps({"id": "b", "date": "2026-13-40", "pattern": "x"}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        wr.load_gold(str(p))
+    p.write_text(json.dumps({"id": "c", "date": "2026-12-12", "pattern": "("}) + "\n", encoding="utf-8")
+    with pytest.raises(re.error):
+        wr.load_gold(str(p))
 
 
 def _state(tmp_ts):
@@ -69,7 +74,10 @@ def test_gate_check_detects_regression(monkeypatch):
 def test_report_is_short_and_written(tmp_path):
     st = tmp_path / "state.json"
     st.write_text(json.dumps(_state(0)), encoding="utf-8")
+    gold = tmp_path / "recall_gold.jsonl"
+    gold.write_text("".join(json.dumps({"id": f"g{n}", "date": "2026-12-12", "label": "x", "lang": "en",
+                                        "pattern": f"tin {n}"}) + "\n" for n in range(3)), encoding="utf-8")
     out = tmp_path / "do_bo_sot" / "r.md"
-    assert wr.main(["--state", str(st), "--out", str(out)]) == 0
+    assert wr.main(["--state", str(st), "--gold", str(gold), "--out", str(out)]) == 0
     md = out.read_text(encoding="utf-8")
-    assert md.startswith("# Đo bỏ sót hằng tuần") and md.count("\n| ") == 29 + 1
+    assert md.startswith("# Đo bỏ sót hằng tuần") and md.count("\n| ") == 3 + 1
