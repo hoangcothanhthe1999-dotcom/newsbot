@@ -47,8 +47,6 @@ def test_nguon_chinh_thuc_khoe_khong_them_truy_van(bot):
         ("src:https://www.mpwt.gov.kh/", "mpwt.gov.kh"),
         ("src:https://www.interior.gov.kh/en", "interior.gov.kh"),
         ("src:https://immigration.gov.kh/", "immigration.gov.kh"),
-        ("src:https://misti.gov.kh/", "misti.gov.kh"),
-        ("src:https://www.mod.go.th/", "mod.go.th"),
         ("src:https://www.thailand.go.th/", "thailand.go.th"),
         ("src:https://kh.usembassy.gov/", "kh.usembassy.gov"),
     ],

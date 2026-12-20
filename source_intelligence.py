@@ -179,12 +179,6 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
         {"source_id": "tgch:mpwtnews", "method": "telegram_web", "trust": "press", "note": "MPWT news Telegram channel"},
         {"source_id": "gnews:site:mpwt.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
-    "src:https://www.senate.gov.kh/": [
-        {"source_id": "gnews:site:senate.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
-    ],
-    "src:https://misti.gov.kh/": [
-        {"source_id": "gnews:site:misti.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
-    ],
     "src:https://kh.usembassy.gov/": [
         {"source_id": "gnews:site:kh.usembassy.gov", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],

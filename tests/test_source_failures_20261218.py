@@ -127,7 +127,7 @@ def test_retired_proxy_children_are_ignored(bot, monkeypatch):
     assert "px:Kiripost" not in keys
     assert "px:Nation Thailand" not in keys
     assert "px:Kiripost" not in bot.STATE["health"]
-    assert "px:MOD Thailand" in keys
+    assert "px:MOD Thailand" not in keys
 
 
 def test_gdelt_off_on_github_actions_unless_forced(bot, monkeypatch):

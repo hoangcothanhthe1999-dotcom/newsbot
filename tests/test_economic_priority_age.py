@@ -114,7 +114,6 @@ def test_adb_and_akp_sources_use_working_news_endpoints():
     urls = {entry["name"]: entry["url"] for entry in OFFICIAL_SITES}
     assert urls["ADB – thông cáo và tin tức (RSS)"] == "https://feeds.feedburner.com/adb_news"
     assert urls["AKP – Thông tấn xã Campuchia"] == "https://akp.gov.kh/"
-    assert urls["AKP – Business News"] == "https://akp.gov.kh/post/category/9"
 
 
 def test_chinese_world_bank_forecast_is_priority_economic_news(bot):

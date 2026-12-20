@@ -189,8 +189,6 @@ def test_source_intelligence_has_fallbacks_for_always_zero_official_sites():
         "src:https://immigration.gov.kh/": "tgch:GDIOfficial",
         "src:https://mptc.gov.kh/": "tgch:mptcgovkh",
         "src:https://www.mpwt.gov.kh/": "tgch:mpwtnews",
-        "src:https://www.senate.gov.kh/": "gnews:site:senate.gov.kh",
-        "src:https://misti.gov.kh/": "gnews:site:misti.gov.kh",
         "src:https://kh.usembassy.gov/": "gnews:site:kh.usembassy.gov",
     }
     for src_id, first_target in expected.items():
