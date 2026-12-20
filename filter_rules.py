@@ -1089,7 +1089,21 @@ def is_generic_recruitment_warning(it: dict) -> bool:
     return not any(m in text for m in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+_TAG_INDEX_PATH_RE = re.compile(
+    r"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:tag|tags)(?:/[^/?#]*)?/?$",
+    re.IGNORECASE,
+)
+
+
 def is_clear_non_news_noise(it: dict) -> bool:
+    raw_url = str(it.get("real_link") or it.get("link") or "").strip()
+    if raw_url:
+        try:
+            url_path = urlparse(raw_url).path
+        except ValueError:
+            url_path = ""
+        if url_path and _TAG_INDEX_PATH_RE.match(url_path):
+            return True
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
     # xét cả mô tả, nhưng bỏ câu chân trang của báo ("For more Cambodia news, follow Khmer Times")

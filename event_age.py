@@ -81,6 +81,23 @@ _FOLLOWUP_WORDS = re.compile(
     r"|之后|否认|回应|谴责|调查|判决|赔偿",
     re.IGNORECASE)
 
+# Báo cáo số liệu lũy kế/theo kỳ (11 tháng, YTD, quý, tính đến...): ngày kết thúc kỳ báo cáo trong bài
+# không phải ngày diễn ra sự kiện cũ khi bài vừa được đăng mới.
+_CUMULATIVE_PERIOD_RE = re.compile(
+    r"\b(?:[1-9]|1[0-2])\s*months?\b|\bytd\b|\byear-to-date\b|\bas\s+of\b|\bq[1-4]\b|\bh[12]\b|"
+    r"\bfirst\s+(?:half|quarter)\b|"
+    r"\blũy\s*kế\b|\b(?:[1-9]|1[0-2])\s*tháng(?!\s*(?:1[0-2]|[1-9])\b)|\bquý\s*(?:[1-4]|i{1,3}|iv)\b|"
+    r"រយៈពេល\s*(?:[1-9]|1[0-2])\s*ខែ|"
+    r"(?<!ទី)(?<!\d)(?:[1-9]|1[0-2])\s*ខែ(?!\s*(?:" + _alt(_KM_MONTHS) + r"))|"
+    r"前\s*(?:[1-9]|1[0-2])\s*个月|(?:[1-9]|1[0-2])\s*个月|"
+    r"(?:[1-9]|1[0-2])\s*เดือน",
+    re.IGNORECASE)
+
+
+def is_cumulative_period_report(title):
+    """True nếu tiêu đề mô tả báo cáo thống kê lũy kế/theo kỳ (vd 11 tháng, YTD, quý)."""
+    return bool(_CUMULATIVE_PERIOD_RE.search(str(title or "").translate(_DIGITS)))
+
 
 def _year(y):
     if not y:
