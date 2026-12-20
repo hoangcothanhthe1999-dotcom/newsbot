@@ -44,3 +44,13 @@ def test_collect_keyword_passes_priority_items_to_ai(monkeypatch):
     assert [it["id"] for it in out] == ["a", "b"]
     assert ("keyword", "passed", "leader_or_border_priority") in traces
     assert ("keyword", "dropped", "keyword_mismatch") in traces
+
+
+def test_thai_border_army_and_province_items_are_priority():
+    # Spacebar 19/12 và Matichon 10/12: không nhắc chữ "Campuchia"
+    assert fr.is_keyword_gate_priority(_it("ทบ. ตั้ง ‘ฉก.ใหม่’ เสริม RDF ชายแดน - ปรับกำลัง ทภ.2 สถานการณ์ระดับ 1.5"))
+    assert fr.is_keyword_gate_priority(_it("กองกำลังบูรพา เฝ้าระวังเข้ม"))
+    assert fr.is_keyword_gate_priority(_it("ทหารเพิ่มกำลังแนวชายแดน จ.ศรีสะเกษ"))
+    # tên tỉnh đơn lẻ (tin địa phương) không đủ
+    assert not fr.is_keyword_gate_priority(_it("ศรีสะเกษ จัดงานเทศกาลดอกไม้"))
+    assert not fr.is_keyword_gate_priority(_it("ตราด ฝนตกหนัก น้ำท่วมถนน"))

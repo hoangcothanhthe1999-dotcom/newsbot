@@ -1334,12 +1334,26 @@ BORDER_PLACE_MARKERS = (
     "ប្រាសាទព្រះវិហារ", "ប្រាសាទតាមាន់", "ប្រាសាទតាក្របី", "អានសេះ", "ជាំក្សាន្ត", "ព្រំដែនកម្ពុជា-ថៃ",
     "พระวิหาร", "ตาเมือน", "ตาควาย", "หนองจาน", "ช่องจอม", "ช่องบก", "บ้านหาดเล็ก", "อรัญประเทศ",
     "สระแก้ว", "เกาะกูด", "ชายแดนไทย-กัมพูชา", "ชายแดนกัมพูชา",
+    # 20/12 (đo bỏ sót lượt 2): đơn vị quân đội Thái phụ trách biên giới Campuchia; tin Thái hay không nhắc chữ
+    # "Campuchia" (Spacebar 19/12 "ทบ. ตั้ง ฉก.ใหม่ ... ปรับกำลัง ทภ.2", Matichon 10/12 "ทภ.2 เผยชายแดน...").
+    "กองทัพภาคที่ 2", "ทภ.2", "กองกำลังบูรพา", "กองกำลังสุรนารี", "กองกำลังจันทบุรีและตราด",
 )
+# Tỉnh Thái giáp Campuchia: tên tỉnh quá rộng (tin địa phương) nên chỉ tính khi đi kèm chữ "biên giới".
+THAI_BORDER_PROVINCES = ("บุรีรัมย์", "สุรินทร์", "ศรีสะเกษ", "อุบลราชธานี", "จันทบุรี", "ตราด")
+THAI_BORDER_WORDS = ("ชายแดน", "แนวชายแดน")
+
+
+# So khớp sau cùng một chuẩn hóa NFKC với văn bản (NFKC tách "ำ" tiếng Thái thành hai ký tự).
+_BORDER_PLACE_NORM = tuple(_norm_text(m) for m in BORDER_PLACE_MARKERS)
+_THAI_BORDER_PROVINCES_NORM = tuple(_norm_text(m) for m in THAI_BORDER_PROVINCES)
+_THAI_BORDER_WORDS_NORM = tuple(_norm_text(m) for m in THAI_BORDER_WORDS)
 
 
 def is_border_place_item(it: dict) -> bool:
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
-    return any(m.casefold() in text for m in BORDER_PLACE_MARKERS)
+    if any(m in text for m in _BORDER_PLACE_NORM):
+        return True
+    return any(w in text for w in _THAI_BORDER_WORDS_NORM) and any(p in text for p in _THAI_BORDER_PROVINCES_NORM)
 
 
 def is_keyword_gate_priority(it: dict) -> bool:
