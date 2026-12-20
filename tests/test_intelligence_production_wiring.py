@@ -150,7 +150,6 @@ def test_run_cycle_submits_only_approved_items_to_intelligence_observe(monkeypat
     monkeypatch.setattr(bot, "ensure_lang_translations", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "shadow_observe", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "summarize", lambda *_a, **_k: None)
-    monkeypatch.setattr(bot, "deliver", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "deliver_deferred", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "should_defer_to_morning", lambda *_a, **_k: False)
     monkeypatch.setattr(bot, "should_release_morning_queue", lambda *_a, **_k: False)
@@ -164,6 +163,8 @@ def test_run_cycle_submits_only_approved_items_to_intelligence_observe(monkeypat
 
     observed = []
     monkeypatch.setattr(bot, "intelligence_observe", lambda entries: observed.extend(entries))
+    # Ingestion now happens inside deliver(), after translation and final screening.
+    monkeypatch.setattr(bot, "deliver", lambda *_a, **_k: bot.intelligence_observe(_a[3]))
     bot.run_cycle()
     assert [it["id"] for it, _tags in observed] == ["kept1"]
 

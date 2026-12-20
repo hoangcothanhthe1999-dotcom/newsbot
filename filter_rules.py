@@ -1105,7 +1105,9 @@ _DOMESTIC_MURDER_PARTNER_MARKERS = (
 )
 _DOMESTIC_MURDER_EXCEPTIONS = (
     "scam", "fraud", "trafficking", "border", "military", "minister", "senate",
-    "parliament", "sanction", "extradition", "diplomat", "embassy",
+    "parliament", "sanction", "extradition", "diplomat", "embassy", "opposition", "mp",
+    "lawmaker", "activist", "assassination", "soldier", "troops", "general",
+    "นายกรัฐมนตรี", "รัฐมนตรี", "สมาชิกสภา", "ฝ่ายค้าน", "ตำรวจ", "ทหาร", "សមាជិកសភា", "រដ្ឋមន្ត្រី", "នគរបាល", "军方", "部长", "议员",
     "电诈", "诈骗", "ឆបោក", "ជួញដូរ", "ព្រំដែន",
 )
 _CULINARY_PROMO_MARKERS = (
@@ -1131,8 +1133,8 @@ def is_clear_non_news_noise(it: dict) -> bool:
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
     if (
-        any(m in text for m in _DOMESTIC_MURDER_CRIME_MARKERS)
-        and any(p in text for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
+        any(_marker_matches(text, m) for m in _DOMESTIC_MURDER_CRIME_MARKERS)
+        and any(_marker_matches(text, p) for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
         and not any(ex in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
     ):
         return True
@@ -1474,9 +1476,16 @@ def is_third_country_only_news(it: dict) -> bool:
     if it.get("official") or re.search(r"\.(?:gov|go\.th|gov\.[a-z]{2}|gouv\.[a-z]{2}|mil)$", domain):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
-    if not any(m.casefold() in text for m in THIRD_COUNTRY_ONLY_MARKERS):
+    if not any(_marker_matches(text, m) for m in THIRD_COUNTRY_ONLY_MARKERS):
         return False
     return not any(m.casefold() in text for m in THIRD_COUNTRY_KEEP_EXCEPTIONS)
+
+
+def _marker_matches(text: str, marker: str) -> bool:
+    marker = marker.casefold()
+    if marker.isascii() and marker.isalpha():
+        return bool(re.search(r"(?<![a-z])" + re.escape(marker) + r"(?![a-z])", text))
+    return marker in text
 
 
 def is_routine_weather_notice(it: dict) -> bool:

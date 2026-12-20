@@ -59,11 +59,6 @@ def evaluate_early_warnings(
                 (w72,),
             ).fetchall()
         ]
-        rel_count = int(
-            db.conn.execute(
-                "SELECT COUNT(*) FROM event_relation WHERE created_at >= ?", (w72,)
-            ).fetchone()[0]
-        )
         econ_rows = [
             dict(r)
             for r in db.conn.execute(
@@ -86,9 +81,13 @@ def evaluate_early_warnings(
     spike_ratio = len(border_24h) / baseline_daily if border_24h else 0.0
 
     # Detector 2: Coordinated official cadence (distinct official independence groups in 48h)
+    # Official cadence counts only security/border reporting. Routine official
+    # economic releases must not amplify a border alert.
     official_48h = [
         a for a in recent_articles
         if (a.get("published_at") or a["discovered_at"]) >= w48 and a.get("source_type") == "official"
+        and any(k in f"{a['title']} {a['desc_text']}".lower()
+                for k in ("border", "ceasefire", "ព្រំដែន", "ชายแดน", "边境", "biên giới"))
     ]
     official_groups = sorted({str(a["independence_group"]) for a in official_48h})
 
@@ -140,9 +139,10 @@ def evaluate_early_warnings(
         signals.append(f"Phát hiện {len(contradictions)} điểm mâu thuẫn tuyên bố")
         for c in contradictions[:2]:
             evidence_ids.extend([c["claim_a"]["article_id"], c["claim_b"]["article_id"]])
-    if rel_count >= 1 or len(recent_events) >= 3:
+    border_events = [e for e in recent_events if e.get("topic") == "defense_border"]
+    if len(border_events) >= 3:
         score += 1
-        signals.append(f"Hội tụ {len(recent_events)} sự kiện gần đây ({rel_count} liên kết chéo)")
+        signals.append(f"Hội tụ {len(border_events)} sự kiện an ninh/biên giới gần đây")
 
     if signals:
         unique_ev = list(dict.fromkeys(e for e in evidence_ids if e))

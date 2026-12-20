@@ -120,13 +120,18 @@ def test_daily_quota_key_is_skipped_next_run_until_pacific_reset(monkeypatch):
 
     monkeypatch.setattr(bot.requests, "post", post)
     assert bot._gemini_call("p") == "ok"
-    book = bot.STATE["gemini_key_cool"]
-    assert list(book) == [bot._gemini_key_fp("K1-secret")]
+    book = bot.STATE.get("gemini_model_cool", {})
+    assert f'{bot._gemini_key_fp("K1-secret")}:gemini-a' in book
+    assert bot.STATE.get("gemini_key_cool", {}) == {}
     assert "secret" not in json.dumps(book)
     reset = bot._next_gemini_quota_reset()
-    assert abs(book[bot._gemini_key_fp("K1-secret")] - reset) < 5
+    assert abs(book[f'{bot._gemini_key_fp("K1-secret")}:gemini-a'] - reset) < 5
     monkeypatch.setattr(bot, "_gem_key_cool", {})                  # lần chạy mới: bộ nhớ trong RAM trống
-    assert bot._active_gemini_keys() == ["K2-secret"]
+    assert bot._active_gemini_keys() == ["K1-secret", "K2-secret"]
+    bot._tls.gemini_key_fp = bot._gemini_key_fp("K1-secret")
+    assert bot._gemini_model_is_cooled(bot._tls.gemini_key_fp, "gemini-a")
+    bot._tls.gemini_key_fp = bot._gemini_key_fp("K2-secret")
+    assert not bot._gemini_model_is_cooled(bot._tls.gemini_key_fp, "gemini-a")
     assert bot._active_gemini_keys(now=reset + 1) == ["K1-secret", "K2-secret"]
 
 

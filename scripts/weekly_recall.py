@@ -63,8 +63,9 @@ def gate_check(gold, state):
     import bot
     import filter_rules as fr
 
-    bot.STATE.clear()
-    bot.STATE.update(state)
+    # Start from the runtime's initialized schema, then overlay the supplied snapshot.
+    # This keeps required default maps present for later calls in the same process.
+    bot.STATE.update({k: v for k, v in state.items()})
     for key in ("kx", "tr", "kt", "glossary"):
         if not isinstance(bot.STATE.get(key), dict):
             bot.STATE[key] = {}
@@ -86,7 +87,7 @@ def gate_check(gold, state):
             url = g.get("sample_url") or "https://example.invalid/" + g["id"]
             it = {"id": g["id"], "title": title, "desc": g.get("sample_desc") or "", "vn": False, "link": url, "real_link": url,
                   "domain": fr.domain_of(url), "source": g.get("sample_source") or g.get("source") or "",
-                  "lang": g.get("lang") or "", "ts": time.time()}
+                  "lang": g.get("lang") or bot.detect_lang(title), "ts": time.time()}
             if g.get("sample_gnews"):
                 out[g["id"]] = "qua (Google News, không qua cổng từ khóa)"
                 continue
@@ -95,9 +96,13 @@ def gate_check(gold, state):
                 conf = next((c for c in _as_list(state.get("channels"))
                              if isinstance(c, dict) and str(c.get("u", "")).lower() == ch.group(1).lower()), None)
                 it["official"] = bool(conf and conf.get("official"))
-            passed = any(bot.collect_keyword(kw, {"u": [dict(it)]}, time.time(), langs=langs,
+            fetched_one = {"u": [dict(it)]}
+            passed = any(bot.collect_keyword(kw, fetched_one, time.time(), langs=langs,
                                              allow_khmer_outlets=bool(chat.get("khmer_keyword_gate")))
                          for kw in kws)
+            topics = chat.get("topics") or (["campuchia"] if not kws else [])
+            if not passed and "campuchia" in bot.eff_topics({**chat, "topics": topics}):
+                passed = bool(bot.collect_topic("campuchia", fetched_one, time.time(), langs=langs))
             if not passed:
                 out[g["id"]] = "không đo được (kênh Telegram đi đường riêng)" if ch else "chặn: cổng từ khóa"
             elif fr.is_clear_non_news_noise(it):

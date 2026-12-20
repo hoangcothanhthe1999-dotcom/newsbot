@@ -48,7 +48,7 @@ def _copy_item(it: dict[str, Any]) -> dict[str, Any]:
         "id", "title", "desc", "link", "real_link", "domain", "source",
         "source_id", "lang", "official", "ts", "published_at", "published_raw",
         "discovered_at", "time_basis", "period_type", "data_period",
-        "monthly_status", "retrieved_at", "discovery", "gnews",
+        "monthly_status", "retrieved_at", "discovery", "gnews", "title_vi", "summary",
     )
     # Bỏ 'user:pass@' khỏi mọi chuỗi (kể cả lồng nhau) trước khi bản sao rời bot và được ghi xuống đĩa.
     return scrub_userinfo_obj({k: it[k] for k in keys if k in it})

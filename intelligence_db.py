@@ -264,22 +264,26 @@ class IntelligenceDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=5.0)
-        self.conn.row_factory = sqlite3.Row
-        with self._lock:
-            self.conn.executescript(_DDL)
-            # Chỉ ghi phiên bản khi chưa có: không ghi mỗi lần mở (lệnh chỉ đọc) và không dán nhãn mới cho DB cũ.
-            row = self.conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-            if row is None:
-                self.conn.execute(
-                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
-                self.conn.commit()
-            elif str(row["value"]) != str(SCHEMA_VERSION):
-                log.warning(
-                    "IntelligenceDB schema_version=%s khác phiên bản mã %s; chưa có migration, giữ nguyên dữ liệu",
-                    row["value"], SCHEMA_VERSION,
-                )
+        try:
+            self.conn.row_factory = sqlite3.Row
+            with self._lock:
+                self.conn.executescript(_DDL)
+                # Chỉ ghi phiên bản khi chưa có: không ghi mỗi lần mở (lệnh chỉ đọc) và không dán nhãn mới cho DB cũ.
+                row = self.conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+                if row is None:
+                    self.conn.execute(
+                        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                        (str(SCHEMA_VERSION),),
+                    )
+                    self.conn.commit()
+                elif str(row["value"]) != str(SCHEMA_VERSION):
+                    log.warning(
+                        "IntelligenceDB schema_version=%s khác phiên bản mã %s; chưa có migration, giữ nguyên dữ liệu",
+                        row["value"], SCHEMA_VERSION,
+                    )
+        except BaseException:
+            self.conn.close()
+            raise
 
     def close(self) -> None:
         with self._lock:
@@ -364,6 +368,8 @@ class IntelligenceDB:
         url = str(item.get("real_link") or item.get("link") or "").strip()
         title = str(item.get("title") or "").strip()
         desc = str(item.get("desc") or "").strip()
+        title_vi = str(item.get("title_vi") or "").strip()
+        summary_vi = str(item.get("summary") or "").strip()
         domain = str(item.get("domain") or "").lower().removeprefix("www.")
         src_name = str(item.get("source") or domain or "unknown").strip()
         src_id = str(item.get("source_id") or (f"src:{domain}" if domain else stable_id("src", src_name)))
@@ -408,7 +414,8 @@ class IntelligenceDB:
                     )
                     self.conn.execute(
                         "INSERT INTO article_fts(article_id, title, desc_text, domain) VALUES (?, ?, ?, ?)",
-                        (art_id, title, desc, domain),
+                        (art_id, " ".join(x for x in (title, title_vi) if x),
+                         " ".join(x for x in (desc, summary_vi) if x), domain),
                     )
                 ev_id = stable_id("evd", art_id, src_id)
                 self.conn.execute(
