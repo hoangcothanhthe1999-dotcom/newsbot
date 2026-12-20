@@ -6654,6 +6654,31 @@ def format_item_batch_groups_marked(entries, limit=3600, night=False, want_summa
     )
 
 
+def _morning_digest_on():
+    """Bản tin sáng gom (20/12). MORNING_DIGEST=0: xả tin đêm theo kiểu cũ (mỗi lô vài tin, có tóm tắt)."""
+    return os.environ.get("MORNING_DIGEST", "1").strip() != "0"
+
+
+MORNING_DIGEST_TOP = 5
+
+
+def _digest_importance(it):
+    """Thứ tự trong bản tin sáng: điểm nóng AI chấm, rồi tin biên giới, nguồn chính thức, kinh tế ưu tiên, mới hơn."""
+    hot = item_info(it).get("hot") or 0
+    try:
+        hot = float(hot)
+    except (TypeError, ValueError):
+        hot = 0.0
+    return (hot, 1 if is_border_news(it) else 0, 1 if item_tier(it) == 1 else 0,
+            1 if is_priority_economic_item(it) else 0, float(it.get("ts") or 0))
+
+
+def format_morning_digest(entries, want_summary=False):
+    return telegram_delivery.render_morning_digest(
+        entries, item_info_fn=item_info, importance_fn=_digest_importance, is_border_fn=is_border_news,
+        tz=VN_TZ, want_summary=want_summary, top_n=MORNING_DIGEST_TOP)
+
+
 def format_item_batch(entries, limit=3600, night=False):
     """Batch items in the common format; prepend a moon to each night item."""
     return [text for text, _group in format_item_batch_groups_marked(entries, limit, night)]
@@ -6661,10 +6686,24 @@ def format_item_batch(entries, limit=3600, night=False):
 
 def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, current_entries=None):
     """Gửi danh sách theo từng lô; chỉ đánh dấu đã gửi các tin của lô Telegram xác nhận. Lô lỗi để phiên sau thử lại
-    (không gửi trùng các lô đã thành công)."""
+    (không gửi trùng các lô đã thành công). Danh sách đêm (night) ra dạng bản tin sáng gom (MORNING_DIGEST),
+    trừ tin 🔴 phát trực tiếp của lãnh đạo vẫn gửi như cũ."""
+    if night and _morning_digest_on():
+        live = [e for e in entries if is_leader_live_item(e[0])]
+        rest = [e for e in entries if not is_leader_live_item(e[0])]
+        if live:
+            _send_batch_groups(to, cid, cs, live, now, night, ok_reason, err_reason, current_entries, False)
+        if rest:
+            _send_batch_groups(to, cid, cs, rest, now, night, "sent_morning_digest", err_reason, current_entries, True)
+        return
+    _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, current_entries, False)
+
+
+def _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, current_entries, digest):
     want_summary = bool(cs.get("summary", True))
-    for _text, original_group in format_item_batch_groups_marked(
-            entries, night=night, want_summary=want_summary):
+    outer = [("", entries)] if digest else format_item_batch_groups_marked(
+        entries, night=night, want_summary=want_summary)
+    for _text, original_group in outer:
         if STOP.is_set():
             break
         group = current_entries(original_group) if current_entries else original_group
@@ -6677,13 +6716,17 @@ def send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, c
             for it, _tags in claimed:
                 if str(it.get("id") or "") not in allowed:
                     release_send_claim(cs, it)
-            chunks = format_item_batch_groups_marked(
-                final_group, night=night, want_summary=want_summary)
+            chunks = (format_morning_digest(final_group, want_summary=want_summary) if digest else
+                      format_item_batch_groups_marked(final_group, night=night, want_summary=want_summary))
         except Exception:
             log.exception("Không thể xác minh hoặc định dạng nhóm tin cho chat %s", cid)
             for it, _tags in claimed:
                 release_send_claim(cs, it)
             continue
+        in_chunks = {str(it.get("id") or "") for _t, ch in chunks for it, _tags in ch}
+        for it, _tags in final_group:
+            if str(it.get("id") or "") not in in_chunks:      # không định dạng được (vd. thiếu bản dịch): trả lại
+                release_send_claim(cs, it)
         for text, chunk in chunks:
             if STOP.is_set():
                 for it, _tags in chunk:
@@ -8995,12 +9038,58 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         return filtered if fresh is not None else []
 
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
+    full_summary = bool(cs.get("summary", True))
+    digest_part = []
+    if _morning_digest_on():
+        # 20/12: tin đêm ra một bản tin gom (mỗi tin một dòng); tin 🔴 phát trực tiếp của lãnh đạo giữ cách gửi cũ.
+        digest_part = [e for e in sendable if not is_leader_live_item(e[0])]
+        sendable = [e for e in sendable if is_leader_live_item(e[0])]
     full_part = [e for e in sendable if str(e[0].get("id") or "") not in compact_ids]
     compact_part = [e for e in sendable if str(e[0].get("id") or "") in compact_ids]
     night_part = [e for e in full_part if is_night_item(e[0])]
     day_part = [e for e in full_part if not is_night_item(e[0])]
-    full_summary = bool(cs.get("summary", True))
     halted = False      # Telegram giới hạn tốc độ (429 vượt trần): không gửi tiếp chat này trong vòng này
+
+    def send_chunk(message, chunk, sent_reason):
+        nonlocal halted
+        if STOP.is_set() or halted:
+            for it, _tags in chunk:
+                release_send_claim(cs, it)
+            return
+        try:
+            result = send(to, message, silent=True)
+        except Exception:
+            log.exception("Lỗi khi gửi hàng đợi buổi sáng cho chat %s", cid)
+            result = None
+        if result:
+            for pos, (it, tags) in enumerate(chunk, 1):
+                complete_send_claim(cs, it, now)
+                with state_lock:
+                    cs["pending"].pop(str(it.get("id") or ""), None)
+                store_item(it, cid, tags)
+                with state_lock:
+                    cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
+                SESSION_STATS["sent"] += 1
+                lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
+                trace("send", "sent", sent_reason, it, chat=str(cid),
+                      tags=sorted(tags), pos=pos, of=len(chunk),
+                      **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
+        else:
+            perm = bool(_is_last_tg_permanent_error())
+            timed_out = _is_last_tg_timeout()
+            rate_limited = _is_last_tg_rate_limited()
+            for it, tags in chunk:
+                if not unclaim_send(cs, it, count_failure=not (perm or timed_out or rate_limited),
+                                    timed_out=timed_out):
+                    with state_lock:
+                        cs["pending"].pop(str(it.get("id") or ""), None)
+                trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
+                      chat=str(cid), tags=sorted(tags))
+            log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
+            if rate_limited:
+                _tg_note_rate_limit(to)
+                halted = True
+
     for part, want_summary, sent_reason in ((night_part, full_summary, "sent_morning_queue"),
                                             (day_part, full_summary, "sent_morning_queue"),
                                             (compact_part, False, "sent_morning_compact")):
@@ -9017,43 +9106,19 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                     release_send_claim(cs, it)
                 continue
             for message, chunk in messages:
-                if STOP.is_set() or halted:
-                    for it, _tags in chunk:
-                        release_send_claim(cs, it)
-                    continue
-                try:
-                    result = send(to, message, silent=True)
-                except Exception:
-                    log.exception("Lỗi khi gửi hàng đợi buổi sáng cho chat %s", cid)
-                    result = None
-                if result:
-                    for pos, (it, tags) in enumerate(chunk, 1):
-                        complete_send_claim(cs, it, now)
-                        with state_lock:
-                            cs["pending"].pop(str(it.get("id") or ""), None)
-                        store_item(it, cid, tags)
-                        with state_lock:
-                            cs.setdefault("translation_pending", {}).pop(str(it.get("id") or ""), None)
-                        SESSION_STATS["sent"] += 1
-                        lat = _LATENCY_TRACKER.record(it, sent_at=time.time())
-                        trace("send", "sent", sent_reason, it, chat=str(cid),
-                              tags=sorted(tags), pos=pos, of=len(chunk),
-                              **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
-                else:
-                    perm = bool(_is_last_tg_permanent_error())
-                    timed_out = _is_last_tg_timeout()
-                    rate_limited = _is_last_tg_rate_limited()
-                    for it, tags in chunk:
-                        if not unclaim_send(cs, it, count_failure=not (perm or timed_out or rate_limited),
-                                            timed_out=timed_out):
-                            with state_lock:
-                                cs["pending"].pop(str(it.get("id") or ""), None)
-                        trace("send", "error", "send_error_timeout" if timed_out else "morning_queue_send_error", it,
-                              chat=str(cid), tags=sorted(tags))
-                    log.warning("Gửi hàng đợi buổi sáng thất bại cho chat %s; giữ các tin chưa gửi để thử lại.", cid)
-                    if rate_limited:
-                        _tg_note_rate_limit(to)
-                        halted = True
+                send_chunk(message, chunk, sent_reason)
+    if digest_part:
+        try:
+            group = current_entries(digest_part)
+            messages = format_morning_digest(group, want_summary=full_summary)
+        except Exception:
+            log.exception("Không dựng được bản tin sáng cho chat %s", cid)
+            for it, _tags in digest_part:
+                release_send_claim(cs, it)
+            messages = []
+        log.info("Bản tin sáng chat %s: %d tin trong %d tin nhắn.", cid, sum(len(c) for _m, c in messages), len(messages))
+        for message, chunk in messages:
+            send_chunk(message, chunk, "sent_morning_digest")
     save_state()
 
 

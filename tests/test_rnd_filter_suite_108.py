@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "rnd_filter_suite_108.jsonl"
 
 
+@pytest.fixture(autouse=True)
+def _legacy_morning_format(monkeypatch):
+    """Các kiểm thử này đo cách xả tin đêm cũ (MORNING_DIGEST=0); bản tin sáng gom: tests/test_morning_digest.py."""
+    monkeypatch.setenv("MORNING_DIGEST", "0")
+
+
 def _load_cases() -> list[dict]:
     return [
         json.loads(line)

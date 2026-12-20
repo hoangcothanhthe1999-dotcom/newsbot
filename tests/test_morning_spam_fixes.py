@@ -1,9 +1,17 @@
 """Kiểm thử hồi quy FAIL -> FIX -> PASS cho sự cố xả tin rác sáng 16/12/2026."""
 from types import SimpleNamespace
 
+import pytest
+
 import bot
 import filter_rules
 import youtube_reader
+
+
+@pytest.fixture(autouse=True)
+def _legacy_morning_format(monkeypatch):
+    """Các kiểm thử này đo cách xả tin đêm cũ (MORNING_DIGEST=0); bản tin sáng gom: tests/test_morning_digest.py."""
+    monkeypatch.setenv("MORNING_DIGEST", "0")
 
 
 def test_youtube_reader_drops_livestreams_and_generic_agency_titles():
