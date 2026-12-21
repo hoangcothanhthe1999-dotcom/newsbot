@@ -592,7 +592,7 @@ def test_external_actions_are_pinned_to_verified_commit_shas():
     assert "google-github-actions/run-gemini-cli@9dbec29a20fab3f35017a40ad0eb798a257d4d51" in workflow
     assert workflow.count("gemini_cli_version: '0.71.1'") == 2
     assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
-    assert "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" in workflow
+    assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in workflow
 
 
 

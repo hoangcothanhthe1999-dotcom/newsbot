@@ -22,7 +22,7 @@ def test_workflows_use_node24_compatible_action_majors_or_verified_pins():
         "actions/checkout": ("actions/checkout@v7", "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"),
         "actions/setup-python": ("actions/setup-python@v7", "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"),
         "actions/upload-artifact": ("actions/upload-artifact@v7", "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"),
-        "actions/download-artifact": ("actions/download-artifact@v7", "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131"),
+        "actions/download-artifact": ("actions/download-artifact@v8", "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"),
     }
     # Kiểm TỪNG dòng "uses:" (trước đây chỉ cần một dòng bất kỳ trong mọi workflow khớp).
     for workflow in WORKFLOWS.glob("*.yml"):
