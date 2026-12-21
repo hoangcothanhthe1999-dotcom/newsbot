@@ -1537,7 +1537,7 @@ def is_thai_outlet(it: dict) -> bool:
 # 21/12 tối, Boss: "quá nhiều tin rác về Thái Lan" -> PR 472 mở cho MỌI tin chính trị Thái (Anutin phát biểu, thượng
 # viện tranh cãi, Thaksin, đảng PP/Pheu Thai…), trong khi bài không nhắc Campuchia thì AI chỉ có thể suy diễn tác động.
 # Siết: tin Thái không neo chỉ tới AI khi là BIẾN ĐỘNG CHÍNH PHỦ LỚN ĐÃ XẢY RA hoặc biện pháp thương mại cấp quốc gia.
-THAI_MAJOR_CHANGE_MARKERS = (
+THAI_GOV_UPHEAVAL_MARKERS = (
     # biến động chính phủ lớn (đã xảy ra hoặc chính thức)
     "no-confidence", "dissolution", "dissolves", "dissolved", "resigns", "resigned", "resignation", "reshuffle",
     "sworn in", "new prime minister", "new pm", "quits coalition", "leaves coalition", "withdraws from coalition",
@@ -1546,6 +1546,8 @@ THAI_MAJOR_CHANGE_MARKERS = (
     "ไม่ไว้วางใจ", "ยุบสภา", "ลาออก", "ปรับ ครม", "ปรับครม", "ถอนตัวรัฐบาล", "ถอนตัวจากรัฐบาล", "ถอนตัวร่วมรัฐบาล",
     "พ้นตำแหน่ง", "พ้นจากตำแหน่ง", "รัฐประหาร", "กฎอัยการศึก", "ภาวะฉุกเฉิน", "นายกฯ คนใหม่", "นายกรัฐมนตรีคนใหม่",
     "เลือกตั้งทั่วไป", "ตั้งรัฐบาล", "โปรดเกล้า",
+)
+THAI_MAJOR_CHANGE_MARKERS = THAI_GOV_UPHEAVAL_MARKERS + (
     # biện pháp thương mại cấp quốc gia
     "tariff", "sanction", "sanctions", "export ban", "import ban", "ภาษีศุลกากร", "คว่ำบาตร", "ห้ามส่งออก", "ห้ามนำเข้า",
 )
@@ -1589,15 +1591,23 @@ _THAI_LINK_VAGUE = (
 )
 
 
-def thai_cambodia_link_ok(link: object) -> bool:
+def is_thai_gov_upheaval(it: dict) -> bool:
+    """Tiêu đề/mô tả nêu biến động chính phủ Thái lớn (bất tín nhiệm, giải tán QH, TTg từ chức, cải tổ nội các…)."""
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
+    return any(_marker_matches(text, m) for m in THAI_GOV_UPHEAVAL_MARKERS)
+
+
+def thai_cambodia_link_ok(link: object, gov_upheaval: bool = False) -> bool:
     """Lý do AI nêu cho tin nội bộ Thái phải cụ thể và trực tiếp: có đối tượng Campuchia/biên giới, một cơ chế trực
-    tiếp, và không có từ phỏng đoán (lỗi flash-lite 20-21/12, lỗi "ổn định chính phủ" tối 21/12)."""
+    tiếp, và không có từ phỏng đoán (lỗi flash-lite 20-21/12, lỗi "ổn định chính phủ" tối 21/12).
+    gov_upheaval=True (bài nêu biến động chính phủ lớn): tác động tới Campuchia của việc này vốn là dự báo, nên
+    không loại chỉ vì lý do có "có thể"/"nếu" (kiểm toán 21/12, lỗi 2); vẫn phải nêu Campuchia và một cơ chế."""
     text = _norm_text(link)
     if len(text.split()) < 6:
         return False
     if not any(w in text for w in _THAI_LINK_CAMBODIA_WORDS):
         return False
-    if any(re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in _THAI_LINK_VAGUE):
+    if not gov_upheaval and any(re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in _THAI_LINK_VAGUE):
         return False
     return any(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text) for w in _THAI_LINK_MECHANISM_WORDS)
 
