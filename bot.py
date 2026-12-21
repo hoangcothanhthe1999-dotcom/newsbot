@@ -5508,7 +5508,7 @@ def ai_relevant(pairs):
                     if is_fallback or "lite" in str(ai_used.get("model") or "").lower():
                         decision = False
                         rat_text = ("[bỏ: tin nội bộ Thái cần model chấm mạnh, flash-lite/dự phòng không đủ] " + rat_text)[:240]
-                    elif thai_cambodia_link_ok(tac):
+                    elif thai_cambodia_link_ok(tac, gov_upheaval=is_thai_gov_upheaval(it)):
                         rat_text = ("Tác động CPC: " + tac + " | " + rat_text)[:240]
                     else:
                         decision = False
@@ -8467,6 +8467,20 @@ _SUMMARY_DAY_MONTH_RE = re.compile(r"(?<!\w)ngày\s+(\d{1,2})/(\d{1,2})(?![/\d])
 _SUMMARY_YEAR_RE = re.compile(r"(?<!\w)năm\s+(20\d{2})(?!\d)", re.IGNORECASE)
 
 
+def _nearest_year_date(d, m, today):
+    """"ngày d/m" không ghi năm: lấy năm gần hôm nay nhất. Cuối tháng 12 thì "ngày 1/1" là năm sau (kiểm toán 21/12:
+    "luật có hiệu lực từ ngày 1/1" bị coi là tin cũ); quá 60 ngày tới trong tương lai thì là năm trước như cũ."""
+    day = datetime(today.year, m, d, tzinfo=VN_TZ).date()
+    if (day - today).days > 60:
+        return datetime(today.year - 1, m, d, tzinfo=VN_TZ).date()
+    if (today - day).days > 300:
+        try:
+            return datetime(today.year + 1, m, d, tzinfo=VN_TZ).date()
+        except ValueError:      # 29/2 năm sau không có
+            return day
+    return day
+
+
 def _undated_content_is_old(it, now):
     """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI mốc nêu trong tóm tắt đều cũ: ngày đủ hoặc
     "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên)."""
@@ -8482,9 +8496,7 @@ def _undated_content_is_old(it, now):
             continue
     for d, m in _SUMMARY_DAY_MONTH_RE.findall(text):
         try:
-            day = datetime(today.year, int(m), int(d), tzinfo=VN_TZ).date()
-            if (day - today).days > 60:      # còn xa trong tương lai => là năm trước
-                day = day.replace(year=today.year - 1)
+            day = _nearest_year_date(int(d), int(m), today)
         except ValueError:
             continue
         dates.append(day)
