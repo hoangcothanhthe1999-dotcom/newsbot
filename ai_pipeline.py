@@ -364,6 +364,8 @@ def build_final_dedupe_prompt(blocks: str) -> str:
         "\n\nVới từng TIN, chỉ xét các tin C ghi ngay dưới nó. dup=true khi có một tin C đưa CÙNG MỘT sự kiện cụ thể "
         "(cùng việc, cùng bên, cùng lần diễn ra) và TIN mới không thêm diễn biến đáng kể, dù khác báo, khác cách đặt tiêu đề, "
         "hoặc chỉ thêm chi tiết nhỏ.\n"
+        "Vẫn là dup=true: nhiều báo/nhiều kênh đưa cùng một cuộc tiếp hay chuyến thị sát (cùng người, cùng ngày); cùng một bộ "
+        "số liệu hoặc cùng một thông cáo, tuyên bố; bài viết lại, dịch lại từ tin đã đưa.\n"
         "dup=false khi: có quyết định, thỏa thuận, phát biểu chính sách, số liệu hoặc kỳ báo cáo mới; thương vong hay chuyển quân mới; "
         "phản ứng chính thức của bên khác; hoạt động khác trong cùng hội nghị/chuyến thăm; hoặc chỉ cùng chủ đề. "
         "Phân vân thì dup=false.\n"
@@ -378,7 +380,8 @@ def build_event_shadow_prompt(blocks: str) -> str:
         + blocks +
         "\n\nVới từng TIN, chỉ xét các tin C ghi ngay dưới nó và chọn một nhãn v:\n"
         "- same: cùng một sự kiện cụ thể với một tin C (cùng việc, cùng bên, cùng lần diễn ra) và không có thông tin mới đáng kể.\n"
-        "- update: cùng sự kiện với một tin C nhưng có quyết định, số liệu, thương vong, phản ứng chính thức hoặc diễn biến mới.\n"
+        "- update: cùng sự kiện với một tin C nhưng có quyết định, số liệu, thương vong, phản ứng chính thức hoặc diễn biến mới "
+        "CHƯA CÓ trong tin C. Khác báo, khác cách diễn đạt mà cùng số liệu, cùng thông cáo là same, không phải update.\n"
         "- Nhiều bài thuật lại các ý khác nhau của CÙNG một bài phát biểu hay buổi lễ (cùng người nói, cùng ngày) là same, "
         "trừ khi bài có số liệu hoặc quyết định chưa có trong tin C (khi đó là update).\n"
         "- new: sự kiện khác, kể cả khi cùng chủ đề, cùng nhân vật hay cùng hội nghị. Phân vân thì new.\n"

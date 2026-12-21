@@ -1322,6 +1322,8 @@ THIRD_COUNTRY_ONLY_MARKERS = (
     "เมียนมา", "ยูเครน", "乌克兰", "克里米亚", "缅甸", "加沙", "伊朗",
     "ukraina", "crưm", "dải gaza",
 )
+_MALAYSIA_NAMES = ("malaysia", "ម៉ាឡេស៊ី", "马来西亚", "安华", "anwar")
+_MALAYSIA_DOMESTIC_TOPICS = ("សន្តិសុខសាយប័រ", "dissolve parliament", "dissolution", "解散国会", "giải tán quốc hội")
 THIRD_COUNTRY_KEEP_EXCEPTIONS = (
     "cambodia", "cambodian", "khmer", "kampuchea", "campuchia", "កម្ពុជា", "ខ្មែរ", "กัมพูชา", "เขมร", "柬埔寨", "柬",
     "asean", "អាស៊ាន", "อาเซียน", "东盟", "mekong", "មេគង្គ", "แม่โขง", "湄公",
@@ -1476,7 +1478,10 @@ def is_third_country_only_news(it: dict) -> bool:
     if it.get("official") or re.search(r"\.(?:gov|go\.th|gov\.[a-z]{2}|gouv\.[a-z]{2}|mil)$", domain):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
-    if not any(_marker_matches(text, m) for m in THIRD_COUNTRY_ONLY_MARKERS):
+    title = _norm_text(it.get("title"))
+    # 21/12: Malaysia chỉ chặn việc nội bộ rõ ràng (W23, W57); hợp tác quốc phòng, thăm công ty Malaysia vẫn giữ
+    malaysia_domestic = (any(m in title for m in _MALAYSIA_NAMES) and any(m in title for m in _MALAYSIA_DOMESTIC_TOPICS))
+    if not malaysia_domestic and not any(_marker_matches(text, m) for m in THIRD_COUNTRY_ONLY_MARKERS):
         return False
     return not any(m.casefold() in text for m in THIRD_COUNTRY_KEEP_EXCEPTIONS)
 
@@ -1555,13 +1560,17 @@ def is_thai_domestic_only_news(it: dict) -> bool:
     return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS + THAI_MAJOR_CHANGE_MARKERS)
 
 
+_ASEAN_ONLY_MARKERS = ("asean", "อาเซียน")
+
+
 def thai_item_needs_cambodia_link(it: dict) -> bool:
     """Tin báo Thái mà tiêu đề/mô tả không nhắc Campuchia, biên giới, quân sự, Mekong, ASEAN: AI chỉ được giữ khi
     nêu được cơ chế tác động cụ thể tới Campuchia (xem thai_cambodia_link_ok)."""
     if not is_thai_outlet(it):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
-    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS)
+    # 21/12: chỉ chữ ASEAN chưa đủ làm neo (SCGP đầu tư "tại ASEAN" lọt)
+    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS if m not in _ASEAN_ONLY_MARKERS)
 
 
 # Cơ chế tác động hợp lệ (Boss 21/12): phải TRỰC TIẾP tới Campuchia (biên giới, quân sự, quan hệ song phương, chính
@@ -1633,6 +1642,53 @@ def _marker_matches(text: str, marker: str) -> bool:
     if marker.isascii() and marker.isalpha():
         return bool(re.search(r"(?<![a-z])" + re.escape(marker) + r"(?![a-z])", text))
     return marker in text
+
+
+# 21/12 (Boss duyệt): việc thường ngày lọt AI flash-lite. Chỉ xét tiêu đề, mẫu hẹp.
+ROUTINE_MINOR_TITLE_MARKERS = (
+    "ឡធ្យូង",                                                        # phá lò đốt than
+    "ប្រវត្តិរូបសង្ខេប", "curriculum vitae", "tiểu sử tóm tắt",       # tiểu sử, lý lịch
+    "product registration campaign",                                  # đợt đăng ký sản phẩm
+    "វេជ្ជសាស្ត្របុរាណ", "traditional medicine",                      # y học cổ truyền
+    "សិក្ខាសាលាផ្សព្វផ្សាយ",                                          # hội thảo phổ biến
+    "วิ่งรำลึก", "ร่วมวิ่ง", "charity run", "fun run",                # chạy bộ
+)
+_ROUTINE_MINOR_TITLE_RES = (
+    re.compile(r"ប្រចាំបញ្ជាវេន|trực ban ca"),                        # phân công trực ban
+    re.compile(r"\barrested in\b.{0,40}\bcasino raid\b"),              # đột kích sòng bạc địa phương
+)
+
+
+def is_routine_minor_item(it: dict) -> bool:
+    if is_top_leader_speech(it):
+        return False
+    title = _norm_text(it.get("title"))
+    return (any(m.casefold() in title for m in ROUTINE_MINOR_TITLE_MARKERS)
+            or any(r.search(title) for r in _ROUTINE_MINOR_TITLE_RES))
+
+
+_GENERIC_TITLES = frozenset({
+    "press release", "news release", "press statement", "statement", "announcement", "unofficial translation",
+    "thông cáo báo chí", "thông báo", "សេចក្តីប្រកាសព័ត៌មាន", "សេចក្ដីប្រកាសព័ត៌មាន", "សេចក្តីជូនដំណឹង", "新闻稿",
+})
+_STATEMENT_PREAMBLE_RE = re.compile(r"(?:as follows\s*:|មេត្តាជ្រាបថា\s*៖|ជ្រាបថា\s*៖)\s*", re.IGNORECASE)
+
+
+def is_generic_title(title: object) -> bool:
+    return _norm_text(title).strip(" .:៖។-–—|[]()") in _GENERIC_TITLES
+
+
+def descriptive_title(lines: list) -> str:
+    """Tiêu đề bài Telegram: dòng đầu; dòng đầu chỉ là "Thông cáo báo chí"/"Press Release" thì ghép thêm nội dung
+    (bỏ câu mào đầu "…as follows:") để khâu soát trùng nhìn thấy sự kiện (21/12: W75, W78)."""
+    if not lines:
+        return ""
+    if not is_generic_title(lines[0]):
+        return lines[0][:200]
+    body = " ".join(line for line in lines[1:] if not is_generic_title(line))
+    parts = _STATEMENT_PREAMBLE_RE.split(body, maxsplit=1)
+    body = parts[-1].strip()
+    return f"{lines[0]}: {body}"[:200] if body else lines[0][:200]
 
 
 def is_routine_weather_notice(it: dict) -> bool:
