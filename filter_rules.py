@@ -1135,7 +1135,7 @@ def is_clear_non_news_noise(it: dict) -> bool:
     if (
         any(_marker_matches(text, m) for m in _DOMESTIC_MURDER_CRIME_MARKERS)
         and any(_marker_matches(text, p) for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
-        and not any(ex in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
+        and not any(_norm_text(ex) in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
     ):
         return True
     if (
@@ -1287,7 +1287,7 @@ def is_routine_admin_notice(it: dict) -> bool:
     text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
     if any(m in title for m in ADMIN_NOTICE_TITLE_MARKERS):
         return not any(m in text for m in ADMIN_NOTICE_MONEY_MARKERS) and not any(
-            w.casefold() in text for w in STRONG_CORE_WORDS)
+            _norm_text(w) in text for w in STRONG_CORE_WORDS)
     return (
         any(v in title for v in APPOINTMENT_VERBS)
         and any(r in text for r in APPOINTMENT_DEPT_RANKS)
@@ -1453,7 +1453,7 @@ def is_routine_kh_courtesy_event(it: dict) -> bool:
     if any(m.casefold() in title for m in KH_GIFT_VISIT_MARKERS):
         return True        # chữ "biên giới" không cứu tin tặng quà (Sok Sokhen tặng quà lính biên giới Koh Kong)
     if any(m.casefold() in title for m in KH_FESTIVAL_MARKERS + KH_JOB_PROMO_MARKERS + KH_DRAFT_MEETING_MARKERS):
-        return not any(w.casefold() in text for w in STRONG_CORE_WORDS)
+        return not any(_norm_text(w) in text for w in STRONG_CORE_WORDS)
     if any(m.casefold() in title for m in KH_TENDER_MARKERS):
         return True        # mời thầu/mua sắm phụ tùng (EDC Mitsubishi 48 món)
     if any(m.casefold() in title for m in KH_COMPANY_DELEGATION_MARKERS):
@@ -1638,7 +1638,7 @@ def is_daily_fx_table(it: dict) -> bool:
 
 
 def _marker_matches(text: str, marker: str) -> bool:
-    marker = marker.casefold()
+    marker = _norm_text(marker)  # cùng chuẩn hóa với văn bản: NFKC tách "ำ" thành hai ký tự
     if marker.isascii() and marker.isalpha():
         return bool(re.search(r"(?<![a-z])" + re.escape(marker) + r"(?![a-z])", text))
     return marker in text
@@ -1663,7 +1663,7 @@ def is_routine_minor_item(it: dict) -> bool:
     if is_top_leader_speech(it):
         return False
     title = _norm_text(it.get("title"))
-    return (any(m.casefold() in title for m in ROUTINE_MINOR_TITLE_MARKERS)
+    return (any(_norm_text(m) in title for m in ROUTINE_MINOR_TITLE_MARKERS)
             or any(r.search(title) for r in _ROUTINE_MINOR_TITLE_RES))
 
 
