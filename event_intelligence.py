@@ -458,9 +458,16 @@ class EventIntelligenceEngine:
         title = str(item.get("title") or "").strip()
 
         with self.db._lock:
+            # Chuỗi sự kiện im quá 7 ngày coi như đã đóng: cùng khóa nhưng là đợt mới ("khóa#ngày").
+            base_key = thread_key
             ev_row = self.db.conn.execute(
-                "SELECT * FROM event WHERE thread_key = ?", (thread_key,)
+                "SELECT * FROM event WHERE thread_key = ? OR substr(thread_key, 1, ?) = ? ORDER BY last_updated_at DESC",
+                (base_key, len(base_key) + 1, base_key + "#"),
             ).fetchone()
+            if ev_row is not None and ts_now - float(ev_row["last_updated_at"] or 0) > 7 * 86400.0:
+                ev_row, thread_key = None, f"{base_key}#{int(ts_now // 86400)}"
+            elif ev_row is not None:
+                thread_key = str(ev_row["thread_key"])
             if ev_row is None and sig["concepts"] and sig["actors"]:
                 # Candidate retrieval across languages/sub-topics within a 7-day rolling window
                 named_places = {

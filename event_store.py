@@ -577,9 +577,14 @@ class _CreatedConcurrently(Exception):
 
 # Cột thời gian của API append chung: bắt buộc có múi giờ, lưu dạng UTC "Z". Dòng cũ không bị sửa.
 _UTC_COLUMNS: dict[str, tuple[str, ...]] = {
-    "article": ("ingested_at",),
+    "article": ("published_at", "first_seen_at", "ingested_at"),
+    "event": ("first_seen_at", "created_at"),
+    "event_article": ("created_at",),
     "claim": ("reported_time",),
-    "entity_alias": ("valid_from", "valid_to"),
+    "entity": ("created_at",),
+    "entity_alias": ("valid_from", "valid_to", "recorded_at", "created_at"),
+    "evidence": ("captured_at",),
+    "assessment": ("assessed_at",),
 }
 
 
