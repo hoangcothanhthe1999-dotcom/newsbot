@@ -185,7 +185,8 @@ GEMINI_KEYS_EXTRA_2 = os.environ.get("GEMINI_API_KEYS_EXTRA", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-flash-lite-latest"
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi Gemini hết lượt miễn phí
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
-GROQ_MAX_PROMPT_CHARS = max(1000, int(os.environ.get("GROQ_MAX_PROMPT_CHARS", "9500") or 9500))
+_groq_chars = str(os.environ.get("GROQ_MAX_PROMPT_CHARS", "") or "").strip()
+GROQ_MAX_PROMPT_CHARS = max(1000, int(_groq_chars) if _groq_chars.isdecimal() else 9500)   # sai định dạng: dùng mặc định
 CEREBRAS_KEY = os.environ.get("CEREBRAS_API_KEY", "").strip()   # AI dự phòng miễn phí không cần thẻ (1M token/ngày)
 CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "").strip() or "gpt-oss-120b"
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng kế tiếp (chỉ dùng khi các tầng trước hết lượt)
@@ -1825,9 +1826,10 @@ def fetch_source(home, name="", allow_fallback=True):
     if time.time() < h["skip_until"]:
         cached_items = _feed_cache.get(key, {}).get("items", [])
         stat_src_skip(key, "cooldown_skip")
-        if not cached_items and allow_fallback:
+        stale = time.time() - _feed_cache.get(key, {}).get("at", 0) >= max(RSS_EVERY, 120) - 5
+        if allow_fallback and (not cached_items or stale):   # T6: làm mới dự phòng, không trả mãi một bộ tin
             if time.time() - _fallback_empty_at.get(key, 0) < max(RSS_EVERY, 120) - 5:
-                return []
+                return cached_items
             fb_items = _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
             if not fb_items:
                 _fallback_empty_at[key] = time.time()
@@ -1837,7 +1839,7 @@ def fetch_source(home, name="", allow_fallback=True):
                     if d is not None:
                         d["n"] = max(d["n"], len(fb_items))
                 _feed_cache[key] = {"items": fb_items, "at": time.time()}
-            return fb_items
+            return fb_items or cached_items
         return cached_items
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
@@ -3061,6 +3063,7 @@ def probe_discovery_publishers(fetched, now=None):
         with state_lock:
             record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
         return 0
+    known = _sk("src:" + home) in STATE.get("health", {})
     items = fetch_source(home)
     health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
     resolved = STATE.get("resolved", {}).get(_sk(home), {})
@@ -3074,6 +3077,8 @@ def probe_discovery_publishers(fetched, now=None):
     error = _sk(str(health_record.get("err") or resolved.get("error") or "publisher fetch chưa xác minh được"))[:120]
     blocked = "robots.txt" in error.lower()
     with state_lock:
+        if not known:       # trang chỉ dò thử: không để lại mục "nguồn lỗi"
+            STATE.get("health", {}).pop(_sk("src:" + home), None)
         record.update(status="blocked" if blocked else "candidate", error=error,
                       next_probe=max(float(health_record.get("skip_until") or 0), now + (7 if blocked else 6) * 3600))
     log.info("PUBLISHER_DISCOVERY|%s|%s|retry_after=%d", "blocked" if blocked else "deferred", domain,
@@ -3129,6 +3134,7 @@ def follow_digest_sources(entries, now=None):
                 record.update(status="rejected", error="DNS/IP không công khai", next_probe=now + 30 * 86400)
             entry.update(status="rejected", why=_digest_reject_reason("dns"))
             continue
+        known = _sk("src:" + home) in STATE.get("health", {})
         try:
             fetch_source(home)
         except Exception as exc:
@@ -3144,6 +3150,9 @@ def follow_digest_sources(entries, now=None):
             log.info("DIGEST_SOURCE|active|%s|%s", domain, resolved.get("type"))
             continue
         error = _sk(str(health_record.get("err") or resolved.get("error") or "không đọc được tin"))[:120]
+        if not known:
+            with state_lock:
+                STATE.get("health", {}).pop(_sk("src:" + home), None)
         blocked = "robots.txt" in error.lower()
         with state_lock:
             record.update(status="blocked" if blocked else "rejected", error=error, next_probe=now + 7 * 86400)
@@ -3554,7 +3563,8 @@ def clean_term(term, lang):
     if not term:
         return ""
     if lang in _OTHER_SCRIPTS:
-        if detect_lang(term) != lang:
+        kanji_only = lang == "ja" and all(0x4E00 <= ord(ch) <= 0x9FFF for ch in term if ch.isalnum())
+        if detect_lang(term) != lang and not kanji_only:
             return ""
         for ch in term:
             o = ord(ch)
@@ -3626,8 +3636,13 @@ def keyword_gnews_urls(kw, when="1d", intl=True, langs=()):
         for lang, terms in kw_translations(kw, langs).items():
             if lang in EDITIONS:
                 for q in terms[:2]:
-                    urls.append(gnews_url(q.replace("+", " "), lang, when))
-    return list(dict.fromkeys(urls))
+                    urls.append(news_search_url(q.replace("+", " "), lang, when))
+    urls = list(dict.fromkeys(urls))
+    _keyword_urls_seen[(kw, when)] = set(urls)
+    return urls
+
+
+_keyword_urls_seen = {}   # (từ khóa, when) -> URL đã tạo lần trước: Google có thể chuyển sang Bing giữa lúc tải và lúc gom
 
 
 def _keyword_gnews_urls(kw, when="1d", intl=True):
@@ -3638,30 +3653,30 @@ def _keyword_gnews_urls(kw, when="1d", intl=True):
     x = kw_expansion(kw)
     if x.get("smart"):
         for q in x["gq"]:
-            urls.append(gnews_url(q, "vi", when))
+            urls.append(news_search_url(q, "vi", when))
             if when == "1d":
-                urls.append(gnews_url(q, "vi", "1h"))
+                urls.append(news_search_url(q, "vi", "1h"))
         if intl:
             for q in x["en"]:
-                urls.append(gnews_url(q, "en", when))
+                urls.append(news_search_url(q, "en", when))
                 if when == "1d":
-                    urls.append(gnews_url(q, "en", "1h"))
+                    urls.append(news_search_url(q, "en", "1h"))
             if x.get("lang") in EDITIONS and x.get("lang") not in ("vi", "en"):
                 for q in x.get("native", []):
-                    urls.append(gnews_url(q, x["lang"], when))
+                    urls.append(news_search_url(q, x["lang"], when))
         return urls
     variants = [kw] + x["vi"]
     for v in variants:
         for group in parse_keyword(v):
             q = " ".join(group)
-            urls.append(gnews_url(q, "vi", when))
+            urls.append(news_search_url(q, "vi", when))
             if when == "1d" and v == kw:
-                urls.append(gnews_url(q, "vi", "1h"))
+                urls.append(news_search_url(q, "vi", "1h"))
     if intl:
         for q in kw_english(kw):
-            urls.append(gnews_url(q, "en", when))
+            urls.append(news_search_url(q, "en", when))
             if when == "1d":
-                urls.append(gnews_url(q, "en", "1h"))
+                urls.append(news_search_url(q, "en", "1h"))
     return urls
 
 
@@ -3723,7 +3738,7 @@ def collect_topic(key, fetched, now, max_age=None, intl=True, langs=()):
                 else:
                     trace("collect", "dropped", "topic_filter_mismatch", it, topic=key)
     # truy vấn gốc của chủ đề có thể đi qua Google hoặc Bing (news_search_url): khớp theo (truy vấn, ngôn ngữ) ở cả hai
-    base = {u for q, lang in topic_gnews_queries(t, intl) for u in (gnews_url(q, lang), bing_news_url(q, lang))}
+    base = {u for q, lang in topic_gnews_queries(t, intl) for u in (news_search_url(q, lang), bing_news_url(q, lang))}
     # dùng lại danh sách đã đưa đi tải: Google có thể chuyển sang Bing (hoặc ngược lại) giữa lúc tải và lúc gom
     for u in dict.fromkeys(_topic_gnews_fetched.get((key, intl), []) + topic_gnews(key, intl)):
         for it in fetched.get(u, []):
@@ -3799,9 +3814,10 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allo
     vi_all = ([] if x.get("smart") else [kw]) + x["vi"] + list(x.get("native", []))
     foreign = [t for terms in kw_translations(kw, langs).values() for t in terms]
     anchors = en_anchors(x.get("en", []))
-    gn = set(keyword_gnews_urls(kw, when, True, langs))
+    previous = _keyword_urls_seen.get((kw, when), set())
+    gn = set(keyword_gnews_urls(kw, when, True, langs)) | previous
     for u, items in fetched.items():
-        if "news.google.com" in u:
+        if "news.google.com" in u or u in gn:
             continue
         for it in items:
             text = it["title"] + " " + it["desc"]
@@ -5241,7 +5257,8 @@ def summarize(items):
                     if not entry["title_vi"] and old_title_vi:
                         entry["title_vi"] = old_title_vi     # không xóa bản dịch tiêu đề đã có khi AI tóm tắt để trống
                     _summary_cache[chunk[n - 1][0]["id"]] = entry
-                    ai_pipeline.record_sum_cache(STATE, chunk[n - 1][0]["id"], entry)
+                    with state_lock:
+                        ai_pipeline.record_sum_cache(STATE, chunk[n - 1][0]["id"], entry)
             except Exception as e:
                 log.warning("Không đọc được một dòng JSON từ Gemini: %s", type(e).__name__)
 
@@ -5544,7 +5561,8 @@ def ai_relevant(pairs):
                     _relevance_cache[key] = decision
                     _relevance_cache_provider[key] = provider
                     if not is_fallback:
-                        ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision, audit=audit_row)
+                        with state_lock:
+                            ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision, audit=audit_row)
                 if low_confidence:
                     _relevance_lowconf.add(key)
                 desc_len = len(str(it.get("desc") or "").strip())
@@ -5978,10 +5996,12 @@ def fallback_decision(it):
 def note_dropped(reason, it):
     """Lưu 60 tiêu đề bị loại gần nhất vào state.json để rà soát loại nhầm (không cần mở log Actions)."""
     try:
-        lst = STATE.setdefault("dropped", [])
-        lst.append({"t": int(time.time()), "why": reason, "src": _sk(str(it.get("source", "?")))[:40],
-                    "title": _sk(str(it.get("title", "")))[:140], "link": _sk(str(it.get("link", "")))[:200]})
-        del lst[:-60]
+        row = {"t": int(time.time()), "why": reason, "src": _sk(str(it.get("source", "?")))[:40],
+               "title": _sk(str(it.get("title", "")))[:140], "link": _sk(str(it.get("link", "")))[:200]}
+        with state_lock:
+            lst = STATE.setdefault("dropped", [])
+            lst.append(row)
+            del lst[:-60]
     except Exception:
         pass
 
@@ -6664,7 +6684,7 @@ def split_message(text, limit=3800):
     """Chia tin dài theo dòng (mỗi dòng tự đóng thẻ HTML) để không bao giờ cắt giữa thẻ <i>, <b>, <a>."""
     parts, cur = [], ""
     for line in text.split("\n"):
-        if len(cur) + len(line) + 1 > limit and cur:
+        if len(cur) + len(line) > limit and cur:
             parts.append(cur)
             cur = ""
         if len(line) > limit:
@@ -6685,6 +6705,7 @@ def split_message(text, limit=3800):
         cur += line + "\n"
     if cur.strip():
         parts.append(cur)
+    parts = [p.removesuffix("\n") if len(p) > limit else p for p in parts]
     return parts or [text[:limit]]
 
 
@@ -8870,7 +8891,8 @@ def _event_merge_ids(cid, entries, now):
             continue
         it = next((x for x in ordered if str(x.get("id") or "") == item_id), None) or {}
         src = str(it.get("source") or "").strip()
-        book = root.setdefault("_merged_sources", [])
+        with state_lock:
+            book = root.setdefault("_merged_sources", [])
         if (src and src.casefold() != str(root.get("source") or "").strip().casefold()
                 and not any(str(m.get("source") or "").casefold() == src.casefold() for m in book if isinstance(m, dict))):
             book.append({"source": src, "title": str(it.get("title") or "")[:200], "desc": str(it.get("desc") or "")[:200]})
@@ -8906,7 +8928,7 @@ def _remember_event_update(it, ref_id, now):
         STATE["event_update_of"] = dict(sorted(book.items(), key=lambda kv: kv[1]["at"])[-EVENT_UPDATE_KEEP:])
 
 
-def _event_reply_target(it, to):
+def _event_reply_target(it, to, now=None):
     """(id tin gốc, message_id của tin gốc trong chat `to`) nếu tin là diễn biến mới của một tin đã gửi, để gửi dạng
     trả lời vào tin gốc trên Telegram (Boss thấy cả chuỗi diễn biến). Không biết message_id thì (None, None): gửi như
     thường. Tắt: EVENT_THREAD=0."""
@@ -8921,6 +8943,11 @@ def _event_reply_target(it, to):
         stored = (STATE.get("items") or {}).get(ref) if ref else None
         mids = stored.get("mid") if isinstance(stored, dict) else None
         mid = mids.get(str(to)) if isinstance(mids, dict) else None
+        sent_to = stored.get("to") if isinstance(stored, dict) else None
+        sent_at = max((v for v in sent_to.values() if isinstance(v, (int, float))), default=0) \
+            if isinstance(sent_to, dict) else 0
+    if sent_at and now is not None and now - sent_at > _event_thread_max_age_sec():
+        return None, None
     if not isinstance(mid, int) or isinstance(mid, bool):
         return None, None
     return ref, mid
@@ -9606,7 +9633,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         if STOP.is_set():
             release_send_claim(cs, it)
             break
-        reply_ref, reply_mid = _event_reply_target(it, to)
+        reply_ref, reply_mid = _event_reply_target(it, to, time.time())
         try:
             r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it),
                      **({"reply_to": reply_mid} if reply_mid else {}))
@@ -9807,7 +9834,8 @@ def run_cycle():
             merged_ids = _event_merge_ids(cid, entries, now)
             for it, _tags in entries:
                 if str(it.get("id") or "") in merged_ids:
-                    it["_event_duplicate"] = True
+                    with state_lock:
+                        it["_event_duplicate"] = True
         except Exception as exc:
             log.warning("Gộp sự kiện trước tóm tắt lỗi (%s).", type(exc).__name__)
 

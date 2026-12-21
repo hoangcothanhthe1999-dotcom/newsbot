@@ -46,7 +46,7 @@ Bot Telegram tự động thu thập, lọc nghiệp vụ đa tầng và phân t
 
 ## Chạy 24/7 trên máy chủ riêng (VPS) – khuyên dùng
 
-1. Thuê một **VPS Ubuntu 22.04 hoặc 24.04**, cấu hình 1 CPU / 1 GB RAM là đủ (nên chọn máy chủ đặt tại Việt Nam). Nhà cung cấp sẽ gửi **IP**, tài khoản **root** và **mật khẩu**.
+1. Thuê một **VPS Ubuntu 24.04** (bot cần Python 3.11 trở lên; Ubuntu 22.04 chỉ có 3.10), cấu hình 1 CPU / 1 GB RAM là đủ (nên chọn máy chủ đặt tại Việt Nam). Nhà cung cấp sẽ gửi **IP**, tài khoản **root** và **mật khẩu**.
 2. **Đóng cửa sổ đen** của bot trên máy tính.
 3. Nháy đúp **`DUA_LEN_MAY_CHU.bat`** → nhập IP → nhập mật khẩu máy chủ 2 lần (gõ mật khẩu sẽ không hiện chữ, cứ gõ rồi Enter).
 4. Chờ 2–4 phút đến khi hiện **"HOAN TAT"**. Xong – tắt máy tính thoải mái, bot vẫn chạy và tự khởi động lại nếu lỗi.

@@ -170,7 +170,8 @@ def render_morning_digest(
         if has_pdf_attachment(it):
             mark = "📄 " + mark
         head = f"{rank}. " if rank else "• "
-        text = f'{head}{mark}<a href="{e(link)}">{e(title)}</a> ({e(source)}{when})'
+        shown = f'<a href="{e(link)}">{e(title)}</a>' if re.match(r"https?://[^\s]+$", link) else e(title)   # link hỏng: chỉ chữ
+        text = f'{head}{mark}{shown} ({e(source)}{when})'
         if rank and want_summary:
             summary = str(info.get("summary") or "").strip()
             if summary:

@@ -75,7 +75,7 @@ def test_deliver_passes_reply_to_only_for_updates(monkeypatch):
     import inspect
     src = inspect.getsource(bot.deliver)
     assert '**({"reply_to": reply_mid} if reply_mid else {})' in src
-    assert "_event_reply_target(it, to)" in src
+    assert "_event_reply_target(it, to, " in src
 
 
 def test_old_original_is_not_threaded(monkeypatch):
