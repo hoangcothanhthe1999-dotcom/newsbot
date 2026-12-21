@@ -1244,9 +1244,15 @@ _NON_ARTICLE_ASSET_EXTS = (
 )
 
 
+_STYLE_SCRIPT_RE = re.compile(r"<(style|script)\b[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+_CSS_LABEL_RE = re.compile(r"\{[^{}]*:[^{}]*\}|var\(--")
+_CATEGORY_QUERY_RE = re.compile(r"(?:^|&(?:amp;)?)(?:article_)?category_(?:id|title)=", re.IGNORECASE)
+
+
 def _anchor_label(attrs, inner, full_url):
     """Nhãn của link bài. Ưu tiên chữ trong thẻ; trang chỉ có ảnh (vd CDC: ảnh + tiêu đề Khmer) thì lấy
     alt của ảnh, title/aria-label, cuối cùng là slug đường dẫn tin (chỉ khi đường dẫn có dạng /news/…, /post/…)."""
+    inner = _STYLE_SCRIPT_RE.sub(" ", inner or "")   # 21/12: SSCA (Mantine) nhét <style> trong thẻ a => tiêu đề là mã CSS
     best = strip_html(inner)
     broken_attr = re.match(r'^[^<>"\n]{1,60}">\s*(.+)$', best)
     if broken_attr:
@@ -1309,10 +1315,15 @@ def _page_links(text, base_url):
             continue
         if _NON_ARTICLE_PATH_RE.search(full) or _NON_ARTICLE_LABEL_RE.match(clean_label):
             continue
+        if _CSS_LABEL_RE.search(clean_label):
+            continue   # nhãn còn mã CSS: không phải tiêu đề bài
         try:
-            parsed_path = urlparse(full).path
+            parsed = urlparse(full)
+            parsed_path = parsed.path
         except ValueError:
             continue
+        if _CATEGORY_QUERY_RE.search(parsed.query or ""):
+            continue   # trang danh mục (?article_category_id=…), không phải bài
         if parsed_path.lower().endswith(_NON_ARTICLE_ASSET_EXTS):
             continue
         if re.search(r"/(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])(?:/(?:0?[1-9]|[12]\d|3[01]))?/?$", parsed_path):
