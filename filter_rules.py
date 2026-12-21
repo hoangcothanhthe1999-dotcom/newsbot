@@ -1528,31 +1528,31 @@ def is_thai_outlet(it: dict) -> bool:
 
 
 # 21/12 chiều, Boss: "tình hình nội bộ Thái cũng quan trọng, vì Thái với Campuchia đang tranh chấp; để AI suy nghĩ
-# thật kỹ xem tin nào ảnh hưởng Campuchia thì cho qua". Tin chính trị, chính phủ, an ninh, thương mại cấp quốc gia
-# của Thái nay được gửi cho AI; AI phải nêu rõ cơ chế tác động tới Campuchia (trường "tac"), không nêu được thì loại.
-# Tin đời sống, thể thao, giải trí, hình sự địa phương, thời tiết của Thái vẫn bỏ trước AI (đỡ tốn lượt chấm).
-THAI_NATIONAL_AFFAIRS_MARKERS = (
-    # lãnh đạo, chính phủ, quốc hội, đảng, bầu cử
-    "prime minister", "deputy pm", "pm anutin", "anutin", "thaksin", "paetongtarn", "cabinet", "parliament",
-    "senate", "senator", "minister", "coalition", "opposition", "no-confidence", "censure", "election", "house dissolution",
-    "pheu thai", "bhumjaithai", "people's party", "klatham", "kla tham", "nationalist", "nationalism", "constitution",
-    "constitutional court", "sovereignty",
-    "นายกฯ", "นายกรัฐมนตรี", "รองนายก", "อนุทิน", "ทักษิณ", "แพทองธาร", "ครม.", "คณะรัฐมนตรี",
-    "รัฐบาล", "รัฐมนตรี", "รมว.", "รมต.", "สภาผู้แทน", "ส.ส.", "ส.ว.", "วุฒิสภา", "ฝ่ายค้าน", "พรรค", "เลือกตั้ง",
-    "ยุบสภา", "ไม่ไว้วางใจ", "รัฐธรรมนูญ", "ชาตินิยม", "อธิปไตย", "ความมั่นคง", "สมช.",
-    # thương mại, kinh tế đối ngoại cấp quốc gia
-    "tariff", "export", "exports", "border trade", "trade policy", "sanction", "sanctions",
-    "ส่งออก", "การค้าชายแดน", "ภาษีศุลกากร", "คว่ำบาตร",
+# thật kỹ xem tin nào ảnh hưởng Campuchia thì cho qua". Tin Thái có neo Campuchia/biên giới/quân sự đi qua AI như cũ.
+# 21/12 tối, Boss: "quá nhiều tin rác về Thái Lan" -> PR 472 mở cho MỌI tin chính trị Thái (Anutin phát biểu, thượng
+# viện tranh cãi, Thaksin, đảng PP/Pheu Thai…), trong khi bài không nhắc Campuchia thì AI chỉ có thể suy diễn tác động.
+# Siết: tin Thái không neo chỉ tới AI khi là BIẾN ĐỘNG CHÍNH PHỦ LỚN ĐÃ XẢY RA hoặc biện pháp thương mại cấp quốc gia.
+THAI_MAJOR_CHANGE_MARKERS = (
+    # biến động chính phủ lớn (đã xảy ra hoặc chính thức)
+    "no-confidence", "dissolution", "dissolves", "dissolved", "resigns", "resigned", "resignation", "reshuffle",
+    "sworn in", "new prime minister", "new pm", "quits coalition", "leaves coalition", "withdraws from coalition",
+    "coalition collapse", "ousted", "removed from office", "coup", "martial law", "state of emergency",
+    "general election", "election date",
+    "ไม่ไว้วางใจ", "ยุบสภา", "ลาออก", "ปรับ ครม", "ปรับครม", "ถอนตัวรัฐบาล", "ถอนตัวจากรัฐบาล", "ถอนตัวร่วมรัฐบาล",
+    "พ้นตำแหน่ง", "พ้นจากตำแหน่ง", "รัฐประหาร", "กฎอัยการศึก", "ภาวะฉุกเฉิน", "นายกฯ คนใหม่", "นายกรัฐมนตรีคนใหม่",
+    "เลือกตั้งทั่วไป", "ตั้งรัฐบาล", "โปรดเกล้า",
+    # biện pháp thương mại cấp quốc gia
+    "tariff", "sanction", "sanctions", "export ban", "import ban", "ภาษีศุลกากร", "คว่ำบาตร", "ห้ามส่งออก", "ห้ามนำเข้า",
 )
 
 
 def is_thai_domestic_only_news(it: dict) -> bool:
     """Báo Thái đưa tin nội bộ Thái KHÔNG đáng gửi AI: tiêu đề và mô tả không nhắc Campuchia, biên giới, quân sự,
-    Mekong, ASEAN, và cũng không phải tin chính trị/chính phủ/an ninh/thương mại cấp quốc gia (tin đó để AI cân nhắc)."""
+    Mekong, ASEAN, và cũng không phải biến động chính phủ lớn/biện pháp thương mại quốc gia (tin đó để AI cân nhắc)."""
     if not is_thai_outlet(it):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
-    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS + THAI_NATIONAL_AFFAIRS_MARKERS)
+    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS + THAI_MAJOR_CHANGE_MARKERS)
 
 
 def thai_item_needs_cambodia_link(it: dict) -> bool:
@@ -1564,32 +1564,33 @@ def thai_item_needs_cambodia_link(it: dict) -> bool:
     return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS)
 
 
-# Cơ chế tác động hợp lệ (Boss 21/12): ổn định chính phủ/đổi lãnh đạo ảnh hưởng chính sách biên giới, đổi chỉ huy quân
-# đội, chính trị dân tộc chủ nghĩa, biện pháp biên giới/thương mại/an ninh, lập trường bộ trưởng về Campuchia.
+# Cơ chế tác động hợp lệ (Boss 21/12): phải TRỰC TIẾP tới Campuchia (biên giới, quân sự, quan hệ song phương, chính
+# sách với Campuchia) hoặc nêu biến động chính phủ lớn đã xảy ra. Lý do có từ phỏng đoán ("có thể", "nếu", "ổn định"…)
+# là AI tự suy diễn: tối 21/12 các tin Anutin phát biểu, thượng viện tranh cãi đều lọt kiểu "ổn định chính phủ → biên giới".
 _THAI_LINK_CAMBODIA_WORDS = ("campuchia", "biên giới", "khmer", "hun manet", "hun sen", "phnom penh", "cửa khẩu", "đường biên")
 _THAI_LINK_MECHANISM_WORDS = (
-    "chính sách", "lập trường", "đàm phán", "ngừng bắn", "đóng", "mở", "quân", "chỉ huy", "tư lệnh", "an ninh",
-    "thương mại", "xuất khẩu", "thuế", "lao động", "dân tộc chủ nghĩa", "chủ quyền", "tranh chấp", "lãnh đạo",
-    "thủ tướng", "chính phủ", "nội các", "bộ trưởng", "bầu cử", "giải tán", "liên minh", "mou", "mốc", "jbc", "gbc",
+    "đàm phán", "ngừng bắn", "đóng cửa khẩu", "mở cửa khẩu", "quân đội", "quân sự", "chỉ huy", "tư lệnh", "song phương",
+    "chính sách với campuchia", "chính sách biên giới", "lập trường về campuchia", "lập trường biên giới",
+    "thương mại biên giới", "mou", "mốc", "jbc", "gbc", "bất tín nhiệm", "giải tán", "từ chức", "cải tổ", "đảo chính",
+    "rút khỏi liên minh", "rút khỏi chính phủ", "thủ tướng mới", "thuế", "cấm xuất khẩu", "cấm nhập khẩu", "trừng phạt",
 )
-_THAI_LINK_VAGUE = ("gián tiếp", "tiềm ẩn", "ổn định khu vực", "tình hình khu vực", "có thể ảnh hưởng", "ảnh hưởng chung")
+_THAI_LINK_VAGUE = (
+    "gián tiếp", "tiềm ẩn", "tiềm năng", "có thể", "nếu", "ổn định", "tình hình khu vực", "ảnh hưởng chung",
+    "bối cảnh", "nói chung",
+)
 
 
 def thai_cambodia_link_ok(link: object) -> bool:
-    """Lý do AI nêu cho tin nội bộ Thái phải cụ thể: có đối tượng Campuchia/biên giới VÀ một cơ chế tác động,
-    không chỉ là lời chung chung kiểu "gián tiếp ảnh hưởng khu vực" (lỗi flash-lite ngày 20-21/12)."""
+    """Lý do AI nêu cho tin nội bộ Thái phải cụ thể và trực tiếp: có đối tượng Campuchia/biên giới, một cơ chế trực
+    tiếp, và không có từ phỏng đoán (lỗi flash-lite 20-21/12, lỗi "ổn định chính phủ" tối 21/12)."""
     text = _norm_text(link)
     if len(text.split()) < 6:
         return False
     if not any(w in text for w in _THAI_LINK_CAMBODIA_WORDS):
         return False
-    mech = [w for w in _THAI_LINK_MECHANISM_WORDS if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text)]
-    if not mech:
+    if any(re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text) for v in _THAI_LINK_VAGUE):
         return False
-    stripped = text
-    for v in _THAI_LINK_VAGUE:
-        stripped = stripped.replace(v, " ")
-    return len(stripped.split()) >= 6
+    return any(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text) for w in _THAI_LINK_MECHANISM_WORDS)
 
 
 # 21/12 (tìm gốc rác): 99% lượt chấm liên quan do gemini-flash-lite; nó xếp cấp B ("gián tiếp tác động Campuchia")

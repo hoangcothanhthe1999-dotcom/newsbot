@@ -17,7 +17,7 @@ JUNK_2112 = [
     pytest.param({"title": "Campuchia dự kiến chi 300 triệu USD mua xe tăng và UAV", "desc": "ANTD.VN - Chủ tịch Thượng viện Hun Sen cho biết Campuchia đang thúc đẩy kế hoạch phân bổ 300 triệu USD mua sắm xe tăng, UAV, đạn dược và các khí tài quân sự khác nhằm chuẩn bị cho những tình huống cấp ...", "domain": "anninhthudo.vn", "link": "https://www.anninhthudo.vn/campuchia-du-kien-chi-300-trieu-usd-mua-xe-tang-va-uav-post678339.antd", "source": "anninhthudo.vn"}, id='W10'),
 ]
 
-# 21/12 chiều (Boss): tin chính trị nội bộ Thái nay để AI cân nhắc tác động tới Campuchia, không bỏ trước AI.
+# 21/12: tin chính trị nội bộ Thái không phải biến động lớn (xem test_thai_noi_bo_20261221.py).
 THAI_POLITICS_TO_AI = [
     pytest.param({"title": "สิ้นตำนาน &#039;บิ๊กจิ๋ว&#039; พล.อ.ชวลิต ยงใจยุทธ อดีตนายกฯ ถึงแก่อสัญกรรมวัย 95 ปี", "desc": "", "domain": "bangkokbiznews.com", "link": "https://www.bangkokbiznews.com/news/1265498", "source": "Krungthep Turakij"}, id='W22'),
     pytest.param({"title": "เท้ง ขอบคุณปชช. โหวตนิด้าโพลหนุนนั่งนายกฯ-เลือกปชน.ที่ 1 พร้อมทำงานหนักขึ้น ให้ฝันเป็นจริง 21.12.26 | 07:52 น.", "desc": "", "domain": "matichon.co.th", "link": "https://www.matichon.co.th/politics/news_6020835", "source": "Matichon"}, id='W26'),
@@ -42,9 +42,10 @@ def test_junk_2112_dropped_before_ai(item):
         assert bot.pre_decide(WATCH, dict(item)) is False
 
 @pytest.mark.parametrize("item", THAI_POLITICS_TO_AI)
-def test_thai_politics_goes_to_ai_with_link_check(item):
+def test_thai_politics_chatter_dropped_before_ai(item):
+    # 21/12 tối (Boss: quá nhiều rác Thái): cáo phó, thăm dò, đồn đoán đảng không phải biến động lớn -> bỏ trước AI
     it = dict(item)
-    assert bot.pre_decide(CAMBO, it) is not False
+    assert bot.pre_decide(CAMBO, it) is False
     assert fr.thai_item_needs_cambodia_link(it)
 
 
