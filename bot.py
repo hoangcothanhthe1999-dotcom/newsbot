@@ -4865,10 +4865,12 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
             if not models:
                 break
         else:
-            models = [m for m in model_candidates() if m not in tried]
+            models = [m for m in model_candidates() if m not in tried
+                      and not _gemini_model_is_cooled(_tls.gemini_key_fp, m)]   # hết lượt ngày: không gọi lại
         if not models and not _models["discovered"] and time.time() >= _models.get("discover_retry_at", 0.0):
             _models["list"] = discover_models(api_key=api_key)
-            models = [m for m in model_candidates() if m not in tried]
+            models = [m for m in model_candidates() if m not in tried
+                      and not _gemini_model_is_cooled(_tls.gemini_key_fp, m)]
         if not models:
             break
         model = models[0]
@@ -9261,6 +9263,10 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     if not entries:
         save_state()
         return
+    # 21/12 (kiểm toán T2): trần tin tính cho CẢ buổi sáng, không phải cho mỗi lần xả.
+    morning_day = datetime.fromtimestamp(float(now), VN_TZ).strftime("%Y-%m-%d")
+    book = cs.get("morning_cap")
+    morning_sent = int(book.get("sent", 0)) if isinstance(book, dict) and book.get("day") == morning_day else 0
     # Kiểm lại chất lượng trước khi phát: tin vào hàng đợi từ đêm có thể đã lọt khi AI hỏng.
     held = []
     entries, rejected = drop_irrelevant(entries, held)
@@ -9323,27 +9329,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         return
     translated_ids = translate_titles([it for it, _tags in sendable])
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
-    if untranslated:
-        # Chỉ giữ lại tin chưa dịch được (giữ nguyên queued_at gốc); tin đã dịch vẫn được gửi ngay.
-        log.warning("Hàng đợi sáng chat %s: %d/%d tiêu đề chưa dịch; gửi phần đã dịch, giữ phần còn lại để thử lại.",
-                    cid, len(untranslated), len(sendable))
-        for it, tags in untranslated:
-            item_id = str(it.get("id") or "")
-            if item_id:
-                with state_lock:
-                    record = cs.setdefault("pending", {}).setdefault(item_id, {
-                        "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
-                    })
-                    if isinstance(record, dict):
-                        held = record.get("translation_held")
-                        held = held if isinstance(held, int) and not isinstance(held, bool) and held > 0 else 0
-                        record["translation_held"] = held + 1
-            unclaim_send(cs, it, count_failure=False)
-            trace("queue", "held", "morning_queue_untranslated", it, chat=str(cid), tags=sorted(tags))
-        sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
-        if not sendable:
-            save_state()
-            return
+    sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
 
     screened = _pre_send_screen(cid, cs, sendable, now)
     screened_ids = {str(it.get("id") or "") for it, _tags in screened}
@@ -9366,13 +9352,13 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         return filtered if fresh is not None else []
 
     sendable = current_entries(sendable)
-    if not sendable:
-        save_state()
-        return
     # Chỉ giới hạn sau kiểm tra cuối để các tin cũ/trùng/không liên quan
-    # không chiếm chỗ của tin hợp lệ đứng sau trong hàng đợi.
-    if max_send and len(sendable) > max_send:
-        sendable.sort(
+    # không chiếm chỗ của tin hợp lệ đứng sau trong hàng đợi. Tin chưa dịch cũng được xếp hạng chung
+    # và giữ chỗ của nó, để tin kém hơn không lấy mất suất.
+    ranked = sendable + untranslated
+    waiting_ids = {str(it.get("id") or "") for it, _tags in untranslated}
+    if max_send:
+        ranked.sort(
             key=lambda e: (
                 1 if is_border_news(e[0]) else 0,
                 1 if _is_economic_morning_item(e[0], e[1]) else 0,
@@ -9383,8 +9369,8 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
             ),
             reverse=True,
         )
-        dropped_excess = sendable[max_send:]
-        sendable = sendable[:max_send]
+        remaining = max(0, max_send - morning_sent)
+        ranked, dropped_excess = ranked[:remaining], ranked[remaining:]
         for it, tags in dropped_excess:
             release_send_claim(cs, it)
             item_id = str(it.get("id") or "")
@@ -9393,8 +9379,29 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                 if item_id:
                     cs.setdefault("sent", {})[item_id] = now
             trace("send", "dropped", "morning_queue_capped", it, chat=str(cid), tags=sorted(tags))
-        log.info("Hàng đợi sáng chat %s: giữ %d tin quan trọng nhất, bỏ %d tin kém ưu tiên hơn.",
-                 cid, len(sendable), len(dropped_excess))
+        if dropped_excess:
+            log.info("Hàng đợi sáng chat %s: giữ %d tin quan trọng nhất, bỏ %d tin kém ưu tiên hơn.",
+                     cid, len(ranked), len(dropped_excess))
+    sendable = [e for e in ranked if str(e[0].get("id") or "") not in waiting_ids]
+    held_back = [e for e in ranked if str(e[0].get("id") or "") in waiting_ids]
+    if held_back:
+        log.warning("Hàng đợi sáng chat %s: %d tiêu đề chưa dịch; giữ lại để thử lại.", cid, len(held_back))
+        for it, tags in held_back:
+            item_id = str(it.get("id") or "")
+            if item_id:
+                with state_lock:
+                    record = cs.setdefault("pending", {}).setdefault(item_id, {
+                        "item": dict(it), "tags": sorted(set(tags or [])), "queued_at": float(now)
+                    })
+                    if isinstance(record, dict):
+                        count = record.get("translation_held")
+                        count = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+                        record["translation_held"] = count + 1
+            unclaim_send(cs, it, count_failure=False)
+            trace("queue", "held", "morning_queue_untranslated", it, chat=str(cid), tags=sorted(tags))
+    if not sendable:
+        save_state()
+        return
     intelligence_observe(sendable)
     sendable.sort(key=lambda e: e[0].get("ts") or 0)
     full_summary = bool(cs.get("summary", True))
@@ -9421,6 +9428,10 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
             log.exception("Lỗi khi gửi hàng đợi buổi sáng cho chat %s", cid)
             result = None
         if result:
+            nonlocal morning_sent
+            morning_sent += len(chunk)
+            with state_lock:
+                cs["morning_cap"] = {"day": morning_day, "sent": morning_sent}
             for pos, (it, tags) in enumerate(chunk, 1):
                 complete_send_claim(cs, it, now)
                 with state_lock:
