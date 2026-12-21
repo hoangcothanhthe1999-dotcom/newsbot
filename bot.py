@@ -4793,15 +4793,18 @@ def discover_models(api_key=None):
         return []
 
 
-# 19/12 Boss: khâu lọc dùng model cao nhất gọi được, lần lượt hạ bậc: Pro -> Flash -> model thường (flash-lite) -> AI dự phòng.
+# 19/12 Boss: khâu lọc dùng model cao nhất gọi được, lần lượt hạ bậc: Flash -> model thường (flash-lite) -> AI dự phòng.
+# 21/12 Boss duyệt bỏ Pro: log 18–21/12 cho thấy Pro bị từ chối (429) ở mọi khóa ngay lượt đầu mỗi phiên, kể cả ngay
+# sau giờ đặt lại hạn mức -> gói miễn phí không có Pro; muốn dùng lại thì đặt biến RELEVANCE_GEMINI_MODELS.
 RELEVANCE_GEMINI_MODELS = tuple(
-    m.strip() for m in (os.environ.get("RELEVANCE_GEMINI_MODELS", "") or "gemini-pro-latest,gemini-flash-latest").split(",")
+    m.strip() for m in (os.environ.get("RELEVANCE_GEMINI_MODELS", "") or "gemini-flash-latest").split(",")
     if m.strip())
 _pref_model_cool = {}   # (dấu vân tay key hoặc "*", model) -> mốc hết nghỉ; model khác của key vẫn dùng được
 PREF_MODEL_SLOW_COOL_SEC = 1800   # model ưu tiên quá thời gian/quá tải: tạm bỏ qua cho mọi key
 # 19/12 (soát mã): Pro và Flash từng dùng chung trần GEMINI_BUDGET; Pro chờ 40 giây là Flash chỉ còn ~20 giây và dễ
 # quá giờ theo. Mỗi lần gọi model ưu tiên tối đa ngần này giây, và luôn chừa thời gian cho model thường (flash-lite).
-RELEVANCE_TIER_SEC = float(os.environ.get("RELEVANCE_TIER_SEC", "") or 20.0)
+# 21/12: Flash hỏng 37/61 lần vì quá 20 giây (ReadTimeout) -> chờ 35 giây; vẫn chừa RELEVANCE_LITE_RESERVE_SEC cho flash-lite.
+RELEVANCE_TIER_SEC = float(os.environ.get("RELEVANCE_TIER_SEC", "") or 35.0)
 RELEVANCE_LITE_RESERVE_SEC = float(os.environ.get("RELEVANCE_LITE_RESERVE_SEC", "") or 20.0)
 
 
