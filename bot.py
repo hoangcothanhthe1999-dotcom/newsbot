@@ -9095,7 +9095,10 @@ def _dup_title_key(it):
     if len(title) < DUP_TITLE_MIN_CHARS or is_generic_title(title):
         return ""
     source = str(it.get("source") or "").casefold()
-    return hashlib.sha1(f"{source}\n{title}".encode()).hexdigest()[:16]
+    # Kiểm toán 21/12 (lỗi 3): bản tin định kỳ cùng nguồn, cùng tiêu đề nhưng nội dung mới không được coi là bài
+    # đăng lại; có mô tả thì đưa phần đầu mô tả vào khóa, khác nội dung thì vẫn qua AI soát trùng như thường.
+    desc = " ".join(unicodedata.normalize("NFKC", str(it.get("desc") or "")).casefold().split())[:300]
+    return hashlib.sha1(f"{source}\n{title}\n{desc}".encode()).hexdigest()[:16]
 
 
 def _pre_send_screen(cid, cs, entries, now):

@@ -1699,10 +1699,22 @@ _ROUTINE_MINOR_TITLE_RES = (
 )
 
 
+# Kiểm toán 21/12 (lỗi 4): ký kết/văn bản chính sách không phải việc thường ngày, kể cả khi tiêu đề có "traditional
+# medicine" (MoU y học cổ truyền giữa hai chính phủ bị chặn nhầm).
+_ROUTINE_MINOR_POLICY_EXCEPTIONS = (
+    "mou", "memorandum", "agreement", "sign", "signs", "signed", "signing", "law", "policy", "strategy",
+    "អនុស្សរណៈ", "កិច្ចព្រមព្រៀង", "ចុះហត្ថលេខា", "ច្បាប់ស្តីពី", "គោលនយោបាយ", "យុទ្ធសាស្ត្រ",
+    "biên bản ghi nhớ", "thỏa thuận", "hiệp định", "ký kết", "chính sách", "chiến lược",
+    "บันทึกความเข้าใจ", "ลงนาม", "ข้อตกลง", "谅解备忘录", "协议", "签署",
+)
+
+
 def is_routine_minor_item(it: dict) -> bool:
     if is_top_leader_speech(it):
         return False
     title = _norm_text(it.get("title"))
+    if any(_marker_matches(title, m) for m in _ROUTINE_MINOR_POLICY_EXCEPTIONS):
+        return False
     return (any(_norm_text(m) in title for m in ROUTINE_MINOR_TITLE_MARKERS)
             or any(r.search(title) for r in _ROUTINE_MINOR_TITLE_RES))
 
