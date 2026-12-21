@@ -227,8 +227,8 @@ def test_run_cycle_survives_expansion_failure(bot, monkeypatch):
     monkeypatch.setattr(bot, "ensure_expansions", lambda kws: (_ for _ in ()).throw(RuntimeError("boom")))
     reached = []
     monkeypatch.setattr(bot, "chat_urls", lambda c: reached.append(1) or [])
-    monkeypatch.setattr(bot, "fetch_many", lambda urls: (_ for _ in ()).throw(StopIteration))
-    with pytest.raises(StopIteration):
+    monkeypatch.setattr(bot, "fetch_many", lambda urls: (_ for _ in ()).throw(KeyError("stop")))   # 3.11 đổi StopIteration
+    with pytest.raises(KeyError):
         bot.run_cycle()
     assert reached
 

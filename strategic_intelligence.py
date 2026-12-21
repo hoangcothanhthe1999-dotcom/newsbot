@@ -264,8 +264,10 @@ def detect_contradictions(
             """
             SELECT c.*, a.title AS article_title, a.canonical_url
             FROM claim c JOIN article a ON a.article_id = c.article_id
+            WHERE (? IS NULL OR c.reported_at >= ?)
             ORDER BY c.reported_at ASC
-            """
+            """,
+            (since, since),
         ).fetchall()
     items = [
         dict(r) for r in rows

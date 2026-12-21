@@ -70,7 +70,7 @@ jobs:
             git -C .newsbot-state fetch origin main
             git -C .newsbot-state reset --hard origin/main
             python3 scripts/feedback_rules.py --state .newsbot-state/runtime-state/state.json \
-              --history .newsbot-state/phan_hoi/feedback.jsonl --out ".newsbot-state/${OUT}" | tee -a "$GITHUB_STEP_SUMMARY"
+              --history .newsbot-state/phan_hoi/feedback.jsonl --out ".newsbot-state/${OUT}"   # không in tiêu đề ❤/👎 ra step summary của repo công khai
             git -C .newsbot-state add -- phan_hoi/feedback.jsonl "$OUT"
             if git -C .newsbot-state diff --cached --quiet; then
               echo "Không có gì mới."
@@ -78,7 +78,7 @@ jobs:
             fi
             git -C .newsbot-state commit -m "đề xuất luật lọc từ ❤/👎 ${DAY} [skip ci]"
             if git -C .newsbot-state push origin HEAD:main; then
-              cat ".newsbot-state/${OUT}" >> "$GITHUB_STEP_SUMMARY"
+              echo "Đã ghi ${OUT} vào kho riêng tư." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "::warning::Push thất bại lần $i, thử lại."
