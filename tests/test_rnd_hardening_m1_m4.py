@@ -102,11 +102,11 @@ def test_m1_prompt_version_bump_and_lowconf_not_persisted(bot_mod, monkeypatch):
     monkeypatch.setattr(bot_mod, "GEMINI_KEY", "test-key")
     it = {
         "id": "m1_lowconf",
-        "title": "Thailand provincial delegation holds general goodwill meeting",
+        "title": "Myanmar provincial delegation holds general goodwill meeting",
         "desc": "General remarks without concrete measures.",
-        "source": "Matichon",
-        "domain": "matichon.co.th",
-        "link": "https://matichon.co.th/1",
+        "source": "Irrawaddy",
+        "domain": "irrawaddy.com",
+        "link": "https://irrawaddy.com/1",
     }
     captured = {}
 

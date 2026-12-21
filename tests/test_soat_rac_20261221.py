@@ -10,14 +10,18 @@ CAMBO = bot.CAMBO_TAG
 WATCH = "👁 Phát biểu của Thủ tướng Hun Manet"
 
 JUNK_2112 = [
-    pytest.param({"title": "สิ้นตำนาน &#039;บิ๊กจิ๋ว&#039; พล.อ.ชวลิต ยงใจยุทธ อดีตนายกฯ ถึงแก่อสัญกรรมวัย 95 ปี", "desc": "", "domain": "bangkokbiznews.com", "link": "https://www.bangkokbiznews.com/news/1265498", "source": "Krungthep Turakij"}, id='W22'),
     pytest.param({"title": "THAILAND DEPLOYS AI CAMERAS TO TACKLE NORTHERN HAZE", "desc": "The government is preparing to tackle forest fires and PM2.5 pollution in upper northern Thailand ahead of the expected peak in February 2027, using newly developed Thai thermal imaging technology supported by AI and satellite data.", "domain": "youtube.com", "link": "https://www.youtube.com/watch?v=wepw9Sv96dg", "source": "NBT World"}, id='W24'),
-    pytest.param({"title": "เท้ง ขอบคุณปชช. โหวตนิด้าโพลหนุนนั่งนายกฯ-เลือกปชน.ที่ 1 พร้อมทำงานหนักขึ้น ให้ฝันเป็นจริง 21.12.26 | 07:52 น.", "desc": "", "domain": "matichon.co.th", "link": "https://www.matichon.co.th/politics/news_6020835", "source": "Matichon"}, id='W26'),
-    pytest.param({"title": "About politics: PP risks losing Pheu Thai; Klatham waits for deal", "desc": "", "domain": "bangkokpost.com", "link": "https://www.bangkokpost.com/thailand/politics/3376105/about-politics-pp-risks-losing-pheu-thai-klatham-waits-for-deal", "source": "Bangkok Post"}, id='W35'),
     pytest.param({"title": "บุกรวบหนุ่มอินเดีย 2 แก๊งคอลเซ็นเตอร์ หนีหมายจับสหรัฐฯ ซุกโรงแรมพัทยา 21.12.26 | 09:35 น.", "desc": "", "domain": "matichon.co.th", "link": "https://www.matichon.co.th/local/news_6020883", "source": "Matichon"}, id='W45'),
     pytest.param({"title": "(คลิป)เปิดร่างเขตคุมมลพิษข้ามแดนลุ่มน้ำเชียงใหม่-เชียงราย ก่อนนัดรับฟังความเห็นพรุ่งนี้(22 ธ.ค.)", "desc": "เชียงใหม่ / เชียงราย - กระทรวงทรัพย์ฯ เตรียมเปิดเวทีพรุ่งนี้(22 ธ.ค.) รับฟังความเห็นก่อนกำหนดเขตควบคุมมลพิษลุ่มน้ำกก-น้ำสาย-น้ำรวก ตั้งแต่แม่อาย เชียงใหม่-เชียงแสน เชียงราย เผยร่างเบื้องต้นขีดเส้น 20 กว่าตำบล 8 อำเภอ เป็นพื้นที่เส", "domain": "mgronline.com", "link": "https://mgronline.com/local/detail/9690000119594", "source": "Manager Online (MGR)"}, id='W46'),
     pytest.param({"title": "Foreign Exchange Rates in Cambodia", "desc": "", "domain": "akp.gov.kh", "link": "https://akp.gov.kh/post/detail/390138", "source": "AKP – Thông tấn xã Campuchia"}, id='W39'),
     pytest.param({"title": "Campuchia dự kiến chi 300 triệu USD mua xe tăng và UAV", "desc": "ANTD.VN - Chủ tịch Thượng viện Hun Sen cho biết Campuchia đang thúc đẩy kế hoạch phân bổ 300 triệu USD mua sắm xe tăng, UAV, đạn dược và các khí tài quân sự khác nhằm chuẩn bị cho những tình huống cấp ...", "domain": "anninhthudo.vn", "link": "https://www.anninhthudo.vn/campuchia-du-kien-chi-300-trieu-usd-mua-xe-tang-va-uav-post678339.antd", "source": "anninhthudo.vn"}, id='W10'),
+]
+
+# 21/12 chiều (Boss): tin chính trị nội bộ Thái nay để AI cân nhắc tác động tới Campuchia, không bỏ trước AI.
+THAI_POLITICS_TO_AI = [
+    pytest.param({"title": "สิ้นตำนาน &#039;บิ๊กจิ๋ว&#039; พล.อ.ชวลิต ยงใจยุทธ อดีตนายกฯ ถึงแก่อสัญกรรมวัย 95 ปี", "desc": "", "domain": "bangkokbiznews.com", "link": "https://www.bangkokbiznews.com/news/1265498", "source": "Krungthep Turakij"}, id='W22'),
+    pytest.param({"title": "เท้ง ขอบคุณปชช. โหวตนิด้าโพลหนุนนั่งนายกฯ-เลือกปชน.ที่ 1 พร้อมทำงานหนักขึ้น ให้ฝันเป็นจริง 21.12.26 | 07:52 น.", "desc": "", "domain": "matichon.co.th", "link": "https://www.matichon.co.th/politics/news_6020835", "source": "Matichon"}, id='W26'),
+    pytest.param({"title": "About politics: PP risks losing Pheu Thai; Klatham waits for deal", "desc": "", "domain": "bangkokpost.com", "link": "https://www.bangkokpost.com/thailand/politics/3376105/about-politics-pp-risks-losing-pheu-thai-klatham-waits-for-deal", "source": "Bangkok Post"}, id='W35'),
 ]
 
 KEEP_2112 = [
@@ -37,6 +41,13 @@ def test_junk_2112_dropped_before_ai(item):
     if item["domain"] in ("akp.gov.kh", "anninhthudo.vn"):
         assert bot.pre_decide(WATCH, dict(item)) is False
 
+@pytest.mark.parametrize("item", THAI_POLITICS_TO_AI)
+def test_thai_politics_goes_to_ai_with_link_check(item):
+    it = dict(item)
+    assert bot.pre_decide(CAMBO, it) is not False
+    assert fr.thai_item_needs_cambodia_link(it)
+
+
 @pytest.mark.parametrize("item", KEEP_2112)
 def test_keep_2112_not_dropped_by_new_rules(item):
     it = dict(item)
@@ -51,11 +62,10 @@ def test_keyword_priority_gate_skips_vietnamese_press():
 
 
 # Gốc rễ (21/12): gemini-flash-lite chấm 99% lượt và xếp cấp B cho tin nước ngoài không nhắc Campuchia.
+# 21/12 chiều: tin báo Thái không xét neo từ khóa nữa mà xét lý do tác động AI nêu (test_thai_noi_bo_20261221.py).
 LEVEL_B_NO_ANCHOR = [
-    {"title": "About politics: PP risks losing Pheu Thai; Klatham waits for deal", "desc": "", "domain": "bangkokpost.com", "source": "Bangkok Post", "link": "https://www.bangkokpost.com/1"},
-    {"title": "DSI freezes bank accounts linked to Gun Jompalang foundation", "desc": "", "domain": "bangkokpost.com", "source": "Bangkok Post", "link": "https://www.bangkokpost.com/2"},
     {"title": "2026: Thailand navigates new political chapter amid economic, security challenges", "desc": "", "domain": "thestar.com.my", "source": "The Star", "link": "https://www.thestar.com.my/1"},
-    {"title": "วิกฤต \"Coins TH\" เมื่อ ‘เกราะใบอนุญาต’ แตกร้าว", "desc": "", "domain": "mgronline.com", "source": "Manager Online (MGR)", "link": "https://mgronline.com/1"},
+    {"title": "Malaysia expands 5G network coverage to rural Sabah", "desc": "", "domain": "thestar.com.my", "source": "The Star", "link": "https://www.thestar.com.my/2"},
 ]
 LEVEL_B_ANCHORED = [
     {"title": "How long can communities cope with the economic impact of Cambodia-Thailand border closure?", "desc": "", "domain": "t.me", "source": "Khmer Times Breaking News", "link": "https://t.me/khmertimesbreakingnews/1"},
