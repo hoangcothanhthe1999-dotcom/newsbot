@@ -73,9 +73,11 @@ def test_fallback_duplicate_rationale_across_distinct_items_is_held_for_review(b
     )
     thai_oncb = _story(
         "item-oncb-rehab",
-        "ONCB Region 1 visits CBTx drug rehab patients in Nonthaburi",
-        domain="www.oncb.go.th",
-        source="ONCB",
+        # 21/12: tin nội bộ Thái (ONCB) nay bị luật is_thai_domestic_only_news loại trước AI; dùng tin Lào
+        # để vẫn kiểm đường AI chép lý do cho 3 tin khác nhau.
+        "Lao drug control office visits CBTx drug rehab patients in Vientiane",
+        domain="kpl.gov.la",
+        source="KPL",
     )
     copied_rationale = "Trade fair between Cambodia and France, national-level economic engagement"
     _mock_fallback_cloudflare(
