@@ -21,7 +21,7 @@ def _isolate(monkeypatch):
     monkeypatch.setitem(bot.STATE, "event_merged", [])
     monkeypatch.setattr(bot, "_summary_cache", {})
     monkeypatch.setattr(bot, "ai_available", lambda: True)
-    for env in ("EVENT_MERGE", "EVENT_MERGE_MAX_CALLS", "EVENT_THREAD"):
+    for env in ("EVENT_MERGE", "EVENT_MERGE_MAX_CALLS", "EVENT_THREAD", "EVENT_THREAD_MAX_HOURS"):
         monkeypatch.delenv(env, raising=False)
 
 
@@ -76,3 +76,18 @@ def test_deliver_passes_reply_to_only_for_updates(monkeypatch):
     src = inspect.getsource(bot.deliver)
     assert '**({"reply_to": reply_mid} if reply_mid else {})' in src
     assert "_event_reply_target(it, to)" in src
+
+
+def test_old_original_is_not_threaded(monkeypatch):
+    # 21/12: cặp update sai đa số cách tin gốc > 24 giờ (cùng chủ đề, khác sự kiện) => không nối
+    bot.STATE["items"]["a"]["to"] = {CID: NOW - 30 * 3600}
+    it, merged = _merge(monkeypatch, [{"i": 1, "v": "update", "of": "C1"}])
+    assert merged == set()
+    assert bot._event_reply_target(it, GROUP) == (None, None)
+
+
+def test_thread_max_age_env(monkeypatch):
+    bot.STATE["items"]["a"]["to"] = {CID: NOW - 30 * 3600}
+    monkeypatch.setenv("EVENT_THREAD_MAX_HOURS", "48")
+    it, _ = _merge(monkeypatch, [{"i": 1, "v": "update", "of": "C1"}])
+    assert bot._event_reply_target(it, GROUP) == ("a", 77)
