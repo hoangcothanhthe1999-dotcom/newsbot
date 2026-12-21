@@ -4,6 +4,7 @@ cross-event analysis, actor position tracking, and contradiction detection.
 from __future__ import annotations
 
 import itertools
+import re
 import time
 from typing import Any
 
@@ -21,7 +22,8 @@ _STANCE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 def detect_stance(text: str) -> str:
     low = str(text or "").lower()
     for stance, markers in _STANCE_RULES:
-        if any(m in low for m in markers):
+        # chữ Latin khớp nguyên từ: "disagrees" không phải "agrees"
+        if any(re.search(rf"(?<![a-z]){re.escape(m)}(?![a-z])", low) if m.isascii() else m in low for m in markers):
             return stance
     return "asserts"
 

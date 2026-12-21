@@ -112,7 +112,7 @@ SEED_ENTITIES: tuple[dict[str, Any], ...] = (
 )
 
 _EXPLICIT_RELATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("leads", re.compile(r"\b(?:leads?|chairs?|heads?|directs?|presides over)\b|លេខាធិការ|ដឹកនាំ|chủ trì|lãnh đạo", re.IGNORECASE)),
+    ("leads", re.compile(r"\b(?:leads?|chairs?|heads?(?!\s+(?:to|for|into|back)\b)|directs?|presides over)\b|លេខាធិការ|ដឹកនាំ|chủ trì|lãnh đạo", re.IGNORECASE)),
     ("appointed_to", re.compile(r"\b(?:appointed|named|promoted)\b|តែងតាំង|bổ nhiệm", re.IGNORECASE)),
     ("issued_document", re.compile(r"\b(?:issued|enacted|promulgated|released)\b.*\b(?:decree|sub-decree|prakas|statement|directive|report)\b|ប្រកាស|អនុក្រឹត្យ|ព្រះរាជក្រឹត្យ|ban hành", re.IGNORECASE)),
     ("financed_or_loaned", re.compile(r"\b(?:approves?|approved|grants?|granted|disburses?|disbursed|finances?|loan|credit)\b|ប្រាក់កម្ចី|ជំនួយឥតសំណង|phê duyệt khoản vay|tài trợ|giải ngân", re.IGNORECASE)),

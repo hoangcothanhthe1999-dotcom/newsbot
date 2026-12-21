@@ -93,7 +93,10 @@ def evaluate_early_warnings(
 
     # Detector 3: Contradictions / Actor stance shifts / Economic drift
     contradictions = strategic_intelligence.detect_contradictions(db, since=w14d, now=ts_now)
-    escalated_events = [e for e in recent_events if e.get("status") in ("escalated", "disputed")]
+    # 21/12 (T10): sự kiện "disputed" đã tính ở mục mâu thuẫn thì không cộng điểm lần nữa.
+    contradicted = {c.get("event_id") for c in contradictions}
+    escalated_events = [e for e in recent_events if e.get("status") == "escalated"
+                        or (e.get("status") == "disputed" and e.get("event_id") not in contradicted)]
 
     econ_shifts = []
     by_econ: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}

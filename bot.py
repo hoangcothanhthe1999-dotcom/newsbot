@@ -2405,7 +2405,7 @@ def fetch_proxy(url):
         need = PX_NEED.get(source)
         desc = strip_html(str(row.get("desc") or row.get("summary") or ""))[:600]
         probe_item = {"title": title, "desc": desc, "source": source, "domain": dom, "link": link}
-        if need and not any(word in title.lower() for word in need) and not has_protected_news_signal(probe_item):
+        if need and not any(word_in(title.lower(), word) for word in need) and not has_protected_news_signal(probe_item):
             trace("collect", "dropped", "proxy_keyword_mismatch", probe_item)
             continue
         item = {"id": hashlib.sha1(link.encode()).hexdigest()[:16], "title": title, "link": link, "desc": desc,
@@ -5685,6 +5685,7 @@ def hard_official(it):
     # Publisher snippets can mention a border issue unrelated to the article.
     # Only the actual headline can authorize the no-AI official-source bypass.
     text = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
+    text = re.sub(r"\bsanctioned\b", " ", text)    # thường nghĩa "phê duyệt": để AI xét
     return any(unicodedata.normalize("NFKC", str(w)).casefold() in text for w in HARD_WORDS)
 
 
@@ -5742,7 +5743,7 @@ def pre_decide(tag, it):
     text = _cambo_text(it)
     has_core = any(w in text for w in CORE_WORDS)
     clean_title = _strip_publisher_suffix(_item_text(it, "title")).lower()
-    if (not has_core and not is_econ_priority and any(w in clean_title for w in JUNK_TITLE_WORDS)
+    if (not has_core and not is_econ_priority and has_junk_title(clean_title)
             and not has_cambo_scope_override(it)
             and not has_protected_red_cross_context(it)):
         return False
@@ -5875,7 +5876,7 @@ def fallback_ok(it):
 
     if economic_intelligence.is_structured_economic_fasttrack(it):
         return True
-    if any(w in title for w in JUNK_TITLE_WORDS) and not has_priority:
+    if has_junk_title(title) and not has_priority:
         return False
     return has_cambodia and has_topic
 
@@ -5888,18 +5889,18 @@ def fallback_strict_ok(it):
     if economic_intelligence.is_structured_economic_fasttrack(it):
         return True
     # Boss-approved exception: substantive Thai military procurement/exercises remain in scope at any distance.
-    thai_actor = any(w in title for w in (
+    thai_actor = any(word_in(title, w) for w in (
         "thai army", "royal thai army", "thai military", "thai armed forces",
         "thai navy", "thai air force", "thailand",
     ))
-    thai_capability = any(w in title for w in (
+    thai_capability = any(word_in(title, w) for w in (
         "weapon", "weapons", "arms", "tank", "artillery", "rocket", "missile", "radar",
         "fighter", "aircraft", "drone", "warship", "submarine", "military exercise",
         "military exercises", "military drill", "military drills", "exercise", "exercises",
         "drill", "drills", "procurement",
         "deployment", "deploys", "deploy",
     ))
-    thai_procurement_context = any(w in title for w in (
+    thai_procurement_context = any(word_in(title, w) for w in (
         "buy", "buys", "purchase", "purchases", "procurement", "acquire", "acquires",
         "receive", "receives", "received", "order", "orders", "ordered", "delivery",
         "commission", "commissioned", "unveil", "unveils", "deploy", "deploys",

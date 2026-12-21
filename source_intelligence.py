@@ -293,7 +293,7 @@ def _infer_priority_tier(domain: str, source_type: str, country: str) -> str:
 def _infer_topics(domain: str, name: str) -> list[str]:
     text = f"{domain} {name}".lower()
     topics: list[str] = []
-    if any(k in text for k in ("nbc", "mef", "nis", "imf", "worldbank", "bot.or.th")):
+    if any(k in text for k in ("nbc", "mef", "imf", "worldbank", "bot.or.th")) or re.search(r"(?<![a-z])nis(?![a-z])", text):
         topics.append("macro_economy")
     if any(k in text for k in ("customs", "moc.", "comtrade")):
         topics.append("trade_customs")

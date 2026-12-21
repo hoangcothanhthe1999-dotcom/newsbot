@@ -1008,8 +1008,8 @@ def has_strategic_env_or_resource_signal(it: dict) -> bool:
         has_positive_marker(text, FOREIGN_ASSISTANCE_MARKERS)
         or has_positive_marker(text, FALLBACK_FINANCE_INSTITUTION_MARKERS)
         or has_positive_marker(text, (
-            "policy", "agreement", "treaty", "project", "investment", "loan", "grant",
-            "strategy", "commission", "ministry", "dam", "canal", "grid", "megawatt", "mw",
+            "policy", "agreement", "treaty", "project", "investment", "loan", re.compile(r"\bgrants?\b"),
+            "strategy", "commission", "ministry", re.compile(r"\bdams?\b"), "canal", "grid", "megawatt", "mw",
             "គោលនយោបាយ", "កិច្ចព្រមព្រៀង", "គម្រោង",
         ))
     )
@@ -1135,7 +1135,7 @@ def is_clear_non_news_noise(it: dict) -> bool:
     if (
         any(_marker_matches(text, m) for m in _DOMESTIC_MURDER_CRIME_MARKERS)
         and any(_marker_matches(text, p) for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
-        and not any(_norm_text(ex) in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
+        and not any((word_in if ex == "mp" else str.__contains__)(text, _norm_text(ex)) for ex in _DOMESTIC_MURDER_EXCEPTIONS)
     ):
         return True
     if (
@@ -1647,10 +1647,40 @@ def is_daily_fx_table(it: dict) -> bool:
     return bool(_FX_TABLE_TITLE_RE.match(unicodedata.normalize("NFKC", str(it.get("title") or "")).casefold()))
 
 
+def word_in(text: str, marker: str) -> bool:
+    """Từ ASCII khớp nguyên từ, nhận cả số nhiều -s/-es với từ từ 4 chữ ("tariff" khớp "tariffs", "rocket" không
+    khớp "skyrocket"); chữ khác khớp chuỗi con."""
+    marker = marker.strip()
+    if not marker.isascii():
+        return marker in text
+    plural = r"(?:s|es)?" if len(marker) >= 4 else ""
+    return bool(re.search(r"(?<![a-z0-9])" + re.escape(marker) + plural + r"(?![a-z0-9])", text))
+
+
+def has_junk_title(title: str) -> bool:
+    """Từ rác theo ranh giới từ (21/12 kiểm toán T9: "concerted" không phải "concert")."""
+    for w in JUNK_TITLE_WORDS:
+        w = w.strip()
+        if not w.isascii():
+            hit = w in title
+        elif w == "weather":          # "weathers the storm" là động từ
+            hit = re.search(r"(?<![a-z])weather(?![a-z])", title) is not None
+        elif w == "marathon":         # "marathon talks": đàm phán kéo dài, không phải chạy bộ
+            hit = re.search(r"(?<![a-z])marathons?(?![a-z])(?!\s+(?:talks?|negotiations?|sessions?|meetings?))", title) is not None
+        elif w == "vaccin":           # gốc từ: vaccine, vaccination
+            hit = re.search(r"(?<![a-z])vaccin", title) is not None
+        else:
+            hit = re.search(r"(?<![a-z])" + re.escape(w) + r"(?:s|es|er|ers)?(?![a-z])", title) is not None
+        if hit:
+            return True
+    return False
+
+
 def _marker_matches(text: str, marker: str) -> bool:
     marker = _norm_text(marker)  # cùng chuẩn hóa với văn bản: NFKC tách "ำ" thành hai ký tự
     if marker.isascii() and marker.isalpha():
-        return bool(re.search(r"(?<![a-z])" + re.escape(marker) + r"(?![a-z])", text))
+        plural = r"(?:s|es)?" if len(marker) >= 4 else ""
+        return bool(re.search(r"(?<![a-z])" + re.escape(marker) + plural + r"(?![a-z])", text))
     return marker in text
 
 
@@ -1834,10 +1864,11 @@ def has_protected_news_signal(it: dict) -> bool:
     )
     has_non_kh = any(re.search(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])", text) for c in _NON_CAMBODIA_COUNTRY_MARKERS)
     has_econ_term = any(w in text for w in (
-        "loan", "grant", "financing", "tariff", "tariffs", "customs", "trade", "export", "import",
+        "loan", "financing", "tariff", "tariffs", "customs", "trade", "export",
         "fdi", "investment", "gdp", "inflation", "public debt", "budget", "ប្រាក់កម្ចី", "ឥណទាន",
         "ពាណិជ្ជកម្ម", "វិនិយោគ", "ការនាំចេញ", "ภาษี", "เงินกู้", "การค้า", "贷款", "关税", "贸易",
     ))
+    has_econ_term = has_econ_term or re.search(r"\b(?:grants?|import(?:s|ed|ers?|ing)?)\b", text) is not None
     has_amount = bool(FALLBACK_FINANCE_AMOUNT_RE.search(text))
     has_intl_substance = has_econ_term or has_amount or any(
         w in text for w in (
