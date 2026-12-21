@@ -96,11 +96,15 @@ PRO, FLASH, LITE = "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lit
 
 
 def _prefer(monkeypatch, models=None):
-    monkeypatch.setattr(bot._tls, "gemini_prefer_models", models or bot.RELEVANCE_GEMINI_MODELS, raising=False)
+    # Chuỗi Pro -> Flash cố định để kiểm logic hạ bậc; mặc định thật (từ 21/12) chỉ còn Flash.
+    monkeypatch.setattr(bot._tls, "gemini_prefer_models", models or (PRO, FLASH), raising=False)
 
 
-def test_default_chain_is_pro_then_flash():
-    assert bot.RELEVANCE_GEMINI_MODELS == (PRO, FLASH)
+def test_default_chain_is_flash_only():
+    # 21/12 Boss duyệt: gói miễn phí không có Pro (429 ở mọi khóa ngay sau giờ đặt lại hạn mức) -> bỏ Pro.
+    assert bot.RELEVANCE_GEMINI_MODELS == (FLASH,)
+    assert bot.RELEVANCE_TIER_SEC == 35.0
+    assert bot.RELEVANCE_TIER_SEC + 5 <= bot.GEMINI_BUDGET - bot.RELEVANCE_LITE_RESERVE_SEC
 
 
 def test_relevance_uses_highest_model_without_changing_other_stages(monkeypatch):
@@ -158,7 +162,7 @@ def test_pro_left_on_second_key_is_used_before_flash(monkeypatch):
     assert calls == [("K1", PRO), ("K2", PRO)]
     bot._gemini_call("p")
     assert calls[-1] == ("K2", PRO)                     # K1 hết Pro thì khỏi thử lại, dùng Pro của K2
-    assert bot._tls.gemini_prefer_models == bot.RELEVANCE_GEMINI_MODELS
+    assert bot._tls.gemini_prefer_models == (PRO, FLASH)   # chuỗi ưu tiên được trả lại như lúc đặt
 
 
 def test_slow_pro_is_skipped_for_all_keys(monkeypatch):
