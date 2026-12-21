@@ -15,16 +15,24 @@ def _th(title, domain="matichon.co.th", source="Matichon", desc=""):
     return {"title": title, "desc": desc, "domain": domain, "source": source, "link": f"https://www.{domain}/1"}
 
 
+# 21/12 tối, Boss: "quá nhiều tin rác về Thái Lan". Chỉ biến động chính phủ lớn đã xảy ra mới tới AI.
 TO_AI = [
+    _th("\"ทวี\" เปิดเหตุถอนตัวรัฐบาล ปม \"กมลศักดิ์\""),
+    _th("Bhumjaithai quits coalition, government loses majority", "bangkokpost.com", "Bangkok Post"),
+    _th("ฝ่ายค้านยื่นญัตติอภิปรายไม่ไว้วางใจนายกฯ"),
+    _th("Cabinet reshuffle: three new ministers sworn in", "bangkokpost.com", "Bangkok Post"),
+]
+# tin Thái bot gửi trong lượt 8:19 sáng 21/12 (mã cũ) mà Boss chê rác, cùng tin đời sống
+STILL_BLOCKED = [
     _th("ทักษิณ แจงปมยื่นร้องนิรโทษกรรมคดีการเมือง"),
     _th("Deputy PM Pakorn court meeting plan draws flak", "bangkokpost.com", "Bangkok Post"),
     _th("ชลน่าน รับเพื่อไทยกังวล ขึ้นเวทีฝ่ายค้าน แต่ไม่ปิดกั้น"),
-    _th("Cabinet approves 2027 budget bill", "bangkokpost.com", "Bangkok Post"),
-]
-STILL_BLOCKED = [
+    _th("About politics: PP risks losing Pheu Thai; Klatham waits for deal", "bangkokpost.com", "Bangkok Post"),
+    _th("นายกฯ อนุทิน มั่นใจรัฐบาลไม่หวั่นข้อเสนอศาลฎีกา ยันเสถียรภาพ", "khaosod.co.th", "Khaosod"),
+    _th("ส.ว.วุฒิพงษ์ เตือนเปลี่ยนประธาน กมธ.กฎหมาย วุฒิสภา", "mgronline.com", "Manager Online (MGR)"),
+    _th("Hisense เปิดโรงงานผลิตเครื่องใช้ไฟฟ้าอัจฉริยะ หนุนส่งออก", "mgronline.com", "Manager Online (MGR)"),
     _th("อาร์เตตา รับ อาร์เซนอล ยังมีจุดต้องปรับแม้เฉือนชัย แมนยู"),
     _th("ไฟไหม้โรงงาน จ.สมุทรสาคร เร่งตรวจสอบจุดต้นเพลิง โชคดีไร้เจ็บ"),
-    _th("หนาวจับใจ! ‘ยอดภูเรือ’ เช้านี้ต่ำสุด 9 องศาฯ นักท่องเที่ยวแห่ชมทะเลหมอก"),
     _th("Two busts yield almost 500kg of crystal meth", "bangkokpost.com", "Bangkok Post"),
 ]
 
@@ -51,7 +59,7 @@ def test_boundary_marker_inspection_is_not_blocked_and_needs_no_link():
 @pytest.mark.parametrize("link", [
     "Anutin mất ghế sẽ làm đổi chính sách mở cửa khẩu biên giới với Campuchia",
     "Tư lệnh quân khu 2 mới do phe cứng rắn chỉ huy, ảnh hưởng an ninh biên giới Campuchia",
-    "Đảng dân tộc chủ nghĩa thắng thế, lập trường cứng rắn về tranh chấp biên giới với Campuchia",
+    "Bhumjaithai rút khỏi liên minh, chính phủ mất đa số, đàm phán biên giới với Campuchia bị hoãn",
 ])
 def test_concrete_link_accepted(link):
     assert fr.thai_cambodia_link_ok(link)
@@ -63,6 +71,8 @@ def test_concrete_link_accepted(link):
     "Có thể ảnh hưởng ổn định khu vực và Campuchia",
     "Chính trị Thái biến động, tác động tình hình khu vực",
     "Ô nhiễm không khí miền Bắc Thái Lan kéo dài nhiều tuần liền",
+    "Anutin ổn định chính phủ, duy trì lập trường biên giới cứng rắn với Campuchia",
+    "Nếu chính phủ sụp đổ, chính sách biên giới với Campuchia sẽ thay đổi",
 ])
 def test_vague_or_missing_link_rejected(link):
     assert not fr.thai_cambodia_link_ok(link)
@@ -94,7 +104,7 @@ def test_ai_keep_with_vague_link_is_dropped(monkeypatch):
 def test_ai_keep_with_concrete_link_is_kept_and_reason_shown(monkeypatch):
     it = dict(TO_AI[0], id="th-link")
     ans = {"i": 1, "ok": True, "c": "hi", "s": 5, "level": "B", "domain": 1, "r": "Chính trị Thái",
-           "tac": "Thaksin đứng sau chính phủ, thay đổi lập trường đàm phán biên giới với Campuchia"}
+           "tac": "Đảng rút khỏi chính phủ, đàm phán biên giới với Campuchia bị hoãn lại"}
     assert _run(monkeypatch, it, ans)
     row = bot._relevance_audit[(it["id"], bot.tag_criterion(CAMBO))]
     assert row["rationale"].startswith("Tác động CPC: ")
@@ -107,7 +117,7 @@ def test_prompt_asks_for_tac_field(monkeypatch):
     monkeypatch.setattr(bot, "_relevance_cache", {})
     monkeypatch.setattr(bot, "_relevance_cache_provider", {})
     bot.ai_relevant([(dict(_th("ครม.อนุมัติงบ"), id="p1", ts=0), "Campuchia")])
-    assert "TIN NỘI BỘ THÁI" in seen[0] and '"tac"' in seen[0]
+    assert "TIN NỘI BỘ THÁI" in seen[0] and '"tac"' in seen[0] and "TRỰC TIẾP" in seen[0]
     assert len(seen[0]) < 5800
 
 
@@ -128,3 +138,10 @@ def test_flash_lite_cannot_keep_thai_internal_news(monkeypatch):
     ok, _unknown = bot.ai_relevant([(it, tag)])
     assert (it["id"], tag) not in ok
     assert "flash-lite" in bot._relevance_audit[(it["id"], tag)]["rationale"]
+
+
+def test_ai_keep_of_thai_chatter_is_dropped_even_outside_pre_decide(monkeypatch):
+    it = dict(STILL_BLOCKED[4], id="th-chatter")
+    ans = {"i": 1, "ok": True, "c": "hi", "s": 5, "level": "B", "domain": 1, "r": "Chính trị Thái",
+           "tac": "Chính phủ Anutin vững, đàm phán biên giới với Campuchia giữ nguyên lập trường"}
+    assert not _run(monkeypatch, it, ans)
