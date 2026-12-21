@@ -150,7 +150,7 @@ def test_fetch_source_does_not_fetch_cached_rss_endpoint_disallowed_by_robots(bo
     bot.STATE["resolved"][home] = {"type": "rss", "url": feed, "name": "Cached Feed"}
     calls = []
     monkeypatch.setattr(bot, "public_url_ok", lambda _u: True)
-    monkeypatch.setattr(bot, "_reader_links", lambda _u: (None, "offline"))
+    monkeypatch.setattr(bot, "_reader_links", lambda _u, base_url=None: (None, "offline"))
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: response(404))
     monkeypatch.setattr(
         bot, "safe_get",

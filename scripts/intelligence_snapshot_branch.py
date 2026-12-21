@@ -107,6 +107,8 @@ def _restore_gz(gz_path: Path, db_dest: Path, max_bytes: int = DEFAULT_MAX_BYTES
     if not gz_path.is_file() or not man_path.is_file():
         raise IntelBranchError("missing snapshot or manifest")
     manifest = json.loads(man_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise IntelBranchError("manifest is not an object")
     if _sha256_file(gz_path) != manifest.get("gz_sha256"):
         raise IntelBranchError("compressed snapshot SHA-256 mismatch")
     db_dest.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +208,8 @@ def restore(repo: Path, db: Path) -> dict[str, str]:
             for base in (CURRENT, PREV):
                 try:
                     m = _restore_gz(_extract(repo, lease, base, Path(work)), db)
-                except (IntelBranchError, OSError, json.JSONDecodeError, EOFError, zlib.error, sqlite3.DatabaseError, KeyError) as exc:
+                except (IntelBranchError, OSError, json.JSONDecodeError, EOFError, zlib.error, sqlite3.DatabaseError, KeyError,
+                        TypeError, ValueError, AttributeError) as exc:
                     print(f"::warning::intelligence snapshot: {base} not usable ({exc})")
                     continue
                 print(f"intelligence snapshot: restored {m['articles']} articles / {m['events']} events from {base}")
@@ -292,8 +295,11 @@ def main(argv: list[str] | None = None) -> int:
         outputs = restore(args.repo, args.db)
         lines = "".join(f"{k}={v}\n" for k, v in outputs.items())
         if args.github_output:
-            with args.github_output.open("a", encoding="utf-8") as stream:
-                stream.write(lines)
+            try:
+                with args.github_output.open("a", encoding="utf-8") as stream:
+                    stream.write(lines)
+            except OSError as exc:
+                print(f"::warning::intelligence snapshot: cannot write github output ({exc})")
         else:
             sys.stdout.write(lines)
         return 0

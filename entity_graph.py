@@ -165,6 +165,8 @@ def _alias_position(anorm: str, low: str, has_kh_context: bool) -> int:
 
 
 def ensure_seed_entities(db: IntelligenceDB, *, now: float | None = None) -> int:
+    if getattr(db, "_seed_entities_conn", None) is db.conn:
+        return 0
     ts = float(now if now is not None else time.time())
     added = 0
     with db._lock:
@@ -187,6 +189,10 @@ def ensure_seed_entities(db: IntelligenceDB, *, now: float | None = None) -> int
                     (aid, spec["id"], alias, anorm, lang),
                 )
         db.conn.commit()
+        try:
+            db._seed_entities_conn = db.conn  # pyright: ignore[reportAttributeAccessIssue]
+        except AttributeError:
+            pass
     return added
 
 

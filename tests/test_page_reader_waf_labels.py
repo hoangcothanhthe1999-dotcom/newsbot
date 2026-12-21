@@ -36,7 +36,7 @@ WAF = ("<html><head><title>Request Rejected</title></head><body>The requested UR
 def test_waf_rejected_page_is_block_not_js_and_skips_reader(bot, monkeypatch):
     calls = []
     monkeypatch.setattr(bot, "robots_get", lambda *_a, **_kw: _resp(WAF))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
+    monkeypatch.setattr(bot, "_reader_links", lambda url, base_url=None: calls.append(url) or ({}, ""))
     with pytest.raises(bot.ReaderBlocked) as ei:
         bot.fetch_page("https://gov.example.gov.kh/", "Gov")
     assert "bị từ chối" in str(ei.value)
@@ -47,7 +47,7 @@ def test_waf_rejected_page_is_block_not_js_and_skips_reader(bot, monkeypatch):
 def test_normal_short_page_without_links_still_uses_reader(bot, monkeypatch):
     calls = []
     monkeypatch.setattr(bot, "robots_get", lambda *_a, **_kw: _resp("<html><body>Please enable JavaScript</body></html>"))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or (None, None))
+    monkeypatch.setattr(bot, "_reader_links", lambda url, base_url=None: calls.append(url) or (None, None))
     with pytest.raises(RuntimeError):
         bot.fetch_page("https://gov.example.gov.kh/", "Gov")
     assert calls == ["https://gov.example.gov.kh/"]

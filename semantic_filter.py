@@ -102,7 +102,10 @@ def _matched_concepts(text: str, markers: tuple[str, ...]) -> list[str]:
         if len(m) <= 4 and m.isascii() and m.isalnum():
             if re.search(rf"(?<![a-z0-9]){re.escape(m)}(?![a-z0-9])", text):
                 hits.append(m)
-        elif (re.search(rf"(?<![a-z0-9]){re.escape(m)}", text) if m.isascii() else m in text):
+        elif m.isascii():
+            if re.search(rf"(?<![a-z0-9]){re.escape(m)}(?:s|es|ed|d|ing|er|ers|n|ns)?(?![a-z0-9])", text):
+                hits.append(m)
+        elif m in text:
             hits.append(m)
     return hits
 

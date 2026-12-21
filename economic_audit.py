@@ -182,9 +182,10 @@ _NUMBER_UNIT_RE = re.compile(
     re.IGNORECASE,
 )
 _PERIOD_RE = re.compile(
-    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|"
     r"aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
-    r"q[1-4]|h[12]|20\d{2}|(?:1[0-2]|[1-9])\s*(?:months?|tháng|ខែ))\b",
+    r"q[1-4]|h[12]|20\d{2}|(?:1[0-2]|[1-9])\s*(?:months?|tháng|ខែ))\b"
+    r"|\b(?:mar(?:ch)?|may)\b(?=\.?\s*,?\s*\d)|(?<=\d\s)\b(?:mar(?:ch)?|may)\b",
     re.IGNORECASE,
 )
 _MILESTONE_TOKENS = (

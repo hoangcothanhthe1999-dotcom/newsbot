@@ -176,6 +176,22 @@ def report(history, props, state, new, today):
     return "\n".join(lines) + "\n"
 
 
+def _write_atomic(path, text):
+    """Ghi qua tệp tạm + fsync + os.replace: bị ngắt giữa chừng cũng không để tệp đích cụt."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Đề xuất luật lọc từ ❤/👎 (không tự áp dụng)")
     ap.add_argument("--state", required=True)
@@ -195,10 +211,11 @@ def main(argv=None):
         d = os.path.dirname(path)
         if d:
             os.makedirs(d, exist_ok=True)
-    with open(a.history, "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n" for rec in sorted(history.values(), key=lambda r: r["id"]))
-    with open(a.out, "w", encoding="utf-8") as f:
-        f.write(report(history, props, state, new, today))
+    _write_atomic(a.history, "".join(
+        json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n"
+        for rec in sorted(history.values(), key=lambda r: r["id"])
+    ))
+    _write_atomic(a.out, report(history, props, state, new, today))
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(reconfigure):
         try:

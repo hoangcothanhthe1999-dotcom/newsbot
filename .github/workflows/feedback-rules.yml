@@ -67,8 +67,11 @@ jobs:
           git -C .newsbot-state config user.email "newsbot@users.noreply.github.com"
           # Bot cũng đẩy state.json vào main của newsbot-ops: mỗi lần thử lấy main mới nhất rồi chạy lại.
           for i in 1 2 3 4 5; do
-            git -C .newsbot-state fetch origin main
-            git -C .newsbot-state reset --hard origin/main
+            if ! git -C .newsbot-state fetch origin main || ! git -C .newsbot-state reset --hard origin/main; then
+              echo "::warning::không lấy được main mới nhất của newsbot-ops (lần thử $i), thử lại"
+              sleep $((i * 10))
+              continue
+            fi
             python3 scripts/feedback_rules.py --state .newsbot-state/runtime-state/state.json \
               --history .newsbot-state/phan_hoi/feedback.jsonl --out ".newsbot-state/${OUT}"   # không in tiêu đề ❤/👎 ra step summary của repo công khai
             git -C .newsbot-state add -- phan_hoi/feedback.jsonl "$OUT"

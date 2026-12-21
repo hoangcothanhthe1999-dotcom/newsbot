@@ -55,14 +55,47 @@ if (Test-Path $pkg) { Remove-Item $pkg -Force }
 & tar -czf $pkg -C $tmp .
 if ($LASTEXITCODE -ne 0) { Write-Host "Khong dong goi duoc file." -ForegroundColor Red; Read-Host; exit 1 }
 Write-Host "Goi y: dung khoa SSH (ssh-keygen + authorized_keys) thay mat khau, va tat dang nhap bang mat khau tren may chu." -ForegroundColor DarkGray
+# Xac minh may chu (chong gia mao): lan dau ket noi phai doi chieu dau van tay khoa may chu, khong tu tin.
+$hostKey = if ($port -eq "22") { $ip } else { "[$ip]:$port" }
+$knownHosts = Join-Path $HOME ".ssh\known_hosts"
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"   # PowerShell 5.1: lenh native ghi stderr + 2>$null se nem loi neu de "Stop"
+try {
+  & ssh-keygen -F $hostKey 2>$null | Out-Null
+  $known = ($LASTEXITCODE -eq 0)
+  if (-not $known) {
+    $scan = & ssh-keyscan -p $port $ip 2>$null | Where-Object { $_ -and -not $_.StartsWith("#") }
+    if (-not $scan) {
+      Write-Host "Khong lay duoc khoa may chu (kiem tra IP/cong SSH roi chay lai)." -ForegroundColor Red
+      Read-Host "Nhan Enter de thoat"; exit 1
+    }
+    $scanFile = Join-Path $env:TEMP "3x_hostkey.txt"
+    try {
+      Set-Content -Path $scanFile -Value $scan -Encoding ASCII
+      Write-Host "`nDau van tay khoa may chu ${hostKey}:" -ForegroundColor Yellow
+      & ssh-keygen -lf $scanFile
+      Write-Host "Doi chieu voi dau van tay tren bang dieu khien nha cung cap VPS (hoac chay ssh-keygen -lf tren may chu)." -ForegroundColor Yellow
+      $ok = Read-Host "Dau van tay KHOP? Go CO de tin may chu nay"
+      if ($ok -ne "CO") { Write-Host "Da huy." -ForegroundColor Red; Read-Host "Nhan Enter de thoat"; exit 1 }
+      $sshDir = Split-Path -Parent $knownHosts
+      if (-not (Test-Path $sshDir)) { New-Item -ItemType Directory -Path $sshDir | Out-Null }
+      Add-Content -Path $knownHosts -Value $scan -Encoding ASCII   # dung dung khoa vua doi chieu, khong quet lai
+    } finally {
+      Remove-Item $scanFile -Force -ErrorAction SilentlyContinue
+    }
+  }
+} finally {
+  $ErrorActionPreference = $oldEap
+}
+$ErrorActionPreference = "Stop"
 # Goi chua .env va phien Telegram: tao san tep dich quyen 600 (tu choi neu ten da bi user khac chiem) roi moi scp.
 Write-Host "`n[0/2] Chuan bi cho nhan tren may chu... (nhap MAT KHAU may chu khi duoc hoi)" -ForegroundColor Cyan
 $prep = 'umask 077 && rm -f /tmp/3x_upload.tgz && (set -C; : > /tmp/3x_upload.tgz)'
-& ssh -o StrictHostKeyChecking=accept-new -p $port "${user}@${ip}" $prep
+& ssh -o StrictHostKeyChecking=yes -p $port "${user}@${ip}" $prep
 if ($LASTEXITCODE -ne 0) { Write-Host "Khong chuan bi duoc tep nhan tren may chu. Kiem tra IP / mat khau." -ForegroundColor Red; Read-Host; exit 1 }
 Push-Location $env:TEMP
 
-$opts = @("-o", "StrictHostKeyChecking=accept-new", "-P", $port)
+$opts = @("-o", "StrictHostKeyChecking=yes", "-P", $port)
 Write-Host "`n[1/2] Dang tai bot len may chu... (nhap MAT KHAU may chu khi duoc hoi - go se khong hien chu, cu go roi Enter)" -ForegroundColor Cyan
 & scp @opts "3x_upload.tgz" "${user}@${ip}:/tmp/3x_upload.tgz"
 Pop-Location
@@ -71,7 +104,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Tai len that bai. Kiem tra IP / mat khau.
 Write-Host "`n[2/2] Dang cai dat tren may chu (2-4 phut)... (nhap MAT KHAU lan nua)" -ForegroundColor Cyan
 # Nhay don: PowerShell khong thay $rc; may chu luon xoa /tmp/3x_upload* (ca khi cai loi).
 $cmd = 'rm -rf /tmp/3x_upload && mkdir -m 700 /tmp/3x_upload && tar -xzf /tmp/3x_upload.tgz -C /tmp/3x_upload && bash /tmp/3x_upload/deploy/install_server.sh; rc=$?; rm -rf /tmp/3x_upload /tmp/3x_upload.tgz; exit $rc'
-& ssh -o StrictHostKeyChecking=accept-new -p $port "${user}@${ip}" $cmd
+& ssh -o StrictHostKeyChecking=yes -p $port "${user}@${ip}" $cmd
 if ($LASTEXITCODE -eq 0) {
   Set-Content -Path "deploy\may_chu.txt" -Value "$user@$ip port $port" -Encoding UTF8
   Write-Host "`nHOAN TAT! Bot 3X da chay 24/7 tren may chu. Ban co the tat may tinh." -ForegroundColor Green

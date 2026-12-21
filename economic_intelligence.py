@@ -239,6 +239,13 @@ def _detect_indicator(item: dict[str, Any], econ_cat: str, period_type: str) -> 
     return "macro_general"
 
 
+def _milestone_marker_in(low: str, marker: str) -> bool:
+    """ASCII markers match whole words (with simple inflections); other scripts match substrings."""
+    if not marker.isascii():
+        return marker in low
+    return bool(re.search(rf"(?<![a-z]){re.escape(marker)}(?:s|es|ed|d|ing)?(?![a-z])", low))
+
+
 def _detect_milestone(text: str) -> str:
     low = text.lower()
     for milestone, markers in (
@@ -249,7 +256,7 @@ def _detect_milestone(text: str) -> str:
         ("policy_change", ("new policy", "new rate", "new tariff", "new law", "prakas", "sub-decree")),
         ("published", ("publish", "publishes", "published", "release", "releases", "công bố", "report", "statistics")),
     ):
-        if any(m in low for m in markers):
+        if any(_milestone_marker_in(low, m) for m in markers):
             return milestone
     return ""
 

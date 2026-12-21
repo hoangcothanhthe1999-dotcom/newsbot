@@ -36,8 +36,8 @@ def load_gold(path):
 
 def _window(g):
     d = date.fromisoformat(g["date"])
-    lo = datetime.combine(d - timedelta(days=WINDOW_BEFORE), datetime.min.time(), timezone.utc)
-    hi = datetime.combine(d + timedelta(days=WINDOW_AFTER), datetime.min.time(), timezone.utc)
+    lo = datetime.combine(d - timedelta(days=WINDOW_BEFORE), datetime.min.time(), VN_TZ)
+    hi = datetime.combine(d + timedelta(days=WINDOW_AFTER), datetime.min.time(), VN_TZ)
     return lo.timestamp(), hi.timestamp()
 
 

@@ -36,7 +36,7 @@ def _resp(status, text="<html></html>", url="https://example.com/"):
 def test_blocked_status_does_not_use_reader(bot, monkeypatch, status):
     calls = []
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(status))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or ({}, ""))
+    monkeypatch.setattr(bot, "_reader_links", lambda url, base_url=None: calls.append(url) or ({}, ""))
     with pytest.raises(bot.ReaderBlocked):
         bot.fetch_page("https://example.com/", "Example")
     assert calls == []
@@ -45,7 +45,7 @@ def test_blocked_status_does_not_use_reader(bot, monkeypatch, status):
 def test_js_page_with_few_links_still_may_use_reader(bot, monkeypatch):
     calls = []
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(200, "<html>no links</html>"))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or (None, ""))
+    monkeypatch.setattr(bot, "_reader_links", lambda url, base_url=None: calls.append(url) or (None, ""))
     with pytest.raises(RuntimeError):
         bot.fetch_page("https://example.com/", "Example")
     assert calls == ["https://example.com/"]

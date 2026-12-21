@@ -40,7 +40,7 @@ def test_data_check_sent_collected_and_missing(tmp_path):
     db = tmp_path / "s.db"
     con = sqlite3.connect(db)
     con.execute("create table article (ingested_at text, title_original text, original_url text)")
-    con.execute("insert into article values ('2026-12-11T00:00:00Z','old','u0')")
+    con.execute("insert into article values ('2026-12-10T17:00:00Z','old','u0')")
     con.execute("insert into article values ('2026-12-12T05:00:00Z','Anutin rules out border reopening','u1')")
     con.execute("insert into article values ('2026-12-12T06:00:00Z','Minebea plant','u2')")
     con.commit()

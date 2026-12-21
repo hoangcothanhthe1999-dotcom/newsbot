@@ -44,5 +44,22 @@ function handle_(k) {
   return out_(txt);
 }
 
-function doGet(e)  { return handle_(e && e.parameter ? e.parameter.k : null); }   // GET ?k=… (dự phòng/so sánh)
-function doPost(e) { return handle_(e && e.parameter ? e.parameter.k : null); }   // POST, khóa trong thân gói tin (ưu tiên)
+// Chỉ đọc khóa `k` từ THÂN gói tin form-urlencoded. Không dùng e.parameter vì nó gộp cả query (?k=…, hay lọt vào log/lịch sử) lẫn thân.
+function bodyKey_(e) {
+  if (!e || !e.postData || typeof e.postData.contents !== 'string') return null;
+  var type = String(e.postData.type || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/x-www-form-urlencoded') return null;
+  var pairs = e.postData.contents.split('&');
+  for (var i = 0; i < pairs.length; i++) {
+    var eq = pairs[i].indexOf('=');
+    var name = eq < 0 ? pairs[i] : pairs[i].slice(0, eq);
+    if (name !== 'k') continue;
+    try {
+      return decodeURIComponent((eq < 0 ? '' : pairs[i].slice(eq + 1)).replace(/\+/g, ' '));
+    } catch (err) { return null; }
+  }
+  return null;
+}
+
+function doGet(e)  { return out_(JSON.stringify({error: 'unauthorized'})); }   // GET không bao giờ được xác thực (khóa trên URL dễ lộ)
+function doPost(e) { return handle_(bodyKey_(e)); }                            // POST, khóa trong thân gói tin

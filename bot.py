@@ -1344,7 +1344,7 @@ class ReaderBlocked(RuntimeError):
         self.retry_after = retry_after
 
 
-def _reader_links(url):
+def _reader_links(url, base_url=None):
     """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (chỉ cho trang dùng JavaScript; không dùng khi nguồn từ chối) rồi lấy link như thường."""
     if not READER_FALLBACK:
         return None, None
@@ -1358,7 +1358,7 @@ def _reader_links(url):
                          headers={"X-Return-Format": "html", "Accept": "text/html,*/*;q=0.8"})
         if r.status_code != 200:
             return None, None
-        links = _page_links(r.text, url)
+        links = _page_links(r.text, base_url or url)
         return (links, r.text) if len(links) >= 3 else (None, None)
     except Exception as e:
         log.warning("Đọc qua dịch vụ trung gian lỗi %s: %s", url, e)
@@ -1420,9 +1420,11 @@ def fetch_page(url, name=""):
         # Báo lỗi cho fetch_source(); không trả [] vì caller sẽ hiểu nhầm là feed rỗng hợp lệ.
         raise PermissionError(robots_block_message(url))
     links, text, dom, err = None, "", domain_of(url), None
+    final_url = url
     try:
         with domain_slot(url):
             r = robots_get(url, timeout=20, headers={"Accept": "text/html,*/*;q=0.8"})
+        final_url = getattr(r, "url", None) or url
         if r.status_code in BLOCK_CODES:
             raise ReaderBlocked(f"HTTP {r.status_code} (bị từ chối)", _retry_after_seconds(r))
         if r.status_code >= 500:   # quá tải/lỗi tạm: không phải từ chối, vẫn được thử dịch vụ trung gian
@@ -1439,7 +1441,7 @@ def fetch_page(url, name=""):
         if isinstance(e, (ReaderBlocked, PermissionError)):
             # Nguồn từ chối hoặc robots chặn (kể cả đích redirect): không đi vòng qua dịch vụ trung gian.
             raise
-        links, text = _reader_links(url)
+        links, text = _reader_links(url, base_url=final_url)
         if links is None or not isinstance(links, dict):
             raise err
         dom = domain_of(url)
@@ -1945,7 +1947,10 @@ def fetch_source(home, name="", allow_fallback=True):
                     items = list(items) + [it for it in fb_items
                                            if str(it.get("link") or it.get("id") or "") not in seen]
                     if fb_items:
-                        mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
+                        with state_lock:
+                            fb_health = health(key)
+                            fb_health["last_items"] = len(items)
+                            fb_health["last_note"] = f"dự phòng: {len(items)} tin"
                 _feed_cache[key] = {"items": items, "at": time.time()}
                 return items
             stat_src("rss:" + res["url"], items=items)
@@ -2253,7 +2258,6 @@ def autonomous_quality_audit(now=None, shadow_items=None):
 
 APPS_PROXY_URL = os.environ.get("APPS_PROXY_URL", "").strip()   # web app Apps Script "đọc hộ" (IP của Google) cho các trang chặn IP máy chủ Actions
 APPS_PROXY_KEY = os.environ.get("APPS_PROXY_KEY", "").strip()           # khóa xác thực web app (Secret), KHÔNG ghi vào code/log
-APPS_PROXY_METHOD = os.environ.get("APPS_PROXY_METHOD", "POST").strip().upper()   # POST: khóa nằm trong thân gói tin; GET: ?k= (chỉ để so sánh/dự phòng)
 
 
 def _redact(x):
@@ -2287,10 +2291,8 @@ def _proxy_fetch(url):
     301/307/308 và mọi host/giao thức khác → từ chối. Thông báo lỗi không chứa URL/khóa."""
     if not _proxy_host_ok(url):
         raise RuntimeError("URL web app không hợp lệ")
-    if APPS_PROXY_KEY and APPS_PROXY_METHOD != "GET":
+    if APPS_PROXY_KEY:
         r = HTTP.post(url, data={"k": APPS_PROXY_KEY}, timeout=170, allow_redirects=False)
-    elif APPS_PROXY_KEY:
-        r = HTTP.get(url, params={"k": APPS_PROXY_KEY}, timeout=170, allow_redirects=False)
     else:                                                    # bản cũ không khóa (dự phòng / rollback)
         r = HTTP.get(url, timeout=170, allow_redirects=False)
     for hop in range(_PROXY_MAX_HOPS + 1):
@@ -3244,9 +3246,12 @@ def _fetch_watchlist_bytes(url, max_bytes=None):
 
 def _search_official_watchlist_urls(query):
     url = gnews_url(f"{query} (site:.int OR site:.org OR site:.gov)", "en", "7d")
-    r = safe_get(url, timeout=15)
-    r.raise_for_status()
-    parsed = feedparser.parse(r.text)
+    r = robots_get(url, timeout=15, stream=True)
+    if r.status_code != 200:
+        status = r.status_code
+        _close_unread(r)
+        raise RuntimeError(f"HTTP {status}")
+    parsed = feedparser.parse(_read_capped(r, MAX_FEED_BYTES))
     return [str(entry.get("link") or "") for entry in (parsed.entries or [])[:5] if entry.get("link")]
 
 
@@ -4039,6 +4044,9 @@ def robots_get(url, hops=4, **kwargs):
         response = HTTP.get(url, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
             url = urljoin(url, response.headers["Location"])
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
             continue
         return response
     raise RuntimeError("quá nhiều chuyển hướng")
