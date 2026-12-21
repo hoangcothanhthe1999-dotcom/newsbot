@@ -5418,7 +5418,7 @@ def ai_relevant(pairs):
             "- Tin nhỏ lẻ, hành chính định kỳ (hạn nộp thuế/hồ sơ, tập huấn, dịch vụ công), nhắc tên nước thoáng qua hay trùng chữ ('Vịnh Thái Lan') => KHÔNG. Lưng chừng => c=lo.\n"
             "- Quốc vương, Thủ tướng, PTT, Chủ tịch TV/QH, Tổng tư lệnh: tên/chức vụ hoặc việc trực tiếp dự sự kiện KHÔNG đủ để giữ. Chỉ giữ khi phát biểu/chỉ đạo/ký kết/chuyến thăm có kết quả thực chất (kể cả TTg/Bộ trưởng Campuchia nêu mục tiêu kinh tế/xuất khẩu tại hội chợ, triển lãm quốc tế => CÓ); Chỉ dự/chủ trì nghi lễ, tưởng niệm/viếng, dâng lễ/tôn giáo, lễ hội/văn hoá, chúc mừng/sinh nhật, thông điệp ngày quốc tế (សារលិខិត / អបអរសាទរ), xã giao => KHÔNG. Bộ trưởng: giữ khi có quyết định/chính sách/số liệu mới; loại lời kêu gọi/thúc đẩy chung (ជំរុញ/អំពាវនាវ: chuyển đổi số, nhân lực, kinh tế xanh, dùng riel) và nếu chỉ nói lời chúc mừng/xã giao ngắn không có nội dung thực chất. Lãnh đạo tỉnh dự hội chợ/họp chung => KHÔNG.\n"
             "- Biên giới Campuchia–Thái, quân đội Thái Lan mua sắm vũ khí/triển khai quân/AN biên giới => CÓ (ƯU TIÊN hơn LOẠI); GIỮ tập trận quân sự thực chất của quân đội Thái Lan, kể cả tập trận thường kỳ, phối hợp đa quốc gia và diễn ra xa biên giới Campuchia; không loại chỉ vì khoảng cách; LOẠI hoạt động nghi lễ, thể thao quân đội, nhân sự/hành chính, nhân đạo/khám chữa bệnh (កម្មវិធីមនុស្សធម៌ / ពិនិត្យសុខភាព, kể cả khi diễn tập), quy định/cấm đám cưới trong doanh trại (អាពាហ៍ពិពាហ៍).\n"
-            "- Tin nội bộ nước KHÁC (Lào, Thái, Myanmar, VN…) KHÔNG nhắc Campuchia/biên giới/QP (vd lộ trình xe điện của Lào) => KHÔNG. NGOẠI LỆ THÁI: bỏ phiếu tín nhiệm/bất tín nhiệm TTg, giải tán QH, tổng tuyển cử, từ chức/bổ nhiệm TTg, đổi liên minh/cải tổ nội các => CÓ khi xác nhận kết quả, dù bài không nhắc Campuchia.\n"
+            "- Tin nội bộ nước KHÁC (Lào, Thái, Myanmar, VN…) KHÔNG nhắc Campuchia/biên giới/QP (vd lộ trình xe điện của Lào) => KHÔNG. NGOẠI LỆ THÁI (việc ĐÃ xảy ra chính thức): bỏ phiếu tín nhiệm/bất tín nhiệm TTg, giải tán QH, ấn định tổng tuyển cử, TTg từ chức/được bổ nhiệm, cải tổ nội các => CÓ dù bài không nhắc Campuchia; KHÔNG áp cho thăm dò, đồn đoán đảng, chỉ trích, tổng kết năm, cáo phó.\n"
             "- Tin quốc tế thuần túy (kể cả báo Campuchia .kh) ngoài khu vực (Mỹ, Cuba, Nga, Ukraine, Trung Đông, châu Âu, chứng khoán châu Á, ICC–EU) KHÔNG nhắc Campuchia/Thái/tác động ĐNA => KHÔNG. Loại livestream YouTube thường (không phát biểu lãnh đạo/biên giới/kinh tế), trao danh hiệu học sinh, thông báo làm đường địa phương.\n"
             "- RIÊNG với dòng có «chủ đề» (và du lịch): GIỮ lượng khách quốc tế TOÀN QUỐC theo kỳ; LOẠI khách 1 điểm (Angkor Wat), roadshow, cooking show/quảng bá ẩm thực, y tế tư nhân, ra mắt sản phẩm xã giao, chia buồn/sách sử/án dân sự nước ngoài/phúc thẩm hay kết án nhà hoạt động nội địa không yếu tố xuyên quốc gia/cứu trợ tỉnh/chỉ thị bảo vệ rừng, chống phá rừng nội địa/họp tiến độ không quyết định mới.\n"
             "- Đầu tư tư nhân: GIỮ dự án có quy mô lớn hoặc thuộc lĩnh vực chiến lược (năng lượng, cảng, logistics, hạ tầng số); loại vừa/nhỏ. AML: GIỮ báo cáo của tổ chức quốc tế hoặc cơ quan có thẩm quyền nêu Campuchia rủi ro rửa tiền, kể cả khi Campuchia chỉ là một mục trong danh sách nhiều nước.\n"
@@ -5485,13 +5485,17 @@ def ai_relevant(pairs):
                     score = max(1, min(5, int(d.get("s"))))
                 except (TypeError, ValueError):
                     score = None
+                level = str(d.get("level", "")).strip().upper()
+                if level not in ("A", "B", "C"):
+                    level = "A" if decision else "C"
+                if decision and level == "B" and level_b_lacks_anchor(it):
+                    # 21/12: cấp B mà bài nguồn nước ngoài không nhắc Campuchia/biên giới/quân sự/Mekong = AI tự suy diễn.
+                    decision = False
+                    rat_text = ("[bỏ: cấp B không có neo Campuchia] " + rat_text)[:240]
                 suspicious_fallback = bool(
                     is_fallback and decision and (not rat_key or rat_key in dup_keep_rationales)
                 )
                 low_confidence = confidence != "hi" or score is None or score < 4 or suspicious_fallback
-                level = str(d.get("level", "")).strip().upper()
-                if level not in ("A", "B", "C"):
-                    level = "A" if decision else "C"
                 dom_cat = str(d.get("domain", "") or "").strip() or economic_audit.classify_domain_category(it)
                 audit_row = {
                     "decision": "review" if low_confidence and decision else ("keep" if decision else "drop"),

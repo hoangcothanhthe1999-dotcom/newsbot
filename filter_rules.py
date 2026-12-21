@@ -1533,6 +1533,28 @@ def is_thai_domestic_only_news(it: dict) -> bool:
     return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS)
 
 
+# 21/12 (tìm gốc rác): 99% lượt chấm liên quan do gemini-flash-lite; nó xếp cấp B ("gián tiếp tác động Campuchia")
+# cho tin nội bộ Thái/nước khác mà bài không hề nhắc Campuchia (khói bụi miền Bắc Thái, Nida Poll, đảng PP, DSI, Coins TH),
+# tức là tự suy diễn tác động. Tin cấp B nguồn nước ngoài phải có neo nhìn thấy được trong tiêu đề/mô tả.
+LEVEL_B_EXTRA_ANCHORS = (
+    "柬埔寨", "柬", "湄公", "东盟", "ព្រំដែន", "ថៃ", "កម្ពុជា",
+    # ngoại lệ chính trị Thái trong prompt (sự kiện chính thức cấp quốc gia), để AI tự quyết
+    "no-confidence", "confidence vote", "censure", "ไม่ไว้วางใจ", "ยุบสภา", "dissolution", "dissolve", "general election",
+    "เลือกตั้งทั่วไป", "ปรับ ครม", "ปรับครม", "reshuffle", "ลาออก", "resign", "โปรดเกล้า",
+    "sanction", "tariff", "ภาษีศุลกากร", "scam", "สแกมเมอร์", "แก๊งคอลเซ็นเตอร์ข้ามชาติ",
+)
+
+
+def level_b_lacks_anchor(it: dict) -> bool:
+    """True khi tin nguồn nước ngoài được AI xếp cấp B nhưng tiêu đề/mô tả không có neo Campuchia, biên giới,
+    quân sự, Mekong, ASEAN hay sự kiện chính trị cấp quốc gia. Tin nguồn Campuchia không xét."""
+    title = str(it.get("title") or "")
+    if _KHMER_SCRIPT_RE.search(title) or _source_country_context(it) == "Campuchia":
+        return False
+    text = _norm_text(title) + " " + _norm_text(str(it.get("desc") or "")[:600])
+    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS + LEVEL_B_EXTRA_ANCHORS)
+
+
 _FX_TABLE_TITLE_RE = re.compile(
     r"^\s*(?:foreign\s+)?exchange\s+rates?(?:\s+in\s+cambodia)?(?:\s+(?:today|on\s+.{0,25}))?\s*$"
     r"|^\s*អត្រាប្តូរប្រាក់(?:បរទេស)?(?:ប្រចាំថ្ងៃ)?[^a-z]{0,40}$"

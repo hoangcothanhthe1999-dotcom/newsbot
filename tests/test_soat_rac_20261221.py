@@ -48,3 +48,49 @@ def test_keyword_priority_gate_skips_vietnamese_press():
     import inspect
     src = inspect.getsource(bot)
     assert 'elif x.get("smart") and not it.get("vn") and is_keyword_gate_priority(it):' in src
+
+
+# Gốc rễ (21/12): gemini-flash-lite chấm 99% lượt và xếp cấp B cho tin nước ngoài không nhắc Campuchia.
+LEVEL_B_NO_ANCHOR = [
+    {"title": "About politics: PP risks losing Pheu Thai; Klatham waits for deal", "desc": "", "domain": "bangkokpost.com", "source": "Bangkok Post", "link": "https://www.bangkokpost.com/1"},
+    {"title": "DSI freezes bank accounts linked to Gun Jompalang foundation", "desc": "", "domain": "bangkokpost.com", "source": "Bangkok Post", "link": "https://www.bangkokpost.com/2"},
+    {"title": "2026: Thailand navigates new political chapter amid economic, security challenges", "desc": "", "domain": "thestar.com.my", "source": "The Star", "link": "https://www.thestar.com.my/1"},
+    {"title": "วิกฤต \"Coins TH\" เมื่อ ‘เกราะใบอนุญาต’ แตกร้าว", "desc": "", "domain": "mgronline.com", "source": "Manager Online (MGR)", "link": "https://mgronline.com/1"},
+]
+LEVEL_B_ANCHORED = [
+    {"title": "How long can communities cope with the economic impact of Cambodia-Thailand border closure?", "desc": "", "domain": "t.me", "source": "Khmer Times Breaking News", "link": "https://t.me/khmertimesbreakingnews/1"},
+    {"title": "ทหารพรานสระแก้ว รวบแรงงานกัมพูชา 5 ราย ลอบเข้าไทยทำงาน", "desc": "", "domain": "77kaoded.news", "source": "77kaoded.news", "link": "https://www.77kaoded.news/1"},
+    {"title": "ฝ่ายค้านยื่นญัตติอภิปรายไม่ไว้วางใจนายกฯ", "desc": "", "domain": "matichon.co.th", "source": "Matichon", "link": "https://www.matichon.co.th/1"},
+    {"title": "柬泰边境局势紧张", "desc": "", "domain": "news.cn", "source": "Xinhua", "link": "https://www.news.cn/1"},
+    {"title": "ឯកឧត្តម ជួបពិភាក្សាជាមួយវិនិយោគិនកូរ៉េ", "desc": "", "domain": "t.me", "source": "Senate", "link": "https://t.me/senate/1"},
+]
+
+
+@pytest.mark.parametrize("item", LEVEL_B_NO_ANCHOR)
+def test_level_b_without_cambodia_anchor_is_dropped(item):
+    assert fr.level_b_lacks_anchor(dict(item))
+
+
+@pytest.mark.parametrize("item", LEVEL_B_ANCHORED)
+def test_level_b_with_anchor_or_cambodian_source_is_kept(item):
+    assert not fr.level_b_lacks_anchor(dict(item))
+
+
+def test_ai_relevant_applies_level_b_anchor_check(monkeypatch):
+    it = dict(LEVEL_B_NO_ANCHOR[0], id="lvlb-1")
+    tag = bot.tag_criterion(CAMBO)
+    monkeypatch.setattr(bot, "gemini", lambda prompt, *a, **k: '[{"i":1,"ok":true,"c":"hi","s":5,"level":"B","domain":1,"r":"Chính trị Thái"}]')
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    ok, _unknown = bot.ai_relevant([(it, tag)])
+    assert ("lvlb-1", tag) not in ok
+
+
+def test_ai_relevant_keeps_same_item_without_anchor_check(monkeypatch):
+    # đối chứng: tắt kiểm neo thì AI giữ tin này, nên test trên thật sự đo kiểm neo
+    it = dict(LEVEL_B_NO_ANCHOR[0], id="lvlb-2")
+    tag = bot.tag_criterion(CAMBO)
+    monkeypatch.setattr(bot, "level_b_lacks_anchor", lambda _it: False)
+    monkeypatch.setattr(bot, "gemini", lambda prompt, *a, **k: '[{"i":1,"ok":true,"c":"hi","s":5,"level":"B","domain":1,"r":"Chính trị Thái"}]')
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    ok, _unknown = bot.ai_relevant([(it, tag)])
+    assert ("lvlb-2", tag) in ok
