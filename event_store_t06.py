@@ -210,6 +210,7 @@ class T06Ledger:
         # Never trust a caller-supplied digest: derive the identity hash from the stored fact delta.
         normalized_fact_delta_hash = self._normalized_fact_delta_hash(fact_delta)
         reported_time = utc_timestamp(reported_time, "reported_time")
+        created_at = utc_timestamp(created_at, "created_at")
         if not evidence_article_ids or len(evidence_article_ids) != len(set(evidence_article_ids)):
             raise ValueError("Candidate requires a non-empty unique evidence list")
         if update_type not in {"substantive_update","correction","retraction"}:
@@ -569,6 +570,7 @@ class T06Ledger:
         transition_instance_id: str | None = None,
         _internal_transaction: bool = False, created_at: str,
     ) -> str:
+        created_at = utc_timestamp(created_at, "created_at")
         if not review_reason.strip():
             raise ValueError("review_reason is mandatory")
         effective_time = self._canonical_effective_time(effective_time, time_precision)

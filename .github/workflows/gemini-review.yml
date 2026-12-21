@@ -119,6 +119,13 @@ jobs:
             printf 'MÔ TẢ:\n%s\n' "$BODY"
           } > .gemini-review/pr_info.txt
 
+      - name: Diff Safety (0-token, mã kiểm tra từ base)
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: python -I -S scripts/diff_safety_check.py --base "$BASE_SHA" --head "$SHA"
+
       # Tập holdout không được nằm trong workspace mà Gemini CLI đọc được (cấm bằng prompt là chưa đủ).
       - name: Gỡ tập holdout khỏi workspace
         run: rm -f golden/golden_holdout.jsonl .pr-head/golden/golden_holdout.jsonl

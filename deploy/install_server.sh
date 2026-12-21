@@ -57,6 +57,19 @@ if [ -f "$APP/.env" ]; then
   chmod 600 "$APP/.env"
 fi
 
+# Chưa khai báo chủ bot thì người lạ nhắn /start đầu tiên sẽ thành chủ: dừng trước khi cài.
+owner_ok=0
+if [ -f "$APP/.env" ] && grep -Eq '^[[:space:]]*(TELEGRAM_OWNER_ID|ALLOWED_USERS)[[:space:]]*=[[:space:]]*["'"'"']?[0-9]' "$APP/.env"; then
+  owner_ok=1
+elif [ -f "$APP/state.json" ] && python3 -c 'import json,sys; o=json.load(open(sys.argv[1], encoding="utf-8")).get("owner"); sys.exit(0 if isinstance(o, int) and not isinstance(o, bool) or (isinstance(o, str) and o.strip().lstrip("-").isdigit()) else 1)' "$APP/state.json" 2>/dev/null; then
+  owner_ok=1
+fi
+if [ "$owner_ok" != "1" ]; then
+  echo "LỖI: chưa khai báo chủ bot. Mở file .env, thêm dòng TELEGRAM_OWNER_ID=<ID Telegram dạng số của Boss>" >&2
+  echo "     (hoặc ALLOWED_USERS=<ID số>), rồi chạy lại DUA_LEN_MAY_CHU.bat. Hỏi @userinfobot trên Telegram để biết ID." >&2
+  exit 1
+fi
+
 echo "==> Cài thư viện Python..."
 [ -x "$APP/.venv/bin/python" ] || python3 -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --upgrade pip

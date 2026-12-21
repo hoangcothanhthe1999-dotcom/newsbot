@@ -28,7 +28,13 @@ if not exist .venv\Scripts\python.exe (
 
 if not exist .env (
   copy .env.example .env >nul
-  echo Hay mo file .env bang Notepad, dien TELEGRAM_BOT_TOKEN va GEMINI_API_KEY roi chay lai file nay.
+  findstr /b /c:"TELEGRAM_OWNER_ID=" .env >nul 2>nul
+  if errorlevel 1 (
+    echo.>>.env
+    echo # ID Telegram cua Boss, dang so, hoi userinfobot tren Telegram de biet>>.env
+    echo TELEGRAM_OWNER_ID=>>.env
+  )
+  echo Hay mo file .env bang Notepad, dien TELEGRAM_BOT_TOKEN, GEMINI_API_KEY va TELEGRAM_OWNER_ID roi chay lai file nay.
   notepad .env
   pause
   exit /b

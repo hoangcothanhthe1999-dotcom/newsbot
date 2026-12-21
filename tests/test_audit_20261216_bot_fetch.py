@@ -130,7 +130,7 @@ def test_feed_503_short_cooldown_for_critical_and_retry_after(bot, monkeypatch):
 def test_fetch_page_503_tries_reader_and_keeps_retry_after(bot, monkeypatch):
     calls = []
     monkeypatch.setattr(bot.HTTP, "get", lambda *_a, **_kw: _resp(503, headers={"Retry-After": "900"}))
-    monkeypatch.setattr(bot, "_reader_links", lambda url: calls.append(url) or (None, None))
+    monkeypatch.setattr(bot, "_reader_links", lambda url, base_url=None: calls.append(url) or (None, None))
     with pytest.raises(bot.SourceTemporarilyUnavailable) as ei:
         bot.fetch_page("https://example.com/", "Example")
     assert calls == ["https://example.com/"]

@@ -48,7 +48,7 @@ CONTROLLED_WRITE_TABLES = frozenset({
     "event_update", "event_operation", "event_update_t06_identity",
     "event_update_review", "event_update_review_evidence", "event_update_review_decision",
     "update_decision", "update_record_status_decision", "update_relationship_decision",
-    "update_evidence",
+    "update_evidence", "assessment", "assessment_input",
 })
 
 TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
