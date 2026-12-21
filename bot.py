@@ -3814,7 +3814,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allo
                     or (not it["vn"] and any(keyword_match(t, text) for t in foreign))
                     or is_priority_economic_item(it)):
                 res.append(it)
-            elif x.get("smart") and is_keyword_gate_priority(it):   # chỉ từ khóa chủ đề (AI mở rộng), không với từ khóa thường như "Bitcoin"
+            elif x.get("smart") and not it.get("vn") and is_keyword_gate_priority(it):   # 21/12: báo VN không qua lối ưu tiên   # chỉ từ khóa chủ đề (AI mở rộng), không với từ khóa thường như "Bitcoin"
                 trace("keyword", "passed", "leader_or_border_priority", it)
                 res.append(it)
             else:
@@ -5677,6 +5677,8 @@ def pre_decide(tag, it):
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_vietnamese_edition(it):
         return False        # 17/12: msn.com/vi-vn là bản tiếng Việt, domain không phải .vn
+    if it.get("vn") or is_vn(str(it.get("domain") or "").lower()) or is_daily_fx_table(it):
+        return False        # 21/12: báo Việt Nam (Boss: loại) và bảng tỷ giá hằng ngày lọt qua cả tag 👁
     if not tag.startswith("👁 ") and is_leader_live_item(it):
         return True         # 19/12 Boss: phát trực tiếp của Hun Manet/Hun Sen, tuyên bố chính phủ về biên giới
     if not tag.startswith("👁 ") and is_pure_courtesy_title(it):
@@ -5684,8 +5686,8 @@ def pre_decide(tag, it):
     if not tag.startswith("👁 ") and (is_routine_admin_notice(it) or is_routine_weather_notice(it)):
         return False        # 18/12: EOI/tuyển tư vấn, dự hội thảo APG, bổ nhiệm cấp vụ, thời tiết (W16 W41 W67 W71 W79)
     if not tag.startswith("👁 ") and (is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it)
-                                      or is_third_country_only_news(it)):
-        return False        # 19/12: tặng quà, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội; báo lá cải; tin nước thứ ba
+                                      or is_third_country_only_news(it) or is_thai_domestic_only_news(it)):
+        return False        # 21/12: + tin nội bộ Thái. 19/12: tặng quà, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội; báo lá cải; tin nước thứ ba
     if is_image_only_item(it):
         return False        # 09/12: MISTI "Image 16: ..." (link .jpg) lọt qua AI và được gửi như một tin
     if (tag == CAMBO_TAG or tag in REGION_TAGS) and is_pure_international_news(it):
@@ -5742,6 +5744,7 @@ def fallback_ok(it):
     if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
             or is_out_of_scope_cambo_content(it) or is_routine_admin_notice(it) or is_routine_weather_notice(it)
             or is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it) or is_third_country_only_news(it)
+            or is_thai_domestic_only_news(it) or is_daily_fx_table(it)
             or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
     is_econ_priority = is_priority_economic_item(it)

@@ -1481,6 +1481,69 @@ def is_third_country_only_news(it: dict) -> bool:
     return not any(m.casefold() in text for m in THIRD_COUNTRY_KEEP_EXCEPTIONS)
 
 
+# 21/12 soát rác: 6/15 tin rác trong 24h là tin nội bộ Thái không dính Campuchia (Chavalit qua đời, Nida Poll,
+# đảng PP/Pheu Thai, camera AI chống khói bụi, bắt người Ấn ở Pattaya, vùng kiểm soát ô nhiễm Chiang Mai).
+# Boss đã chọn BỎ tin nội bộ Thái (24/11, 26/11); tin Thái có Campuchia/biên giới/quân sự vẫn để AI chấm.
+THAI_OUTLET_DOMAINS = (
+    "bangkokpost.com", "nationthailand.com", "mgronline.com", "bangkokbiznews.com", "amarintv.com",
+    "thaipbsworld.com", "khaosodenglish.com", "pptvhd36.com", "ch3plus.com", "prachachat.net", "sanook.com",
+    "thestandard.co", "77kaoded.news", "thansettakij.com", "workpointtoday.com", "komchadluek.net",
+    "naewna.com", "posttoday.com", "thaiger.com", "khaosod.co.th", "thairath.co.th", "matichon.co.th",
+)
+THAI_OUTLET_SOURCE_MARKERS = (
+    "bangkok post", "nation thailand", "nbt world", "thai pbs", "khaosod", "matichon", "thairath",
+    "manager online", "krungthep turakij", "amarin", "pptv", "prachachat", "the standard",
+)
+THAI_DOMESTIC_KEEP_MARKERS = (
+    # Campuchia và lãnh đạo
+    "cambodia", "cambodian", "khmer", "kampuchea", "phnom penh", "hun manet", "hun sen",
+    "กัมพูชา", "เขมร", "ฮุน มาเนต", "ฮุนมาเนต", "ฮุน เซน", "ฮุนเซน", "พนมเปญ", "campuchia", "កម្ពុជា", "ខ្មែរ",
+    # biên giới, ngừng bắn, đền tranh chấp, mìn
+    "border", "ceasefire", "landmine", "preah vihear", "ta muen", "ta moan", "chong chom", "chong sangam",
+    "ชายแดน", "ด่าน", "หยุดยิง", "ทุ่นระเบิด", "ปราสาท", "พระวิหาร", "ช่องจอม", "ช่องสะงำ", "ช่องบก",
+    "สามเหลี่ยมมรกต", "ปะทะ", "jbc", "gbc", "rbc",
+    # quân sự Thái (chủ đề Boss theo dõi)
+    "army", "military", "defence", "defense", "navy", "air force", "troops", "soldier", "soldiers", "weapon",
+    "weapons", "drone", "drones", "borders", "mercenary", "mercenaries", "ระเบิด",
+    "กองทัพ", "ทหาร", "กลาโหม", "ทัพเรือ", "ทัพอากาศ", "ทัพภาค", "อาวุธ", "โดรน", "กองกำลัง",
+    # Mekong, ASEAN
+    "mekong", "แม่โขง", "แม่น้ำโขง", "asean", "อาเซียน",
+)
+_THAI_SCRIPT_RE = re.compile(r"[\u0E00-\u0E7F]")
+_KHMER_SCRIPT_RE = re.compile(r"[\u1780-\u17FF]")
+
+
+def is_thai_outlet(it: dict) -> bool:
+    if _KHMER_SCRIPT_RE.search(str(it.get("title") or "")):
+        return False
+    domain = str(it.get("domain") or domain_of(str(it.get("real_link") or it.get("link") or ""))).lower()
+    if domain.endswith(".th") or domain_in(domain, THAI_OUTLET_DOMAINS):
+        return True
+    source = _norm_text(it.get("source"))
+    if any(m in source for m in THAI_OUTLET_SOURCE_MARKERS):
+        return True
+    return bool(_THAI_SCRIPT_RE.search(str(it.get("title") or "")))
+
+
+def is_thai_domestic_only_news(it: dict) -> bool:
+    """Báo Thái đưa tin nội bộ Thái: tiêu đề và mô tả không nhắc Campuchia, biên giới, quân sự, Mekong, ASEAN."""
+    if not is_thai_outlet(it):
+        return False
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
+    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS)
+
+
+_FX_TABLE_TITLE_RE = re.compile(
+    r"^\s*(?:foreign\s+)?exchange\s+rates?(?:\s+in\s+cambodia)?(?:\s+(?:today|on\s+.{0,25}))?\s*$"
+    r"|^\s*អត្រាប្តូរប្រាក់(?:បរទេស)?(?:ប្រចាំថ្ងៃ)?[^a-z]{0,40}$"
+)
+
+
+def is_daily_fx_table(it: dict) -> bool:
+    """Bảng tỷ giá hằng ngày (AKP "Foreign Exchange Rates in Cambodia"): không phải tin; tin chính sách tỷ giá vẫn giữ."""
+    return bool(_FX_TABLE_TITLE_RE.match(unicodedata.normalize("NFKC", str(it.get("title") or "")).casefold()))
+
+
 def _marker_matches(text: str, marker: str) -> bool:
     marker = marker.casefold()
     if marker.isascii() and marker.isalpha():
