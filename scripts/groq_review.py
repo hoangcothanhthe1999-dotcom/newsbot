@@ -42,13 +42,15 @@ SECRET_PATTERNS = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"(?<!\d)\d{6,}:[A-Za-z0-9_-]{20,}"),     # cả dạng /bot<token> trong URL
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"\bsk-or-v1-[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bsk[-_](?:live|test)[-_][A-Za-z0-9]{16,}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"),   # khóa kết thúc bằng "-" vẫn bắt
+    re.compile(r"(?<![A-Za-z0-9_+/=-])1[A-Za-z0-9_-]{350,}={0,2}(?![A-Za-z0-9_+/=-])"),   # Telethon StringSession
+    re.compile(r"(?i)\bcf_api_token\s*[:=]\s*[A-Za-z0-9_-]{30,}"),
     re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b"),
