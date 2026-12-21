@@ -136,6 +136,15 @@ def _numeric(a, b, y, ref, prefixed):
     return _make(_year(y), b, a, ref)
 
 
+def _is_verb_not_month(text, match, word):
+    """"3 may be missing", "troops march 3 km": may/march là động từ, không phải tháng."""
+    if word.lower() not in ("may", "march"):
+        return False
+    if word.islower():
+        return True
+    return re.match(r"\s*(?:be|have|not|km|kilomet|days?\b|people)", text[match.end():], re.IGNORECASE) is not None
+
+
 def title_dates(title, ref):
     """Mọi ngày đầy đủ (ngày + tháng) đọc được trong tiêu đề. ref: ngày tham chiếu để đoán năm còn thiếu."""
     text = str(title or "").translate(_DIGITS)
@@ -143,6 +152,8 @@ def title_dates(title, ref):
     for kind, rx in _PATTERNS:
         for m in rx.finditer(text):
             g = m.groups()
+            if kind in ("dmy_en", "mdy_en") and _is_verb_not_month(text, m, g[1] if kind == "dmy_en" else g[0]):
+                continue
             if kind == "dmy_en":
                 d = _make(_year(g[2]), _EN_MONTHS[g[1].lower()], g[0], ref)
             elif kind == "mdy_en":
