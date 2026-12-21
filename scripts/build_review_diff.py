@@ -219,7 +219,7 @@ def is_forbidden_review_path(raw_path: str) -> bool:
         "credentials.json",
     }:
         return True
-    return name.startswith(".env") or name.endswith((".secret", ".secrets"))
+    return name.startswith(".env") or name.endswith((".secret", ".secrets", ".session"))
 
 
 def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> str:
@@ -241,6 +241,7 @@ def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> 
     diff = _run_git(
         "diff",
         "--no-ext-diff",
+        "--text",      # tệp nhị phân / đánh dấu -diff vẫn phải được quét bí mật
         "--unified=3",
         "--end-of-options",
         f"{base}...{head}",

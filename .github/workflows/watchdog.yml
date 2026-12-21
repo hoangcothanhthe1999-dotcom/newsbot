@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'   # không chạy tay từ nhánh khác
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
