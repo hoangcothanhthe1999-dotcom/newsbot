@@ -2047,7 +2047,7 @@ def fetch_channel(username):
     tg_now = time.time()
     for m in msgs:
         lines = [l.strip() for l in m["text"].splitlines() if l.strip()]
-        title = lines[0][:200] if lines else m["text"][:200]
+        title = descriptive_title(lines) if lines else m["text"][:200]
         body_tail = " ".join(lines[1:]).strip()
         desc_text = body_tail if len(body_tail) >= 80 else m["text"]
         link = m.get("url") or f"https://t.me/{username}/{m['id']}"
@@ -5706,7 +5706,8 @@ def pre_decide(tag, it):
         return True         # 19/12 Boss: phát trực tiếp của Hun Manet/Hun Sen, tuyên bố chính phủ về biên giới
     if not tag.startswith("👁 ") and is_pure_courtesy_title(it):
         return False        # 17/12: thư chúc mừng Thượng viện lọt qua tag 🔎 vì luật cũ chỉ áp cho CAMBO_TAG
-    if not tag.startswith("👁 ") and (is_routine_admin_notice(it) or is_routine_weather_notice(it)):
+    if not tag.startswith("👁 ") and (is_routine_admin_notice(it) or is_routine_weather_notice(it)
+                                     or is_routine_minor_item(it)):
         return False        # 18/12: EOI/tuyển tư vấn, dự hội thảo APG, bổ nhiệm cấp vụ, thời tiết (W16 W41 W67 W71 W79)
     if not tag.startswith("👁 ") and (is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it)
                                       or is_third_country_only_news(it) or is_thai_domestic_only_news(it)):
@@ -5767,7 +5768,7 @@ def fallback_ok(it):
     if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
             or is_out_of_scope_cambo_content(it) or is_routine_admin_notice(it) or is_routine_weather_notice(it)
             or is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it) or is_third_country_only_news(it)
-            or is_thai_domestic_only_news(it) or is_daily_fx_table(it)
+            or is_thai_domestic_only_news(it) or is_daily_fx_table(it) or is_routine_minor_item(it)
             or is_routine_red_cross_activity(it) or is_generic_recruitment_warning(it)):
         return False
     is_econ_priority = is_priority_economic_item(it)
@@ -8459,19 +8460,39 @@ def _item_summary_text(it):
     return str(cached.get("summary") or it.get("summary") or "").strip()
 
 
+# "ngày 23/8" (không ghi năm): bắt buộc có chữ "ngày" để không nhầm tỷ số, "24/7"
+_SUMMARY_DAY_MONTH_RE = re.compile(r"(?<!\w)ngày\s+(\d{1,2})/(\d{1,2})(?![/\d])", re.IGNORECASE)
+_SUMMARY_YEAR_RE = re.compile(r"(?<!\w)năm\s+(20\d{2})(?!\d)", re.IGNORECASE)
+
+
 def _undated_content_is_old(it, now):
-    """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI ngày nêu trong tóm tắt đều cũ hơn 7 ngày."""
+    """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI mốc nêu trong tóm tắt đều cũ: ngày đủ hoặc
+    "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên)."""
     if it.get("published_at") or it.get("time_basis") not in ("state_first_seen", "discovered"):
         return False
+    text = _item_summary_text(it)
+    today = datetime.fromtimestamp(float(now), VN_TZ).date()
     dates = []
-    for d, m, y in _SUMMARY_DATE_RE.findall(_item_summary_text(it)):
+    for d, m, y in _SUMMARY_DATE_RE.findall(text):
         try:
             dates.append(datetime(int(y), int(m), int(d), tzinfo=VN_TZ).date())
         except ValueError:
             continue
+    for d, m in _SUMMARY_DAY_MONTH_RE.findall(text):
+        try:
+            day = datetime(today.year, int(m), int(d), tzinfo=VN_TZ).date()
+            if (day - today).days > 60:      # còn xa trong tương lai => là năm trước
+                day = day.replace(year=today.year - 1)
+        except ValueError:
+            continue
+        dates.append(day)
+    years = [int(y) for y in _SUMMARY_YEAR_RE.findall(text)]
+    if years and max(years) >= today.year and not _SUMMARY_DATE_RE.search(text):
+        return False      # có nhắc năm nay/tương lai: "ngày d/m" có thể chỉ là mốc cũ được nhắc lại
     if not dates:
-        return False
-    return (datetime.fromtimestamp(float(now), VN_TZ).date() - max(dates)).days > UNDATED_CONTENT_MAX_DAYS
+        # số liệu "năm ngoái" mới công bố vẫn là tin (UN Comtrade 2025): chỉ coi là cũ khi lùi từ 2 năm
+        return bool(years) and max(years) <= today.year - 2
+    return (today - max(dates)).days > UNDATED_CONTENT_MAX_DAYS
 
 
 _CUMULATIVE_ECON_FRESH_SEC = 48 * 3600
@@ -9049,6 +9070,19 @@ def _leader_live_dup_ids(cid, entries, now):
     return out
 
 
+DUP_TITLE_TTL_SEC = 72 * 3600
+DUP_TITLE_KEEP = 500
+DUP_TITLE_MIN_CHARS = 30      # tiêu đề ngắn/chung chung ("Thông cáo báo chí") không đủ để coi là cùng một bài
+
+
+def _dup_title_key(it):
+    title = " ".join(unicodedata.normalize("NFKC", str(it.get("title") or "")).casefold().split())
+    if len(title) < DUP_TITLE_MIN_CHARS or is_generic_title(title):
+        return ""
+    source = str(it.get("source") or "").casefold()
+    return hashlib.sha1(f"{source}\n{title}".encode()).hexdigest()[:16]
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
@@ -9061,6 +9095,14 @@ def _pre_send_screen(cid, cs, entries, now):
         return []
     drops = {str(it.get("id") or ""): ("final_dedupe", "duplicate_event")
              for it, _tags in entries if it.get("_event_duplicate")}
+    # 21/12: cùng nguồn đăng lại đúng tiêu đề đã bị loại vì trùng (cầu Chak Angre) thì loại luôn, không hỏi AI lại
+    with state_lock:
+        seen_dups = cs.get("dup_titles")
+        seen_dups = {k: v for k, v in (seen_dups if isinstance(seen_dups, dict) else {}).items()
+                     if isinstance(v, (int, float)) and 0 <= now - v < DUP_TITLE_TTL_SEC}
+    for it, _tags in entries:
+        if _dup_title_key(it) in seen_dups and not is_leader_live_item(it):
+            drops[str(it.get("id") or "")] = ("final_dedupe", "duplicate_event")
     drop_extras = {}
     for it, _tags in entries:
         if _undated_content_is_old(it, now):
@@ -9137,6 +9179,10 @@ def _pre_send_screen(cid, cs, entries, now):
             if item_id:
                 cs.setdefault("sent", {})[item_id] = now
             if verdict[0] == "final_dedupe":
+                key = _dup_title_key(it)
+                if key and verdict[1] == "duplicate_event":
+                    seen_dups.setdefault(key, now)
+                    cs["dup_titles"] = dict(sorted(seen_dups.items(), key=lambda kv: kv[1])[-DUP_TITLE_KEEP:])
                 log_dropped(cs, [it], "trùng sự kiện")
                 SESSION_STATS["ai_dup"] += 1
         if verdict[0] == "event_date":
