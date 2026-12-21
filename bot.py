@@ -8725,6 +8725,7 @@ def _event_merge_ids(cid, entries, now):
     sent.sort()
     history = [t for _ts, t, _id in sent]
     sent_id_of = {t: pid for _ts, t, pid in sent}     # text tin đã gửi -> id (để nối tin diễn biến mới vào tin cũ)
+    sent_ts_of = {t: ts for ts, t, _pid in sent}
     ordered = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
     texts = [_final_dedupe_text(it) for it in ordered]
     if not history and len(ordered) < 2:
@@ -8753,7 +8754,9 @@ def _event_merge_ids(cid, entries, now):
             unheld += [it for it, _t, _r in chunk]
             continue
         for k, ref_text in updates.items():
-            if sent_id_of.get(ref_text):
+            # 21/12: soát 37 cặp AI chấm update, chỉ ~46% đúng; cặp sai đa số cách tin gốc > 24 giờ (cùng chủ đề/nhân vật,
+            # khác sự kiện). Chỉ nối khi tin gốc gửi trong EVENT_THREAD_MAX_AGE_SEC.
+            if sent_id_of.get(ref_text) and 0 <= now - sent_ts_of.get(ref_text, -1e18) < _event_thread_max_age_sec():
                 _remember_event_update(chunk[k][0], sent_id_of[ref_text], now)
         if not first:
             continue
@@ -8802,6 +8805,16 @@ def _event_merge_ids(cid, entries, now):
 
 
 EVENT_UPDATE_KEEP = 1000
+EVENT_THREAD_MAX_AGE_SEC = 24 * 3600
+
+
+def _event_thread_max_age_sec():
+    """Tin gốc phải gửi trong khoảng này mới nối tin diễn biến mới vào (mặc định 24 giờ; EVENT_THREAD_MAX_HOURS đổi)."""
+    try:
+        hours = float(os.environ.get("EVENT_THREAD_MAX_HOURS", "") or 0)
+    except ValueError:
+        hours = 0
+    return hours * 3600 if hours > 0 else EVENT_THREAD_MAX_AGE_SEC
 EVENT_UPDATE_TTL_SEC = 24 * 3600
 
 
