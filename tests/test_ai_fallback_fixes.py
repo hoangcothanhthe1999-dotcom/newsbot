@@ -226,17 +226,17 @@ def test_gemini_rate_limit_stops_model_rotation(bot, monkeypatch):
     assert len(calls) == 1
 
 
-def test_gemini_daily_quota_stops_model_rotation(bot, monkeypatch):
+def test_gemini_daily_quota_skips_only_exhausted_model(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
     monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a", "gemini-test-b"])
     monkeypatch.setitem(bot._models, "discovered", True)
     calls = []
     monkeypatch.setattr(bot.requests, "post", lambda *a, **k: (calls.append(a[0]) or FakeResp(429, text="Daily quota exceeded")))
     bot._gem_cool[0] = 0.0
-    now = bot.time.time()
     assert bot._gemini_call("p") is None
-    assert len(calls) == 1
-    assert bot._gem_cool[0] >= now + 86400
+    assert len(calls) == 2
+    assert all("gemini-test-" in url for url in calls)
+    assert bot._gem_cool[0] == 0.0  # only this model is cooled; other models remain available
 
 def test_runtime_fallback_chain_reaches_cloudflare_and_total_failure(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
@@ -315,7 +315,7 @@ def test_ordinary_429_still_uses_header_cooldown(bot):
     assert bot._rate_limit_cooldown({}, default=300.0, body=body) == 300.0
 
 
-def test_gemini_429_daily_quota_with_short_retry_after_cools_down_full_day(bot, monkeypatch):
+def test_gemini_429_daily_quota_with_short_retry_after_cools_down_model_only(bot, monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "fake-gemini")
     monkeypatch.setattr(bot, "model_candidates", lambda: ["gemini-test-a"])
     monkeypatch.setitem(bot._models, "discovered", True)
@@ -324,7 +324,9 @@ def test_gemini_429_daily_quota_with_short_retry_after_cools_down_full_day(bot, 
     bot._gem_cool[0] = 0.0
     now = bot.time.time()
     assert bot._gemini_call("p") is None
-    assert bot._gem_cool[0] >= now + 86400 - 5
+    assert bot._gem_cool[0] == 0.0
+    model_cool = bot.STATE.get("gemini_model_cool", {})
+    assert max(model_cool.values(), default=0) >= bot._next_gemini_quota_reset(now) - 5
 
 
 def test_retry_after_is_clamped_and_http_date_is_supported(bot):

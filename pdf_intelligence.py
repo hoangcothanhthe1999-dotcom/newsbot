@@ -20,7 +20,10 @@ def is_pdf_url(url: str) -> bool:
     raw = (url or "").strip()
     if not raw:
         return False
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return False
     return parsed.scheme.lower() in ("http", "https") and bool(_PDF_URL_RE.search(parsed.path))
 
 
@@ -89,11 +92,13 @@ def enrich_pdf_items(
 ) -> int:
     """Enrich PDF items with extracted primary-document text while respecting robots.txt."""
     enriched = 0
+    attempts = 0
+    max_attempts = max_items * 3   # PDF lỗi cũng tốn thời gian tải
     # Pass the size cap to callbacks that support it so oversized PDFs are not fully downloaded;
     # plain fetch_bytes(url) callbacks keep working and are still checked after download.
     pass_cap = _accepts_max_bytes(fetch_bytes)
     for item in items:
-        if enriched >= max_items:
+        if enriched >= max_items or attempts >= max_attempts:
             break
         if not isinstance(item, dict):
             continue
@@ -104,6 +109,7 @@ def enrich_pdf_items(
             continue
         if not public_check(url) or not robots_check(url):
             continue
+        attempts += 1
         try:
             raw = fetch_bytes(url, max_bytes=max_bytes) if pass_cap else fetch_bytes(url)
         except Exception:

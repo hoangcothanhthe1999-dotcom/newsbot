@@ -70,6 +70,8 @@ class TransitionRegistry:
                     raise ValueError("transition state keys collide after NFC normalization")
                 normalized[normalized_key] = TransitionRegistry._normalize(item)
             return normalized
+        if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
+            return int(value)      # JSON 1 and 1.0 are the same number: one state key
         if value is None or isinstance(value, (bool, int, float)):
             return value
         raise TypeError("transition state must contain only JSON-compatible values")

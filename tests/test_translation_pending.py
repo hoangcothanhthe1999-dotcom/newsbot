@@ -20,7 +20,6 @@ def bot_mod(monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setattr(mod, "save_state", lambda: None)
     monkeypatch.setattr(mod, "NEWS_CHAT_ID", "-100123456")
-    monkeypatch.setattr(mod, "annotate_events", lambda items: None)
     monkeypatch.setattr(mod, "store_item", lambda *a, **k: None)
     monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
     mod.STATE["chats"] = {}

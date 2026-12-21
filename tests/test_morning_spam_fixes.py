@@ -1,9 +1,17 @@
 """Kiểm thử hồi quy FAIL -> FIX -> PASS cho sự cố xả tin rác sáng 16/12/2026."""
 from types import SimpleNamespace
 
+import pytest
+
 import bot
 import filter_rules
 import youtube_reader
+
+
+@pytest.fixture(autouse=True)
+def _legacy_morning_format(monkeypatch):
+    """Các kiểm thử này đo cách xả tin đêm cũ (MORNING_DIGEST=0); bản tin sáng gom: tests/test_morning_digest.py."""
+    monkeypatch.setenv("MORNING_DIGEST", "0")
 
 
 def test_youtube_reader_drops_livestreams_and_generic_agency_titles():
@@ -120,7 +128,8 @@ def test_clear_non_news_noise_blocks_morning_spam_without_blocking_cambodia_news
         assert filter_rules.is_clear_non_news_noise(it) is False, f"Must keep: {it['title']}"
 
 
-def test_morning_queue_caps_release_batch(monkeypatch):
+def test_morning_queue_sends_only_five_highest_scoring_items(monkeypatch):
+    """Bản tin sáng chỉ gửi 5 tin đứng đầu theo mức quan trọng đã chốt."""
     monkeypatch.setattr(bot, "save_state", lambda: None)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, held=None: (list(entries), []))
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
@@ -128,25 +137,25 @@ def test_morning_queue_caps_release_batch(monkeypatch):
     monkeypatch.setattr(bot, "complete_send_claim", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "store_item", lambda *_a, **_k: None)
     monkeypatch.setattr(bot, "trace", lambda *_a, **_k: None)
-    monkeypatch.setattr(bot, "annotate_events", lambda _items: None)
     monkeypatch.setattr(bot, "item_tier", lambda _it: 2)
     monkeypatch.setattr(bot, "is_border_news", lambda _it: False)
     monkeypatch.setattr(bot, "is_priority_economic_item", lambda _it: False)
     monkeypatch.setattr(
         bot,
         "translate_titles",
-        lambda items: {it.update(title_vi=f"Tin {it['id']}") or it["id"] for it in items},
+        lambda items: {it.update(title_vi=f"Bản tin Campuchia số {it['id']}") or it["id"] for it in items},
     )
     sent_items = []
     monkeypatch.setattr(
         bot,
         "format_item_batch_groups_marked",
-        lambda entries, **_k: [("msg", list(entries))] if entries else [],
+        lambda entries, want_summary=False, **_k: [("day du" if want_summary else "gon", list(entries))] if entries else [],
     )
+    messages = []
     monkeypatch.setattr(
         bot,
         "send",
-        lambda _to, _msg, **_k: {"message_id": 1},
+        lambda _to, msg, **kwargs: messages.append((msg, kwargs.get("silent"))) or {"message_id": 1},
     )
     orig_complete = bot.complete_send_claim
     monkeypatch.setattr(
@@ -171,6 +180,6 @@ def test_morning_queue_caps_release_batch(monkeypatch):
         cs["pending"][it["id"]] = {"item": it, "tags": ["campuchia"], "queued_at": 1_700_000_000.0}
 
     bot.deliver_deferred("123", cs, entries, 1_700_010_000.0)
-    assert len(sent_items) <= bot.MORNING_QUEUE_MAX_SEND
-    assert len(sent_items) == bot.MORNING_QUEUE_MAX_SEND
+    assert len(sent_items) == len(set(sent_items)) == 5
+    assert set(sent_items) == {f"q-{i}" for i in range(30, 35)}
     assert cs["pending"] == {}

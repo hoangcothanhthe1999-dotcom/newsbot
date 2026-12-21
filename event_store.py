@@ -571,6 +571,18 @@ A1_SQL = A1_FACT_SQL + A1_DECISION_SQL + A1_ASSIGNMENT_TRIGGERS + A1_VIEW_SQL + 
 A1_ALL_DECISION_TABLES = tuple(T06_DECISION_TABLES) + tuple(A1_DECISION_TABLES)
 
 
+class _CreatedConcurrently(Exception):
+    """Another process created objects between the pre-DDL read and our write lock."""
+
+
+# Cột thời gian của API append chung: bắt buộc có múi giờ, lưu dạng UTC "Z". Dòng cũ không bị sửa.
+_UTC_COLUMNS: dict[str, tuple[str, ...]] = {
+    "article": ("ingested_at",),
+    "claim": ("reported_time",),
+    "entity_alias": ("valid_from", "valid_to"),
+}
+
+
 class EventStore:
     """Small local SQLite ledger; all domain tables are append-only."""
 
@@ -696,6 +708,17 @@ class EventStore:
                 if connection.execute("PRAGMA foreign_key_check").fetchall():
                     raise RuntimeError(f"Malformed schema v{SCHEMA_VERSION} rejected before DDL: foreign-key violations")
             connection.execute("BEGIN IMMEDIATE")
+            if not existing_objects and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
+            ).fetchone() is not None:
+                raise _CreatedConcurrently
+            # DB tạo trước 16/12/2026 còn view `event` cũ (last_updated_at = MAX theo chuỗi);
+            # CREATE VIEW IF NOT EXISTS không thay nó, nên xóa để SCHEMA_SQL tạo lại (kèm trigger event_no_*).
+            old_view = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='view' AND name='event'"
+            ).fetchone()
+            if old_view is not None and "julianday(decided_at) DESC" not in (old_view[0] or ""):
+                connection.execute("DROP VIEW event")
             self._execute_schema_statements(ledger.LEDGER_SCHEMA, connection)
             self._execute_schema_statements(SCHEMA_SQL, connection)
             self._execute_schema_statements(A1_SQL, connection)
@@ -723,6 +746,12 @@ class EventStore:
                     (str(SCHEMA_VERSION),),
                 )
             connection.commit()
+        except _CreatedConcurrently:
+            connection.rollback()
+            connection.close()
+            # Mở lại từ đầu để DB vừa xuất hiện đi qua đủ kiểm tra của một DB có sẵn.
+            self.__init__(path, actor_context=actor_context, clock=clock, busy_timeout_ms=busy_timeout_ms)
+            return
         except BaseException:
             if connection.in_transaction:
                 connection.rollback()
@@ -949,6 +978,9 @@ class EventStore:
         missing = [name for name in REQUIRED_FIELDS[table] if record.get(name) is None]
         if missing:
             raise ValueError(f"Missing required {table} fields: {missing}")
+        for column in _UTC_COLUMNS.get(table, ()):
+            if record.get(column) is not None:
+                record[column] = ledger.utc_timestamp(record[column], f"{table}.{column}")
         if table in {"article", "entity_alias"}:
             validate_language_tag(record["language"], f"{table}.language")
         # Validate JSON references before inserting; JSON alone is not a relational constraint.

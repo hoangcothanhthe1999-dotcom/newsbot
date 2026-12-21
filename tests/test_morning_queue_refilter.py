@@ -26,7 +26,6 @@ def bot(monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "translate_titles", translate_for_test)
     monkeypatch.setattr(mod, "is_border_news", lambda _i: False)
     monkeypatch.setattr(mod, "item_tier", lambda _i: 2)
-    monkeypatch.setattr(mod, "annotate_events", lambda _l: None)
     monkeypatch.setattr(mod, "store_item", lambda *a, **k: None)
     yield mod
     sys.path.remove(ROOT)

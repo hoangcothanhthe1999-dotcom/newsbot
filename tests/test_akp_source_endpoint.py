@@ -13,10 +13,10 @@ def test_khmer_pack_uses_akp_khmer_homepage():
     assert akp[0]["url"] == AKP_KH_HOME
 
 
-def test_official_inventory_uses_akp_home_and_business_listing():
+def test_official_inventory_uses_akp_home_only():
+    # 20/12/2026: trang Business News dựng bằng JavaScript, đọc 0 bài; tin kinh tế AKP đã có ở trang chủ và kênh TheAKP.
     akp = [x for x in OFFICIAL_SITES if x["name"].startswith("AKP")]
-    assert len(akp) == 2
-    assert {x["url"] for x in akp} == {AKP_HOME, AKP_BUSINESS}
+    assert {x["url"] for x in akp} == {AKP_HOME}
 
 
 def test_main_cambodia_topic_feed_does_not_use_empty_legacy_rss():
@@ -24,7 +24,7 @@ def test_main_cambodia_topic_feed_does_not_use_empty_legacy_rss():
     assert "src:" + AKP_OLD_RSS not in feeds
     assert not any("v2.akp.gov.kh" in f for f in feeds)
     official_urls = {x["url"] for x in OFFICIAL_SITES}
-    assert AKP_HOME in official_urls and AKP_BUSINESS in official_urls
+    assert AKP_HOME in official_urls and AKP_BUSINESS not in official_urls
 
 
 def test_no_dead_v2_endpoint_anywhere():

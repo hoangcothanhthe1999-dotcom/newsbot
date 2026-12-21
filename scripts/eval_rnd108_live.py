@@ -76,8 +76,9 @@ def main(argv: list[str] | None = None) -> int:
 
     os.environ.setdefault("TELEGRAM_BOT_TOKEN", "0:rnd108-eval")
     tmp_dir = tempfile.mkdtemp(prefix="rnd108_eval_")
-    os.environ.setdefault("STATE_FILE", str(Path(tmp_dir) / "state.json"))
-    os.environ.setdefault("DECISIONS_FILE", str(Path(tmp_dir) / "decisions.jsonl"))
+    # Gán cứng: biến kế thừa từ shell có thể trỏ vào state/log thật của bot.
+    os.environ["STATE_FILE"] = (str(Path(tmp_dir) / "state.json"))
+    os.environ["DECISIONS_FILE"] = (str(Path(tmp_dir) / "decisions.jsonl"))
     sys.path.insert(0, str(ROOT))
     import bot
 

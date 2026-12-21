@@ -7,7 +7,9 @@ def test_new_authoritative_sources_are_registered():
     assert "https://stats.customs.gov.kh/en" in urls
     assert "https://www.elysee.fr/en" in urls
     assert "https://www.francophonie.org/" in urls
-    assert "https://pm.gc.ca/en/news.rss" in urls
+    # RSS Thủ tướng Canada hết giờ chờ robots; tin liên quan đã có truy vấn Google News "Cambodia site:pm.gc.ca".
+    assert "https://pm.gc.ca/en/news.rss" not in urls
+    assert "Cambodia site:pm.gc.ca" in TOPICS["campuchia"]["gnews_en"]
 
 
 def test_new_foreign_official_domains_have_official_provenance():

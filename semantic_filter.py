@@ -7,6 +7,7 @@ still recognized, scored separately for Relevance vs Importance, and protected.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 import economic_audit
@@ -78,7 +79,7 @@ _NOISE_MARKERS: tuple[str, ...] = (
 )
 
 _NUMBER_UNIT_RE = re.compile(
-    r"(?:usd|us\$|\$|khr|%|billion|million|tỷ|triệu|លាន|ពាន់លាន)\s*\d|\d+(?:[.,]\d+)?\s*(?:%|usd|billion|million|tỷ|triệu|លាន|ពាន់លាន)",
+    r"(?:usd|us\$|\$|khr|%|billion|million|tỷ|triệu|លាន|ពាន់លាន)\s*\d|\d{1,15}(?:[.,]\d{1,15})?\s*(?:%|usd|billion|million|tỷ|triệu|លាន|ពាន់លាន)",
     re.IGNORECASE,
 )
 
@@ -86,6 +87,13 @@ _NUMBER_UNIT_RE = re.compile(
 def _norm_text(item: dict[str, Any]) -> str:
     raw = f"{item.get('title') or ''} {item.get('desc') or ''} {item.get('domain') or ''} {item.get('source') or ''}"
     return re.sub(r"\s+", " ", raw.translate(_KHMER_DIGITS)).strip().lower()
+
+
+def _word_in(text: str, marker: str) -> bool:
+    """ASCII marker khớp theo ranh giới từ ("eba" không khớp "debate"); chữ khác khớp chuỗi con."""
+    if marker.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(marker)}(?![a-z0-9])", text) is not None
+    return marker in text
 
 
 def _matched_concepts(text: str, markers: tuple[str, ...]) -> list[str]:
@@ -118,9 +126,9 @@ def evaluate_semantic_profile(item: dict[str, Any]) -> dict[str, Any]:
     indirect_cambodia = bool(
         not direct_hits
         and (
-            (finance_hits and any(w in text for w in ("phnom penh", "mekong", "southeast asia", "khm", "អភិវឌ្ឍន៍", "campuchia")))
-            or (border_hits and any(w in text for w in ("thailand", "thai", "ไทย", "ថៃ", "泰国", "mekong")))
-            or (macro_hits and any(w in text for w in ("eba", "phnom penh", "garment", "customs", "mekong")))
+            (finance_hits and any(_word_in(text, w) for w in ("phnom penh", "mekong", "southeast asia", "khm", "អភិវឌ្ឍន៍", "campuchia")))
+            or (border_hits and any(_word_in(text, w) for w in ("thailand", "thai", "ไทย", "ថៃ", "泰国", "mekong")))
+            or (macro_hits and any(_word_in(text, w) for w in ("eba", "phnom penh", "garment", "customs", "mekong")))
         )
     )
 
@@ -201,7 +209,7 @@ def is_critical_protected(item: dict[str, Any]) -> bool:
 
 def _semantic_tokens(text: str) -> set[str]:
     return {
-        t for t in re.findall(r"[a-z0-9\u1780-\u17ff\u0e00-\u0e7f\u4e00-\u9fff]{2,}", text.lower())
+        t for t in re.findall(r"(?:[^\W_]|[\u1780-\u17ff\u0e00-\u0e7f]){2,}", unicodedata.normalize("NFC", text.lower()))
         if t not in {"the", "and", "for", "with", "cambodia", "campuchia", "news", "says"}
     }
 
@@ -257,7 +265,10 @@ def route_filtering_decision(
     if ai_result is not None:
         ok = bool(ai_result.get("ok"))
         conf = str(ai_result.get("c") or "").lower()
-        score = int(ai_result.get("s") or profile["importance_score"])
+        try:
+            score = int(ai_result.get("s") or profile["importance_score"])
+        except (TypeError, ValueError, OverflowError):
+            score = int(profile["importance_score"])
         if ok and conf == "hi" and score >= 4:
             return {"route": "KEEP", "reason": "ai_high_conf_keep", "profile": profile}
         if not ok and conf == "hi" and not profile["critical_protected"] and profile["relevance_score"] < 0.55:

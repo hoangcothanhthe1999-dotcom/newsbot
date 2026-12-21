@@ -372,6 +372,7 @@ def summarize_decisions_jsonl(path: str | Path) -> dict:
     kept_sources: Counter[str] = Counter()
     total = 0
     dedup_drops = 0
+    per_item: dict[str, tuple[str, bool]] = {}   # tid -> (nguồn, bước cuối có giữ không)
     for line in p.read_text(encoding="utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
@@ -379,6 +380,8 @@ def summarize_decisions_jsonl(path: str | Path) -> dict:
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict) or rec.get("stage") == "source_stats":
             continue
         total += 1
         stage = str(rec.get("stage", "?"))
@@ -391,12 +394,22 @@ def summarize_decisions_jsonl(path: str | Path) -> dict:
         reasons[reason] += 1
         econ_cats[str(rec.get("econ_cat") or "none")] += 1
         domain_cats[dcat] += 1
-        sources[src] += 1
-        if status in ("passed", "sent"):
+        kept = status in ("passed", "sent")
+        tid = str(rec.get("tid") or "")
+        if tid:
+            per_item[tid] = (src, kept)
+        else:
+            sources[src] += 1
+            if kept:
+                kept_sources[src] += 1
+        if kept:
             kept_domain_cats[dcat] += 1
-            kept_sources[src] += 1
         if reason in ("duplicate_event", "duplicate_event_rule", "duplicate_title"):
             dedup_drops += 1
+    for src, kept in per_item.values():   # theo nguồn: đếm theo tin, không theo bước
+        sources[src] += 1
+        if kept:
+            kept_sources[src] += 1
     return {
         "total": total,
         "by_stage_reason": dict(stage_reason),

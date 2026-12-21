@@ -34,6 +34,42 @@ class _Rows:
         return self._c.execute(sql, parameters)
 
 
+class _SchemaRows:
+    """Cursor-shaped holder of the rows of one schema PRAGMA."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def fetchall(self) -> list[Any]:
+        return list(self._rows)
+
+    def fetchone(self) -> Any:
+        return self._rows[0] if self._rows else None
+
+    def __iter__(self) -> Any:
+        return iter(self._rows)
+
+
+class _SchemaCached:
+    """Read-only view of the connection that runs each schema PRAGMA once per audit.
+
+    The ledger helpers look up primary and foreign keys per table; the schema cannot change while auditing, so
+    repeating those lookups for every ledger entry is pure cost. All other statements pass through."""
+
+    _CACHED = ("PRAGMA table_info(", "PRAGMA table_xinfo(", "PRAGMA foreign_key_list(")
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._c = connection
+        self._cache: dict[str, _SchemaRows] = {}
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        if not sql.startswith(self._CACHED):
+            return self._c.execute(sql, parameters)
+        if sql not in self._cache:
+            self._cache[sql] = _SchemaRows(self._c.execute(sql, parameters).fetchall())
+        return self._cache[sql]
+
+
 def ledgered_tables(connection: sqlite3.Connection) -> list[str]:
     names = [
         str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -59,8 +95,9 @@ def audit(connection: sqlite3.Connection) -> list[str]:
         if [int(e[0]) for e in entries] != list(range(1, last + 1)):
             problems.append(f"ledger sequence is not contiguous 1..{last}: {[int(e[0]) for e in entries]}")
         tables = ledgered_tables(connection)
+        schema: Any = _SchemaCached(connection)
         for seq, batch_id, entry_type, recorded_at, actor_id, stored_hash in entries:
-            objects = ledger.derive_created_objects(connection, int(seq), tables)
+            objects = ledger.derive_created_objects(schema, int(seq), tables)
             manifest = {
                 (str(r[0]), str(r[1]), str(r[2])) for r in connection.execute(
                     "SELECT object_type, object_id, entry_role FROM ledger_entry_object WHERE ledger_seq=?", (seq,))
@@ -72,7 +109,7 @@ def audit(connection: sqlite3.Connection) -> list[str]:
                     f"extra {sorted(manifest - derived)[:3]})"
                 )
             try:
-                decisions = ledger.verify_decisions(connection, int(seq), writable_tables=tables)
+                decisions = ledger.verify_decisions(schema, int(seq), writable_tables=tables)
             except sqlite3.IntegrityError as error:
                 problems.append(f"seq {seq}: decision rows inconsistent: {error}")
                 continue

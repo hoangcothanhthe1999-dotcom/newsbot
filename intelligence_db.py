@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Self
@@ -263,22 +264,26 @@ class IntelligenceDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=5.0)
-        self.conn.row_factory = sqlite3.Row
-        with self._lock:
-            self.conn.executescript(_DDL)
-            # Chỉ ghi phiên bản khi chưa có: không ghi mỗi lần mở (lệnh chỉ đọc) và không dán nhãn mới cho DB cũ.
-            row = self.conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-            if row is None:
-                self.conn.execute(
-                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
-                self.conn.commit()
-            elif str(row["value"]) != str(SCHEMA_VERSION):
-                log.warning(
-                    "IntelligenceDB schema_version=%s khác phiên bản mã %s; chưa có migration, giữ nguyên dữ liệu",
-                    row["value"], SCHEMA_VERSION,
-                )
+        try:
+            self.conn.row_factory = sqlite3.Row
+            with self._lock:
+                self.conn.executescript(_DDL)
+                # Chỉ ghi phiên bản khi chưa có: không ghi mỗi lần mở (lệnh chỉ đọc) và không dán nhãn mới cho DB cũ.
+                row = self.conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+                if row is None:
+                    self.conn.execute(
+                        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)",
+                        (str(SCHEMA_VERSION),),
+                    )
+                    self.conn.commit()
+                elif str(row["value"]) != str(SCHEMA_VERSION):
+                    log.warning(
+                        "IntelligenceDB schema_version=%s khác phiên bản mã %s; chưa có migration, giữ nguyên dữ liệu",
+                        row["value"], SCHEMA_VERSION,
+                    )
+        except BaseException:
+            self.conn.close()
+            raise
 
     def close(self) -> None:
         with self._lock:
@@ -363,6 +368,8 @@ class IntelligenceDB:
         url = str(item.get("real_link") or item.get("link") or "").strip()
         title = str(item.get("title") or "").strip()
         desc = str(item.get("desc") or "").strip()
+        title_vi = str(item.get("title_vi") or "").strip()
+        summary_vi = str(item.get("summary") or "").strip()
         domain = str(item.get("domain") or "").lower().removeprefix("www.")
         src_name = str(item.get("source") or domain or "unknown").strip()
         src_id = str(item.get("source_id") or (f"src:{domain}" if domain else stable_id("src", src_name)))
@@ -383,7 +390,8 @@ class IntelligenceDB:
                     """
                     INSERT INTO source(source_id, source_name, domain, source_type, independence_group, trust_score, country, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(source_id) DO NOTHING
+                    ON CONFLICT(source_id) DO UPDATE SET source_type = 'official'
+                    WHERE excluded.source_type = 'official' AND source.source_type <> 'official'
                     """,
                     (src_id, src_name, domain, source_type, grp, int(trust_score), country, ts_now),
                 )
@@ -406,7 +414,8 @@ class IntelligenceDB:
                     )
                     self.conn.execute(
                         "INSERT INTO article_fts(article_id, title, desc_text, domain) VALUES (?, ?, ?, ?)",
-                        (art_id, title, desc, domain),
+                        (art_id, " ".join(x for x in (title, title_vi) if x),
+                         " ".join(x for x in (desc, summary_vi) if x), domain),
                     )
                 ev_id = stable_id("evd", art_id, src_id)
                 self.conn.execute(
@@ -424,7 +433,7 @@ class IntelligenceDB:
                 raise
         return {"article_id": art_id, "source_id": src_id, "evidence_id": ev_id}
 
-    def search_articles_fts(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+    def search_articles_fts(self, query: str, *, limit: int = 20, since: float | None = None) -> list[dict[str, Any]]:
         """Full-text search across stored articles using SQLite FTS5."""
         tokens = [t for t in str(query or "").replace('"', " ").split() if len(t) >= 2]
         if not tokens:
@@ -437,10 +446,11 @@ class IntelligenceDB:
                     SELECT a.* FROM article_fts f
                     JOIN article a ON a.article_id = f.article_id
                     WHERE article_fts MATCH ?
+                      AND (? IS NULL OR COALESCE(a.published_at, a.discovered_at) >= ?)
                     ORDER BY COALESCE(a.published_at, a.discovered_at) DESC
                     LIMIT ?
                     """,
-                    (fts_query, int(limit)),
+                    (fts_query, since, since, int(limit)),
                 ).fetchall()
             except sqlite3.OperationalError:
                 return []
@@ -462,7 +472,7 @@ class IntelligenceDB:
                 wm_at, wm_id = str(wm.get("ingested_at") or ""), str(wm.get("article_id") or "")
             except (ValueError, AttributeError):
                 wm_at, wm_id = "", ""
-        src = sqlite3.connect(f"file:{p.resolve()}?mode=ro", uri=True, timeout=2.0)
+        src = sqlite3.connect(f"file:{urllib.parse.quote(str(p.resolve()))}?mode=ro", uri=True, timeout=2.0)
         src.row_factory = sqlite3.Row
         imported = 0
         last: tuple[str, str] | None = None
@@ -476,7 +486,10 @@ class IntelligenceDB:
             ).fetchall()
             for r in rows:
                 url = str(r["canonical_url"] or r["original_url"] or "")
-                dom = url.split("/")[2].lower().removeprefix("www.") if "://" in url else ""
+                try:
+                    dom = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+                except ValueError:
+                    dom = ""
                 self.ingest_article(
                     {
                         "id": str(r["article_id"]),

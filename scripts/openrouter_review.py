@@ -1,6 +1,7 @@
 """Fail-closed OpenRouter free-tier reviewer for NewsBot pull requests."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -13,9 +14,14 @@ try:  # chạy trực tiếp: python scripts/openrouter_review.py
     from build_review_diff import (  # type: ignore[import-not-found]
         UnsafeDiffError,
         diff_changed_paths,
+        is_forbidden_review_path,
     )
 except ImportError:  # import trong test / từ diff_safety_check: scripts.openrouter_review
-    from scripts.build_review_diff import UnsafeDiffError, diff_changed_paths
+    from scripts.build_review_diff import (
+        UnsafeDiffError,
+        diff_changed_paths,
+        is_forbidden_review_path,
+    )
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Pin a free model and require the provider response to identify that exact model.
@@ -29,6 +35,7 @@ DIFF_TRUNCATION_MARKER = (
 SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -40,7 +47,9 @@ SECRET_PATTERNS = (
     re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
+    re.compile(r"(?i)[\"']?(?:api[_-]?key|access[_-]?token|secret|password)[\"']?\s*[:=]\s*['\"][^'\"]{12,}['\"]"),
+    re.compile(r"\b[A-Z][A-Z0-9_]*(?:API_KEY|_TOKEN|_SECRET)\s*=\s*[A-Za-z0-9._~+/=-]{16,}"),
+    re.compile(r"\bcsk-[A-Za-z0-9]{20,}\b"),
     re.compile(r"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
 )
 
@@ -75,30 +84,7 @@ def has_forbidden_paths(diff: str) -> bool:
         raw_paths = diff_changed_paths(diff)
     except UnsafeDiffError:
         return True
-    for raw_path in raw_paths:
-        if not raw_path:
-            continue
-        path = PurePosixPath(raw_path)
-        parts = {part.lower() for part in path.parts}
-        name = path.name.lower()
-        if path.is_absolute() or ".." in path.parts:
-            return True
-        if parts.intersection({"golden", "golden_holdout", "holdout", "secrets"}):
-            return True
-        if name.startswith(("golden_", "holdout_")) or name in {
-            "golden.jsonl",
-            "holdout.jsonl",
-            "state.json",
-            "secrets.json",
-            "credentials.json",
-        }:
-            return True
-        if (
-            name.startswith(".env")
-            or name.endswith((".secret", ".secrets"))
-        ):
-            return True
-    return False
+    return any(is_forbidden_review_path(raw_path) for raw_path in raw_paths if raw_path)
 
 
 def contains_secret(text: str) -> bool:
@@ -175,12 +161,14 @@ def valid_review_summary(summary: str, expected_sha: str) -> bool:
 
 def collect_changed_context(repo_root: Path, diff: str) -> str | None:
     """Collect small local excerpts around changed hunks; the complete patch is in diff."""
-    if any(line == "GIT binary patch" for line in diff.splitlines()):
+    # Tách dòng như git (chỉ tại \n): splitlines() cắt cả ở \x0c/\u2028 và làm lệch số dòng.
+    diff_lines = diff.split("\n")
+    if any(line == "GIT binary patch" for line in diff_lines):
         return None
     ranges: dict[str, list[tuple[int, int]]] = {}
     current_path = ""
     is_new_file = False
-    for line in diff.splitlines():
+    for line in diff_lines:
         if line.startswith("diff --git "):
             current_path = ""
             is_new_file = False
@@ -220,7 +208,9 @@ def collect_changed_context(repo_root: Path, diff: str) -> str | None:
         if not path.is_file():
             return None
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = path.read_text(encoding="utf-8").split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
         except (UnicodeDecodeError, OSError):
             return None
         merged: list[tuple[int, int]] = []
@@ -323,13 +313,14 @@ def main() -> int:
         API_URL,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "https://github.com/hoangcothanhthe1999-dotcom/newsbot",
             "X-Title": "NewsBot independent PR review",
         },
         method="POST",
     )
+    # urllib chép `headers` sang request chuyển hướng nhưng không chép unredirected header.
+    request.add_unredirected_header("Authorization", f"Bearer {api_key}")
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
             result = json.loads(response.read().decode("utf-8"))
@@ -363,11 +354,13 @@ def main() -> int:
         safe_type = re.sub(r"[^a-z0-9_-]", "_", error_type.lower())[:16]
         safe_code = re.sub(r"[^a-z0-9_-]", "_", error_code.lower())[:20]
         return fail(f"http_{exc.code}_{reason}_{safe_type}_{safe_code}")
-    except (urllib.error.URLError, TimeoutError):
+    except (OSError, http.client.HTTPException):
         return fail("network_or_timeout")
     except (json.JSONDecodeError, UnicodeDecodeError):
         return fail("invalid_api_response")
 
+    if not isinstance(result, dict):
+        return fail("invalid_api_response_shape")
     model_used = result.get("model")
     if not isinstance(model_used, str) or model_used != DEFAULT_MODEL:
         return fail("unapproved_model")
@@ -432,19 +425,19 @@ def main() -> int:
             API_URL,
             data=json.dumps(repair_payload, ensure_ascii=False).encode("utf-8"),
             headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
+                    "Content-Type": "application/json",
                 "HTTP-Referer": "https://github.com/hoangcothanhthe1999-dotcom/newsbot",
                 "X-Title": "NewsBot independent PR review format repair",
             },
             method="POST",
         )
+        repair_request.add_unredirected_header("Authorization", f"Bearer {api_key}")
         try:
             with urllib.request.urlopen(repair_request, timeout=120) as response:
                 repaired = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return fail(f"format_repair_http_{exc.code}")
-        except (urllib.error.URLError, TimeoutError):
+        except (OSError, http.client.HTTPException):
             return fail("format_repair_network_or_timeout")
         except (json.JSONDecodeError, UnicodeDecodeError):
             return fail("format_repair_invalid_api_response")

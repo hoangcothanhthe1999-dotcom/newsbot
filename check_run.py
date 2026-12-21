@@ -54,11 +54,14 @@ def analyse(text, show_all=False):
     if not sums:
         out.append("🟡 Không thấy dòng RUNSUM (run cũ hơn bản có sổ trong log, hoặc phiên thoát sớm)")
     for s in sums[-1:]:
-        out.append(f"ℹ gửi={s['sent']} AI-loại-lạc-đề={s['ai_offtopic']} AI-trùng={s['ai_dup']} quá-tuổi={s['stale']} nguồn-lỗi={s['src_fail']}/{s['src_total']}")
-        if s["sent"] > SENT_FLOOD:
+        def g(k, s=s):
+            return s.get(k, "?")
+        out.append(f"ℹ gửi={g('sent')} AI-loại-lạc-đề={g('ai_offtopic')} AI-trùng={g('ai_dup')} quá-tuổi={g('stale')} nguồn-lỗi={g('src_fail')}/{g('src_total')}"
+                   + (f" (lấy-bù={s['src_fallback']} chập-chờn={s['src_flaky']})" if "src_flaky" in s else ""))
+        if s.get("sent", 0) > SENT_FLOOD:
             out.append(f"🔴 Gửi {s['sent']} tin trong 1 phiên (ngưỡng {SENT_FLOOD}): nghi lọt bộ lọc")
-        if s["src_fail"] >= SRC_FAIL_WARN:
-            out.append(f"🟡 {s['src_fail']} nguồn không đọc được: {', '.join(s['src_fail_names'])}")
+        if s.get("src_fail", 0) >= SRC_FAIL_WARN:
+            out.append(f"🟡 {s['src_fail']} nguồn không đọc được: {', '.join(s.get('src_fail_names', []))}")
         if s.get("flags"):
             out.append("🚩 Cờ: " + ", ".join(s["flags"]))
         if s.get("ai"):
@@ -99,6 +102,9 @@ def parse_runs(text):
 
 
 def _norm_tokens(title):
+    if re.search(r"[\u0e00-\u0e7f\u1780-\u17ff\u3040-\u30ff\u4e00-\u9fff]", title):
+        t = re.sub(r"[\s\u200b\u200c]+", "", title.lower())   # chữ viết liền: cặp ký tự, như title_tokens của bot.py
+        return {t[i:i + 2] for i in range(len(t) - 1)}
     return {w for w in re.findall(r"\w+", title.lower()) if len(w) > 2}
 
 
@@ -237,12 +243,18 @@ def main(argv):
     if argv[1] == "--day":
         day = argv[2] if len(argv) > 2 else (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
         runs = []
-        for rid in list_day_run_ids(day):
+        ids = list(list_day_run_ids(day))
+        for rid in ids:
             try:
                 runs.append((rid, get_log(rid)))
             except Exception:
                 pass
-        print("\n".join(summarize_day(runs)))
+        lines = summarize_day(runs)
+        failed = len(ids) - len(runs)
+        if failed:
+            mark = "🔴" if not runs else "🟡"
+            lines.append(f"{mark} Không tải được log của {failed}/{len(ids)} phiên")
+        print("\n".join(lines))
         return 0
     show_all = "--all" in argv
     args = [a for a in argv[1:] if a != "--all"]

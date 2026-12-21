@@ -24,9 +24,12 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -47,6 +50,7 @@ README_TEXT = (
 )
 DEFAULT_MAX_GZ_BYTES = 45 * 1024 * 1024      # GitHub warns at 50 MB and rejects files over 100 MB
 NETWORK_ATTEMPTS = 3
+RETRY_DELAYS = (2.0, 5.0)  # giây chờ trước lần thử 2 và 3
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 IDENTITY = {"GIT_AUTHOR_NAME": "newsbot", "GIT_AUTHOR_EMAIL": "newsbot@users.noreply.github.com",
             "GIT_COMMITTER_NAME": "newsbot", "GIT_COMMITTER_EMAIL": "newsbot@users.noreply.github.com"}
@@ -74,7 +78,9 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None, check: bool 
 def _remote_head(repo: Path) -> str:
     """Commit of the remote branch, '' if it does not exist. Raises on any other failure (network, auth)."""
     last = 0
-    for _ in range(NETWORK_ATTEMPTS):
+    for attempt in range(NETWORK_ATTEMPTS):
+        if attempt:
+            time.sleep(RETRY_DELAYS[attempt - 1])
         proc = _git(repo, "ls-remote", "--exit-code", "origin", REF, check=False)
         if proc.returncode == 0:
             shas = [f[0] for f in (line.split() for line in proc.stdout.decode().splitlines()) if f[1:] == [REF]]
@@ -88,7 +94,9 @@ def _remote_head(repo: Path) -> str:
 
 
 def _fetch(repo: Path, sha: str) -> None:
-    for _ in range(NETWORK_ATTEMPTS):
+    for attempt in range(NETWORK_ATTEMPTS):
+        if attempt:
+            time.sleep(RETRY_DELAYS[attempt - 1])
         if _git(repo, "fetch", "--no-tags", "--depth=1", "origin", f"+{REF}:{LOCAL_REF}", check=False).returncode == 0:
             break
     else:
@@ -136,8 +144,8 @@ def restore(repo: Path, db: Path) -> dict[str, str]:
             for base in (CURRENT, PREV):
                 try:
                     m = snap.restore(_extract(repo, lease, base, Path(work)), db)
-                except (BranchError, snap.SnapshotError) as exc:
-                    _warn(f"{base} not usable ({exc})")
+                except (BranchError, snap.SnapshotError, EOFError, zlib.error, sqlite3.DatabaseError, KeyError) as exc:
+                    _warn(f"{base} not usable ({type(exc).__name__ if isinstance(exc, KeyError) else exc})")
                     continue
                 if base != CURRENT:
                     _warn("restored the previous generation")
@@ -192,9 +200,13 @@ def save(repo: Path, db: Path, lease: str, base: str = "", max_bytes: int = snap
         if proc.returncode == 0:
             break
         if b"stale info" in proc.stdout + proc.stderr or b"[rejected]" in proc.stdout:
+            # Phản hồi có thể mất sau khi ref đã cập nhật: lần thử sau bị báo stale dù push đã xong.
+            if _remote_head(repo) == commit:
+                break
             raise BranchError("shadow branch changed since restore; not overwriting it")
         if attempt == NETWORK_ATTEMPTS:
             raise BranchError(f"push failed (exit {proc.returncode})")
+        time.sleep(RETRY_DELAYS[attempt - 1])
     if _remote_head(repo) != commit:
         raise BranchError("push not visible on the remote")
     print(f"shadow snapshot: saved {m['articles']} articles ({m['db_bytes']} bytes uncompressed)")

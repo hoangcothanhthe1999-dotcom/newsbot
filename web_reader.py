@@ -20,9 +20,11 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 
 _WRAP = re.compile(r'<div class="tgme_widget_message_wrap')
 _POST = re.compile(r'data-post="([^"/]+)/(\d+)"')
-_TEXT = re.compile(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', re.DOTALL)
+# bỏ div trích dẫn bài được trả lời (js-message_reply_text), nếu không tin trả lời mang nội dung bài cũ
+_TEXT = re.compile(r'<div class="tgme_widget_message_text(?![^"]*reply_text)[^"]*"[^>]*>(.*?)</div>', re.DOTALL)
 _TIME = re.compile(r'<time[^>]*datetime="([^"]+)"')
 _TITLE = re.compile(r'<div class="tgme_channel_info_header_title"[^>]*>(.*?)</div>', re.DOTALL)
+_DOC_TITLE = re.compile(r'tgme_widget_message_document_title[^>]*>([^<]+)<')
 _MEDIA = re.compile(r'tgme_widget_message_(?:photo_wrap|video|document|roundvideo)')
 
 _LINK = re.compile(r'<a\b[^>]*href=["\'](https?://[^"\']+)["\']', re.IGNORECASE)
@@ -40,7 +42,10 @@ def _preferred_article_link(text_html, username):
         return None
     for raw_url in _LINK.findall(text_html or ""):
         url = html.unescape(raw_url).strip()
-        host = (urlparse(url).hostname or "").lower()
+        try:
+            host = (urlparse(url).hostname or "").lower()
+        except ValueError:
+            continue
         if any(host == domain or host == "www." + domain for domain in domains):
             return url
     return None
@@ -74,6 +79,11 @@ def fetch(username, limit=25, timeout=20):
             continue
         tm = _TEXT.search(block)
         text = _clean(tm.group(1)) if tm else ""
+        dm = _DOC_TITLE.search(block)
+        doc_title = _clean(dm.group(1)) if dm else ""
+        is_pdf = doc_title.lower().endswith(".pdf")
+        if not text and is_pdf:
+            text = doc_title   # 19/12: tệp PDF không chú thích vẫn được nhận, tên tệp làm tiêu đề
         if not text:
             continue
         t = _TIME.search(block)
@@ -88,7 +98,7 @@ def fetch(username, limit=25, timeout=20):
             except ValueError:
                 ts = None
         item = {"id": int(pm.group(2)), "ts": ts, "published_raw": raw_time, "text": text, "photo": bool(_MEDIA.search(block)),
-                "channel": channel, "verified": False}
+                "pdf": is_pdf, "channel": channel, "verified": False}
         article_url = _preferred_article_link(tm.group(1), username) if tm else None
         if article_url:
             item["url"] = article_url

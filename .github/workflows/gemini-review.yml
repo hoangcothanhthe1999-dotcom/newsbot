@@ -119,6 +119,10 @@ jobs:
             printf 'MÔ TẢ:\n%s\n' "$BODY"
           } > .gemini-review/pr_info.txt
 
+      # Tập holdout không được nằm trong workspace mà Gemini CLI đọc được (cấm bằng prompt là chưa đủ).
+      - name: Gỡ tập holdout khỏi workspace
+        run: rm -f golden/golden_holdout.jsonl .pr-head/golden/golden_holdout.jsonl
+
       - name: Gemini kiểm định
         id: gemini
         if: vars.CI_REVIEW_PREFER_FREE != 'true'

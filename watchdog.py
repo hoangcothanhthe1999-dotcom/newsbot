@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -134,6 +136,23 @@ def previous_run_time(runs: list[dict], current_run_id: str | None, now: datetim
     return best
 
 
+def send_telegram(token, chat_id, text, attempts=3):
+    """Gửi 1 tin; thử lại khi Telegram trả 429 (theo retry_after). Lỗi khác không thử lại để khỏi gửi trùng."""
+    body = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=body, timeout=30):
+                return
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == attempts:
+                raise
+            try:
+                wait = int(json.loads(exc.read())["parameters"]["retry_after"])
+            except (ValueError, KeyError, TypeError):
+                wait = 5
+            time.sleep(min(max(wait, 1), 60))
+
+
 def main() -> int:
     repo, gh_token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
     data = _get(f"https://api.github.com/repos/{repo}/actions/workflows/newsbot.yml/runs?per_page=20", gh_token)
@@ -155,9 +174,7 @@ def main() -> int:
     if not tg or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo.")
         return 1
-    body = urllib.parse.urlencode({"chat_id": owner, "text": msg}).encode()
-    with urllib.request.urlopen(f"https://api.telegram.org/bot{tg}/sendMessage", data=body, timeout=30):
-        pass
+    send_telegram(tg, owner, msg)
     print("Đã gửi cảnh báo bot im.")
     return 0
 

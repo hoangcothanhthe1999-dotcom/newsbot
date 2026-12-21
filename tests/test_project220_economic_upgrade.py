@@ -92,7 +92,7 @@ def test_fallback_ok_preserves_domestic_macro_and_cdc_investment():
 def test_filter_new_preserves_material_update_over_title_dedupe(monkeypatch):
     monkeypatch.setattr(bot, "ai_available", lambda: False)
     monkeypatch.setattr(bot, "drop_irrelevant", lambda entries, rc=None: (entries, []))
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, sent_titles: (entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, sent_titles, history=(): (entries, []))
     now = time.time()
     old_title = "ADB proposes $120 million loan for Cambodia water project"
     cs = {

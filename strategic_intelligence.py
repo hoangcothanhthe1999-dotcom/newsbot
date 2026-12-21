@@ -252,7 +252,9 @@ def track_actor_positions(db: IntelligenceDB, actor_name_or_alias: str) -> dict[
     }
 
 
-def detect_contradictions(db: IntelligenceDB) -> list[dict[str, Any]]:
+def detect_contradictions(
+    db: IntelligenceDB, *, since: float | None = None, now: float | None = None,
+) -> list[dict[str, Any]]:
     """Detect opposing claims on the same event/predicate AND actor stance reversals."""
     contradictions: list[dict[str, Any]] = []
     with db._lock:
@@ -263,7 +265,10 @@ def detect_contradictions(db: IntelligenceDB) -> list[dict[str, Any]]:
             ORDER BY c.reported_at ASC
             """
         ).fetchall()
-    items = [dict(r) for r in rows]
+    items = [
+        dict(r) for r in rows
+        if (since is None or float(r["reported_at"] or 0) >= since) and (now is None or float(r["reported_at"] or 0) <= now)
+    ]
 
     # 1. Cross-claim opposing stances on same event + predicate
     by_ev_pred: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -283,18 +288,29 @@ def detect_contradictions(db: IntelligenceDB) -> list[dict[str, Any]]:
             })
 
     # 2. Same actor stance reversal on same predicate (e.g. commits -> denies or proposes -> rejects)
-    by_actor_pred: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_actor_pred: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for it in items:
-        key = (str(it.get("subject_entity_id") or it["subject_name"]), str(it["predicate"]))
+        # Stance reversal only makes sense within the same event; unrelated claims
+        # by one actor share broad predicates such as "commits" and "denies".
+        event_scope = str(it.get("event_id") or "")
+        if not event_scope:
+            # Legacy claims without an event id only pair when their normalized
+            # article title is identical; broad actor/predicate matches are unsafe.
+            event_scope = "title:" + " ".join(str(it.get("article_title") or "").casefold().split())
+        key = (event_scope, str(it.get("subject_entity_id") or it["subject_name"]), str(it["predicate"]))
         by_actor_pred.setdefault(key, []).append(it)
-    for (actor_key, pred), clms in by_actor_pred.items():
+    for (event_id, actor_key, pred), clms in by_actor_pred.items():
         for a, b in itertools.pairwise(clms):
             if (a["stance"] in ("commits", "asserts") and b["stance"] == "denies") or (a["stance"] == "denies" and b["stance"] in ("commits", "asserts")):
                 contradictions.append({
                     "type": "actor_stance_reversal",
+                    "event_id": event_id,
                     "actor": actor_key,
                     "predicate": pred,
                     "claim_a": {"claim_id": a["claim_id"], "stance": a["stance"], "article_id": a["article_id"], "title": a["article_title"], "url": a["canonical_url"]},
                     "claim_b": {"claim_id": b["claim_id"], "stance": b["stance"], "article_id": b["article_id"], "title": b["article_title"], "url": b["canonical_url"]},
                 })
-    return contradictions
+    unique: dict[frozenset[str], dict[str, Any]] = {}
+    for c in contradictions:   # một cặp claim có thể khớp cả hai luật ở trên
+        unique.setdefault(frozenset((str(c["claim_a"]["claim_id"]), str(c["claim_b"]["claim_id"]))), c)
+    return list(unique.values())

@@ -41,7 +41,7 @@ def test_concurrent_queue_mutations_and_save_state_no_runtime_error(bot_mod, mon
         return entries[:10], [it for it, _tags in entries[10:]]
 
     monkeypatch.setattr(bot_mod, "drop_irrelevant", _fake_drop_irrelevant)
-    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda out, _recent: (out, []))
+    monkeypatch.setattr(bot_mod, "ai_dedupe", lambda out, _recent, history=(): (out, []))
     monkeypatch.setattr(bot_mod, "recent_titles", lambda _cs: [])
 
     def _worker_mutations():

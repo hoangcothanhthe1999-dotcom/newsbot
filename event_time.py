@@ -28,7 +28,8 @@ _WEEKDAY_WORDS = {
 def norm(text):
     """Chuẩn hoá để so khớp câu bằng chứng: NFKC, chữ thường, mọi ký tự không phải chữ/số thành dấu cách."""
     t = unicodedata.normalize("NFKC", str(text or "")).casefold()
-    t = re.sub(r"[^\w]+", " ", t)
+    # giữ dấu kết hợp (nhóm M): \w không gồm nguyên âm/dấu Khmer, Thái
+    t = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in t)
     return re.sub(r"\s+", " ", t).strip()
 
 

@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "rnd_filter_suite_108.jsonl"
 
 
+@pytest.fixture(autouse=True)
+def _legacy_morning_format(monkeypatch):
+    """Các kiểm thử này đo cách xả tin đêm cũ (MORNING_DIGEST=0); bản tin sáng gom: tests/test_morning_digest.py."""
+    monkeypatch.setenv("MORNING_DIGEST", "0")
+
+
 def _load_cases() -> list[dict]:
     return [
         json.loads(line)
@@ -356,7 +362,6 @@ def test_telegram_rules_vietnamese_title_morning_moon_and_unknown_time(bot_mod, 
     monkeypatch.setattr(bot_mod, "item_info", lambda it: {"title_vi": it["title"]})
     monkeypatch.setattr(bot_mod, "translate_titles", lambda items: {it["id"] for it in items})
     monkeypatch.setattr(bot_mod, "news_target", lambda _cid: "-100999")
-    monkeypatch.setattr(bot_mod, "annotate_events", lambda _items: None)
     sent_msgs = []
     monkeypatch.setattr(bot_mod, "send", lambda _to, text, *a, **k: sent_msgs.append(text) or {"message_id": len(sent_msgs)})
 

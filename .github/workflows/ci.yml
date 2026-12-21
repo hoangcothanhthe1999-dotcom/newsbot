@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ["**.py", "requirements.txt", "constraints.txt", "ruff.toml", ".github/workflows/ci.yml"]
+    paths: ["**.py", "golden/**", "tests/**", "requirements.txt", "constraints.txt", "dev-requirements.txt", "ruff.toml", ".github/workflows/ci.yml"]
 
 permissions:
   contents: read             # quyền tối thiểu, không có khóa nào
@@ -19,11 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -47,7 +47,7 @@ jobs:
           git archive --format=tar "$BASE_SHA" scripts | tar -xf - -C "$CHECKER"
           # -I: bỏ PYTHONPATH/thư mục hiện tại; -S: không nạp site-packages (.pth). Chỉ cần thư viện chuẩn.
           python -I -S "$CHECKER/scripts/diff_safety_check.py" --base "$BASE_SHA" --head "$HEAD_SHA"
-      - run: pip install -r requirements.txt -c constraints.txt ruff==0.16.9 pyright==1.1.414 pytest==9.1.1
+      - run: pip install -r requirements.txt -c constraints.txt -r dev-requirements.txt
       - name: Ruff
         run: ruff check .
       - name: Pyright

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import PurePosixPath
@@ -201,8 +202,28 @@ def diff_changed_paths(diff: str) -> list[str]:
     return paths
 
 
+def is_forbidden_review_path(raw_path: str) -> bool:
+    """Danh sách đường dẫn cấm dùng chung cho Groq và OpenRouter/Cloudflare. Cổng CI diff_safety_check chỉ chặn holdout, không chặn cả golden/."""
+    path = PurePosixPath(raw_path)
+    parts = {part.lower() for part in path.parts}
+    name = path.name.lower()
+    if path.is_absolute() or ".." in path.parts:
+        return True
+    if parts.intersection({"golden", "golden_holdout", "holdout", "secrets"}):
+        return True
+    if name.startswith(("golden_", "holdout_")) or name in {
+        "golden.jsonl",
+        "holdout.jsonl",
+        "state.json",
+        "secrets.json",
+        "credentials.json",
+    }:
+        return True
+    return name.startswith(".env") or name.endswith((".secret", ".secrets"))
+
+
 def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> str:
-    if len(base) != 40 or len(head) != 40:
+    if not re.fullmatch(r"[0-9a-f]{40}", base) or not re.fullmatch(r"[0-9a-f]{40}", head):
         raise UnsafeDiffError("base and head must be full commit SHAs")
     changes = parse_name_status(
         _run_git(
@@ -212,6 +233,7 @@ def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> 
             "--find-renames",
             "--find-copies",
             "--find-copies-harder",
+            "--end-of-options",
             f"{base}...{head}",
         )
     )
@@ -220,6 +242,7 @@ def build_review_diff(base: str, head: str, max_bytes: int = MAX_DIFF_BYTES) -> 
         "diff",
         "--no-ext-diff",
         "--unified=3",
+        "--end-of-options",
         f"{base}...{head}",
         "--",
         ".",

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 import tempfile
 import urllib.request
 from collections.abc import Mapping
@@ -33,7 +34,7 @@ _ISOLATED_ENV = {
 # pop chứ không gán chuỗi rỗng).
 _SESSION_SECRET_ENV = (
     "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_ID", "NEWS_CHAT_ID", "ALLOWED_USERS",
-    "GEMINI_API_KEY", "GEMINI_API_KEYS", "GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_API_KEYS_EXTRA", "GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
     "CF_API_TOKEN", "CF_ACCOUNT_ID", "YOUTUBE_API_KEY",
     "APPS_PROXY_URL", "APPS_PROXY_KEY",
     "TG_API_ID", "TG_API_HASH", "TG_SESSION",
@@ -176,3 +177,13 @@ def _block_real_network(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", guarded_urlopen)
     yield
     assert blocked == [], f"Test attempted real network/DNS call(s) without mocking: {blocked}"
+
+
+@pytest.fixture(autouse=True)
+def _reset_persisted_ai_marks():
+    """Dấu nhớ qua lần chạy (key Gemini hết lượt, chat đã nâng cấp, kết luận không trùng) không được rò sang test khác."""
+    yield
+    st = getattr(sys.modules.get("bot"), "STATE", None)
+    if isinstance(st, dict):
+        for k in ("gemini_key_cool", "tg_migrated", "final_dedupe_ok"):
+            st.pop(k, None)

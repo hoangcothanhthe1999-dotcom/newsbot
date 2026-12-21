@@ -45,6 +45,16 @@ def is_vn(domain: str) -> bool:
     return domain.endswith(".vn") or any(domain == d or domain.endswith("." + d) for d in VN_DOMAINS_EXTRA)
 
 
+def is_vietnamese_edition(it: dict) -> bool:
+    """Bản tiếng Việt trên trang tổng hợp quốc tế (msn.com/vi-vn/...)."""
+    for key in ("real_link", "link"):
+        link = str(it.get(key) or "")
+        d = domain_of(link)
+        if (d == "msn.com" or d.endswith(".msn.com")) and urlparse(link).path.lower().startswith("/vi-vn/"):
+            return True
+    return False
+
+
 def domain_in(domain: str, lst) -> bool:
     value = str(domain or "").strip().lower().rstrip(".")
     return any(value == d or value.endswith("." + d) for d in lst)
@@ -155,8 +165,19 @@ def is_priority_economic_item(item: dict) -> bool:
         re.search(r"(?:\$|\b)\d+(?:[.,]\d+)?\s*(?:million|billion|mn|bn)\b", text)
         or re.search(r"\d+(?:[.,]\d+)?\s*(?:ពាន់លាន|លាន)\s*(?:ដុល្លារ|usd)", text)
     )
+    # Nguồn không chính thức: chữ "export/import" trần + một số tiền lớn (bài hạ tầng "$1.7bn ... export routes")
+    # không đủ để hưởng hạn tuổi 7 ngày; phải là tin đầu tư hoặc số liệu thương mại rõ ràng (lỗi 17/12).
+    has_trade_statistics = bool(re.search(
+        r"(?<![a-z0-9])(?:trade statistics|international trade|trade volume|trade turnover|total trade|customs statistics|"
+        r"(?:exports?|imports?) (?:to|from|rose|fell|grew|reached|hit|up|down|surged|declined|increased|decreased))(?![a-z0-9])",
+        text,
+    )) or any(marker in text for marker in (
+        "贸易统计", "国际贸易", "贸易额", "出口", "进口", "海关统计",
+        "การค้าระหว่างประเทศ", "การส่งออก", "การนำเข้า", "มูลค่าการค้า",
+        "ពាណិជ្ជកម្ម", "ការនាំចេញ", "ការនាំចូល",
+    ))
     return (is_official_economic_source and (has_trade_update or has_investment_or_trade or has_macro_update)) or (
-        (has_investment_or_trade or has_trade_update) and has_major_usd
+        (has_investment_or_trade or has_trade_statistics) and has_major_usd
     )
 
 
@@ -196,7 +217,7 @@ def _source_country_context(it: dict) -> str:
 
 def is_protected_timely_report(item: dict) -> bool:
     """Ngoại lệ tuổi tin cho báo cáo chính thức, thống kê định kỳ, văn bản chính sách, diễn biến mới."""
-    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain", "link")).casefold()
+    text = " ".join(str(item.get(k) or "") for k in ("title", "desc", "source", "domain")).casefold()
     dom = str(item.get("domain") or domain_of(str(item.get("link") or ""))).lower().removeprefix("www.")
     has_kh = (
         bool(re.search(r"(?<![a-z0-9])(?:cambodia|cambodian|campuchia|khmer)(?![a-z0-9])", text))
@@ -212,8 +233,15 @@ def is_protected_timely_report(item: dict) -> bool:
         text,
     ):
         return True
+    if re.search(
+        r"(?<![a-z])(?:new|national|government|economic|monetary|fiscal|trade|foreign|tax|visa|investment|draft|official)"
+        r" (?:polic(?:y|ies)|legislation)(?![a-z])"
+        r"|(?<![a-z])(?:policy (?:paper|framework|directive|change|shift)|legislation (?:passed|approved|adopted))(?![a-z])",
+        text,
+    ):
+        return True
     return any(w in text for w in (
-        "royal decree", "sub-decree", "policy", "legislation",
+        "royal decree", "sub-decree",
         "official report", "monthly report", "quarterly report", "annual report",
         "economic update", "economic outlook", "ceasefire",
         "ព្រះរាជក្រឹត្យ", "អនុក្រឹត្យ", "របាយការណ៍", "ស្ថិតិ", "គោលនយោបាយ",
@@ -416,7 +444,8 @@ _LARGE_SCAM_GROUP_RE = re.compile(_LARGE_COUNT_PREFIX + rf"(?:suspects|{_LARGE_G
 def is_routine_trafficking_rescue(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in TRAFFICKING_RESCUE_TERMS)
-    has_rescue = any(w in text for w in TRAFFICKING_RESCUE_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "freed" khớp "freedom".
+    has_rescue = any(_drug_term_present(text, w) for w in TRAFFICKING_RESCUE_ACTIONS)
     systemic = any(w in text for w in TRAFFICKING_SYSTEMIC_EXCEPTIONS)
     systemic = systemic or bool(_LARGE_GROUP_RE.search(text))
     return has_case and has_rescue and not systemic
@@ -453,7 +482,8 @@ FALLBACK_CAMBODIA_MARKERS = (
 def is_routine_scam_enforcement(it: dict) -> bool:
     text = _cambo_text(it)
     has_case = any(w in text for w in SCAM_ENFORCEMENT_TERMS)
-    has_action = any(w in text for w in SCAM_ENFORCEMENT_ACTIONS)
+    # Ranh giới từ cho từ ASCII: tránh "closed"/"raid"/"bust" khớp "disclosed"/"afraid"/"robust".
+    has_action = any(_drug_term_present(text, w) for w in SCAM_ENFORCEMENT_ACTIONS)
     thai_official_network = (
         (domain_in(str(it.get("domain", "")).lower(), THAI_GOV_SELF_DOMAINS)
          or domain_in(str(it.get("domain", "")).lower(), FOREIGN_OFFICIAL_DOMAINS))
@@ -575,6 +605,14 @@ COURTESY_PHRASES = (
     "gửi điện mừng", "trao điện mừng", "thư cảm ơn", "thư chúc mừng",
     "លិខិតថ្លែងអំណរគុណ", "សារថ្លែងអំណរគុណ", "សារអបអរសាទរ",
     "ส่งสารแสดงความยินดี", "จดหมายแสดงความยินดี", "致贺电", "贺信", "感谢信", "唁电",
+)
+# Động từ chúc mừng đứng riêng (không phải tiếng Anh: tiếng Anh vẫn cần mốc lễ/cụm thư như cũ).
+COURTESY_CONGRATS_VERBS = ("អបអរសាទរ", "chúc mừng", "祝贺", "祝賀", "แสดงความยินดี")
+# 19/12 (soát mã): chúc mừng lãnh đạo MỚI/vừa đắc cử là tin đối ngoại, không để luật chúc mừng trơn chặn trước AI.
+COURTESY_NEW_LEADER_MARKERS = (
+    "នាយករដ្ឋមន្ត្រីថ្មី", "ប្រធានាធិបតីថ្មី", "ជាប់ឆ្នោត", "ឡើងកាន់តំណែង", "តែងតាំងជានាយករដ្ឋមន្ត្រី",
+    "tân thủ tướng", "thủ tướng mới", "tổng thống mới", "đắc cử", "tái đắc cử", "nhậm chức",
+    "新任", "当选", "就任", "นายกรัฐมนตรีคนใหม่", "ได้รับเลือก",
 )
 COURTESY_CEREMONY_MARKERS = (
     "national day", "independence day", "birthday", "re-election", "reelection",
@@ -742,7 +780,7 @@ _INTL_NEWS_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _REGIONAL_RELEVANCE_MARKERS = tuple(_KH_WORDS) + (
-    "cambodian", "funan techo", "ream", "preah vihear", "siem reap", "sihanoukville",
+    "cambodian", "funan techo", "preah vihear", "siem reap", "sihanoukville",
     "ភ្នំពេញ", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "ខ្មែរ",
     "thailand", "thái lan", "ថៃ", "ไทย", "泰国", "bangkok", "បាងកក",
     "asean", "អាស៊ាន", "อาเซียน", "东盟",
@@ -789,11 +827,11 @@ FALLBACK_MACROECONOMIC_MARKERS = (
     "เศรษฐกิจ", "การเติบโตทางเศรษฐกิจ", "แนวโน้มเศรษฐกิจ", "经济增长", "经济展望", "国内生产总值", "通货膨胀",
 )
 FALLBACK_FINANCE_AMOUNT_RE = re.compile(
-    r"(?:\$|\b)(?:[0-9][0-9,.]*|[០-៩]+)\s*"
+    r"(?:\$|\b)(?:[0-9][0-9,.]{0,30}|[០-៩]{1,30})\s*"
     r"(?:million|billion|mn|bn|m|b|triệu|tỷ)\b|"
     # Khmer/Thái/Trung viết liền chữ, "\b" không khớp ("១០០ លានដុល្លារ", "10 ล้านบาท", "贷款5亿美元"): dùng lookaround.
-    r"(?<![a-z0-9០-៩])(?:[0-9][0-9,.]*|[០-៩]+)\s*(?:ពាន់លាន|លាន|พันล้าน|ล้าน|百万|亿)|"
-    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]*",
+    r"(?<![a-z0-9០-៩])(?:[0-9][0-9,.]{0,30}|[០-៩]{1,30})\s*(?:ពាន់លាន|លាន|พันล้าน|ล้าน|百万|亿)|"
+    r"\b(?:usd|us dollars|u\.s\. dollars)\s*[0-9][0-9,.]{0,30}",
     re.IGNORECASE,
 )
 FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
@@ -1013,7 +1051,11 @@ def is_pure_courtesy_title(it: dict) -> bool:
     title = re.sub(r"\s+", " ", title).strip()
     if not title:
         return False
-    has_courtesy = any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
+    # 18/12: "អបអរសាទរស្នាដៃ..." (W0). Tiêu đề có con số (៣០ឆ្នាំ, ១លានតោន) là lễ kỷ niệm/số liệu, không xét ở đây.
+    if any(m in title for m in COURTESY_NEW_LEADER_MARKERS):
+        return False       # 19/12: chúc mừng lãnh đạo mới/đắc cử -> để AI chấm
+    bare_congrats = any(v in title for v in COURTESY_CONGRATS_VERBS) and not re.search(r"[0-9០-៩]", title)
+    has_courtesy = bare_congrats or any(phrase in title for phrase in COURTESY_PHRASES) or re.search(
         r"(?<![a-z])congratulat(?:e|es|ed|ions)(?![a-z])", title
     ) is not None
     if not has_courtesy:
@@ -1021,7 +1063,7 @@ def is_pure_courtesy_title(it: dict) -> bool:
     evidence_text = title + " " + unicodedata.normalize("NFKC", str(it.get("desc", ""))[:300]).casefold()
     if has_positive_marker(evidence_text, COURTESY_SUBSTANTIVE_PATTERNS):
         return False
-    return any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
+    return bare_congrats or any(marker in title for marker in COURTESY_CEREMONY_MARKERS) or any(
         phrase in title for phrase in COURTESY_PHRASES
     )
 
@@ -1047,10 +1089,67 @@ def is_generic_recruitment_warning(it: dict) -> bool:
     return not any(m in text for m in RECRUITMENT_SUBSTANTIVE_MARKERS)
 
 
+_TAG_INDEX_PATH_RE = re.compile(
+    r"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:tag|tags)(?:/[^/?#]*)?/?$",
+    re.IGNORECASE,
+)
+
+
+_DOMESTIC_MURDER_CRIME_MARKERS = (
+    "涉嫌杀害", "杀害", "杀妻", "杀夫", "murder", "murdered", "killing", "killed",
+    "sát hại", "សម្លាប់", "ฆ่า",
+)
+_DOMESTIC_MURDER_PARTNER_MARKERS = (
+    "女友", "男友", "妻子", "丈夫", "girlfriend", "boyfriend", "wife", "husband",
+    "bạn gái", "bạn trai", "vợ", "chồng", "មិត្តស្រី", "ប្រពន្ធ", "ប្តី", "แฟน",
+)
+_DOMESTIC_MURDER_EXCEPTIONS = (
+    "scam", "fraud", "trafficking", "border", "military", "minister", "senate",
+    "parliament", "sanction", "extradition", "diplomat", "embassy", "opposition", "mp",
+    "lawmaker", "activist", "assassination", "soldier", "troops", "general",
+    "นายกรัฐมนตรี", "รัฐมนตรี", "สมาชิกสภา", "ฝ่ายค้าน", "ตำรวจ", "ทหาร", "សមាជិកសភា", "រដ្ឋមន្ត្រី", "នគរបាល", "军方", "部长", "议员",
+    "电诈", "诈骗", "ឆបោក", "ជួញដូរ", "ព្រំដែន",
+)
+_CULINARY_PROMO_MARKERS = (
+    "cooking show", "culinary identity", "culinary tourism",
+    "food festival", "chương trình nấu ăn", "lễ hội ẩm thực",
+)
+_CULINARY_PROMO_CONTEXT = ("promot", "showcase", "identity", "quảng bá", "festival", "tourism")
+_CULINARY_ECON_EXCEPTIONS = (
+    "export", "exports", "trade", "fdi", "investment", "gdp", "billion", "million",
+    "adb", "world bank", "imf", "border", "tariff", "customs", "xuất khẩu", "thương mại", "នាំចេញ",
+)
+
+
 def is_clear_non_news_noise(it: dict) -> bool:
+    raw_url = str(it.get("real_link") or it.get("link") or "").strip()
+    if raw_url:
+        try:
+            url_path = urlparse(raw_url).path
+        except ValueError:
+            url_path = ""
+        if url_path and _TAG_INDEX_PATH_RE.match(url_path):
+            return True
     title = unicodedata.normalize("NFKC", str(it.get("title", ""))).casefold()
     text = unicodedata.normalize("NFKC", _cambo_text(it)).casefold()
-    has_cambodia = any(marker in title for marker in (
+    if (
+        any(_marker_matches(text, m) for m in _DOMESTIC_MURDER_CRIME_MARKERS)
+        and any(_marker_matches(text, p) for p in _DOMESTIC_MURDER_PARTNER_MARKERS)
+        and not any(ex in text for ex in _DOMESTIC_MURDER_EXCEPTIONS)
+    ):
+        return True
+    if (
+        any(m in text for m in _CULINARY_PROMO_MARKERS)
+        and any(c in text for c in _CULINARY_PROMO_CONTEXT)
+        and not any(ex in text for ex in _CULINARY_ECON_EXCEPTIONS)
+    ):
+        return True
+    # xét cả mô tả, nhưng bỏ câu chân trang của báo ("For more Cambodia news, follow Khmer Times")
+    desc_body = re.sub(
+        r"(?:for more|read more|follow|subscribe)\b[^.!?]*|khmer times", " ",
+        unicodedata.normalize("NFKC", str(it.get("desc") or "")[:300]).casefold(),
+    )
+    has_cambodia = any(marker in title + " " + desc_body for marker in (
         "cambodia", "cambodian", "campuchia", "khmer", "phnom penh",
         "hun manet", "hun sen", "កម្ពុជា", "កម្ពុជ", "柬埔寨",
     ))
@@ -1140,6 +1239,266 @@ def is_clear_non_news_noise(it: dict) -> bool:
     )
 
 
+# 18/12 (Boss duyệt đề xuất 1): thông báo hành chính, mời bày tỏ quan tâm/tuyển tư vấn, dự hội thảo,
+# họp bế mạc phái đoàn, bổ nhiệm cấp vụ. Giữ tin có khoản vay/số tiền (ADB/WB).
+ADMIN_NOTICE_TITLE_MARKERS = (
+    "request for expressions of interest", "request for expression of interest",
+    "expressions of interest", "expression of interest", "individual consultant",
+    "terms of reference", "invitation for bids", "invitation to bid", "procurement notice",
+    "ជ្រើសរើសទីប្រឹក្សា", "tuyển tư vấn", "bày tỏ quan tâm", "招聘顾问",
+    "ចូលរួមសិក្ខាសាលា", "attends workshop", "attend workshop", "attended a workshop",
+    "participates in workshop", "participated in the workshop", "tham dự hội thảo", "tham gia hội thảo",
+    "参加研讨会", "出席研讨会",
+    "បិទបញ្ចប់បេសកកម្ម", "wrap-up meeting", "mission wrap-up", "bế mạc phái đoàn",
+)
+ADMIN_NOTICE_MONEY_MARKERS = (
+    "loan", "grant", "financing", "usd", "us$", "$", "million", "billion",
+    "ឥណទាន", "កម្ចី", "លានដុល្លារ", "khoản vay", "vay vốn", "triệu usd", "tỷ usd", "贷款", "美元",
+)
+APPOINTMENT_VERBS = ("appoints", "appointed", "names new", "named as", "តែងតាំង", "bổ nhiệm", "任命")
+APPOINTMENT_DEPT_RANKS = (
+    "director-general", "director general", "director", "head of department", "country manager",
+    "អគ្គនាយក", "ប្រធាននាយកដ្ឋាន", "giám đốc", "vụ trưởng", "cục trưởng", "司长", "局长", "总干事",
+)
+APPOINTMENT_SENIOR_EXCEPTIONS = (
+    "minister", "ambassador", "commander", "commissioner", "chief of", "army", "military", "general staff",
+    "secretary of state", "governor", "election", "រដ្ឋមន្ត្រី", "ឯកអគ្គរដ្ឋទូត", "មេបញ្ជាការ", "កងទ័ព",
+    "អភិបាល", "bộ trưởng", "đại sứ", "tư lệnh", "thủ tướng", "thống đốc", "部长", "大使", "司令", "总理",
+)
+WEATHER_TITLE_MARKERS = (
+    "weather", "temperature", "cold spell", "cold snap", "fog",
+    "thời tiết", "nhiệt độ", "sương mù", "không khí lạnh",
+    "អាកាសធាតុ", "ធាតុអាកាស", "សីតុណ្ហភាព", "អ័ព្ទ", "天气", "气温", "降温", "大雾",
+)
+WEATHER_SEVERE_EXCEPTIONS = (
+    "flood", "storm", "typhoon", "cyclone", "drought", "landslide", "disaster", "el nino", "la nina",
+    "killed", "dead", "border", "lũ", "bão", "hạn hán", "thiên tai", "biên giới",
+    "ទឹកជំនន់", "ព្យុះ", "រាំងស្ងួត", "គ្រោះមហន្តរាយ", "ព្រំដែន", "洪水", "台风", "干旱", "灾害", "暴雨", "边境",
+)
+
+
+def _norm_text(value) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(value or "")).casefold())
+
+
+def is_routine_admin_notice(it: dict) -> bool:
+    """Thông báo hành chính (EOI, tuyển tư vấn, dự hội thảo, bế mạc phái đoàn) hoặc bổ nhiệm cấp vụ."""
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    if any(m in title for m in ADMIN_NOTICE_TITLE_MARKERS):
+        return not any(m in text for m in ADMIN_NOTICE_MONEY_MARKERS) and not any(
+            w.casefold() in text for w in STRONG_CORE_WORDS)
+    return (
+        any(v in title for v in APPOINTMENT_VERBS)
+        and any(r in text for r in APPOINTMENT_DEPT_RANKS)
+        and not any(x in title for x in APPOINTMENT_SENIOR_EXCEPTIONS)
+    )
+
+
+# 19/12: rác lọt AI sáng 19/12 (tặng quà lính biên giới, tiếp đoàn công ty, họp dự thảo, mời thầu, Lễ hội Biển)
+KH_GIFT_VISIT_MARKERS = (
+    "នាំយកអំណោយ", "ប្រគល់អំណោយ", "ចែកអំណោយ",
+    "brings gifts", "donates gifts", "distributes gifts", "trao quà", "tặng quà", "赠送慰问品",
+)
+KH_COMPANY_DELEGATION_MARKERS = ("គណៈប្រតិភូក្រុមហ៊ុន", "ប្រតិភូក្រុមហ៊ុន", "company delegation", "đoàn doanh nghiệp", "企业代表团")
+KH_DRAFT_MEETING_MARKERS = (
+    "ពិភាក្សាលើសេចក្តីព្រាង", "ពិភាក្សាលើសេចក្ដីព្រាង", "consultation meeting on the draft", "consultation on draft",
+    "họp góp ý dự thảo", "thảo luận dự thảo",
+)
+KH_TENDER_MARKERS = (
+    "ដាក់ឲ្យដេញថ្លៃ", "ដាក់ឱ្យដេញថ្លៃ", "invitation for bids", "invitation to bid", "request for quotation",
+    "request for bids", "mời thầu", "招标公告",
+)
+KH_FESTIVAL_MARKERS = ("បុណ្យសមុទ្រ", "sea festival", "lễ hội biển", "海洋节", "angkor trail")
+KH_JOB_PROMO_MARKERS = ("ផ្សព្វផ្សាយឱកាសការងារ",)
+KH_CLASH_MARKERS = (
+    "ប៉ះទង្គិច", "បាញ់ប្រហារ", "វាយប្រហារ", "clash", "attack", "shelling", "đụng độ", "tấn công", "冲突", "交火",
+    "ឃុំខ្លួន", "ចាប់ខ្លួន", "detained", "prisoner", "tù binh", "bị bắt giữ", "被扣押", "战俘",
+)
+TABLOID_BLOCKED_DOMAINS = ("news-postseven.com",)
+THIRD_COUNTRY_ONLY_MARKERS = (
+    "ukraine", "ukrainian", "crimea", "kremlin", "gaza", "israel", "iran", "cuba", "venezuela", "myanmar",
+    "អ៊ុយក្រែន", "គ្រីមេ", "រុស្ស៊ី", "ហ្គាហ្សា", "អ៊ីស្រាអែល", "អ៊ីរ៉ង់", "គុយបា", "មីយ៉ាន់ម៉ា",
+    "เมียนมา", "ยูเครน", "乌克兰", "克里米亚", "缅甸", "加沙", "伊朗",
+    "ukraina", "crưm", "dải gaza",
+)
+THIRD_COUNTRY_KEEP_EXCEPTIONS = (
+    "cambodia", "cambodian", "khmer", "kampuchea", "campuchia", "កម្ពុជា", "ខ្មែរ", "กัมพูชา", "เขมร", "柬埔寨", "柬",
+    "asean", "អាស៊ាន", "อาเซียน", "东盟", "mekong", "មេគង្គ", "แม่โขง", "湄公",
+    # Thái Lan để AI chấm (Boss giữ chính trị Thái, lính đánh thuê Thái…); lãnh đạo Campuchia gặp nước thứ ba
+    "thai", "thái lan", "ថៃ", "ไทย", "泰国", "hun manet", "hun sen", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "洪玛奈", "洪森",
+)
+
+
+# 19/12 Boss: đặc biệt quan tâm phát biểu/phát trực tiếp của Hun Manet, Hun Sen.
+TOP_LEADER_MARKERS = (
+    "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្ដេចធិបតី", "សម្តេចធិបតី", "សម្ដេចមហាបវរធិបតី", "សម្តេចមហាបវរធិបតី",
+    "សម្តេចបវរធិបតី", "សម្ដេចបវរធិបតី", "សម្ដេចតេជោ", "សម្តេចតេជោ",
+    "hun manet", "hun sen", "洪玛奈", "洪马内", "洪森",
+)
+TOP_LEADER_SOURCE_MARKERS = ("hun manet", "hun sen", "hunmanet", "hunsen")
+LIVE_MARKERS = (
+    "ផ្សាយបន្តផ្ទាល់", "ផ្សាយផ្ទាល់", "[live]", "live:", "live ៖", "🔴 live", "livestream", "live stream",
+    "trực tiếp:", "phát trực tiếp", "直播",
+)
+LIVE_PLACEHOLDER_RE = re.compile(r"^\s*live stream (?:finished|started|scheduled)\b", re.IGNORECASE)
+_YT_LIVE_URL_RE = re.compile(r"(?:www\.|m\.)?youtube\.com/live/[A-Za-z0-9_-]{11}", re.IGNORECASE)
+GOV_STATEMENT_MARKERS = ("សេចក្តីថ្លែងការណ៍", "សេចក្ដីថ្លែងការណ៍", "statement", "tuyên bố", "声明")
+BORDER_MARKERS = ("ព្រំដែន", "border", "biên giới", "边境", "ชายแดน")
+LEADER_SPEECH_MARKERS = (
+    "ថ្លែង", "ប្រសាសន៍", "អំពាវនាវ", "បញ្ជាក់", "ស្នើ", "says", "said", "urges", "calls on", "speech",
+    "phát biểu", "kêu gọi", "khẳng định", "表示", "称", "呼吁",
+)
+
+# 19/12 (soát mã): dấu ":"/"៖" chỉ là lời của lãnh đạo khi đứng ngay sau tên/danh xưng ("សម្ដេចធិបតី ៖ ...",
+# "Hun Manet: ..."). Dấu hai chấm ở chỗ khác ("ព័ត៌មានជាតិ៖", "Sihanoukville: Hun Manet tours...") không phải phát biểu.
+_LEADER_QUOTE_RE = re.compile(
+    "(?:" + "|".join(re.escape(m.casefold()) for m in sorted(TOP_LEADER_MARKERS, key=len, reverse=True)) + r")\s*[:៖]")
+
+
+_PDF_LINK_RE = re.compile(r"https?://[^\s\"'<>]+?\.pdf(?:[?#][^\s\"'<>]*)?(?=$|[\s\"'<>)\]])", re.IGNORECASE)
+
+
+def has_pdf_attachment(it: dict) -> bool:
+    """19/12 Boss: bài kèm file PDF (tệp PDF trên Telegram, link thẳng tới PDF, link PDF trong mô tả)."""
+    if it.get("pdf"):
+        return True
+    for key in ("real_link", "link"):
+        try:
+            path = urlparse(str(it.get(key) or "")).path
+        except ValueError:
+            path = ""
+        if path.lower().endswith(".pdf"):
+            return True
+    return bool(_PDF_LINK_RE.search(str(it.get("desc") or "")))
+
+
+def is_top_leader_item(it: dict) -> bool:
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
+    source = _norm_text(it.get("source"))
+    return any(m.casefold() in text for m in TOP_LEADER_MARKERS) or any(m in source for m in TOP_LEADER_SOURCE_MARKERS)
+
+
+# 20/12 (đo bỏ sót): địa danh biên giới Campuchia–Thái; tin nhắc tên lãnh đạo hoặc địa danh này không bị cổng
+# từ khóa loại trước AI (vẫn qua luật rác, lọc tin cũ và AI chấm như mọi tin khác).
+BORDER_PLACE_MARKERS = (
+    "preah vihear", "ta moan", "ta muen", "ta krabey", "ta kwai", "nong chan", "an ses", "choam ksan",
+    "chong chom", "chong bok", "hat lek", "aranyaprathet", "sa kaeo", "koh kut", "ban khlong phaeng",
+    "ប្រាសាទព្រះវិហារ", "ប្រាសាទតាមាន់", "ប្រាសាទតាក្របី", "អានសេះ", "ជាំក្សាន្ត", "ព្រំដែនកម្ពុជា-ថៃ",
+    "พระวิหาร", "ตาเมือน", "ตาควาย", "หนองจาน", "ช่องจอม", "ช่องบก", "บ้านหาดเล็ก", "อรัญประเทศ",
+    "สระแก้ว", "เกาะกูด", "ชายแดนไทย-กัมพูชา", "ชายแดนกัมพูชา",
+    # 20/12 (đo bỏ sót lượt 2): đơn vị quân đội Thái phụ trách biên giới Campuchia; tin Thái hay không nhắc chữ
+    # "Campuchia" (Spacebar 19/12 "ทบ. ตั้ง ฉก.ใหม่ ... ปรับกำลัง ทภ.2", Matichon 10/12 "ทภ.2 เผยชายแดน...").
+    "กองทัพภาคที่ 2", "ทภ.2", "กองกำลังบูรพา", "กองกำลังสุรนารี", "กองกำลังจันทบุรีและตราด",
+)
+# Tỉnh Thái giáp Campuchia: tên tỉnh quá rộng (tin địa phương) nên chỉ tính khi đi kèm chữ "biên giới".
+THAI_BORDER_PROVINCES = ("บุรีรัมย์", "สุรินทร์", "ศรีสะเกษ", "อุบลราชธานี", "จันทบุรี", "ตราด")
+THAI_BORDER_WORDS = ("ชายแดน", "แนวชายแดน")
+
+
+# So khớp sau cùng một chuẩn hóa NFKC với văn bản (NFKC tách "ำ" tiếng Thái thành hai ký tự).
+_BORDER_PLACE_NORM = tuple(_norm_text(m) for m in BORDER_PLACE_MARKERS)
+_THAI_BORDER_PROVINCES_NORM = tuple(_norm_text(m) for m in THAI_BORDER_PROVINCES)
+_THAI_BORDER_WORDS_NORM = tuple(_norm_text(m) for m in THAI_BORDER_WORDS)
+
+
+def is_border_place_item(it: dict) -> bool:
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
+    if any(m in text for m in _BORDER_PLACE_NORM):
+        return True
+    return any(w in text for w in _THAI_BORDER_WORDS_NORM) and any(p in text for p in _THAI_BORDER_PROVINCES_NORM)
+
+
+def is_keyword_gate_priority(it: dict) -> bool:
+    """20/12: tin nhắc Hun Manet/Hun Sen hoặc địa danh biên giới Campuchia–Thái được đưa tới AI chấm thay vì bị
+    cổng từ khóa loại (đo bỏ sót 8–18/12: lời Hun Manet bằng tiếng Khmer và tin Ban Nong Chan bị loại ở đây)."""
+    if is_image_only_item(it) or is_calendar_only_title(it):
+        return False
+    return is_top_leader_item(it) or is_border_place_item(it)
+
+
+def is_leader_live_item(it: dict) -> bool:
+    """Phát trực tiếp của Hun Manet/Hun Sen (kênh của hai ông hoặc nhắc tên) hoặc tuyên bố chính phủ về biên giới."""
+    title = _norm_text(it.get("title"))
+    if not title or LIVE_PLACEHOLDER_RE.match(title):
+        return False
+    url = str(it.get("real_link") or it.get("link") or "")
+    if not any(m in title for m in LIVE_MARKERS) and not _YT_LIVE_URL_RE.search(url):
+        return False
+    if is_top_leader_item(it):
+        return True
+    return any(m.casefold() in title for m in GOV_STATEMENT_MARKERS) and any(m.casefold() in title for m in BORDER_MARKERS)
+
+
+def is_top_leader_speech(it: dict) -> bool:
+    """Phát biểu/lời của Hun Manet, Hun Sen (kể cả phát trực tiếp): không để luật lễ hội/tặng quà/giới hạn chặn."""
+    if is_leader_live_item(it):
+        return True
+    if not is_top_leader_item(it):
+        return False
+    title = _norm_text(it.get("title"))
+    return any(m.casefold() in title for m in LEADER_SPEECH_MARKERS) or bool(_LEADER_QUOTE_RE.search(title))
+
+
+def is_routine_kh_courtesy_event(it: dict) -> bool:
+    """Tặng quà/thăm hỏi, tiếp đoàn công ty, họp dự thảo, mời thầu, lễ hội, quảng bá việc làm: tin thường lệ."""
+    if is_top_leader_speech(it):
+        return False       # 19/12: phát biểu của Hun Manet/Hun Sen (kể cả ở Lễ hội Biển) không bị luật này chặn
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    if any(m.casefold() in title for m in KH_CLASH_MARKERS):
+        return False
+    if any(m.casefold() in title for m in KH_GIFT_VISIT_MARKERS):
+        return True        # chữ "biên giới" không cứu tin tặng quà (Sok Sokhen tặng quà lính biên giới Koh Kong)
+    if any(m.casefold() in title for m in KH_FESTIVAL_MARKERS + KH_JOB_PROMO_MARKERS + KH_DRAFT_MEETING_MARKERS):
+        return not any(w.casefold() in text for w in STRONG_CORE_WORDS)
+    if any(m.casefold() in title for m in KH_TENDER_MARKERS):
+        return True        # mời thầu/mua sắm phụ tùng (EDC Mitsubishi 48 món)
+    if any(m.casefold() in title for m in KH_COMPANY_DELEGATION_MARKERS):
+        return not any(m in text for m in ADMIN_NOTICE_MONEY_MARKERS) and "ពាន់លាន" not in text
+    return False
+
+
+def is_blocked_tabloid_domain(it: dict) -> bool:
+    link = str(it.get("real_link") or it.get("link") or "")
+    try:
+        host = (urlparse(link).hostname or "").lower()
+    except ValueError:
+        host = ""
+    host = host or str(it.get("domain") or "").lower()
+    return any(host == d or host.endswith("." + d) for d in TABLOID_BLOCKED_DOMAINS)
+
+
+def is_third_country_only_news(it: dict) -> bool:
+    """Tin chỉ về nước thứ ba (Ukraine, Myanmar, Trung Đông…) mà tiêu đề và mô tả không nhắc Campuchia/Thái/Mekong.
+    Trang chính phủ nước ngoài vẫn để AI chấm như cũ."""
+    domain = str(it.get("domain") or "").lower()
+    if it.get("official") or re.search(r"\.(?:gov|go\.th|gov\.[a-z]{2}|gouv\.[a-z]{2}|mil)$", domain):
+        return False
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
+    if not any(_marker_matches(text, m) for m in THIRD_COUNTRY_ONLY_MARKERS):
+        return False
+    return not any(m.casefold() in text for m in THIRD_COUNTRY_KEEP_EXCEPTIONS)
+
+
+def _marker_matches(text: str, marker: str) -> bool:
+    marker = marker.casefold()
+    if marker.isascii() and marker.isalpha():
+        return bool(re.search(r"(?<![a-z])" + re.escape(marker) + r"(?![a-z])", text))
+    return marker in text
+
+
+def is_routine_weather_notice(it: dict) -> bool:
+    """Dự báo/thông báo thời tiết thường ngày; giữ thiên tai lớn, El Nino, tin có biên giới."""
+    title = _norm_text(it.get("title"))
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    has_weather = any(
+        re.search(r"(?<![a-z])" + re.escape(m) + r"(?![a-z])", title) if m.isascii() else m in title
+        for m in WEATHER_TITLE_MARKERS
+    )
+    return has_weather and not any(m in text for m in WEATHER_SEVERE_EXCEPTIONS)
+
+
 def is_image_only_item(it: dict) -> bool:
     link = str(it.get("real_link") or it.get("link") or "").strip()
     return bool(_IMAGE_URL_RE.search(link) or _IMAGE_TITLE_RE.match(str(it.get("title", ""))))
@@ -1149,11 +1508,15 @@ def is_pure_international_news(it: dict) -> bool:
     link = str(it.get("real_link") or it.get("link") or "").strip()
     if not link:
         return False
-    path = urlparse(link).path or link
+    try:
+        path = urlparse(link).path or link
+    except ValueError:
+        path = link
     if not _INTL_NEWS_PATH_RE.search(path):
         return False
-    text = _cambo_text(it)
-    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS):
+    # 19/12: chỉ xét tiêu đề. Mô tả mục quốc tế hay nhắc Campuchia thoáng qua (Ukraine đánh cầu Crimea lọt AI)
+    text = _cambo_text({"title": it.get("title", "")})
+    if any(w in text for w in _REGIONAL_RELEVANCE_MARKERS) or re.search(r"(?<![a-z0-9])ream(?![a-z0-9])", text):
         return False
     return re.search(r"\bthai(?:s)?\b", text) is None
 

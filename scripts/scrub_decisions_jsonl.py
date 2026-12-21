@@ -161,7 +161,7 @@ def scrub_line(raw):
     """raw: bytes của 1 dòng (kèm ký tự xuống dòng nếu có). Trả (bytes mới, trạng thái)
     trạng thái: 'same' | 'json' | 'text' | 'unsafe'."""
     text = raw.decode("utf-8", "surrogateescape")
-    if "@" not in text:
+    if "@" not in text and "\\u0040" not in text:
         return raw, "same"
     body, nl = (text[:-1], "\n") if text.endswith("\n") else (text, "")
     if body.endswith("\r"):
@@ -301,7 +301,7 @@ def _process(path, held, st0, data, apply, check, out):
             out_lines = f.read().splitlines(keepends=True)
         ok = len(out_lines) == len(raw_lines) and not any(_record_leaks(x.decode("utf-8", "surrogateescape")) for x in out_lines)
         ok = ok and all(a == b for a, b in zip(raw_lines, out_lines, strict=True)
-                        if (a.decode("utf-8", "surrogateescape").count("@") == 0))
+                        if b"@" not in a and b"\\u0040" not in a)
         st1 = os.lstat(path)
         if not ok or not stat.S_ISREG(st1.st_mode) or (st1.st_ino, st1.st_dev) != (st0.st_ino, st0.st_dev) \
                 or (st1.st_size, st1.st_mtime_ns) != (st0.st_size, st0.st_mtime_ns) or sha256_file(path) != sha_before:
@@ -343,6 +343,8 @@ def restore(path, backup, apply=False, expect_sha256=None, out=sys.stdout):
     if os.path.lexists(path) and not _is_regular_not_link(path):
         return _err(f"{path} tồn tại nhưng không phải tệp thường, dừng.")
     m = re.search(r"\.bak-([0-9a-f]{12})$", backup)
+    if m and os.path.basename(backup)[: m.start() - len(backup)] != os.path.basename(path):
+        return _err("backup không thuộc tệp đích (tên phải là '<tên tệp đích>.bak-<12 hex>'), dừng.")
     sha_backup = sha256_file(backup)
     if not m or not sha_backup.startswith(m.group(1)):
         return _err("tên backup không dạng '<tệp>.bak-<12 hex>' hoặc nội dung không khớp tên (sha256), dừng.")

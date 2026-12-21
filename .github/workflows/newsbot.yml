@@ -29,12 +29,12 @@ jobs:
       # Cambodia OSINT IntelligenceDB (GĐ 4-10, mặc định BẬT; rollback đặt "0"). Snapshot lưu ở nhánh intelligence-state của newsbot-ops.
       NEWSBOT_INTEL_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: main
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -61,7 +61,7 @@ jobs:
 
       - name: Checkout kho state riêng tư
         id: private_state_checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
           ref: main
@@ -124,6 +124,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -142,6 +143,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py restore \
             --repo .newsbot-state \
@@ -152,6 +154,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}   # khóa thêm, ngăn bởi dấu phẩy hoặc xuống dòng
+          GEMINI_API_KEYS_EXTRA: ${{ secrets.GEMINI_API_KEYS_EXTRA }}   # khóa bổ sung riêng, không ghi đè GEMINI_API_KEYS
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -282,7 +286,7 @@ jobs:
       # Repo công khai: ai cũng tải được artifact. Giữ ngắn 3 ngày để giảm phơi lộ.
       - name: Lưu sổ quyết định (artifact, giữ 3 ngày)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: decisions-${{ github.run_id }}
           path: decisions.jsonl
@@ -300,6 +304,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           STATE_PATH=".newsbot-state/runtime-state/state.json"
           END_STATE="${RUNNER_TEMP:-/tmp}/state-end.json"
@@ -358,6 +363,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/shadow_snapshot_branch.py save \
             --repo .newsbot-state \
@@ -379,6 +385,7 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$NEWSBOT_STATE_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$GIT_CONFIG_VALUE_0"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           unset NEWSBOT_STATE_TOKEN
           python scripts/intelligence_snapshot_branch.py save \
             --repo .newsbot-state \

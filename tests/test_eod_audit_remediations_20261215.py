@@ -167,11 +167,12 @@ def test_robots_unverifiable_network_error_is_not_deliberate_block(bot, monkeypa
     err_conn = "robots.txt không xác minh được (ConnectionError)"
     assert bot._is_deliberate_block(err_conn) is False
 
-    bot.mark_fail("https://www.mod.go.th/", err_conn)
-    h = bot.health("https://www.mod.go.th/")
+    # 20/12/2026: trang MOD Thái đã gỡ khỏi nguồn; dùng Bộ Ngoại giao Thái (vẫn là nguồn chính thức trọng yếu).
+    bot.mark_fail("https://www.mfa.go.th/en/page/news", err_conn)
+    h = bot.health("https://www.mfa.go.th/en/page/news")
     # Repeat fails on critical source should cap at 1h (3600s), not 6h deliberate block cap
     for _ in range(5):
-        bot.mark_fail("https://www.mod.go.th/", err_conn)
+        bot.mark_fail("https://www.mfa.go.th/en/page/news", err_conn)
     remaining = h["skip_until"] - time.time()
     # Cận dưới: thật sự có cooldown (skip_until=0 sẽ trượt) — 6 lần lỗi => lùi 300·2^5 s, chặn ở trần 30 phút của
     # nguồn trọng yếu lỗi tạm; cận trên giữ như cũ: không bị áp trần 6 giờ của chặn chủ đích.
@@ -189,8 +190,6 @@ def test_source_intelligence_has_fallbacks_for_always_zero_official_sites():
         "src:https://immigration.gov.kh/": "tgch:GDIOfficial",
         "src:https://mptc.gov.kh/": "tgch:mptcgovkh",
         "src:https://www.mpwt.gov.kh/": "tgch:mpwtnews",
-        "src:https://www.senate.gov.kh/": "gnews:site:senate.gov.kh",
-        "src:https://misti.gov.kh/": "gnews:site:misti.gov.kh",
         "src:https://kh.usembassy.gov/": "gnews:site:kh.usembassy.gov",
     }
     for src_id, first_target in expected.items():

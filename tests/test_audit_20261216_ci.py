@@ -193,8 +193,17 @@ def _valid_state(offset: int) -> str:
     return json.dumps({"offset": offset, "owner": "111", "chats": {}, "items": {}, "meta": {}, "channels": []})
 
 
+def _bash_path(path: Path) -> str:
+    value = path.resolve().as_posix()
+    if os.name == "nt" and len(value) >= 3 and value[1:3] == ":/":
+        return f"/mnt/{value[0].lower()}{value[2:]}"
+    return value
+
+
 def test_final_save_without_bot_snapshot_does_not_revert_newer_origin_state(tmp_path):
     """Bot chưa chạy (không có state-end.json): không được đè state mới hơn trên origin bằng bản checkout cũ."""
+    if os.name == "nt":
+        pytest.skip("workflow shell integration is exercised on the Linux CI runner")
     bash = shutil.which("bash")
     if bash is None or shutil.which("git") is None:
         pytest.skip("bash/git not available")
@@ -222,7 +231,7 @@ def test_final_save_without_bot_snapshot_does_not_revert_newer_origin_state(tmp_
     runner_temp = tmp_path / "rt"
     runner_temp.mkdir()
     env = os.environ.copy()
-    env["RUNNER_TEMP"] = runner_temp.as_posix()
+    env["RUNNER_TEMP"] = _bash_path(runner_temp)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
     script = _step_run(_workflow("newsbot.yml"), "Lưu trạng thái vào kho riêng tư")
     subprocess.run([bash, "-euo", "pipefail", "-c", script], cwd=work, env=env, check=True, capture_output=True)
@@ -284,6 +293,8 @@ def test_bot_step_masks_chat_ids_before_running_bot_and_artifact_retention_is_sh
 
 
 def test_mask_helper_masks_each_id_without_printing_otherwise(tmp_path):
+    if os.name == "nt":
+        pytest.skip("workflow shell environment propagation is exercised on Linux CI")
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash not available")
@@ -292,7 +303,7 @@ def test_mask_helper_masks_each_id_without_printing_otherwise(tmp_path):
     state = tmp_path / "state.json"
     state.write_text(_valid_state(1).replace('"111"', '"777"'), encoding="utf-8")
     script = helper + run[run.index('_mask_ids "${ALLOWED_USERS:-}"'): run.index('_SYNC_AUTH_HEADER=""')]
-    env = dict(os.environ, ALLOWED_USERS="123, 456,*", NEWS_CHAT_ID="-100999", STATE_FILE=str(state))
+    env = dict(os.environ, ALLOWED_USERS="123, 456,*", NEWS_CHAT_ID="-100999", STATE_FILE=_bash_path(state))
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
     out = subprocess.run([bash, "-euo", "pipefail", "-c", script], env=env, capture_output=True, text=True, check=True).stdout
     assert out.splitlines() == [
@@ -447,7 +458,7 @@ def test_install_server_runs_bot_as_dedicated_user_with_hardening():
         assert needle in sh, needle
     assert 'cp -f "$SRC/$f" "$APP/$f"' in sh and ".env 3x_reader.session; do" in sh
     if shutil.which("bash"):
-        subprocess.run(["bash", "-n", str(ROOT / "deploy" / "install_server.sh")], check=True)
+        subprocess.run(["bash", "-n", _bash_path(ROOT / "deploy" / "install_server.sh")], check=True)
 
 
 def test_deploy_vps_requires_actions_disabled_and_cleans_temp_files():

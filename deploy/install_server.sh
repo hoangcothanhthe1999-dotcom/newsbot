@@ -16,6 +16,11 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -qq
 apt-get install -y -qq python3 python3-venv python3-pip unzip tzdata >/dev/null
 timedatectl set-timezone Asia/Ho_Chi_Minh 2>/dev/null || true
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+  echo "LOI: bot can Python >= 3.11 (dung 'from datetime import UTC'); may chu dang co $(python3 --version 2>&1)." >&2
+  echo "     Dung Ubuntu 24.04, hoac cai python3.12 (vd: PPA deadsnakes) roi chay lai." >&2
+  exit 1
+fi
 
 echo "==> Tạo user hệ thống $BOT_USER (bot không chạy bằng root)..."
 if ! id -u "$BOT_USER" >/dev/null 2>&1; then
@@ -77,6 +82,7 @@ PrivateTmp=true
 WorkingDirectory=$APP
 ExecStart=$APP/.venv/bin/python $APP/bot.py
 Restart=always
+RestartPreventExitStatus=2
 RestartSec=10
 Environment=PYTHONUTF8=1
 Environment=PYTHONUNBUFFERED=1

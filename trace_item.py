@@ -30,6 +30,7 @@ EXTRA_WHY = {
     "pre_decide_keep": "quyết định sớm bằng quy tắc: giữ",
     "pre_decide_drop": "quyết định sớm bằng quy tắc: loại",
     "sent_overflow_list": "đã gửi trong danh sách gộp (🌙/tràn)",
+    "sent_morning_compact": "đã gửi trong danh sách gọn của hàng đợi sáng (phần dư sau số tin đầy đủ)",
 }
 
 

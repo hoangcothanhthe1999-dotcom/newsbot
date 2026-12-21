@@ -122,7 +122,6 @@ def test_pending_summary_queue_retries_with_fallback_provider(bot, monkeypatch):
     monkeypatch.setattr(bot, "store_item", lambda *_args: None)
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
     monkeypatch.setattr(bot, "fmt_item", lambda *_args: "formatted")
-    monkeypatch.setattr(bot, "item_kb", lambda *_args: None)
     monkeypatch.setattr(bot, "edit", lambda *_args: {"message_id": 42})
 
     bot.process_pending_summaries()
@@ -165,7 +164,7 @@ def test_ai_unavailable_relevance_is_persistently_queued_and_retried(bot, monkey
     monkeypatch.setattr(bot, "similar", lambda _a, _b: False)
     monkeypatch.setattr(bot, "same_event_rule", lambda _a, _b: False)
     monkeypatch.setattr(bot, "prio_key", lambda _item, _config: 0)
-    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _titles: (entries, []))
+    monkeypatch.setattr(bot, "ai_dedupe", lambda entries, _titles, history=(): (entries, []))
     monkeypatch.setattr(bot, "trace", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(bot, "log_dropped", lambda *_args, **_kwargs: None)
 

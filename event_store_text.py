@@ -143,6 +143,6 @@ def validate_language_tag(value: str, field: str = "language") -> str:
 
 
 def validate_script(value: str, field: str = "script") -> str:
-    if not isinstance(value, str) or not _SCRIPT.fullmatch(value):
+    if not isinstance(value, str) or not _SCRIPT.fullmatch(value) or value.lower() not in SCRIPT:
         raise ValueError(f"{field} must be an ISO 15924 script code such as Khmr, Thai, Latn, Hans, Hant; got {value!r}")
     return value
