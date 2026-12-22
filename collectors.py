@@ -128,11 +128,11 @@ def enrich_short_descriptions_from_fetched(
 
 
 def is_night_timestamp(ts: float | None, tz) -> bool:
-    """True if timestamp falls in overnight quiet window (16:00 - 06:00 VN time)."""
+    """True if timestamp falls in overnight quiet window (21:00 - 06:00 VN time)."""
     if ts is None:
         return False
     try:
         h = datetime.fromtimestamp(float(ts), tz).hour
-        return h >= 16 or h < 6
+        return h >= 21 or h < 6
     except (TypeError, ValueError, OSError, OverflowError):
         return False

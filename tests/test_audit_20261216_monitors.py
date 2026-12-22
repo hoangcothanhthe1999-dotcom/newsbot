@@ -70,22 +70,20 @@ def test_failed_runs_since_previous_successful_watchdog_run():
     assert watchdog.failed_runs_alert(now, runs, None) is None   # không biết prev: chỉ xét FAIL_WINDOW
 
 
-# 3. watchdog canh cả phiên đêm, giữ yên 16:15-20:00
-def test_watchdog_covers_night_session_and_keeps_quiet_window():
+# 3. watchdog canh 24/24 (không còn giờ nghỉ 16:15-20:00)
+def test_watchdog_covers_24_7_without_quiet_window():
     def at(d, h, m=0):
         return datetime(2026, 12, d, h, m, tzinfo=VN)
 
-    assert watchdog.decide(at(16, 18), at(16, 13)) is None              # giờ nghỉ
-    assert watchdog.decide(at(16, 19, 59), None) is None
-    assert watchdog.decide(at(16, 23, 0), at(16, 16, 15)) is None       # mốc 20:00, mới 3 giờ
-    msg = watchdog.decide(at(17, 0, 10), at(16, 16, 15))                # phiên đêm không chạy: 4h10 từ 20:00
-    assert msg is not None and "20:00" in msg
-    assert watchdog.decide(at(17, 2, 30), at(16, 22, 0)) is not None    # phiên đêm chết lúc 22:00
-    assert watchdog.active_since(at(17, 5)) == at(16, 20)
-    assert watchdog.active_since(at(16, 17)) is None
+    assert watchdog.decide(at(16, 18), at(16, 13)) is not None
+    assert watchdog.decide(at(16, 19, 59), at(16, 17, 0)) is None
+    assert watchdog.decide(at(17, 0, 10), at(16, 16, 15)) is not None
+    assert watchdog.decide(at(17, 2, 30), at(16, 22, 0)) is not None
+    assert watchdog.active_since(at(17, 5)) is not None
+    assert watchdog.active_since(at(16, 17)) is not None
 
 
-# 4. báo cáo ngày: cửa sổ 16:15 -> 16:15, gồm phiên đêm
+# 4. báo cáo ngày: cửa sổ 21:00 -> 21:00, gồm cả phiên đêm
 class _FakeGh:
     def __init__(self, runs):
         self.runs = runs
@@ -98,16 +96,17 @@ class _FakeGh:
 
 def test_day_report_includes_night_session_runs(monkeypatch):
     runs = [
-        {"id": 1, "created_at": "2026-12-15T09:00:00Z"},   # 16:00 VN 15/12: cửa sổ trước
-        {"id": 2, "created_at": "2026-12-15T13:05:00Z"},   # 20:05 VN 15/12: phiên đêm
+        {"id": 1, "created_at": "2026-12-15T13:55:00Z"},   # 20:55 VN 15/12: cửa sổ trước
+        {"id": 2, "created_at": "2026-12-15T14:05:00Z"},   # 21:05 VN 15/12: đầu cửa sổ mới
         {"id": 3, "created_at": "2026-12-15T20:00:00Z"},   # 03:00 VN 16/12
-        {"id": 4, "created_at": "2026-12-16T09:00:00Z"},   # 16:00 VN 16/12
-        {"id": 5, "created_at": "2026-12-16T09:20:00Z"},   # 16:20 VN 16/12: cửa sổ sau
+        {"id": 4, "created_at": "2026-12-16T13:55:00Z"},   # 20:55 VN 16/12
+        {"id": 5, "created_at": "2026-12-16T14:05:00Z"},   # 21:05 VN 16/12: cửa sổ sau
     ]
     fake = _FakeGh(runs)
     monkeypatch.setattr(check_run.subprocess, "run", fake)
-    day = daily_alert.report_day(datetime(2026, 12, 16, 16, 35, tzinfo=VN))
+    day = daily_alert.report_day(datetime(2026, 12, 16, 21, 0, tzinfo=VN))
     assert day == "2026-12-16"
+    assert daily_alert.report_day(datetime(2026, 12, 16, 20, 59, tzinfo=VN)) == "2026-12-15"
     assert check_run.list_day_run_ids(day) == [2, 3, 4]
     start, end = daily_table.window(day)
     assert f"created={start.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}.." in fake.urls[0]

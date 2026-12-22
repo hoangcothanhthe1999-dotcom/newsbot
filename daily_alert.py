@@ -32,7 +32,7 @@ def report_day(now: datetime | None = None) -> str:
     if now is None:
         now = datetime.now(timezone.utc)
     local_now = now.replace(tzinfo=VN_TZ) if now.tzinfo is None else now.astimezone(VN_TZ)
-    if (local_now.hour, local_now.minute) < (16, 15):
+    if (local_now.hour, local_now.minute) < (21, 0):
         local_now -= timedelta(days=1)
     return local_now.date().isoformat()
 

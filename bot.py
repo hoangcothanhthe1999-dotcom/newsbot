@@ -8281,28 +8281,28 @@ def apply_hot_filter(cs, c, entries, now):
 _update_failures = {}       # update_id -> số lần xử lý lỗi (chỉ trong phiên)
 UPDATE_MAX_ATTEMPTS = 3     # lệnh Telegram lỗi: thử lại tối đa 3 lần rồi bỏ để không kẹt vì update độc
 
-NIGHT_START_HOUR, NIGHT_END_HOUR = 16, 6   # giờ VN: bot nghỉ từ 16h đến 06h sáng
+NIGHT_START_HOUR, NIGHT_END_HOUR = 21, 6   # giờ VN: giữ tin đêm trong hàng đợi từ 21h đến 06h sáng
 NIGHT_MORNING_UNTIL_HOUR = 8                # phiên chạy trước giờ này (VN) được nhận tin đêm quá MAX_AGE_HOURS
 NIGHT_MAX_HOURS = 16                        # tuổi tối đa của tin đêm khi nhận ở phiên sáng
 
 
 def is_night_item(it):
-    """Tin đăng trong lúc bot nghỉ (16h hôm trước – 06h): gửi riêng thành nhóm 'tin đêm qua' cho dễ phân biệt."""
+    """Tin đăng trong khung đêm (21h hôm trước – 06h): gom hàng đợi và gửi riêng thành nhóm 'tin đêm qua' lúc 06h."""
     return collectors.is_night_timestamp(it.get("ts"), VN_TZ)
 
 
 def should_defer_to_morning(now):
-    """Từ 16:00 đến trước 06:00 (giờ VN): chỉ thu thập, giữ tin trong hàng đợi."""
+    """Từ 21:00 đến trước 06:00 (giờ VN): chỉ thu thập, giữ tin trong hàng đợi."""
     local = datetime.fromtimestamp(float(now), VN_TZ)
     minute_of_day = local.hour * 60 + local.minute
-    return minute_of_day >= 16 * 60 or minute_of_day < 6 * 60
+    return minute_of_day >= NIGHT_START_HOUR * 60 or minute_of_day < NIGHT_END_HOUR * 60
 
 
 def should_release_morning_queue(now):
-    """Từ đúng 06:00 đến trước 16:00 (giờ VN): cho phép phát hàng đợi và tin mới ngay."""
+    """Từ đúng 06:00 đến trước 21:00 (giờ VN): cho phép phát hàng đợi và tin mới ngay."""
     local = datetime.fromtimestamp(float(now), VN_TZ)
     minute_of_day = local.hour * 60 + local.minute
-    return 6 * 60 <= minute_of_day < 16 * 60
+    return NIGHT_END_HOUR * 60 <= minute_of_day < NIGHT_START_HOUR * 60
 
 
 def _in_morning_flush_window(now):
@@ -10360,11 +10360,11 @@ def _briefing_body(top_items, now=None):
 
 
 def daily_briefing(now=None):
-    """Tự động gửi tin tổng hợp cuối ngày (3 phần, xem daily_digest) lúc 16:00 giờ VN, mỗi ngày 1 lần.
+    """Tự động gửi tin tổng hợp cuối ngày (3 phần, xem daily_digest) lúc 21:00 giờ VN, mỗi ngày 1 lần.
     Chat của chủ bot nhận qua news_target, tức vào nhóm NEWS_CHAT_ID nếu có, giống tin thường."""
     now = now or datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (16 <= now.hour < 20) or STATE.get("briefing_day") == tag:
+    if not (21 <= now.hour < 24) or STATE.get("briefing_day") == tag:
         return False
     active_chats = []
     for cid in list(STATE.get("chats") or {}):

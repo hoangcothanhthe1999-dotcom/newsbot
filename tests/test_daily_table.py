@@ -30,9 +30,9 @@ LOG2 = "\n".join([
 ])
 
 
-def test_window_is_24h_ending_1615_vn():
+def test_window_is_24h_ending_2100_vn():
     s, e = dt.window("2026-11-25")
-    assert e.strftime("%d/%m %H:%M") == "25/11 16:15" and s.strftime("%d/%m %H:%M") == "24/11 16:15"
+    assert e.strftime("%d/%m %H:%M") == "25/11 21:00" and s.strftime("%d/%m %H:%M") == "24/11 21:00"
     assert isinstance(s, datetime)
 
 

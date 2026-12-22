@@ -93,9 +93,9 @@ def test_comment_history_context_includes_48h_escalation_signal():
     assert "ĐA NGUỒN CÙNG ĐƯA TIN" in prompt
 
 
-def test_daily_briefing_runs_once_at_16h_vn():
-    now_15 = datetime(2026, 12, 13, 15, 55, tzinfo=bot.VN_TZ)
-    now_16 = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+def test_daily_briefing_runs_once_at_21h_vn():
+    now_20 = datetime(2026, 12, 13, 20, 55, tzinfo=bot.VN_TZ)
+    now_21 = datetime(2026, 12, 13, 21, 5, tzinfo=bot.VN_TZ)
     sent_messages = []
 
     orig_chats = bot.STATE.get("chats")
@@ -118,7 +118,7 @@ def test_daily_briefing_runs_once_at_16h_vn():
                 "source": "AKP",
                 "category": "KINH TẾ - THƯƠNG MẠI",
                 "hot": 4,
-                "ts": now_16.timestamp() - 3600,
+                "ts": now_21.timestamp() - 3600,
             }
         }
         bot.STATE["briefing_day"] = ""
@@ -127,10 +127,10 @@ def test_daily_briefing_runs_once_at_16h_vn():
         bot.ai_available = lambda: True
         bot.gemini = lambda prompt: '[{"i": 1, "d": "2026-12-13", "p": "day", "c": "hi", "q": "Khoản vay mới"}]'
 
-        assert bot.daily_briefing(now=now_15) is False
+        assert bot.daily_briefing(now=now_20) is False
         assert sent_messages == []
 
-        assert bot.daily_briefing(now=now_16) is True
+        assert bot.daily_briefing(now=now_21) is True
         assert len(sent_messages) == 1
         assert sent_messages[0][0] == "c_active"
         assert "TỔNG HỢP CUỐI NGÀY 13/12/2026" in sent_messages[0][1]
@@ -138,7 +138,7 @@ def test_daily_briefing_runs_once_at_16h_vn():
         assert "ADB tài trợ hạ tầng Campuchia" in part1
 
         # Same day must not send a second time
-        assert bot.daily_briefing(now=now_16) is False
+        assert bot.daily_briefing(now=now_21) is False
     finally:
         bot.STATE["chats"] = orig_chats
         bot.STATE["items"] = orig_items
