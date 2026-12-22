@@ -198,3 +198,12 @@ def test_eval_workflow_can_measure_one_model_at_a_time_without_paid_keys():
     wf = Path(bot.__file__).with_name(".github").joinpath("workflows", "eval-golden.yml").read_text(encoding="utf-8")
     assert "gate_tiers:" in wf and "GATE_TIERS: ${{ inputs.gate_tiers }}" in wf
     assert "github.ref == 'refs/heads/main'" in wf and "GROQ" not in wf
+
+
+def test_eval_waiting_is_capped_when_model_is_down(monkeypatch):
+    slept = []
+    monkeypatch.setattr(eval_final_gate.time, "sleep", slept.append)
+    monkeypatch.setattr(bot, "_gate_ai", lambda prompt: None)
+    ask = eval_final_gate.Patient(tries=3, wait=65, max_wait=200)
+    assert [ask("p") for _ in range(15)] == [None] * 15
+    assert sum(slept) <= 200
