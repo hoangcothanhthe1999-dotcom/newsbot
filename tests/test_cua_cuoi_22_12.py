@@ -161,11 +161,19 @@ def test_same_leader_same_day_is_always_a_candidate():
     assert 0 in got
 
 
-def test_golden_cases_are_well_formed_and_scored():
-    cases = eval_final_gate.load()
-    assert len(cases) >= 80 and {c["label"] for c in cases} == {"ổn", "rác", "trùng"}
-    assert all(c["refs"] for c in cases if c["label"] == "trùng")
+def _cases(n=90):
+    return [{"label": ("ổn", "rác", "trùng")[i % 3], "title": f"Tin {i}", "refs": ["tin cũ"]} for i in range(n)]
+
+
+def test_eval_scores_and_never_passes_on_missing_answers():
+    cases = eval_final_gate.validate(_cases())
     lines, ok = eval_final_gate.report([(c, fg.KEEP if c["label"] == "ổn" else fg.DROP, "", "m", "") for c in cases])
     assert ok and any("ĐẠT | ổn" in x for x in lines)
     assert not eval_final_gate.report([(c, fg.HOLD, "", "m", "") for c in cases])[1]
     assert not eval_final_gate.report([])[1]
+
+
+@pytest.mark.parametrize("bad", [[], _cases(10), [{**c, "label": "ổn"} for c in _cases()], [{**c, "refs": []} for c in _cases()]])
+def test_eval_refuses_a_broken_case_file(bad):
+    with pytest.raises(SystemExit):
+        eval_final_gate.validate(bad)
