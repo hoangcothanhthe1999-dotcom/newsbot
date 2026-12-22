@@ -20,9 +20,21 @@ MIN = {"ổn": 0.90, "rác": 0.70, "trùng": 0.80}     # giữ tin ổn đứng 
 MAX_UNJUDGED = 0.05
 
 
+MIN_CASES = 80
+
+
+def validate(cases):
+    """Bộ ca thiếu hoặc sai dạng thì dừng: không để phép đo trên tệp hỏng ra kết quả đẹp."""
+    if len(cases) < MIN_CASES or {c.get("label") for c in cases} != set(MIN):
+        raise SystemExit(f"Bộ ca đo không hợp lệ: {len(cases)} ca, cần từ {MIN_CASES} ca và đủ nhãn {sorted(MIN)}.")
+    if any(not c.get("title") or not isinstance(c.get("refs"), list) or (c["label"] == "trùng" and not c["refs"]) for c in cases):
+        raise SystemExit("Bộ ca đo không hợp lệ: có ca thiếu tiêu đề hoặc ca trùng không có tin so sánh.")
+    return cases
+
+
 def load(path=PATH):
     with open(path, encoding="utf-8") as f:
-        return [json.loads(x) for x in f if x.strip()]
+        return validate([json.loads(x) for x in f if x.strip()])
 
 
 def judge(cases, ask):
