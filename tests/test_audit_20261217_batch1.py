@@ -367,7 +367,7 @@ def test_hot_filter_keeps_unscored_items(bot, monkeypatch):
 # ---------------------------------------------------------------- 20
 def test_daily_briefing_only_includes_items_sent_to_that_chat(bot, monkeypatch):
     from datetime import datetime
-    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    now = datetime(2026, 12, 13, 21, 5, tzinfo=bot.VN_TZ)
     bot.STATE["chats"] = {"a": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}},
                           "b": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
     bot.STATE["items"] = {
@@ -386,7 +386,7 @@ def test_daily_briefing_only_includes_items_sent_to_that_chat(bot, monkeypatch):
 
 def test_daily_briefing_failure_does_not_call_ai_every_minute(bot, monkeypatch):
     from datetime import datetime, timedelta
-    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    now = datetime(2026, 12, 13, 21, 5, tzinfo=bot.VN_TZ)
     bot.STATE["chats"] = {"a": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
     bot.STATE["items"] = {"i1": {"id": "i1", "title_vi": "Tin", "source": "S", "hot": 4, "ts": now.timestamp() - 600}}
     bot.STATE["briefing_day"] = ""
@@ -402,7 +402,7 @@ def test_daily_briefing_failure_does_not_call_ai_every_minute(bot, monkeypatch):
 
 def test_daily_briefing_for_owner_goes_to_news_group_not_private_chat(bot, monkeypatch):
     from datetime import datetime
-    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    now = datetime(2026, 12, 13, 21, 5, tzinfo=bot.VN_TZ)
     bot.STATE["chats"] = {"42": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
     bot.STATE["items"] = {"i1": {"id": "i1", "title_vi": "Tin", "source": "S", "hot": 4, "ts": now.timestamp() - 600, "to": {"42": 1}}}
     bot.STATE["briefing_day"] = ""
@@ -418,7 +418,7 @@ def test_daily_briefing_for_owner_goes_to_news_group_not_private_chat(bot, monke
 
 def test_daily_briefing_owner_without_group_on_actions_is_not_sent_privately(bot, monkeypatch):
     from datetime import datetime
-    now = datetime(2026, 12, 13, 16, 5, tzinfo=bot.VN_TZ)
+    now = datetime(2026, 12, 13, 21, 5, tzinfo=bot.VN_TZ)
     bot.STATE["chats"] = {"42": {"paused": False, "revoked": False, "topics": [], "keywords": [], "watch_topics": [], "init": {}}}
     bot.STATE["items"] = {"i1": {"id": "i1", "title_vi": "Tin", "source": "S", "hot": 4, "ts": now.timestamp() - 600}}
     bot.STATE["briefing_day"] = ""

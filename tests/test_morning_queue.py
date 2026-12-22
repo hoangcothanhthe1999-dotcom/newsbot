@@ -41,8 +41,9 @@ def local_ts(bot, hour, minute):
     ("hour", "minute", "expected"),
     [
         (15, 59, False),
-        (16, 0, True),
-        (20, 30, True),
+        (16, 0, False),
+        (20, 59, False),
+        (21, 0, True),
         (23, 59, True),
         (0, 0, True),
         (5, 59, True),
@@ -60,8 +61,9 @@ def test_after_hours_discoveries_are_queued_until_0600(bot, hour, minute, expect
         (5, 59, False),
         (6, 0, True),
         (6, 1, True),
-        (15, 59, True),
-        (16, 0, False),
+        (16, 0, True),
+        (20, 59, True),
+        (21, 0, False),
     ],
 )
 def test_morning_queue_release_window(bot, hour, minute, expected):
@@ -75,7 +77,7 @@ def sample_item(bot, item_id="night-1"):
         "link": "https://example.com/story",
         "real_link": "https://example.com/story",
         "source": "Example News",
-        "ts": local_ts(bot, 17, 20),
+        "ts": local_ts(bot, 22, 20),
         "desc": "Cambodia Thailand border",
     }
 
@@ -201,7 +203,7 @@ def test_morning_release_marks_night_items_and_uses_vietnamese_title(bot, monkey
 
     cs = {"_id": "123", "sent": {}, "titles": [], "pending": {}}
     late, early = sample_item(bot, "late"), sample_item(bot, "early")
-    late["ts"], early["ts"] = local_ts(bot, 23, 16), local_ts(bot, 16, 1)
+    late["ts"], early["ts"] = local_ts(bot, 23, 16), local_ts(bot, 21, 1)
     late["title"], late["link"], late["real_link"] = "Late title", "https://example.com/late", "https://example.com/late"
     early["title"], early["link"], early["real_link"] = "Early title", "https://example.com/early", "https://example.com/early"
     bot.queue_deferred_entries(cs, [(late, {"c"}), (early, {"c"})], local_ts(bot, 23, 20))

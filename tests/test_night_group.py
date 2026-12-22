@@ -22,7 +22,9 @@ def ts_vn(h, d=23):
 
 
 def test_is_night_item_bounds():
-    assert bot.is_night_item({"ts": ts_vn(16)})
+    assert not bot.is_night_item({"ts": ts_vn(16)})
+    assert not bot.is_night_item({"ts": ts_vn(20)})
+    assert bot.is_night_item({"ts": ts_vn(21)})
     assert bot.is_night_item({"ts": ts_vn(23)})
     assert bot.is_night_item({"ts": ts_vn(3, 24)})
     assert bot.is_night_item({"ts": ts_vn(5, 24)})

@@ -1,4 +1,4 @@
-"""Tin đêm (16h hôm trước – 06h): phiên sáng (<08h VN) nhận mọi nguồn tới 16 giờ tuổi; phiên ban ngày giữ giới hạn cũ."""
+"""Tin đêm (21h hôm trước – 06h): phiên sáng (<08h VN) nhận mọi nguồn tới 16 giờ tuổi; phiên ban ngày giữ giới hạn cũ."""
 import importlib
 import os
 import sys
@@ -29,12 +29,13 @@ def ts(bot, day, hh, mm=0):
 
 def test_morning_session_accepts_old_night_item(bot):
     now = ts(bot, 25, 6, 5)
-    assert bot.fresh({"ts": ts(bot, 24, 20, 0), "title": "t", "link": "l"}, now)      # 10h tuổi, đăng 20:00
-    assert bot.fresh({"ts": ts(bot, 24, 16, 30), "title": "t", "link": "l"}, now)     # ~13.5h, đăng 16:30
+    assert bot.fresh({"ts": ts(bot, 24, 21, 30), "title": "t", "link": "l"}, now)     # 8.5h tuổi, đăng 21:30
+    assert bot.fresh({"ts": ts(bot, 24, 22, 0), "title": "t", "link": "l"}, now)      # ~8h, đăng 22:00
 
 
 def test_morning_session_still_rejects_daytime_and_too_old(bot):
     now = ts(bot, 25, 6, 5)
+    assert not bot.fresh({"ts": ts(bot, 24, 20, 0), "title": "t", "link": "l"}, now)  # đăng ban ngày (trước 21h), 10h
     assert not bot.fresh({"ts": ts(bot, 24, 15, 0), "title": "t", "link": "l"}, now)  # đăng ban ngày (không phải đêm), 15h
     assert not bot.fresh({"ts": ts(bot, 24, 13, 0), "title": "t", "link": "l"}, now)  # quá 16h
     assert not bot.fresh({"ts": ts(bot, 23, 22, 0), "title": "t", "link": "l"}, now)  # 32h

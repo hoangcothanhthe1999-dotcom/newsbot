@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 import check_run
 import trace_item
 
-WINDOW_END = (16, 15)   # 16:15 giờ VN, trùng END_TIME_VN của newsbot.yml
+WINDOW_END = (21, 0)    # 21:00 giờ VN, khớp mốc tổng hợp cuối ngày daily_briefing & daily-report.yml
 VN = timezone(timedelta(hours=7))
 # ưu tiên khi một tin có nhiều quyết định: bước cuối cùng quyết định số phận
 SENT, SEND_ERR, PASSED, DROPPED, SEEN = "CHỌN-GỬI", "CHỌN-LỖI-GỬI", "QUA-LỌC-CHƯA-GỬI", "LOẠI", "THẤY-CHƯA-XÉT"

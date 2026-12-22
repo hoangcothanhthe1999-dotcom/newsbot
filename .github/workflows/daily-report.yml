@@ -4,7 +4,7 @@ name: DailyReport
 # Chỉ gửi Telegram cho chủ bot khi có 🔴 / 🚩 / ngày gửi 0 tin. Quyền chỉ đọc, không ghi repo.
 on:
   schedule:
-    - cron: "35 9 * * *"     # 16:35 giờ VN, sau khi phiên cuối (dừng 16:15) kết thúc
+    - cron: "0 14 * * *"     # 21:00 giờ VN, chốt cửa sổ 24h (21:00 hôm trước -> 21:00 hôm nay)
   workflow_dispatch:
 
 permissions:

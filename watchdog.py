@@ -25,13 +25,8 @@ FAIL_WINDOW = timedelta(minutes=65)  # chỉ dùng khi không biết lần watch
 
 
 def active_since(now: datetime) -> datetime | None:
-    """Mốc 20:00 VN mở khoảng chạy hiện tại (20:00 -> 16:15 hôm sau), hoặc None nếu đang giờ nghỉ 16:15-20:00."""
-    n = now.astimezone(VN)
-    minutes = n.hour * 60 + n.minute
-    if END_MIN < minutes < NIGHT_START_H * 60:
-        return None
-    start = n.replace(hour=NIGHT_START_H, minute=0, second=0, microsecond=0)
-    return start if minutes >= NIGHT_START_H * 60 else start - timedelta(days=1)
+    """Bot chạy 24/24 (chỉ gom tin đêm 21:00-06:00, không tắt máy), nên luôn trong giờ canh."""
+    return now.astimezone(VN)
 
 
 def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | None = None) -> str | None:
@@ -39,20 +34,18 @@ def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | N
 
     last_activity = thời điểm gần nhất bot còn hoạt động (một phiên đang chạy, hoặc vừa kết thúc).
     prev_run = lúc bắt đầu lần chạy watchdog THÀNH CÔNG gần nhất trước lần này (None nếu không biết).
-    Mốc tính im lặng không sớm hơn 20:00 mở khoảng chạy hiện tại (16:15-20:00 bot nghỉ là bình thường).
     """
-    start = active_since(now)
-    if start is None:
-        return None
     n = now.astimezone(VN)
-    ref = start if last_activity is None else max(last_activity.astimezone(VN), start)
+    if last_activity is None:
+        when = "chưa có phiên nào được ghi nhận"
+        return f"⚠️ Bot im trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
+    ref = last_activity.astimezone(VN)
     gap = n - ref
     if prev_run is not None and prev_run - ref >= SILENT_AFTER:
         return None   # lần chạy watchdog thành công trước đã thấy bot im đủ lâu -> đã báo rồi, không báo lặp
     if gap >= SILENT_AFTER:   # không chặn trên: cron trễ/bỏ lượt vẫn báo; chống lặp nhờ prev_run ở trên
         hrs = gap.total_seconds() / 3600
-        when = f"chưa có phiên nào từ {start:%H:%M %d/%m}" if last_activity is None or last_activity.astimezone(VN) < start \
-            else f"phiên gần nhất {last_activity.astimezone(VN):%H:%M}"
+        when = f"phiên gần nhất {ref:%H:%M}"
         return f"⚠️ Bot im khoảng {hrs:.1f} giờ trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
     return None
 

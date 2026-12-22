@@ -23,13 +23,13 @@ def test_list_day_run_ids_only_includes_newsbot_and_skips_incomplete_records():
 
 def test_report_day_cutoff_vietnam_time():
     assert daily_alert.report_day(datetime(2026, 11, 28, 2, 14, tzinfo=daily_alert.VN_TZ)) == "2026-11-27"
-    assert daily_alert.report_day(datetime(2026, 11, 28, 16, 14, tzinfo=daily_alert.VN_TZ)) == "2026-11-27"
-    assert daily_alert.report_day(datetime(2026, 11, 28, 16, 15, tzinfo=daily_alert.VN_TZ)) == "2026-11-28"
+    assert daily_alert.report_day(datetime(2026, 11, 28, 20, 59, tzinfo=daily_alert.VN_TZ)) == "2026-11-27"
+    assert daily_alert.report_day(datetime(2026, 11, 28, 21, 0, tzinfo=daily_alert.VN_TZ)) == "2026-11-28"
     assert daily_alert.report_day(datetime(2026, 11, 28, 23, 0, tzinfo=daily_alert.VN_TZ)) == "2026-11-28"
 
 
 def test_report_day_converts_aware_datetime_to_vietnam():
-    utc_now = datetime(2026, 11, 28, 9, 15, tzinfo=daily_alert.timezone.utc)
+    utc_now = datetime(2026, 11, 28, 14, 0, tzinfo=daily_alert.timezone.utc)
     assert daily_alert.report_day(utc_now) == "2026-11-28"
 
 
@@ -44,8 +44,8 @@ def test_main_passes_explicit_report_day_without_sending_telegram():
 
 
 def test_report_day_naive_datetime_uses_vietnam_wall_time():
-    before_cutoff = datetime(2026, 11, 28, 16, 14, tzinfo=daily_alert.VN_TZ).replace(tzinfo=None)
-    at_cutoff = datetime(2026, 11, 28, 16, 15, tzinfo=daily_alert.VN_TZ).replace(tzinfo=None)
+    before_cutoff = datetime(2026, 11, 28, 20, 59, tzinfo=daily_alert.VN_TZ).replace(tzinfo=None)
+    at_cutoff = datetime(2026, 11, 28, 21, 0, tzinfo=daily_alert.VN_TZ).replace(tzinfo=None)
     assert daily_alert.report_day(before_cutoff) == "2026-11-27"
     assert daily_alert.report_day(at_cutoff) == "2026-11-28"
 

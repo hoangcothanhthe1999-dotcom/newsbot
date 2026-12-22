@@ -252,33 +252,19 @@ def test_final_save_without_bot_snapshot_does_not_revert_newer_origin_state(tmp_
     assert proc.returncode != 0
 
 
-def test_newsbot_session_leaves_headroom_and_skips_quiet_window():
+def test_newsbot_session_leaves_headroom_and_runs_24_7():
     wf = _workflow("newsbot.yml")
     assert "timeout-minutes: 360" in wf
     assert "github.event_name == 'schedule' && '330' || '55'" in wf
-    assert 'cron: "*/5 * * * *"' not in wf
-    assert 'cron: "*/5 0-8,13-23 * * *"' in wf
-    assert 'cron: "0,5,10 9 * * *"' in wf
-    assert "END_TIME_VN: ${{ github.event_name == 'schedule' && '16:15' || '' }}" in wf
-    assert "NIGHT_START_VN: ${{ github.event_name == 'schedule' && '20:00' || '' }}" in wf
+    assert 'cron: "*/5 * * * *"' in wf
+    assert "END_TIME_VN:" in wf and "'16:15'" not in wf
+    assert "NIGHT_START_VN:" in wf and "'20:00'" not in wf
     assert "group: newsbot " in wf and "cancel-in-progress: false" in wf
 
 
-def _scheduled_utc_minutes() -> set[int]:
-    minutes: set[int] = set()
-    for hour in list(range(9)) + list(range(13, 24)):
-        minutes.update(hour * 60 + m for m in range(0, 60, 5))
-    minutes.update(9 * 60 + m for m in (0, 5, 10))
-    return minutes
-
-
-def test_cron_covers_every_active_slot_of_bot_quiet_window_logic():
-    """Mô phỏng điều kiện thoát ngay trong bot.py main(): VN hour >= 12, >= 16:15 và < 20:00."""
-    scheduled = _scheduled_utc_minutes()
-    for utc_minute in range(0, 24 * 60, 5):
-        vn_minute = (utc_minute + 7 * 60) % (24 * 60)
-        quiet = vn_minute // 60 >= 12 and 16 * 60 + 15 <= vn_minute < 20 * 60
-        assert (utc_minute in scheduled) == (not quiet), utc_minute
+def test_cron_covers_every_active_slot_of_bot_24_7():
+    wf = _workflow("newsbot.yml")
+    assert 'cron: "*/5 * * * *"' in wf
 
 
 def test_bot_step_masks_chat_ids_before_running_bot_and_artifact_retention_is_short():
