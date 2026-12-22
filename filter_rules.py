@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from sources import (
     CAMBODIA_EN_CHANNELS,
@@ -1359,6 +1359,51 @@ _LEADER_QUOTE_RE = re.compile(
 
 
 _PDF_LINK_RE = re.compile(r"https?://[^\s\"'<>]+?\.pdf(?:[?#][^\s\"'<>]*)?(?=$|[\s\"'<>)\]])", re.IGNORECASE)
+_HTML_HREF_RE = re.compile(r"<a\b[^>]*?\bhref\s*=\s*([\"'])(.*?)\1", re.IGNORECASE | re.DOTALL)
+_BOILERPLATE_PDF_RE = re.compile(
+    r"(?:privacy|terms|cookie|accessibility|disclaimer|license|sitemap|code-of-conduct|user-guide|manual)",
+    re.IGNORECASE,
+)
+
+
+def _same_registrable_host(url_a: str, url_b: str) -> bool:
+    host_a = (urlparse(url_a).hostname or "").lower().removeprefix("www.")
+    host_b = (urlparse(url_b).hostname or "").lower().removeprefix("www.")
+    if not host_a or not host_b:
+        return False
+    if host_a == host_b or host_a.endswith("." + host_b) or host_b.endswith("." + host_a):
+        return True
+    parts_a = host_a.split(".")
+    parts_b = host_b.split(".")
+    # So khớp 2 nhãn cuối (vd data.adb.org <-> www.adb.org) và 3 nhãn cuối cho tên miền kép (.gov.kh, .org.kh).
+    suffix_len = 3 if len(parts_b) >= 3 and len(parts_b[-1]) == 2 and parts_b[-2] in ("gov", "org", "co", "com", "edu", "net", "ac") else 2
+    return len(parts_a) >= suffix_len and len(parts_b) >= suffix_len and parts_a[-suffix_len:] == parts_b[-suffix_len:]
+
+
+def html_has_pdf_link(html_text: str, page_url: str = "") -> bool:
+    """True khi trang HTML có thẻ <a href='...pdf'> cùng tên miền tổ chức (loại tệp pháp lý/footer)."""
+    if not html_text:
+        return False
+    for _, raw_href in _HTML_HREF_RE.findall(html_text):
+        href = raw_href.strip()
+        if not href:
+            continue
+        abs_url = urljoin(page_url, href) if page_url else href
+        try:
+            parsed = urlparse(abs_url)
+        except ValueError:
+            continue
+        if parsed.scheme not in ("http", "https"):
+            continue
+        path = parsed.path or ""
+        if not path.lower().endswith(".pdf"):
+            continue
+        if _BOILERPLATE_PDF_RE.search(path):
+            continue
+        if page_url and not _same_registrable_host(abs_url, page_url):
+            continue
+        return True
+    return False
 
 
 def has_pdf_attachment(it: dict) -> bool:

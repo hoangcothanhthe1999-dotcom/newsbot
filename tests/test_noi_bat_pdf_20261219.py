@@ -46,3 +46,67 @@ def test_telegram_web_reader_keeps_pdf_without_caption(monkeypatch):
                         lambda *a, **k: SimpleNamespace(status_code=200, text=html, headers={}, raise_for_status=lambda: None))
     msgs = web_reader.fetch("mefcambodia", 5)
     assert msgs and msgs[0]["pdf"] is True and msgs[0]["text"] == "Budget_Report_2027.pdf"
+
+
+@pytest.mark.parametrize("html,page_url,expected", [
+    (
+        '<div><a href="/sites/default/files/publication/12345/gms-private-sector.pdf">Download PDF</a></div>',
+        "https://www.adb.org/publications/private-sector-gms",
+        True,
+    ),
+    (
+        '<a href="https://data.adb.org/reports/gms-2026.PDF?v=1">Full report</a>',
+        "https://www.adb.org/publications/private-sector-gms",
+        True,
+    ),
+    (
+        '<a href="https://ads.example.com/promo.pdf">Ad</a>',
+        "https://www.adb.org/publications/private-sector-gms",
+        False,
+    ),
+    (
+        '<a href="/legal/privacy-policy.pdf">Privacy</a>',
+        "https://www.adb.org/publications/private-sector-gms",
+        False,
+    ),
+    (
+        "<p>Xem hướng dẫn định dạng file.pdf trong mục trợ giúp</p>",
+        "https://www.adb.org/publications/private-sector-gms",
+        False,
+    ),
+])
+def test_html_has_pdf_link(html, page_url, expected):
+    assert fr.html_has_pdf_link(html, page_url) is expected
+
+
+def test_fetch_text_marks_item_pdf_when_html_contains_pdf_link(monkeypatch):
+    html = (
+        "<html><body><article>"
+        + "Private sector participation in the Greater Mekong Subregion expands regional trade and growth. " * 3
+        + '<a href="/sites/default/files/publication/999/gms-report.pdf">Download PDF</a>'
+        "</article></body></html>"
+    )
+    resp = SimpleNamespace(
+        status_code=200,
+        headers={"Content-Type": "text/html; charset=utf-8"},
+        text=html,
+        content=html.encode("utf-8"),
+        url="https://www.adb.org/publications/gms-report",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bot, "FETCH_FULLTEXT", 1)
+    monkeypatch.setattr(bot, "_article_block", {})
+    monkeypatch.setattr(bot, "_robots", {"www.adb.org": (True, 9999999999.0)})
+    monkeypatch.setattr(bot, "robots_allows", lambda u: True)
+    monkeypatch.setattr(bot, "robots_get", lambda *a, **k: resp)
+    monkeypatch.setattr(bot, "_read_capped", lambda *a, **k: None)
+    it = {
+        "id": "adb-1",
+        "title": "Private Sector Participation in GMS",
+        "link": "https://www.adb.org/publications/gms-report",
+        "real_link": "https://www.adb.org/publications/gms-report",
+    }
+    text = bot.fetch_text(it)
+    assert text
+    assert it.get("pdf") is True
+    assert fr.has_pdf_attachment(it) is True
