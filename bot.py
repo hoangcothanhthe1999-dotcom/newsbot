@@ -9327,7 +9327,7 @@ FINAL_GATE_CACHE_SEC = 24 * 3600
 # 23/12: phép đo AI thật cho thấy chấm nhanh không suy nghĩ chỉ đúng khoảng 2/3 số ca; còn gemini-flash-latest hỏng 61/68 lần
 # vì bot tự cắt ở 35 giây. Cửa cuối ít lượt gọi (6 tin một lượt) nên có lối gọi riêng: chờ đủ lâu, cho model suy nghĩ.
 # Mỗi bậc là "model" hoặc "model:mức suy nghĩ", thử từ trái sang phải; hết bậc mà không ai trả lời thì tin được giữ lại.
-FINAL_GATE_TIERS_DEFAULT = "gemini-flash-latest,gemini-3.5-flash-lite:high"
+FINAL_GATE_TIERS_DEFAULT = "gemini-3.5-flash-lite:high,gemini-flash-latest"   # bậc đầu là model đã đo đạt; bậc sau chỉ khi hết lượt
 FINAL_GATE_TIMEOUT_SEC = 120.0
 
 
@@ -9396,7 +9396,8 @@ def _gate_ai(prompt):
 
 
 def _final_gate_on():
-    """FINAL_GATE=1: cửa cuối một lần. Mặc định TẮT cho tới khi scripts/eval_final_gate.py đạt trên AI thật;
+    """FINAL_GATE=1: cửa cuối một lần. newsbot.yml bật (23/12, sau khi scripts/eval_final_gate.py đạt
+    trên bộ xác nhận); tắt nhanh bằng biến repo FINAL_GATE=0. Chạy ngoài workflow mà không đặt biến thì TẮT;
     tắt thì dùng soát trùng cuối + gộp sự kiện kiểu cũ (giấy phép gửi vẫn áp dụng)."""
     return os.environ.get("FINAL_GATE", "0").strip() == "1"
 
