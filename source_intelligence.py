@@ -182,6 +182,18 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
     "src:https://kh.usembassy.gov/": [
         {"source_id": "gnews:site:kh.usembassy.gov", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
+    "src:https://ncdm.gov.kh/public/news": [
+        {"source_id": "tgch:ncdmcambodia", "method": "telegram_web", "trust": "official", "note": "Official NCDM Telegram channel"},
+        {"source_id": "gnews:site:ncdm.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://www.thailand.go.th/": [
+        {"source_id": "rss:https://thailand.go.th/issue-rss", "method": "rss", "trust": "official", "note": "Thai Government Issue Focus RSS"},
+        {"source_id": "rss:https://thailand.go.th/useful-rss", "method": "rss", "trust": "official", "note": "Thai Government Useful Info RSS"},
+        {"source_id": "gnews:site:thailand.go.th", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
+    ],
+    "src:https://www.amlo.go.th/index.php/th/news": [
+        {"source_id": "gnews:site:amlo.go.th", "method": "search_fallback", "trust": "official", "note": "Google News AMLO Thailand query"},
+    ],
 }
 
 # Topic coverage definitions for evaluating source coverage gaps.
