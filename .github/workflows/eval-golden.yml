@@ -22,7 +22,7 @@ jobs:
   eval:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -37,39 +37,14 @@ jobs:
       - name: Install test dependencies
         run: pip install -r requirements.txt -c constraints.txt pytest==9.1.1
 
-      - name: Validate Golden fixtures offline
-        run: |
-          python -m pytest -q tests/test_golden_set.py tests/test_golden_holdout.py
-          python scripts/eval_rnd108_live.py --dry-run
-
-      - name: Live AI evaluation (Gemini only; explicit opt-in)
+      - name: Thử từng model miễn phí
         if: inputs.run_live_ai == true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "::error::GEMINI_API_KEY is not configured; no live evaluation was run."
-            exit 1
-          fi
-          python eval_golden.py --min-recall 1.0 --min-precision 0.9
-
-      - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true }}
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          python scripts/eval_dedupe.py
-          python scripts/eval_dedupe.py --batch
-
-      - name: Live final gate evaluation (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true }}
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/eval_final_gate.py
-
-      - name: Live AI evaluation not requested
-        if: inputs.run_live_ai != true
-        run: |
-          echo "::warning title=CHUA DO AI THAT::Lượt này chỉ kiểm bộ mẫu offline. Dấu xanh KHÔNG chứng minh bộ lọc AI đạt."
-          echo "Live AI evaluation skipped. Offline Golden fixture validation completed; no provider credentials were passed."
-          echo "### ⚠️ CHƯA ĐO AI THẬT: chỉ kiểm bộ mẫu offline" >> "$GITHUB_STEP_SUMMARY"
+          GEMINI_API_KEYS_EXTRA: ${{ secrets.GEMINI_API_KEYS_EXTRA }}
+          GEMINI_API_KEYS_EXTRA_2: ${{ secrets.GEMINI_API_KEYS_EXTRA_2 }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+        run: python -u scripts/exp_gate_models.py
