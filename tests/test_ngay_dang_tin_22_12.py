@@ -3,6 +3,7 @@ from datetime import date, datetime
 
 import pytest
 
+import body_check
 import bot
 import event_age
 import item_time
@@ -102,6 +103,6 @@ def test_thai_years(text, expected):
 def test_body_of_another_article_is_rejected():
     title = "អ៊ុយក្រែនវាយប្រហារស្ពានគ្រីមេ មិនដល់មួយសប្តាហ៍មុនបទឈប់បាញ់បុណ្យចុងឆ្នាំ"
     other = "សម្តេចមហាបវរធិបតី ហ៊ុន ម៉ាណែត អញ្ជើញជាអធិបតីភាពក្នុងពិធីបើកមហោស្រពសមុទ្រលើកទី១២ នៅខេត្តព្រះសីហនុ " * 3
-    assert not bot.body_matches_title(title, other)
-    assert bot.body_matches_title(title, "(ភ្នំពេញ)៖ " + title + " នេះបើតាមការចេញផ្សាយ")
-    assert bot.body_matches_title("ពត៌មាន", other)
+    assert not body_check.matches_title(title, other)
+    assert body_check.matches_title(title, "(ភ្នំពេញ)៖ " + title + " នេះបើតាមការចេញផ្សាយ")
+    assert body_check.matches_title("ពត៌មាន", other)
