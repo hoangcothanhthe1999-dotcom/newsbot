@@ -17,6 +17,7 @@ from datetime import date, timedelta
 import event_time
 
 KEEP_FROM_DAYS_AGO = 1      # giữ sự kiện từ hôm qua trở đi
+MAX_BACK_YEARS = 3           # xa hơn nữa là mốc lịch sử, không phải bài cũ được lập chỉ mục lại
 TITLE_WINDOW_DAYS = 45      # ngày trong tiêu đề cũ hơn mức này: coi là mốc lịch sử/bối cảnh, không dùng để loại
 
 _DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩๐๑๒๓๔๕๖๗๘๙０１２３４５６７８９", "0123456789" * 3)
@@ -198,8 +199,14 @@ def ai_event_date(d, pub, haystack):
     Dùng lại event_time.parse_entry: phải chắc chắn ('hi'), có câu bằng chứng nằm trong bài, ngày hợp lý."""
     if not isinstance(d, dict) or d.get("event_date") in (None, "", "null"):
         return None
-    ev, _why = event_time.parse_entry(
-        {"d": d.get("event_date"), "p": "day", "c": d.get("event_conf"), "q": d.get("event_quote")}, pub, haystack)
+    row = {"d": d.get("event_date"), "p": "day", "c": d.get("event_conf"), "q": d.get("event_quote")}
+    ev, why = event_time.parse_entry(row, pub, haystack)
+    if why == "out_of_window":
+        # 22/12: ngày càng cũ càng bị coi là "AI nhầm" (quá 90 ngày) rồi bỏ, nên bài tháng 7, tháng 8 thành "không rõ ngày"
+        # và được gửi. Vẫn đòi chắc chắn + câu trích có thật, chỉ bỏ giới hạn lùi về quá khứ.
+        day = stored_date(d.get("event_date"))
+        if day is not None and date(pub.year - MAX_BACK_YEARS, 1, 1) <= day < pub:
+            ev, why = event_time.parse_entry(row, day, haystack)
     if not ev or ev["prec"] != "day":
         return None
     return ev["end"]
@@ -231,3 +238,23 @@ def summary_lead_date(summary, today):
     if ev is not None and not m[3] and (ev - today).days > 60:
         ev = _make(ev.year - 1, m[2], m[1], today)
     return ev
+
+
+_THAI_SHORT_BE_RE = re.compile(rf"(\d{{1,2}}\s*(?:{_alt(_TH_MONTHS)})\s*)(?:(25[5-9]\d)|([5-9]\d))(?!\d)(?!\s*[:.]\d)")
+
+
+def thai_years_to_gregorian(text):
+    """'16 ธ.ค.68' hoặc '16 ธันวาคม 2568' -> năm 2025. 22/12: AI đọc "68" thành 2026 nên bài cũ một năm thành tin mới."""
+    def fix(m):
+        year = int(m[2]) if m[2] else 2500 + int(m[3])
+        return f"{m[1].rstrip()} {year - 543}"
+    return _THAI_SHORT_BE_RE.sub(fix, str(text or ""))
+
+
+def followup_safe_lead_date(title, summary, today):
+    """Như summary_lead_date, nhưng tiêu đề nói về diễn biến mới của việc cũ ("sau vụ...", "điều tra...", "tuyên án...")
+    hoặc kỷ niệm thì không dùng: câu mở đầu có thể là ngày của việc cũ."""
+    text = str(title or "")
+    if _SKIP_WORDS.search(text) or _FOLLOWUP_WORDS.search(text):
+        return None
+    return summary_lead_date(summary, today)

@@ -144,6 +144,7 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
+import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
@@ -2658,7 +2659,11 @@ def _fetch_feed(url):
             item["discovery"] = "bing_news"
         # Giờ đăng chính xác -> dùng. Chỉ có ngày (feedparser tự gán 00:00), thiếu ngày giờ, sai hoặc ở tương lai vô lý
         # -> lấy lúc bot phát hiện (lần đầu, lưu bền). Không đoán múi giờ, không sửa -7h.
-        stamp_feed_time(item, url, raw_time, ts, scan_now)
+        index_day = item_time.index_day_only(raw_time, ts) if is_bing else None
+        if index_day:
+            stamp_feed_time(item, url, index_day, None, scan_now)
+        else:
+            stamp_feed_time(item, url, raw_time, ts, scan_now)
         items.append(item)
     mark_ok(url, item_count=len(items), last_published_item=_latest_published_ts(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
@@ -4150,6 +4155,10 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             item["pdf"] = True
         txt = trafilatura.extract(html_text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
+        if domain_in(dom, body_check.DOMAINS) and not body_check.matches_title(item.get("title"), cleaned):
+            log.info("Thân bài không khớp tiêu đề, bỏ: %s | %s", dom, _sk(str(item.get("title") or ""))[:80])
+            meta = collectors.extract_html_meta_description(html_text)
+            return meta if body_check.matches_title(item.get("title"), meta) else ""
         if len(cleaned) < 80:
             meta_fallback = collectors.extract_html_meta_description(html_text)
             if len(meta_fallback) > len(cleaned):
@@ -5238,7 +5247,7 @@ def summarize(items):
     max_content_chars = 2500 if small_fallback else 6000
     eligible = []
     for it, fetched in zip(todo, texts):
-        content = str(fetched or it.get("desc") or "").strip()
+        content = event_age.thai_years_to_gregorian(str(fetched or it.get("desc") or "")).strip()
         if len(re.sub(r"\s+", " ", content)) >= 80:
             eligible.append((it, content[:max_content_chars]))
     if not eligible:
@@ -8637,8 +8646,11 @@ def _daymonth_only_is_stale(it, now):
 
 def _undated_content_is_old(it, now):
     """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI mốc nêu trong tóm tắt đều cũ: ngày đủ hoặc
-    "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên)."""
-    if it.get("published_at") or it.get("time_basis") not in ("state_first_seen", "discovered"):
+    "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên).
+    22/12: giờ của chỉ mục (Bing, GDELT) là lúc chỉ mục thấy bài, không phải ngày đăng, nên xét như bài không ngày đăng."""
+    undated = not it.get("published_at") and it.get("time_basis") in (
+        "state_first_seen", "discovered", "date_noon", "gdelt_index_seen")
+    if not undated and it.get("discovery") != "bing_news":
         return _daymonth_only_is_stale(it, now)
     text = _item_summary_text(it)
     today = datetime.fromtimestamp(float(now), VN_TZ).date()
@@ -8667,17 +8679,21 @@ _CUMULATIVE_ECON_FRESH_SEC = 48 * 3600
 
 
 def _event_date_verdict(it, now):
-    """Trả (ngày_sự_kiện, nguồn='ai'|'title') nếu bài vi phạm hạn ngày sự kiện, ngược lại None."""
+    """Trả (ngày_sự_kiện, nguồn='ai'|'title'|'summary') nếu bài vi phạm hạn ngày sự kiện, ngược lại None."""
     today = _vn_day(now)
     cached = _summary_cache.get(it.get("id"), {}) or {}
     ev = event_age.stored_date(cached.get("event_date") or it.get("event_date"))
     ev_src = "ai" if ev is not None else "title"
     if ev is None:
         ev = event_age.title_event_date(it.get("title"), today)
+    if ev is None:
+        # 22/12: AI để trống event_date (thiếu câu trích, không chắc) nhưng tóm tắt vẫn mở đầu "Vào ngày 25/7, ...".
+        # Đó là BIẾT ngày, không phải "không rõ ngày" (Boss chọn 1c: chỉ tin thật sự không rõ ngày mới cho qua).
+        ev, ev_src = event_age.followup_safe_lead_date(it.get("title"), _item_summary_text(it), today), "summary"
     if ev is None or not event_age.is_old(ev, today):
         return None
     if (
-        ev_src == "ai"
+        ev_src != "title"
         and is_priority_economic_item(it)
         and event_age.is_cumulative_period_report(it.get("title"))
     ):
