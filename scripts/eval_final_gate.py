@@ -1,6 +1,7 @@
 """Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
 
 Chạy: python scripts/eval_final_gate.py [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+Lượt gọi đi đúng lối bot dùng (bot._gate_ai). Đặt FINAL_GATE_TIERS="model:mức" để đo riêng một model.
 In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
 để dấu xanh luôn có nghĩa là đã đo và đạt.
 """
@@ -9,6 +10,7 @@ import collections
 import json
 import os
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -35,6 +37,28 @@ def validate(cases):
 def load(path=PATH):
     with open(path, encoding="utf-8") as f:
         return validate([json.loads(x) for x in f if x.strip()])
+
+
+class Patient:
+    """Hỏi AI theo đúng lối của bot; chạm giới hạn mỗi phút thì chờ rồi hỏi lại. Hết trần thời gian chờ chung thì thôi chờ,
+    để một model hỏng hẳn không kéo cả phép đo quá giờ. Mỗi lô không ai trả lời được in ra và tính là chưa chấm."""
+
+    def __init__(self, tries=3, wait=65, max_wait=480):
+        self.tries, self.wait, self.left = tries, wait, max_wait
+
+    def __call__(self, prompt):
+        for n in range(self.tries):
+            if n:
+                if self.left < self.wait:
+                    break
+                self.left -= self.wait
+                time.sleep(self.wait)
+            bot._tls.gemini_last_model = None      # threading.local: gán được dù chưa có thuộc tính
+            out = bot._gate_ai(prompt)
+            if out:
+                return out
+        print("Một lô không model nào trả lời: tính là chưa chấm.")
+        return None
 
 
 def judge(cases, ask):
@@ -76,8 +100,11 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     a = ap.parse_args()
     cases = load()
-    bot._tls.gemini_prefer_models = bot.FINAL_GATE_GEMINI_MODELS
-    lines, ok = report(judge(cases[:a.limit] if a.limit else cases, bot.gemini))
+    print("Bậc model: " + ", ".join(":".join(t) for t in bot._final_gate_tiers()))
+    results = judge(cases[:a.limit] if a.limit else cases, Patient())
+    for n, (c, verdict, why, model, _ai) in enumerate(results):
+        print(f"CA|{n}|{c['label']}|{verdict}|{why}|{model}")
+    lines, ok = report(results)
     print("\n".join(lines))
     print("KẾT LUẬN: " + ("ĐẠT" if ok else "KHÔNG ĐẠT"))
     return 0 if ok else 1

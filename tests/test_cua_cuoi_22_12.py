@@ -1,6 +1,7 @@
 """22/12 (PR 3/5 sửa gốc): một cửa kiểm cuối, không đường nào đi vòng; cập nhật phải có số liệu/quyết định mới."""
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -33,7 +34,7 @@ def _answer(monkeypatch, rows):
     def fake(prompt):
         calls.append(prompt)
         return rows if isinstance(rows, str) or rows is None else json.dumps(rows)
-    monkeypatch.setattr(bot, "gemini", fake)
+    monkeypatch.setattr(bot, "_gate_ai", fake)
     return calls
 
 
@@ -139,3 +140,70 @@ def test_every_chat_is_still_delivered_when_gate_replaces_early_merge(monkeypatc
         monkeypatch.setattr(bot, name, lambda *a, **k: None)
     bot.run_cycle()
     assert sorted(delivered) == ["1", "2"] and len(merged) == early_calls
+
+
+class _Resp:
+    def __init__(self, code, body=None, text=""):
+        self.status_code, self._body, self.text, self.headers = code, body, text, {}
+
+    def json(self):
+        return self._body
+
+
+def _reply(text):
+    return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "đang nghĩ", "thought": True}, {"text": text}]}}]})
+
+
+def _gate_ai_setup(monkeypatch, replies):
+    calls = []
+
+    def post(url, headers, json, timeout):
+        calls.append((url.split("models/")[1].split(":")[0], headers["x-goog-api-key"], json["generationConfig"].get("thinkingConfig"), timeout))
+        r = replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setenv("FINAL_GATE_TIERS", "manh,nhe:high")
+    monkeypatch.setattr(bot, "STATE", {})
+    monkeypatch.setattr(bot, "_pref_model_cool", {})
+    monkeypatch.setattr(bot, "_active_gemini_keys", lambda now=None: ["k1", "k2"])
+    monkeypatch.setattr(bot.requests, "post", post)
+    return calls
+
+
+def test_gate_ai_waits_long_enough_and_skips_thoughts(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_reply("[1]")])
+    assert bot._gate_ai("p") == "[1]"
+    assert calls == [("manh", "k1", None, bot.FINAL_GATE_TIMEOUT_SEC)] and bot.FINAL_GATE_TIMEOUT_SEC >= 100
+
+
+def test_gate_ai_slow_model_falls_to_thinking_tier(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [bot.requests.ReadTimeout(), _reply("[2]")])
+    assert bot._gate_ai("p") == "[2]"
+    assert [c[:3] for c in calls] == [("manh", "k1", None), ("nhe", "k1", {"thinkingLevel": "high"})]
+
+
+def test_gate_ai_quota_tries_next_key_and_remembers(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_Resp(429, text="quota per day"), _reply("[3]"), _reply("[4]")])
+    assert (bot._gate_ai("p"), bot._gate_ai("p")) == ("[3]", "[4]")
+    assert [c[1] for c in calls] == ["k1", "k2", "k2"]      # khóa hết lượt không bị gọi lại
+
+
+def test_gate_ai_all_down_returns_none(monkeypatch):
+    _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(400, text="bad")])
+    assert bot._gate_ai("p") is None
+
+
+def test_eval_workflow_can_measure_one_model_at_a_time_without_paid_keys():
+    wf = Path(bot.__file__).with_name(".github").joinpath("workflows", "eval-golden.yml").read_text(encoding="utf-8")
+    assert "gate_tiers:" in wf and "GATE_TIERS: ${{ inputs.gate_tiers }}" in wf
+    assert "github.ref == 'refs/heads/main'" in wf and "GROQ" not in wf
+
+
+def test_eval_waiting_is_capped_when_model_is_down(monkeypatch):
+    slept = []
+    monkeypatch.setattr(eval_final_gate.time, "sleep", slept.append)
+    monkeypatch.setattr(bot, "_gate_ai", lambda prompt: None)
+    ask = eval_final_gate.Patient(tries=3, wait=65, max_wait=200)
+    assert [ask("p") for _ in range(15)] == [None] * 15
+    assert sum(slept) <= 200
