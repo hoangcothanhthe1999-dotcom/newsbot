@@ -6,10 +6,9 @@ from scripts import chain_alert
 WF = (Path(__file__).resolve().parents[1] / ".github/workflows/newsbot.yml").read_text(encoding="utf-8")
 
 
-def test_workflow_bao_khi_khong_noi_duoc():
+def test_workflow_chi_bao_khi_github_tu_choi():
     step = WF[WF.index("- name: Báo khi đứt chuỗi"):]
-    assert "env.CHAINED != '1'" in step and "!cancelled()" in step and "scripts/chain_alert.py" in step
-    assert 'echo "CHAINED=1"' in WF
+    assert "if: failure()" in step and "scripts/chain_alert.py" in step
 
 
 def test_gui_canh_bao_cho_chu_bot(monkeypatch):

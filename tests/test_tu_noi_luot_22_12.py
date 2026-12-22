@@ -3,9 +3,10 @@ from pathlib import Path
 WF = (Path(__file__).resolve().parents[1] / ".github/workflows/newsbot.yml").read_text(encoding="utf-8")
 
 
-def test_luot_bot_tu_noi_co_chot():
-    tail = WF[WF.index("- name: Tự nối lượt kế tiếp"):]
-    assert "gh workflow run newsbot.yml" in tail and "-f minutes=330" in tail
-    assert "!cancelled()" in tail and "vars.NEWSBOT_CHAIN != '0'" in tail and "refs/heads/main" in tail
-    assert "-lt 1200" in tail
-    assert WF.count("actions: write") == 1 and 'echo "JOB_START=' in WF and "inputs.minutes" in WF
+def test_chuoi_la_job_rieng_chay_ca_khi_bot_loi():
+    run_job, chain = WF.split("\n  chain:\n")
+    assert "actions: write" not in run_job and chain.count("actions: write") == 1
+    assert "needs: run" in chain and "!cancelled() && vars.NEWSBOT_CHAIN != '0'" in chain
+    assert "refs/heads/main" in chain and "-f minutes=330" in chain
+    assert "-lt 1200" in chain and "sleep 300" in chain      # lỗi sớm vẫn nối, chỉ chờ 5 phút
+    assert "started: ${{ steps.start.outputs.ts }}" in run_job and "inputs.minutes" in run_job
