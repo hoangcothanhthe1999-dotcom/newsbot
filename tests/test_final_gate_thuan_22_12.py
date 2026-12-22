@@ -48,3 +48,14 @@ def test_same_leader_same_day_is_always_a_candidate():
     key = ("hun_manet", "2026-12-17")
     got = event_match.candidates(["Thủ tướng nêu tám hướng ưu tiên công nghiệp"], hist, [key], [key] + [None] * 20)[0]
     assert 0 in got
+
+
+@pytest.mark.parametrize("fact,ref,new", [
+    ("dư nợ cho vay đạt 5,6 tỷ USD", "វិស័យមីក្រូហិរញ្ញវត្ថុបញ្ចេញឥណទានជាង ៥.៦ពាន់លានដុល្លារ", False),   # cùng số, chữ số Khmer
+    ("cầu đạt 88% tiến độ hoàn thành", "Dự án cầu đạt 87,80% tiến độ", False),                            # làm tròn
+    ("cầu đạt 92% tiến độ hoàn thành", "Dự án cầu đạt 87,80% tiến độ", True),
+    ("xuất khẩu tăng lên 12.500 tấn gạo", "xuất khẩu đạt 12,500 tấn gạo", False),                          # dấu ngăn hàng nghìn
+    ("xuất khẩu tăng lên 12.900 tấn gạo", "xuất khẩu đạt 12,500 tấn gạo", True),
+])
+def test_same_number_in_another_script_or_rounding_is_not_new(fact, ref, new):
+    assert fg.fact_is_new(fact, "số liệu", fact, ref) is new

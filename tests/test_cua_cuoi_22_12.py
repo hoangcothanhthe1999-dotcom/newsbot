@@ -168,6 +168,7 @@ def _gate_ai_setup(monkeypatch, replies):
     monkeypatch.setattr(bot, "_pref_model_cool", {})
     monkeypatch.setattr(bot, "_active_gemini_keys", lambda now=None: ["k1", "k2"])
     monkeypatch.setattr(bot.requests, "post", post)
+    monkeypatch.setattr(bot, "GATE_BUSY_WAITS", (0.0, 0.0))
     return calls
 
 
@@ -190,8 +191,14 @@ def test_gate_ai_quota_tries_next_key_and_remembers(monkeypatch):
 
 
 def test_gate_ai_all_down_returns_none(monkeypatch):
-    _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(400, text="bad")])
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(503), _Resp(503), _Resp(400, text="bad")])
     assert bot._gate_ai("p") is None
+    assert [c[0] for c in calls] == ["manh"] * 3 + ["nhe"]
+
+
+def test_gate_ai_retries_a_quick_overload(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503), _reply("[5]")])
+    assert bot._gate_ai("p") == "[5]" and [c[0] for c in calls] == ["manh", "manh"]
 
 
 def test_eval_workflow_can_measure_one_model_at_a_time_without_paid_keys():

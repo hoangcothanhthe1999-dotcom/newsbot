@@ -9337,7 +9337,7 @@ def _final_gate_tiers():
 
 
 def _gate_tier_call(prompt, model, level, key):
-    """Một lần gọi. Trả (chữ hoặc None, có nên thử khóa kế với cùng model không)."""
+    """Một lần gọi. Trả (chữ hoặc None, "ok" | "busy" quá tải | "next_key" thử khóa kế | "stop" bỏ model này)."""
     config = {"temperature": 0.2, "responseMimeType": "application/json"}
     if level:
         config["thinkingConfig"] = {"thinkingLevel": level}
@@ -9349,38 +9349,48 @@ def _gate_tier_call(prompt, model, level, key):
         status = str(r.status_code)
     except requests.RequestException as e:
         status = type(e).__name__
-        return None, False      # chậm hay mất mạng là do model/đường truyền: xuống bậc kế, không đốt lượt của khóa khác
+        return None, "stop"      # chậm hay mất mạng là do model/đường truyền: xuống bậc kế, không đốt lượt của khóa khác
     finally:
         log.info("GATE_AI|model=%s:%s|sec=%.1f|status=%s", model, level, time.time() - t0, status)
     if r.status_code == 200:
         _tls.gemini_last_model = model
         try:
             parts = r.json()["candidates"][0]["content"]["parts"]
-            return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")) or None, False
+            return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")) or None, "ok"
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            return None, False
+            return None, "ok"
     if r.status_code == 429:
         cool = max(60.0, _next_gemini_quota_reset() - time.time()) if _is_daily_quota_error(r.text) else \
             min(600.0, _rate_limit_cooldown(r.headers, default=60.0, body=r.text))
         _rest_pref_model(model, cool, why="cửa cuối: hết lượt")
-        return None, True
+        return None, "next_key"
     if r.status_code in (400, 401, 403, 404):
         log.warning("Cửa cuối: %s:%s bị từ chối (HTTP %s): %s", model, level, r.status_code, " ".join(r.text.split())[:160])
-        return None, r.status_code in (401, 403)
-    return None, False
+        return None, "next_key" if r.status_code in (401, 403) else "stop"
+    return None, "busy" if r.status_code >= 500 else "stop"
+
+
+GATE_BUSY_WAITS = (5.0, 15.0)      # Google báo quá tải (5xx) thường chỉ sau 1-2 giây: chờ ngắn rồi hỏi lại, rẻ hơn bỏ cuộc
+GATE_BUSY_FAST_SEC = 10.0          # quá tải mà đã chờ lâu thì xuống bậc kế, không chờ thêm
 
 
 def _gate_ai(prompt):
     """Hỏi AI cho cửa cuối, chỉ dùng khóa Gemini miễn phí. None = chưa chấm được, bot giữ tin."""
     for model, level in _final_gate_tiers():
+        waits = list(GATE_BUSY_WAITS)
         for key in _active_gemini_keys():
             _tls.gemini_key_fp = _gemini_key_fp(key)
             if _gemini_model_is_cooled(_tls.gemini_key_fp, model):
                 continue
-            text, next_key = _gate_tier_call(prompt, model, level, key)
+            t0 = time.time()
+            text, outcome = _gate_tier_call(prompt, model, level, key)
+            while outcome == "busy" and waits and time.time() - t0 < GATE_BUSY_FAST_SEC:
+                time.sleep(waits.pop(0))
+                t0 = time.time()
+                text, outcome = _gate_tier_call(prompt, model, level, key)
             if text:
                 return text
-            if not next_key:
+            if outcome != "next_key":
                 break
     return None
 
