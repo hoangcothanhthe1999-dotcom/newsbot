@@ -146,6 +146,8 @@ except Exception:
     web_reader = None
 import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
+import event_match  # tìm tin đã gửi gần giống tin mới
+import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -9307,6 +9309,113 @@ def _dup_title_key(it):
     return hashlib.sha1(f"{source}\n{title}\n{desc}".encode()).hexdigest()[:16]
 
 
+FINAL_GATE_CACHE_SEC = 24 * 3600
+FINAL_GATE_GEMINI_MODELS = tuple(
+    m.strip() for m in (os.environ.get("FINAL_GATE_GEMINI_MODELS", "") or "gemini-flash-latest").split(",") if m.strip())
+
+
+def _final_gate_on():
+    """FINAL_GATE=1: cửa cuối một lần. Mặc định TẮT cho tới khi scripts/eval_final_gate.py đạt trên AI thật;
+    tắt thì dùng soát trùng cuối + gộp sự kiện kiểu cũ (giấy phép gửi vẫn áp dụng)."""
+    return os.environ.get("FINAL_GATE", "0").strip() == "1"
+
+
+def _gate_title_vi(it):
+    return str(it.get("title_vi") or (_summary_cache.get(it.get("id"), {}) or {}).get("title_vi") or it.get("title") or "")
+
+
+def _gate_match_text(it):
+    """Chữ dùng để tìm bản gốc: chỉ tiếng Việt, mô tả tiếng Khmer/Thái/Trung không khớp được với tin đã gửi."""
+    summary = str(it.get("summary") or "") if "to" in it else _item_summary_text(it)
+    return f"{_gate_title_vi(it)} — {summary[:700]}"
+
+
+def _gate_ai_text(it):
+    """Chữ đưa AI đọc: có tóm tắt thì dùng tóm tắt, không thì tiêu đề gốc + mô tả nguồn (AI đọc được tiếng Khmer)."""
+    summary = str(it.get("summary") or "") if "to" in it else _item_summary_text(it)
+    if summary:
+        return f"{_gate_title_vi(it)} — {summary}"
+    return f"{_gate_title_vi(it)} | {it.get('title') or ''} — {str(it.get('desc') or '')[:400]}"
+
+
+def _gate_leader_key(it, ts):
+    text = _live_norm(str(it.get("title") or "") + " " + _gate_title_vi(it))
+    who = next((k for k, ms in LEADER_EVENT_MARKERS.items() if any(m.casefold() in text for m in ms)), None)
+    return (who, _vn_day(ts).isoformat()) if who else None
+
+
+def _gate_protected(it):
+    """Tin biên giới Campuchia–Thái: AI nói "không liên quan"/"không chắc" cũng không bị bỏ vì lý do liên quan."""
+    return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}"})
+
+
+def gate_block(n, it, text, refs):
+    """Một TIN và các tin C của nó, đúng dạng final_gate.build_prompt cần (dùng chung cho bot và scripts/eval_final_gate.py)."""
+    lines = [f"TIN {n} [nguồn: {_untrusted(it.get('source'), 60)}; {_source_country_context(it)}]: {_untrusted(text, 700)}"]
+    lines += [f"   C{m}. {_untrusted(r, 350)}" for m, r in enumerate(refs, 1)]
+    return "\n".join(lines)
+
+
+def _final_gate_verdicts(cid, entries, now):
+    """Xét một lần cho mỗi tin: {id: (keep|drop|hold, lý do)}. Tin so với tin ĐÃ GỬI 7 ngày và tin đứng trước trong loạt.
+    AI hỏng hoặc bỏ sót dòng nào thì tin đó là hold. Kết luận được nhớ theo đúng bộ tin so sánh để không hỏi lại mỗi vòng."""
+    ids = {str(it.get("id") or "") for it, _tags in entries}
+    with state_lock:
+        past = []
+        for old in (STATE.get("items") or {}).values():
+            if not isinstance(old, dict) or str(old.get("id") or "") in ids:
+                continue
+            ts = (old.get("to") or {}).get(str(cid))
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < event_match.HISTORY_SEC:
+                past.append((ts, dict(old)))
+        past.sort(key=lambda p: p[0])
+        book = STATE.get("final_gate_seen")
+        book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
+                if isinstance(v, dict) and 0 <= now - float(v.get("at") or 0) < FINAL_GATE_CACHE_SEC}
+        STATE["final_gate_seen"] = book
+    items = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
+    pool = [old for _ts, old in past] + items
+    picks = event_match.candidates(
+        [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
+        [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
+    out, todo = {}, []
+    for it, pick in zip(items, picks):
+        item_id = str(it.get("id") or "")
+        text = _gate_ai_text(it)
+        refs = [_gate_ai_text(pool[j]) for j in pick]
+        sig = hashlib.sha1("\n".join([text, *refs]).encode("utf-8")).hexdigest()[:16]
+        seen = book.get(f"{cid}|{item_id}")
+        if isinstance(seen, dict) and seen.get("sig") == sig:
+            out[item_id] = (seen["v"], seen["why"])
+        else:
+            todo.append((it, item_id, text, [pool[j] for j in pick], refs, sig))
+    for start in range(0, len(todo), final_gate.BATCH):
+        chunk = todo[start:start + final_gate.BATCH]
+        blocks = [gate_block(n, it, text, refs) for n, (it, _id, text, _olds, refs, _sig) in enumerate(chunk, 1)]
+        _tls.gemini_prefer_models = FINAL_GATE_GEMINI_MODELS
+        try:
+            rows = final_gate.parse(ai_json(gemini(final_gate.build_prompt("\n\n".join(blocks)))),
+                                    [len(refs) for *_x, refs, _sig in chunk])
+        finally:
+            _tls.gemini_prefer_models = None
+        for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
+            row = rows.get(k)
+            verdict, why = final_gate.decide(row, text, refs, _gate_protected(it))
+            out[item_id] = (verdict, why)
+            log.info("CỬA CUỐI | %s | %s | %s | %s", verdict, why, _sk(_gate_title_vi(it))[:100],
+                     _sk(str((row or {}).get("why") or ""))[:80])
+            if row is None:
+                continue
+            old = olds[row["ref"]] if row["ref"] is not None else None
+            if verdict == final_gate.KEEP and row["ev"] == "update" and old is not None and old.get("to"):
+                sent_ts = (old.get("to") or {}).get(str(cid))
+                if isinstance(sent_ts, (int, float)) and 0 <= now - sent_ts < _event_thread_max_age_sec():
+                    _remember_event_update(it, str(old.get("id") or ""), now)
+            with state_lock:
+                STATE["final_gate_seen"][f"{cid}|{item_id}"] = {"sig": sig, "v": verdict, "why": why, "at": now}
+    return out
+
+
 # ---- Giấy phép gửi: hàm gửi tin từ chối tin chưa qua cửa cuối, nên không đường nào đi vòng được.
 _SEND_PERMIT_SEC = 6 * 3600
 _send_permits = {}        # (chat, id tin) -> hạn
@@ -9373,20 +9482,36 @@ def _pre_send_screen(cid, cs, entries, now):
     remaining = [e for e in entries if str(e[0].get("id") or "") not in drops]
     # 19/12 Boss: bản phát trực tiếp của lãnh đạo không bị soát trùng/gộp sự kiện loại chỉ vì đã có tin báo trước.
     remaining = [e for e in remaining if not is_leader_live_item(e[0])]
-    try:
-        for item_id in _final_dedupe_ids(cid, remaining, now):
-            drops[item_id] = ("final_dedupe", "duplicate_event")
-    except Exception as exc:
-        log.warning("Soát trùng lần cuối lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
-        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
-    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
-    try:
-        for item_id in _event_merge_ids(cid, remaining, now):
-            drops[item_id] = ("final_dedupe", "duplicate_event")
-    except Exception as exc:
-        log.warning("Gộp sự kiện lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
-        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
-    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    if _final_gate_on() and ai_available():
+        try:
+            verdicts = _final_gate_verdicts(cid, remaining, now)
+        except Exception as exc:
+            log.exception("Cửa kiểm cuối lỗi (%s): giữ mọi tin đến lần sau, không gửi.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+            verdicts = {}
+        for it, _tags in remaining:
+            item_id = str(it.get("id") or "")
+            verdict, why = verdicts.get(item_id, (final_gate.HOLD, "gate_not_judged"))
+            if verdict == final_gate.DROP:
+                drops[item_id] = ("final_dedupe" if why in ("duplicate_event", "update_without_new_fact") else "final_gate", why)
+            elif verdict != final_gate.KEEP:
+                _DEDUPE_HOLD_IDS.add(item_id)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    else:
+        try:
+            for item_id in _final_dedupe_ids(cid, remaining, now):
+                drops[item_id] = ("final_dedupe", "duplicate_event")
+        except Exception as exc:
+            log.warning("Soát trùng lần cuối lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+        try:
+            for item_id in _event_merge_ids(cid, remaining, now):
+                drops[item_id] = ("final_dedupe", "duplicate_event")
+        except Exception as exc:
+            log.warning("Gộp sự kiện lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
     try:
         for item_id in _leader_event_cap_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "leader_event_cap")
@@ -9401,15 +9526,17 @@ def _pre_send_screen(cid, cs, entries, now):
         log.warning("Soát trùng phát trực tiếp lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
         _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in entries if is_leader_live_item(e[0]))
     held = set()
-    entry_ids = {str(it.get("id") or "") for it, _tags in entries}
+    by_id = {str(it.get("id") or ""): it for it, _tags in entries}
     with state_lock:
         book = cs.get("dedupe_hold")
         book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
                 if isinstance(v, (int, float)) and 0 <= now - v < 24 * 3600}
-        for item_id in (_DEDUPE_HOLD_IDS & entry_ids) - set(drops):
+        for item_id in (_DEDUPE_HOLD_IDS & set(by_id)) - set(drops):
             first = book.setdefault(item_id, now)
             if now - first < DEDUPE_HOLD_MAX_SEC:
                 held.add(item_id)
+            elif _final_gate_on() and not (_gate_protected(by_id[item_id]) or fallback_strict_ok(by_id[item_id])):
+                drops[item_id] = ("final_gate", "gate_unavailable_expired")   # 6 giờ không AI nào chấm được: chỉ tin biên giới/chắc chủ đề mới đi
         for item_id in list(book):
             if item_id in drops:
                 book.pop(item_id, None)
@@ -10062,7 +10189,9 @@ def run_cycle():
 
     # Merge source context before summarization, while preserving the existing
     # final screen as the place that commits duplicate drops to chat state.
-    for cid, entries in plan.items():
+    # Có cửa cuối thì bỏ riêng bước gộp sớm này (mọi chat vẫn đi tiếp bên dưới): cửa cuối xét trùng sau khi đã dịch và tóm tắt.
+    early_merge = {} if _final_gate_on() else plan
+    for cid, entries in early_merge.items():
         try:
             merged_ids = _event_merge_ids(cid, entries, now)
             for it, _tags in entries:

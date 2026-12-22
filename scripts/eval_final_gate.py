@@ -1,0 +1,87 @@
+"""Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
+
+Chạy: python scripts/eval_final_gate.py [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
+để dấu xanh luôn có nghĩa là đã đo và đạt.
+"""
+import argparse
+import collections
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import bot
+import final_gate
+
+PATH = os.path.join(ROOT, "golden", "final_gate_cases.jsonl")
+MIN = {"ổn": 0.90, "rác": 0.70, "trùng": 0.80}     # giữ tin ổn đứng đầu: không đổi rác lấy sót
+MAX_UNJUDGED = 0.05
+
+
+MIN_CASES = 80
+
+
+def validate(cases):
+    """Bộ ca thiếu hoặc sai dạng thì dừng: không để phép đo trên tệp hỏng ra kết quả đẹp."""
+    if len(cases) < MIN_CASES or {c.get("label") for c in cases} != set(MIN):
+        raise SystemExit(f"Bộ ca đo không hợp lệ: {len(cases)} ca, cần từ {MIN_CASES} ca và đủ nhãn {sorted(MIN)}.")
+    if any(not c.get("title") or not isinstance(c.get("refs"), list) or (c["label"] == "trùng" and not c["refs"]) for c in cases):
+        raise SystemExit("Bộ ca đo không hợp lệ: có ca thiếu tiêu đề hoặc ca trùng không có tin so sánh.")
+    return cases
+
+
+def load(path=PATH):
+    with open(path, encoding="utf-8") as f:
+        return validate([json.loads(x) for x in f if x.strip()])
+
+
+def judge(cases, ask):
+    """[(ca, kết luận, lý do, model)]. ask(prompt) -> chữ AI trả."""
+    out = []
+    for start in range(0, len(cases), final_gate.BATCH):
+        chunk = cases[start:start + final_gate.BATCH]
+        blocks = [bot.gate_block(n, c, bot._gate_ai_text(c), c["refs"]) for n, c in enumerate(chunk, 1)]
+        rows = final_gate.parse(bot.ai_json(ask(final_gate.build_prompt("\n\n".join(blocks)))), [len(c["refs"]) for c in chunk])
+        model = str(getattr(bot._tls, "gemini_last_model", None) or "dự phòng/không")
+        for k, c in enumerate(chunk):
+            verdict, why = final_gate.decide(rows.get(k), bot._gate_ai_text(c), c["refs"], bot._gate_protected(c))
+            out.append((c, verdict, why, model, (rows.get(k) or {}).get("why", "")))
+    return out
+
+
+def report(results):
+    """(các dòng in, đạt?)"""
+    right = {"ổn": final_gate.KEEP, "rác": final_gate.DROP, "trùng": final_gate.DROP}
+    lines, ok = [], bool(results)
+    lines.append("Model trả lời: " + ", ".join(f"{m} {n}" for m, n in collections.Counter(r[3] for r in results).most_common()))
+    held = sum(r[1] == final_gate.HOLD for r in results)
+    lines.append(f"Chưa chấm: {held}/{len(results)}")
+    ok = ok and held <= MAX_UNJUDGED * len(results)
+    for label, need in MIN.items():
+        rows = [r for r in results if r[0]["label"] == label and r[1] != final_gate.HOLD]
+        good = sum(r[1] == right[label] for r in rows)
+        rate = good / len(rows) if rows else 0.0
+        ok = ok and rate >= need
+        lines.append(f"{'ĐẠT' if rate >= need else 'KHÔNG ĐẠT'} | {label}: đúng {good}/{len(rows)} ({rate:.0%}, cần {need:.0%})")
+        for c, verdict, why, _m, ai_why in rows:
+            if verdict != right[label]:
+                lines.append(f"   sai: {verdict}/{why} | {ai_why} | {(c.get('title_vi') or c['title'])[:100]}")
+    return lines, ok
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--limit", type=int, default=0)
+    a = ap.parse_args()
+    cases = load()
+    bot._tls.gemini_prefer_models = bot.FINAL_GATE_GEMINI_MODELS
+    lines, ok = report(judge(cases[:a.limit] if a.limit else cases, bot.gemini))
+    print("\n".join(lines))
+    print("KẾT LUẬN: " + ("ĐẠT" if ok else "KHÔNG ĐẠT"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

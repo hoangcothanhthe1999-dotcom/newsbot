@@ -34,6 +34,11 @@ def _isolate(monkeypatch):
     for k in ("FINAL_DEDUPE", "EVENT_MERGE", "EVENT_MERGE_MAX_CALLS", "DEDUPE_HOLD"):
         monkeypatch.delenv(k, raising=False)
 
+@pytest.fixture(autouse=True)
+def _loi_soat_trung_cu(monkeypatch):
+    """Các ca ở tệp này kiểm lối soát trùng cũ, còn giữ làm đường lui khi đặt FINAL_GATE=0."""
+    monkeypatch.setenv("FINAL_GATE", "0")
+
 
 # 1-2. Tin rác thật hôm 18/12 (W0 W16 W41 W67 W71 W79)
 @pytest.mark.parametrize("it", JUNK_1812)

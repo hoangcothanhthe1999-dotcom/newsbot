@@ -1,0 +1,141 @@
+"""22/12 (PR 3/5 sửa gốc): một cửa kiểm cuối, không đường nào đi vòng; cập nhật phải có số liệu/quyết định mới."""
+import json
+import time
+
+import pytest
+
+import bot
+import final_gate as fg
+from scripts import eval_final_gate
+
+CID = "4242"
+NOW = time.time()
+
+
+def _it(i, title="Bộ trưởng Thương mại Campuchia ký hiệp định thuế quan với Mỹ", **kw):
+    return {"id": str(i), "title": title, "title_vi": title, "desc": "", "summary": "", "source": "Báo A", "link": f"https://x.kh/{i}",
+            "ts": NOW - 600 + int(i), "published_at": NOW - 600, "time_basis": "source", **kw}
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("FINAL_GATE", "1")
+    monkeypatch.setattr(bot, "ai_available", lambda: True)
+    monkeypatch.setattr(bot, "STATE", {"items": {}, "chats": {}})
+    monkeypatch.setattr(bot, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(bot, "news_target", lambda cid: "-1")
+    bot._send_permits.clear()
+
+
+def _answer(monkeypatch, rows):
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        return rows if isinstance(rows, str) or rows is None else json.dumps(rows)
+    monkeypatch.setattr(bot, "gemini", fake)
+    return calls
+
+
+def _screen(entries, cs=None, now=NOW):
+    return [it["id"] for it, _t in bot._pre_send_screen(CID, {} if cs is None else cs, entries, now)]
+
+
+def _remember(i, title, hours=5):
+    bot.STATE["items"][str(i)] = {**_it(i, title), "to": {CID: NOW - hours * 3600}}
+
+
+# --- quyết định ---
+def test_relevance_no_and_unsure_are_dropped_but_border_is_protected(monkeypatch):
+    _answer(monkeypatch, [{"i": 1, "rel": "no", "ev": "new"}, {"i": 2, "rel": "unsure", "ev": "new"}, {"i": 3, "rel": "unsure", "ev": "new"}])
+    items = [_it(1, "Hội thảo nuôi ong tại tỉnh Preah Vihear"), _it(2, "Diễn đàn doanh nghiệp trẻ khai mạc hôm nay"),
+             _it(3, "Quân đội Thái Lan dựng rào ở biên giới Campuchia")]
+    assert _screen([(x, set()) for x in items]) == ["3"]
+
+
+def test_same_event_dropped_even_on_border(monkeypatch):
+    _remember(9, "Quân đội Thái Lan dựng rào thép gai ở biên giới Campuchia")
+    _answer(monkeypatch, [{"i": 1, "rel": "yes", "ev": "same", "of": "C1"}])
+    assert _screen([(_it(1, "Thái Lan dựng rào thép gai tại biên giới Campuchia"), set())]) == []
+
+
+# --- AI hỏng ---
+@pytest.mark.parametrize("answer", [None, "không phải json", "{}", [{"i": 1, "rel": "yes"}], [{"i": 1, "rel": "yes", "ev": "same", "of": "C9"}],
+                                    [{"i": 1, "rel": "yes", "ev": "new"}, {"i": 1, "rel": "no", "ev": "new"}]])
+def test_unjudged_items_are_held_not_sent_not_lost(monkeypatch, answer):
+    _answer(monkeypatch, answer)
+    cs = {"pending": {"1": {"x": 1}}}
+    assert _screen([(_it(1), set())], cs) == []
+    assert "1" not in cs.get("sent", {}) and "1" in cs["pending"]
+
+
+def test_gate_crash_holds_everything(monkeypatch):
+    monkeypatch.setattr(bot, "_final_gate_verdicts", lambda *a: 1 / 0)
+    cs = {}
+    assert _screen([(_it(1), set())], cs) == [] and "1" not in cs.get("sent", {})
+
+
+def test_after_hold_expires_only_certain_topics_go(monkeypatch):
+    _answer(monkeypatch, None)
+    late = NOW + bot.DEDUPE_HOLD_MAX_SEC + 60
+    cs = {}
+    items = [(_it(1, "Diễn đàn doanh nghiệp trẻ khai mạc"), set()), (_it(2, "Đấu súng ở biên giới Campuchia Thái Lan"), set())]
+    assert _screen(items, cs) == []
+    assert _screen(items, cs, late) == ["2"]
+
+
+def test_verdict_is_reused_until_comparison_set_changes(monkeypatch):
+    calls = _answer(monkeypatch, [{"i": 1, "rel": "yes", "ev": "new"}])
+    entry = [(_it(1), set())]
+    assert _screen(entry) == ["1"] and _screen(entry) == ["1"] and len(calls) == 1
+    _remember(8, "Bộ trưởng Thương mại Campuchia ký hiệp định thuế quan tại Washington")
+    _screen(entry)
+    assert len(calls) == 2
+
+
+def test_old_event_never_reaches_ai(monkeypatch):
+    calls = _answer(monkeypatch, [{"i": 1, "rel": "yes", "ev": "new"}])
+    assert _screen([(_it(1, summary="Vào ngày 25/7/2025, quân đội sơ tán người dân."), set())]) == [] and not calls
+
+
+# --- phép đo AI thật ---
+def _cases(n=90):
+    return [{"label": ("ổn", "rác", "trùng")[i % 3], "title": f"Tin {i}", "refs": ["tin cũ"]} for i in range(n)]
+
+
+def test_eval_scores_and_never_passes_on_missing_answers():
+    cases = eval_final_gate.validate(_cases())
+    lines, ok = eval_final_gate.report([(c, fg.KEEP if c["label"] == "ổn" else fg.DROP, "", "m", "") for c in cases])
+    assert ok and any("ĐẠT | ổn" in x for x in lines)
+    assert not eval_final_gate.report([(c, fg.HOLD, "", "m", "") for c in cases])[1]
+    assert not eval_final_gate.report([])[1]
+
+
+@pytest.mark.parametrize("bad", [[], _cases(10), [{**c, "label": "ổn"} for c in _cases()], [{**c, "refs": []} for c in _cases()]])
+def test_eval_refuses_a_broken_case_file(bad):
+    with pytest.raises(SystemExit):
+        eval_final_gate.validate(bad)
+
+
+@pytest.mark.parametrize("gate,early_calls", [("1", 0), ("0", 2)])
+def test_every_chat_is_still_delivered_when_gate_replaces_early_merge(monkeypatch, gate, early_calls):
+    """Cửa cuối chỉ thay bước gộp sớm; vòng quét vẫn phải giao tin cho MỌI chat."""
+    monkeypatch.setenv("FINAL_GATE", gate)
+    chat = {"topics": ["campuchia"], "keywords": [], "watch_topics": [], "paused": False, "summary": False, "scope": {"intl": False},
+            "hot_only": False, "langs": [], "sources": [], "lang_order": [], "init": {"t:campuchia": True}, "sent": {}, "titles": []}
+    monkeypatch.setattr(bot, "STATE", {"items": {}, "health": {}, "chats": {c: json.loads(json.dumps(chat)) for c in ("1", "2")}})
+    merged, delivered = [], []
+    noon = time.mktime(time.struct_time((2026, 12, 23, 5, 0, 0, 0, 0, 0)))
+    monkeypatch.setattr(bot, "should_defer_to_morning", lambda now: False)
+    monkeypatch.setattr(bot, "_in_morning_flush_window", lambda now: False)
+    monkeypatch.setattr(bot, "should_release_morning_queue", lambda now: False)
+    monkeypatch.setattr(bot, "fetch_many", lambda urls: {})
+    monkeypatch.setattr(bot, "chat_subs", lambda c, f, n, *a: [("t:campuchia", bot.CAMBO_TAG, [_it(1, ts=noon)])])
+    monkeypatch.setattr(bot, "filter_new", lambda cs, c, entries, now: entries)
+    monkeypatch.setattr(bot, "_event_merge_ids", lambda cid, e, n: merged.append(cid) or set())
+    monkeypatch.setattr(bot, "deliver", lambda cid, *a, **k: delivered.append(cid))
+    for name in ("release_pending_queues", "ensure_expansions", "note_ai_review_expiry", "shadow_observe", "run_dynamic_watchlist",
+                 "prune_state", "observe_discovery_publishers", "probe_discovery_publishers"):
+        monkeypatch.setattr(bot, name, lambda *a, **k: None)
+    bot.run_cycle()
+    assert sorted(delivered) == ["1", "2"] and len(merged) == early_calls

@@ -12,6 +12,11 @@ CID = "4242"
 A = "Campuchia nhận khoản vay 52 triệu USD từ ADB cho y tế"
 B = "ADB cấp khoản vay 52 triệu USD cho y tế Campuchia"
 
+@pytest.fixture(autouse=True)
+def _loi_soat_trung_cu(monkeypatch):
+    """Các ca ở tệp này kiểm lối soát trùng cũ, còn giữ làm đường lui khi đặt FINAL_GATE=0."""
+    monkeypatch.setenv("FINAL_GATE", "0")
+
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
