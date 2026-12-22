@@ -146,6 +146,7 @@ except Exception:
     web_reader = None
 import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
+import event_match  # tìm tin đã gửi gần giống tin mới
 import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
@@ -9379,7 +9380,7 @@ def _final_gate_verdicts(cid, entries, now):
             if not isinstance(old, dict) or str(old.get("id") or "") in ids:
                 continue
             ts = (old.get("to") or {}).get(str(cid))
-            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < final_gate.HISTORY_SEC:
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < event_match.HISTORY_SEC:
                 past.append((ts, dict(old)))
         past.sort(key=lambda p: p[0])
         book = STATE.get("final_gate_seen")
@@ -9388,7 +9389,7 @@ def _final_gate_verdicts(cid, entries, now):
         STATE["final_gate_seen"] = book
     items = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
     pool = [old for _ts, old in past] + items
-    picks = final_gate.candidates(
+    picks = event_match.candidates(
         [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
         [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
     out, todo = {}, []
@@ -9434,11 +9435,19 @@ _SEND_PERMIT_SEC = 6 * 3600
 _send_permits = {}        # (chat, id tin) -> hạn
 
 
+def _screen_and_permit(cid, cs, entries, now):
+    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): chỉ tin được qua mới có giấy phép."""
+    kept = _pre_send_screen(cid, cs, entries, now)
+    _grant_send_permits(cid, kept, time.time())
+    return kept
+
+
 def _grant_send_permits(cid, entries, now):
     for key in [k for k, until in _send_permits.items() if until < now]:
         _send_permits.pop(key, None)
     for it, _tags in entries:
-        _send_permits[(str(cid), str(it.get("id") or ""))] = now + _SEND_PERMIT_SEC
+        if it.get("id"):      # tin không có id thì không phân biệt được với tin khác: không cấp phép
+            _send_permits[(str(cid), str(it["id"]))] = now + _SEND_PERMIT_SEC
 
 
 def send_news(to, cid, text, entries, **kwargs):
@@ -9454,13 +9463,6 @@ def send_news(to, cid, text, entries, **kwargs):
 
 
 def _pre_send_screen(cid, cs, entries, now):
-    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): cấp giấy phép cho tin được qua."""
-    kept = _pre_send_screen_impl(cid, cs, entries, now)
-    _grant_send_permits(cid, kept, time.time())
-    return kept
-
-
-def _pre_send_screen_impl(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
     _DEDUPE_HOLD_IDS.clear()
@@ -9499,6 +9501,7 @@ def _pre_send_screen_impl(cid, cs, entries, now):
             verdicts = _final_gate_verdicts(cid, remaining, now)
         except Exception as exc:
             log.exception("Cửa kiểm cuối lỗi (%s): giữ mọi tin đến lần sau, không gửi.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
             verdicts = {}
         for it, _tags in remaining:
             item_id = str(it.get("id") or "")
@@ -9728,7 +9731,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
 
-    screened = _pre_send_screen(cid, cs, sendable, now)
+    screened = _screen_and_permit(cid, cs, sendable, now)
     screened_ids = {str(it.get("id") or "") for it, _tags in screened}
     for it, _tags in sendable:
         if str(it.get("id") or "") not in screened_ids:
@@ -9952,7 +9955,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
         save_state()
         return
-    entries = _pre_send_screen(cid, cs, entries, now)
+    entries = _screen_and_permit(cid, cs, entries, now)
     if not entries:
         save_state()
         return
@@ -10200,9 +10203,9 @@ def run_cycle():
 
     # Merge source context before summarization, while preserving the existing
     # final screen as the place that commits duplicate drops to chat state.
-    for cid, entries in plan.items():
-        if _final_gate_on():
-            break      # cửa cuối xét trùng một lần, sau khi đã dịch và tóm tắt
+    # Có cửa cuối thì bỏ riêng bước gộp sớm này (mọi chat vẫn đi tiếp bên dưới): cửa cuối xét trùng sau khi đã dịch và tóm tắt.
+    early_merge = {} if _final_gate_on() else plan
+    for cid, entries in early_merge.items():
         try:
             merged_ids = _event_merge_ids(cid, entries, now)
             for it, _tags in entries:
