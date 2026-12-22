@@ -140,8 +140,7 @@ def _is_verb_not_month(text, match, word):
     """"3 may be missing", "troops march 3 km": may/march là động từ, không phải tháng."""
     if word.lower() not in ("may", "march"):
         return False
-    if word.islower():
-        return True
+    # Tiêu đề viết thường hoàn toàn ("3 march 2026") vẫn là ngày; chỉ coi là động từ khi theo sau là từ chỉ động từ/đơn vị.
     return re.match(r"\s*(?:be|have|not|km|kilomet|days?\b|people)", text[match.end():], re.IGNORECASE) is not None
 
 

@@ -4691,7 +4691,8 @@ def _try_gemini_provider(prompt):
 def _try_fallback_providers(prompt):
     out = None
     # Groq/Cerebras cắt giữa lời nhắc quá dài: với lô lọc tin là mất dòng bài, chỉ chấm được một phần mà bot
-    # vẫn coi là đã trả lời. Còn dự phòng nhận đủ (OpenRouter/Cloudflare) thì bỏ qua hai tầng này.
+    # vẫn coi là đã trả lời. Còn dự phòng (OpenRouter/Cloudflare) cũng rút gọn theo GROQ_MAX_PROMPT_CHARS nhưng
+    # giữ đủ mọi dòng bài (chỉ cắt ngắn mô tả), nên bỏ qua hai tầng này khi có một trong hai.
     cut_list = (str(prompt).startswith(RELEVANCE_PROMPT_HEAD) and len(str(prompt)) > GROQ_MAX_PROMPT_CHARS
                 and bool(OPENROUTER_KEY or CF_KEY))
     if GROQ_KEY and not cut_list:
