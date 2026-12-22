@@ -45,11 +45,19 @@ def test_every_function_that_records_a_sent_item_uses_send_news():
         if f.name in senders:
             assert "send_news" in called(f) and "send" not in called(f), f.name
     granters = {f.name for f in top if "_grant_send_permits" in called(f)}
-    assert granters == {"_pre_send_screen"}
+    assert granters == {"_screen_and_permit"}
+    assert {f.name for f in top if "_screen_and_permit" in called(f)} == {"deliver", "_deliver_deferred_impl"}
 
 
 def test_no_failure_branch_lets_items_through():
     src = Path(bot.__file__).read_text(encoding="utf-8")
-    body = src[src.index("def _pre_send_screen_impl"):src.index("def _ai_dedupe_morning_batch")]
+    body = src[src.index("def _pre_send_screen("):src.index("def _ai_dedupe_morning_batch")]
     assert "gửi như thường" not in body
     assert len(re.findall(r"except Exception", body)) == len(re.findall(r"_DEDUPE_HOLD_IDS\.update", body))
+
+
+def test_item_without_id_never_gets_a_permit(monkeypatch):
+    monkeypatch.setattr(bot, "send", lambda *a, **k: {"message_id": 1})
+    entry = ({**_it(1), "id": ""}, set())
+    bot._grant_send_permits(CID, [entry], time.time())
+    assert not bot._send_permits and bot.send_news("-1", CID, "x", [entry]) is None
