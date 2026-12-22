@@ -420,8 +420,16 @@ jobs:
           for i in 1 2 3; do
             if gh workflow run newsbot.yml --repo "$GITHUB_REPOSITORY" --ref main -f minutes=330; then
               echo "Đã kích lượt kế."
+              echo "CHAINED=1" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep $((i * 10))
           done
           echo "::warning::Không kích được lượt kế; chờ lịch hoặc bộ hẹn ngoài."
+
+      - name: Báo khi đứt chuỗi
+        if: ${{ !cancelled() && env.CHAINED != '1' && vars.NEWSBOT_CHAIN != '0' && github.ref == 'refs/heads/main' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/chain_alert.py
