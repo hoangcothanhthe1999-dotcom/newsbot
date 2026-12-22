@@ -68,6 +68,8 @@ def analyse(text, show_all=False):
             out.append("ℹ AI: " + "; ".join(f"{k} {v['ok']}/{v['calls']} lượt, {v['sec']}s" for k, v in s["ai"].items()))
         if s.get("ledger_cut"):
             out.append("🟡 Sổ LEDGER bị cắt ở giới hạn, có thể thiếu dòng")
+    # LEDGER (bot.trace): r = [mã tin, nguồn, khâu, TRẠNG THÁI, lý do, tiêu đề]. Lý do "sent" chỉ có ở tin gửi lẻ;
+    # hàng sáng là "sent_morning_queue", danh sách gom là "sent_overflow_list"..., nên phải xét trạng thái.
     seen = {}
     for r in ledger:
         if len(r) >= 6 and r[3] == "sent":     # mọi đường gửi (lẻ, hàng sáng, danh sách gom), không chỉ tin lẻ
