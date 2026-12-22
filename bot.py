@@ -2686,6 +2686,7 @@ def fetch_many(urls, prefer_cache=0):
 STALE_DROPPED = {"n": 0}
 EVENT_OLD_DROPPED = {"n": 0}   # tin bị loại vì ngày sự kiện cũ hơn hôm qua (đếm mỗi tin 1 lần/phiên)
 _EVENT_OLD_SEEN = set()
+_STALE_SEEN = set()   # trace_id các bài đã đếm "quá tuổi" trong phiên: một bài bị xét lại mỗi vòng chỉ đếm 1 lần
 
 # ---- Sổ quyết định (JSON Lines): mỗi quyết định về 1 bài ghi 1 dòng, để điều tra "vì sao bài X không được gửi".
 # Riêng audit liên quan lưu tiêu đề/mô tả RSS đã làm sạch và giới hạn, điểm/tin cậy/lý do ngắn, provider/model;
@@ -2867,6 +2868,10 @@ def _fresh_by_age(item, now, max_age=None):
     ok = bool(item.get("official") and last_end and ts >= last_end - 600
               and age <= CATCHUP_MAX_HOURS * 3600)
     if not ok:
+        tid = trace_id(item)
+        if tid in _STALE_SEEN:
+            return False
+        _STALE_SEEN.add(tid)
         STALE_DROPPED["n"] += 1
         trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=round(limit_hours, 1),
               basis=item.get("time_basis"), tflags=item.get("time_flags"))
@@ -7987,6 +7992,7 @@ def intelligence_shutdown(timeout=10.0):
         pass
 
 
+AI_REVIEW_WARN_SEC = 20 * 3600   # tin nhóm A chờ AI quá mốc này (hạn bỏ là 24h) thì nhắc chủ bot 1 lần
 AI_REVIEW_QUEUE_MAX = 1500  # gần đủ 24h theo tải outage quan sát được (265 ứng viên/6h), có dư địa cho backlog.
 
 
@@ -8129,6 +8135,7 @@ def filter_new(cs, c, entries, now):
                 "queued_at": float(old_queued_at),
                 "last_attempt": float(now),
                 "attempts": old_attempts + 1,
+                "warned": bool(isinstance(old_record, dict) and old_record.get("warned")),
                 "positive_low_confidence": bool(
                     positive_low_confidence
                     or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
@@ -9768,6 +9775,7 @@ def run_cycle():
         new_tags = set()
         subs = list(chat_subs(c, fetched, now))
         active_tags = {tag for _key, tag, _items in subs}
+        expired_items, expiring_a = [], []
         with state_lock:
             # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
             # Chỉ đánh giá lại theo các chủ đề/từ khóa người dùng vẫn đang theo dõi.
@@ -9782,6 +9790,10 @@ def run_cycle():
                     if expired:
                         stats = STATE.setdefault("ai_review_stats", {})
                         stats["expired"] = int(stats.get("expired") or 0) + 1
+                        if isinstance(record, dict) and isinstance(record.get("item"), dict):
+                            d = _day_stats()
+                            d["ai_expired"] = d.get("ai_expired", 0) + 1
+                            expired_items.append(record["item"])
                     continue
                 item = record["item"]
                 if str(item.get("id") or "") != str(item_id):
@@ -9791,6 +9803,9 @@ def run_cycle():
                 if not tags:
                     review_queue.pop(item_id, None)
                     continue
+                if (now - queued_at >= AI_REVIEW_WARN_SEC and not record.get("warned")
+                        and item_priority_grade(item) == "A"):
+                    expiring_a.append((item_id, item))
                 last_attempt = record.get("last_attempt", queued_at)
                 if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
                     continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
@@ -9818,6 +9833,7 @@ def run_cycle():
                     if item_id in cs["sent"]:
                         continue
                     cand[item_id] = [it, {tag}]
+        note_ai_review_expiry(cid, cs, expired_items, expiring_a)
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
@@ -9926,6 +9942,29 @@ def revalidate_dispatch(cid, snapshot, entries, fetched, now):
         return current, filtered
 
 
+def note_ai_review_expiry(cid, cs, expired_items, expiring_a):
+    """Ghi sổ tin bị bỏ vì chờ AI quá 24h, và nhắc chủ bot về tin nhóm A sắp hết hạn. Gọi ngoài state_lock."""
+    for it in expired_items:
+        trace("ai_review", "dropped", "ai_review_expired", it, chat=str(cid))
+        log.warning("Chat %s: bỏ tin chờ AI quá 24 giờ | %s | %s", cid,
+                    _sk(str(it.get("source") or "?")), _sk(str(it.get("title", "")))[:100])
+    target = _owner_target() if expiring_a else None
+    if not target:
+        return
+    shown = expiring_a[:5]
+    lines = [f"⚠️ {len(expiring_a)} tin nhóm A chờ AI hơn {AI_REVIEW_WARN_SEC // 3600} giờ, đến 24 giờ sẽ bị bỏ:"]
+    lines += [f"• {html.escape(_sk(str(it.get("title", "")))[:150])}\n{html.escape(_trace_url(it.get("link")))}" for _item_id, it in shown]
+    if len(expiring_a) > len(shown):
+        lines.append(f"… và {len(expiring_a) - len(shown)} tin khác.")
+    if send(target, "\n".join(lines)) is None:
+        return   # gửi lỗi: vòng sau nhắc lại
+    with state_lock:
+        queue = cs.get("ai_review") or {}
+        for item_id, _it in expiring_a:
+            if isinstance(queue.get(item_id), dict):
+                queue[item_id]["warned"] = True
+
+
 def _owner_target():
     """Chat riêng của chủ bot: TELEGRAM_OWNER_ID / chủ trong state, không thì ID người dùng hợp lệ nhỏ nhất của
     ALLOWED_USERS (bỏ '*' và giá trị không phải ID người dùng)."""
@@ -9992,6 +10031,7 @@ def note_session_end():
         STALE_DROPPED["n"] = 0
         EVENT_OLD_DROPPED["n"] = 0
         _EVENT_OLD_SEEN.clear()
+        _STALE_SEEN.clear()
         save_state()
 
 
@@ -10115,7 +10155,7 @@ def health_report():
         f"AI Resilience: {ai_health['ready_count']}/{ai_health['configured_count']} provider sẵn sàng"
         + (f" ({ai_health['cooldown_count']} đang cooldown)" if ai_health["cooldown_count"] else "")
         + f"; hàng đợi ai_review={rq_metrics['total']} (A={rq_metrics['by_grade']['A']}, B={rq_metrics['by_grade']['B']}, "
-          f"lâu nhất={rq_metrics['oldest_wait_sec'] // 60}p, retry={rq_metrics['retried_count']}, hết hạn={rq_metrics['expired_count']})."
+          f"lâu nhất={rq_metrics['oldest_wait_sec'] // 60}p, retry={rq_metrics['retried_count']}, hết hạn hôm nay={d.get('ai_expired', 0)}, cộng dồn={rq_metrics['expired_count']})."
     )
     lines.append(
         f"Economic Intelligence: đang theo dõi {econ_rep['tracked_buckets']} chuỗi chỉ số"
