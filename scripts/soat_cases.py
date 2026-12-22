@@ -4,10 +4,11 @@ Dùng:
   python scripts/soat_cases.py --report <SOAT_TIN_RAC_HANG_NGAY.md> --state <state.json> --date 17/12/2026
   (thêm --out <tệp.jsonl> để ghi ra tệp khác, ví dụ tệp tích lũy trong repo private)
 
-Đọc mục của ngày đó trong báo cáo soát (dòng "Trùng với P", "Trùng trong khung", "Rác", "Lưng chừng"),
+Đọc mục của ngày đó trong báo cáo soát (dòng "Trùng với P", "Trùng trong khung", "Rác", "Cũ", "Lưng chừng"),
 ghép mã W/P với tin trong state.json rồi ghi:
   dup  : cặp (tin trùng, bản gốc); found = bước chọn ứng viên soát trùng có tìm thấy bản gốc không
   junk : tin rác; blocked = luật cứng hiện tại có chặn không
+  stale: tin cũ; blocked = chốt ngày của mã hiện tại có chặn không
   ok   : tin ổn; blocked phải là false (luật cứng không được chặn nhầm)
 Tin lưng chừng không đưa vào. Chạy lại cùng ngày sẽ thay các ca của ngày đó.
 """
@@ -103,10 +104,17 @@ def build(report, state, date):
         orig = (prev if a.strip().startswith("P") else win)[ids(a, a.strip()[0])[0]][1]
         pairs += [(w, orig) for w in ids(b)]
     junk, border = set(ids(line(text, "Rác"))), set(ids(line(text, "Lưng chừng")))
+    stale = set(ids(line(text, "Cũ")))      # 22/12: tin cũ là nhóm riêng, không được tính là tin ổn
     dup = {w for w, _ in pairs}
     rows = [{"date": date, "kind": "dup", "source": win[w][1].get("source", ""), "dup": bot._final_dedupe_text(win[w][1]),
              "orig": bot._final_dedupe_text(o)} for w, o in pairs]
     for w, (t, x) in enumerate(win):
+        if w in stale:
+            tags = sorted({g for v in (x.get("tags") or {}).values() for g in v})
+            row = {"date": date, "kind": "stale", "at": int(t), "tags": tags, "item": {k: x[k] for k in ITEM_KEYS if x.get(k)}}
+            row["blocked"] = bot._event_date_is_old(dict(row["item"], id=""), t) or blocked(row)
+            rows.append(row)
+            continue
         if w in junk or w not in dup | border:
             tags = sorted({g for v in (x.get("tags") or {}).values() for g in v})
             row = {"date": date, "kind": "junk" if w in junk else "ok", "at": int(t), "tags": tags,
