@@ -37,6 +37,7 @@ def test_main_passes_explicit_report_day_without_sending_telegram():
     result = subprocess.CompletedProcess([], 0, stdout="normal report\n", stderr="")
     with patch.object(daily_alert, "report_day", return_value="2026-11-27"), \
             patch.object(daily_alert.subprocess, "run", return_value=result) as run, \
+            patch.object(daily_alert, "quality_report", return_value="ℹ Chất lượng 0 tin đã gửi"), \
             patch.object(daily_alert.urllib.request, "urlopen") as urlopen:
         assert daily_alert.main() == 0
     assert run.call_args.args[0][-2:] == ["--day", "2026-11-27"]

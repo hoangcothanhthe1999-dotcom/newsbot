@@ -63,4 +63,7 @@ jobs:
 
       - name: Live AI evaluation not requested
         if: inputs.run_live_ai != true
-        run: echo "Live AI evaluation skipped. Offline Golden fixture validation completed; no provider credentials were passed."
+        run: |
+          echo "::warning title=CHUA DO AI THAT::Lượt này chỉ kiểm bộ mẫu offline. Dấu xanh KHÔNG chứng minh bộ lọc AI đạt."
+          echo "Live AI evaluation skipped. Offline Golden fixture validation completed; no provider credentials were passed."
+          echo "### ⚠️ CHƯA ĐO AI THẬT: chỉ kiểm bộ mẫu offline" >> "$GITHUB_STEP_SUMMARY"

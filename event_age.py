@@ -211,3 +211,23 @@ def stored_date(value):
         return date.fromisoformat(str(value)) if value else None
     except ValueError:
         return None
+
+
+# 22/12: tóm tắt do bot viết luôn mở đầu bằng ngày của sự việc chính ("Vào chiều ngày 14/12/2026 tại Singapore, ...").
+# Chỉ nhận ngày nằm trong mệnh đề mở đầu; ngày ở giữa bài thường là bối cảnh.
+_SUMMARY_LEAD_RE = re.compile(
+    r"^\W*(?:vào\s+)?(?:lúc\s+[\dhg:]+\s*(?:phút\s*)?)?(?:rạng\s+sáng|sáng|trưa|chiều|tối|đêm)?\s*"
+    r"(?:thứ\s+\w+,?\s*|chủ\s+nhật,?\s*)?(?:ngày|hôm)\s+(\d{1,2})\s*(?:/|\s+tháng\s+)\s*(\d{1,2})"
+    r"(?:\s*(?:/|\s+năm\s+)\s*(20\d{2}))?(?!\d)(?!\s*(?:-|–|đến)\s*\d)", re.IGNORECASE)
+
+
+def summary_lead_date(summary, today):
+    """Ngày sự việc ở câu mở đầu của tóm tắt tiếng Việt; None nếu không mở đầu bằng ngày.
+    Thiếu năm: lấy năm gần `today` nhất, nhưng ngày cách xa hơn 60 ngày tới thì là năm trước."""
+    m = _SUMMARY_LEAD_RE.match(str(summary or ""))
+    if not m:
+        return None
+    ev = _make(int(m[3]) if m[3] else None, m[2], m[1], today)
+    if ev is not None and not m[3] and (ev - today).days > 60:
+        ev = _make(ev.year - 1, m[2], m[1], today)
+    return ev
