@@ -91,6 +91,7 @@ from filter_rules import (  # noqa: F401
     _item_text,
     _source_country_context,
     _strip_publisher_suffix,
+    html_has_pdf_link,
     is_leader_live_item,
     is_rebroadcast_bulletin,
     is_top_leader_speech,
@@ -4139,10 +4140,13 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             return ""
         ctype = str(r.headers.get("Content-Type", "")).lower()
         if url.lower().endswith(".pdf") or "application/pdf" in ctype:
+            item["pdf"] = True
             if len(r.content) <= 5_000_000:
                 return economic_audit.extract_pdf_summary(r.content, max_pages=2, max_chars=3000)
             return ""
         html_text = _response_html_text(r)
+        if not item.get("pdf") and html_has_pdf_link(html_text, str(getattr(r, "url", "") or url)):
+            item["pdf"] = True
         txt = trafilatura.extract(html_text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
         if len(cleaned) < 80:
