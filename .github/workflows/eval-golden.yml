@@ -74,10 +74,17 @@ jobs:
           GEMINI_API_KEYS_EXTRA_2: ${{ secrets.GEMINI_API_KEYS_EXTRA_2 }}
           GATE_TIERS: ${{ inputs.gate_tiers }}
         run: |
-          if [ -z "$GATE_TIERS" ]; then python scripts/eval_final_gate.py; exit; fi
           failed=0
+          if [ -z "$GATE_TIERS" ]; then
+            python -u scripts/eval_final_gate.py || failed=1
+            python -u scripts/eval_final_gate.py --holdout || failed=1
+            exit "$failed"
+          fi
           IFS=',' read -ra tiers <<< "$GATE_TIERS"
-          for tier in "${tiers[@]}"; do FINAL_GATE_TIERS="$tier" python -u scripts/eval_final_gate.py || failed=1; done
+          for tier in "${tiers[@]}"; do
+            FINAL_GATE_TIERS="$tier" python -u scripts/eval_final_gate.py || failed=1
+            FINAL_GATE_TIERS="$tier" python -u scripts/eval_final_gate.py --holdout || failed=1
+          done
           exit "$failed"
 
       - name: Live AI evaluation not requested
