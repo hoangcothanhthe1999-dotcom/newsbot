@@ -270,7 +270,7 @@ def test_f2_feedback_rules_ghi_nguyen_tu(tmp_path, monkeypatch):
 
 def test_f3_provider_smoke_xoa_du_cac_khoa():
     ps = _load("provider_smoke")
-    for name in ("GEMINI_API_KEYS", "GEMINI_API_KEYS_EXTRA", "CEREBRAS_API_KEY"):
+    for name in ("GEMINI_API_KEYS", "GEMINI_API_KEYS_EXTRA"):
         assert name in ps.ALL_PROVIDER_KEYS
 
 

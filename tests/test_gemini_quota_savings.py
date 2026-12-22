@@ -9,7 +9,6 @@ def test_translate_titles_prefers_fallback_before_gemini(monkeypatch):
     order = []
     monkeypatch.setattr(bot, "GEMINI_KEY", "gem-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "groq-key")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "")
     monkeypatch.setattr(bot, "_gem_cool", [0.0])
@@ -40,7 +39,6 @@ def test_translate_titles_falls_back_to_gemini_when_fallbacks_fail(monkeypatch):
     order = []
     monkeypatch.setattr(bot, "GEMINI_KEY", "gem-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "groq-key")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "")
     monkeypatch.setattr(bot, "_gem_cool", [0.0])

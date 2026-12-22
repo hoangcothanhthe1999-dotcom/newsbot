@@ -34,7 +34,6 @@ def test_slow_model_rests_longer_each_time(monkeypatch):
 def test_long_relevance_batch_skips_truncating_fallback(monkeypatch):
     called = []
     monkeypatch.setattr(bot, "GROQ_KEY", "k")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "k")
     monkeypatch.setattr(bot, "ai_track", lambda name, fn, prompt: called.append(name) or "[]")
     bot._try_fallback_providers(bot.RELEVANCE_PROMPT_HEAD + "x" * bot.GROQ_MAX_PROMPT_CHARS)

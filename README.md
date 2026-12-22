@@ -17,7 +17,7 @@ Bot Telegram tự động thu thập, lọc nghiệp vụ đa tầng và phân t
    - Tự động phát hiện kỳ mới, điều chỉnh số liệu, chuyển giai đoạn khoản vay/FDI (`approved → signed → disbursed`) và cảnh báo thiếu dữ liệu.
    - Có luồng `is_structured_economic_fasttrack` độc lập với AI cho các công bố kinh tế chính thức đã xác minh.
 4. **AI Resilience & Hàng đợi kiểm tra (`bot.py`):**
-   - Chuỗi dự phòng đa nhà cung cấp: **Gemini → Groq → Cerebras → OpenRouter → Cloudflare Workers AI**.
+   - Chuỗi dự phòng đa nhà cung cấp: **Gemini → Groq → OpenRouter → Cloudflare Workers AI**.
    - Phân tầng ưu tiên **A / B / C** trước khi gọi AI và giữ tin chưa đánh giá trong hàng đợi `ai_review` (tối đa 1.500 mục, thử lại tối đa 1 lần/15 phút, TTL 24 giờ) kèm giám sát trạng thái provider và độ tuổi hàng đợi.
 5. **Event Store Shadow Mode & Event Intelligence Replay (`event_store*.py`, `event_intelligence.py`):**
    - Ghi quan sát bất đồng bộ khi cấu hình `NEWSBOT_EVENT_STORE_SHADOW_DB`, tách biệt hoàn toàn khỏi luồng lọc/gửi production.
@@ -66,7 +66,7 @@ Cập nhật bản mới: chép file mới vào thư mục rồi chạy lại `D
    - `GEMINI_API_KEY` = key ở Bước 2
    - `NEWS_CHAT_ID` = ID nhóm Telegram nhận tin (workflow dừng nếu thiếu, để không gửi nhầm vào chat cá nhân)
    - `NEWSBOT_STATE_TOKEN` = token GitHub (fine-grained) chỉ cấp cho repo riêng tư `newsbot-ops`, quyền **Contents: Read and write** (xem lưu ý bên dưới)
-   - Tuỳ chọn: `ALLOWED_USERS`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `YOUTUBE_API_KEY`, `APPS_PROXY_URL`, `APPS_PROXY_KEY`
+   - Tuỳ chọn: `ALLOWED_USERS`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `YOUTUBE_API_KEY`, `APPS_PROXY_URL`, `APPS_PROXY_KEY`
 5. Vào tab **Actions** → bấm nút bật Actions nếu được hỏi → chọn **NewsBot** ở cột trái → **Run workflow**.
 6. Mở Telegram, tìm bot của bạn → gõ `/start` → `/bat`. Xong!
 

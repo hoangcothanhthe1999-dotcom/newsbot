@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  FALLBACK DROP [{r['id']}] {r['title'][:75]}")
         return 1 if (missed_pre or dropped_fb) else 0
 
-    if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.CEREBRAS_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
+    if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
         print("No AI provider key configured in environment; skipping live eval (exit 2).")
         return 2
 

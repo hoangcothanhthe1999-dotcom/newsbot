@@ -21,7 +21,6 @@ def _capture_prompt(monkeypatch):
 
     monkeypatch.setattr(bot, "GEMINI_KEY", "test-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "")
     monkeypatch.setattr(bot, "gemini", fake_gemini)

@@ -23,7 +23,6 @@ ALL_PROVIDER_KEYS = (
     "CF_API_TOKEN",
     "GEMINI_API_KEYS",
     "GEMINI_API_KEYS_EXTRA",
-    "CEREBRAS_API_KEY",
 )
 EXPECTED = "NEWSBOT_PROVIDER_SMOKE_OK"
 # Trùng mặc định của bot.py khi biến repo OPENROUTER_MODEL bỏ trống.

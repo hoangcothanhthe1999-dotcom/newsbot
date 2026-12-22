@@ -64,7 +64,7 @@ def parse_threshold(argv, flag):
 
 def main(argv):
     import bot
-    if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.CEREBRAS_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
+    if not (bot.GEMINI_KEY or bot.GROQ_KEY or bot.OPENROUTER_KEY or bot.CF_KEY):
         print("Thiếu khóa AI trong môi trường: không chạy được.")
         return 2
     main_rows = load()
