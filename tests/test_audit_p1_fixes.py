@@ -99,6 +99,7 @@ def test_deliver_overflow_failure_only_retries_failed_batch(monkeypatch):
     monkeypatch.setattr(bot, "remember_sent", lambda cs, it, now: remembered.append(it["id"]))
     entries = [(_it(str(i), f"t{i}", 1.0 + i), set()) for i in range(6)]
     cs = _cs()
+    bot._grant_send_permits("1", entries, bot.time.time())
     bot.send_batch_groups("1", "1", cs, entries, 5.0, False, "sent_overflow_list", "send_error")
     assert len(sent_texts) >= 2
     groups = bot.format_item_batch_groups_marked(entries)
