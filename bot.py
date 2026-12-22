@@ -1344,6 +1344,48 @@ class ReaderBlocked(RuntimeError):
         self.retry_after = retry_after
 
 
+_META_CHARSET_RE = re.compile(
+    rb"<meta\b[^>]{0,300}\bcharset\s*=\s*['\"]?\s*([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+
+
+def _response_html_text(r):
+    """Giải mã HTML tránh requests mặc định ISO-8859-1 gây lỗi font UTF-8/GB18030 (mojibake)."""
+    raw = getattr(r, "content", None)
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        return getattr(r, "text", "") or ""
+    raw_bytes = bytes(raw)
+    headers = getattr(r, "headers", None) or {}
+    ct = str(headers.get("Content-Type") or headers.get("content-type") or "") if hasattr(headers, "get") else ""
+    if "charset=" in ct.lower():
+        return getattr(r, "text", "") or raw_bytes.decode("utf-8", "replace")
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        return raw_bytes.decode("utf-8-sig", "replace")
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    m = _META_CHARSET_RE.search(raw_bytes[:4096])
+    if m:
+        declared = m.group(1).decode("ascii", "ignore").strip().lower()
+        if declared in ("gb2312", "gbk", "x-gbk"):
+            declared = "gb18030"
+        try:
+            return raw_bytes.decode(declared, "replace")
+        except LookupError:
+            pass
+    enc = getattr(r, "encoding", None)
+    if not enc or str(enc).lower() in ("iso-8859-1", "latin-1", "latin1"):
+        apparent = getattr(r, "apparent_encoding", None)
+        if apparent:
+            try:
+                return raw_bytes.decode(str(apparent), "replace")
+            except LookupError:
+                pass
+    return getattr(r, "text", "") or raw_bytes.decode("utf-8", "replace")
+
+
 def _reader_links(url, base_url=None):
     """Dự phòng: nhờ r.jina.ai tải và dựng sẵn trang (chỉ cho trang dùng JavaScript; không dùng khi nguồn từ chối) rồi lấy link như thường."""
     if not READER_FALLBACK:
@@ -1358,8 +1400,9 @@ def _reader_links(url, base_url=None):
                          headers={"X-Return-Format": "html", "Accept": "text/html,*/*;q=0.8"})
         if r.status_code != 200:
             return None, None
-        links = _page_links(r.text, base_url or url)
-        return (links, r.text) if len(links) >= 3 else (None, None)
+        html_text = _response_html_text(r)
+        links = _page_links(html_text, base_url or url)
+        return (links, html_text) if len(links) >= 3 else (None, None)
     except Exception as e:
         log.warning("Đọc qua dịch vụ trung gian lỗi %s: %s", url, e)
         return None, None
@@ -1430,7 +1473,7 @@ def fetch_page(url, name=""):
         if r.status_code >= 500:   # quá tải/lỗi tạm: không phải từ chối, vẫn được thử dịch vụ trung gian
             raise SourceTemporarilyUnavailable(r.status_code, _retry_after_seconds(r))
         r.raise_for_status()
-        text, dom = r.text, domain_of(r.url)
+        text, dom = _response_html_text(r), domain_of(r.url)
         links = _page_links(text, r.url)
         if len(links) < 3 and _looks_waf_blocked(text):
             raise ReaderBlocked("tường lửa từ chối truy cập (Request Rejected, bị từ chối)")
@@ -4096,10 +4139,11 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             if len(r.content) <= 5_000_000:
                 return economic_audit.extract_pdf_summary(r.content, max_pages=2, max_chars=3000)
             return ""
-        txt = trafilatura.extract(r.text, include_comments=False, include_tables=False) or ""
+        html_text = _response_html_text(r)
+        txt = trafilatura.extract(html_text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
         if len(cleaned) < 80:
-            meta_fallback = collectors.extract_html_meta_description(r.text)
+            meta_fallback = collectors.extract_html_meta_description(html_text)
             if len(meta_fallback) > len(cleaned):
                 return meta_fallback
         return cleaned
