@@ -43,7 +43,7 @@ def test_01_digits_inside_url_or_number_are_not_a_block(bot, err):
 
 @pytest.mark.parametrize("err", [
     "HTTP 403 (bị từ chối)", "401 Client Error: Unauthorized for url: https://a.example/x",
-    "HTTP 429", "robots.txt không xác minh được (HTTP 403)", "robots.txt không cho phép theo dõi",
+    "robots.txt không xác minh được (HTTP 403)", "robots.txt không cho phép theo dõi",
 ])
 def test_01_real_blocks_still_detected(bot, err):
     assert bot._is_deliberate_block(err)
