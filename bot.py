@@ -5546,7 +5546,8 @@ def ai_relevant(pairs):
             'JSON: [{"i":1,"ok":true,"c":"hi","s":5,"level":"A","domain":3,"r":"..."},...]\n\n' + "\n".join(lines)
         )
         _tls.ai_attempts = []
-        _tls.gemini_prefer_models = RELEVANCE_GEMINI_MODELS
+        # Có cửa cuối thì khâu này chỉ sàng thô hàng nghìn ứng viên bằng model thường; lượt của model mạnh để dành cho cửa cuối.
+        _tls.gemini_prefer_models = None if _final_gate_on() else RELEVANCE_GEMINI_MODELS
         t_call = time.time()
         try:
             raw = gemini(prompt)
@@ -5615,7 +5616,7 @@ def ai_relevant(pairs):
                     # 21/12 chiều (Boss): tin nội bộ Thái chỉ giữ khi AI nêu được tác động cụ thể tới Campuchia.
                     # flash-lite và model dự phòng nhỏ đã tự suy diễn "gián tiếp tác động" ngày 20-21/12: không giao chúng việc này.
                     tac = _untrusted(d.get("tac", ""), 200)
-                    if is_fallback or "lite" in str(ai_used.get("model") or "").lower():
+                    if not _final_gate_on() and (is_fallback or "lite" in str(ai_used.get("model") or "").lower()):
                         decision = False
                         rat_text = ("[bỏ: tin nội bộ Thái cần model chấm mạnh, flash-lite/dự phòng không đủ] " + rat_text)[:240]
                     elif thai_cambodia_link_ok(tac, gov_upheaval=is_thai_gov_upheaval(it)):
@@ -5720,6 +5721,17 @@ def tag_criterion(tag):
     if tag in FILTER_TOPICS:
         return "chủ đề " + FILTER_TOPICS[tag]
     return None
+
+
+def _plain_topic(name):
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", str(name or "")).casefold()))
+
+
+def single_criterion_tags(tags):
+    """Từ khóa "🔎 X" trùng tên với chủ đề đang theo dõi "<biểu tượng> X" là CÙNG một câu hỏi: chỉ hỏi AI theo chủ đề.
+    22/12: hai câu gần giống nhau được hỏi riêng và một phiếu thuận là gửi (58/104 tin rác chỉ có một phiếu)."""
+    topics = {_plain_topic(t["name"]): t["name"] for t in TOPICS.values()}
+    return {topics.get(_plain_topic(tag[2:]), tag) if tag.startswith("🔎 ") else tag for tag in tags}
 
 
 def restore_ai_review_hold(item_id, record, tags):
@@ -6140,6 +6152,8 @@ def _log_ai_keep(it, review_rows):
 def drop_irrelevant(entries, review_candidates=None):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
     review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
+    if _final_gate_on():
+        entries = [(it, single_criterion_tags(tags)) for it, tags in entries]
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it)
