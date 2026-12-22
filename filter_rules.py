@@ -2024,6 +2024,32 @@ ROUTINE_DAILY_EVENT_MARKERS = (
 _ROUTINE_DAILY_MONEY_EXCEPTIONS = ("usd", "us$", "$", "ដុល្លារ", "loan", "ប្រាក់កម្ចី", "khoản vay", "million", "billion", "លាន")
 
 
+# 22/12 tối (Boss duyệt): tin rác flash-lite giữ. Mẫu hẹp, chỉ xét tiêu đề (đã bỏ ký tự rỗng tiếng Khmer).
+_ROUTINE_LOCAL_TITLE_RES = (
+    re.compile(r"^(?=.*ប្រឡង)(?=.*មន្(ត្រ|រ្ត)ី).*បេក្ខជន.{0,80}ជាប់"),        # kết quả thi tuyển công chức (không chặn bầu cử, tú tài)
+    re.compile(r"ធ្វើជំរឿនមន្(ត្រ|្រ្ត|រ្ត)ី"),                                    # rà soát/tổng điều tra viên chức
+    re.compile(r"公共海滩度假区"),                                          # dự án bãi biển/khu nghỉ cấp tỉnh
+    re.compile(r"\bpromote cambodian tourism\b"),                           # quảng bá du lịch
+)
+
+
+def is_routine_local_item(it: dict) -> bool:
+    if is_top_leader_speech(it):
+        return False
+    title = _norm_text(it.get("title")).replace("\u200b", "")
+    return any(r.search(title) for r in _ROUTINE_LOCAL_TITLE_RES)
+
+
+def is_offtopic_watch(tag: str, it: dict) -> bool:
+    """Chủ đề theo dõi "Phát biểu của ... Hun Manet" mà bài không nhắc ông: model nhẹ hay gắn bừa."""
+    if not (tag.startswith("👁 ") and "hun manet" in tag.casefold()):
+        return False
+    text = _norm_text(" ".join(str(it.get(k) or "") for k in ("title", "desc", "source"))).replace("\u200b", "")
+    for deputy in ("deputy prime minister", "phó thủ tướng", "副总理", "副首相"):
+        text = text.replace(deputy, " ")
+    return not any(a in text for a in ("prime minister", "thủ tướng", "总理", "首相", "សម្តេចធិបតី", "សម្ដេចធិបតី", "manet", "ម៉ាណែត", "玛奈", "马奈", "มาเนต", "มาแนต"))
+
+
 def is_routine_daily_event(it: dict) -> bool:
     """Việc thường ngày (hội thảo tổng kết, cấm đổ phế phẩm, bầu chủ tịch hiệp hội, đoàn thăm công ty, phục hồi rừng,
     lễ hội). Ngoại lệ: có số tiền/khoản vay, ký kết chính sách, phát biểu lãnh đạo."""

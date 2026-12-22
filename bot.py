@@ -249,6 +249,7 @@ def night_start_ts_today():
     return _vn_ts_today(NIGHT_START_VN)
 INIT_COUNT = env_int("INIT_COUNT", 5)                # số tin gửi ngay khi vừa đăng ký chủ đề/từ khoá
 MAX_PER_CYCLE = env_int("MAX_PER_CYCLE", 40)         # quá số này -> gộp phần dư thành 1 tin danh sách
+BURST_LIST_AFTER = env_int("BURST_LIST_AFTER", 8)    # một vòng nhiều hơn số này (vd sau khi bot nghỉ lâu) -> gom danh sách
 FETCH_FULLTEXT = env_int("FETCH_FULLTEXT", 1)        # 1 = đọc nội dung bài để AI tóm tắt chính xác hơn
 EVENT_MAX_ITEMS = env_int("EVENT_MAX_ITEMS", 24)     # trần số tin hỏi AI thời điểm sự kiện mỗi lần gửi (tiết kiệm hạn mức AI)
 LINK_PREVIEW = env_int("LINK_PREVIEW", 0)
@@ -4871,7 +4872,7 @@ RELEVANCE_GEMINI_MODELS = tuple(
     m.strip() for m in (os.environ.get("RELEVANCE_GEMINI_MODELS", "") or "gemini-flash-latest").split(",")
     if m.strip())
 _pref_model_cool = {}   # (dấu vân tay key hoặc "*", model) -> mốc hết nghỉ; model khác của key vẫn dùng được
-PREF_MODEL_SLOW_COOL_SEC = 1800   # model ưu tiên quá thời gian/quá tải: tạm bỏ qua cho mọi key
+PREF_MODEL_SLOW_COOL_SEC = 300    # 22/12: nghỉ 30 phút sau MỘT lần lỗi khiến flash-lite chấm gần hết (1499/1500); nay 5 phút
 # 19/12 (soát mã): Pro và Flash từng dùng chung trần GEMINI_BUDGET; Pro chờ 40 giây là Flash chỉ còn ~20 giây và dễ
 # quá giờ theo. Mỗi lần gọi model ưu tiên tối đa ngần này giây, và luôn chừa thời gian cho model thường (flash-lite).
 # 21/12: Flash hỏng 37/61 lần vì quá 20 giây (ReadTimeout) -> chờ 35 giây; vẫn chừa RELEVANCE_LITE_RESERVE_SEC cho flash-lite.
@@ -4879,12 +4880,12 @@ RELEVANCE_TIER_SEC = float(os.environ.get("RELEVANCE_TIER_SEC", "") or 35.0)
 RELEVANCE_LITE_RESERVE_SEC = float(os.environ.get("RELEVANCE_LITE_RESERVE_SEC", "") or 20.0)
 
 
-PREF_MODEL_SLOW_COOL_MAX_SEC = 4 * 3600
+PREF_MODEL_SLOW_COOL_MAX_SEC = 1800
 _pref_slow_streak = {}   # model -> số lần quá thời gian liên tiếp; trả lời được thì xóa
 
 
 def _slow_cool_sec(model):
-    """30 phút, 1 giờ, 2 giờ, tối đa 4 giờ: mỗi lần chờ hụt tốn RELEVANCE_TIER_SEC giây của cả lô."""
+    """5, 10, 20, tối đa 30 phút: mỗi lần chờ hụt tốn RELEVANCE_TIER_SEC giây của cả lô."""
     n = _pref_slow_streak.get(model, 0) + 1
     _pref_slow_streak[model] = n
     return min(PREF_MODEL_SLOW_COOL_SEC * 2 ** min(n - 1, 6), PREF_MODEL_SLOW_COOL_MAX_SEC)
@@ -5799,6 +5800,8 @@ def pre_decide(tag, it):
     Chỉ áp dụng cho bài có nhắc Campuchia để không giữ nhầm tin về nước khác."""
     if is_vietnamese_edition(it):
         return False        # 17/12: msn.com/vi-vn là bản tiếng Việt, domain không phải .vn
+    if is_routine_local_item(it) or is_offtopic_watch(tag, it):
+        return False        # 22/12 tối: thi công chức, tổng điều tra viên chức, bãi biển tỉnh, quảng bá du lịch
     if it.get("vn") or is_vn(str(it.get("domain") or "").lower()) or is_daily_fx_table(it):
         return False        # 21/12: báo Việt Nam (Boss: loại) và bảng tỷ giá hằng ngày lọt qua cả tag 👁
     if is_foreign_only_without_cambodia_anchor(it) or is_routine_daily_event(it) or is_rebroadcast_bulletin(it):
@@ -9776,6 +9779,11 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         return filtered
     entries = sorted(entries, key=lambda e: prio_key(e[0], c), reverse=True)
     overflow, lst = entries[:-MAX_PER_CYCLE], entries[-MAX_PER_CYCLE:]
+    if len(entries) > BURST_LIST_AFTER > 0:
+        # 22/12: 22 tin lẻ trong 6 phút. Chỉ tin trực tiếp của lãnh đạo / biên giới gửi lẻ, còn lại gom.
+        urgent = [e for e in lst if is_leader_live_item(e[0]) or is_border_news(e[0])]
+        keys = {id(e) for e in urgent}
+        overflow, lst = [e for e in entries if id(e) not in keys], urgent
     lst = sorted(lst, key=lambda e: prio_key(e[0], c))
     if overflow:
         send_batch_groups(to, cid, cs, overflow, now, False, "sent_overflow_list", "send_error", current_entries)
