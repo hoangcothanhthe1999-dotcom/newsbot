@@ -144,6 +144,7 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
+import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
@@ -4109,22 +4110,6 @@ def robots_get(url, hops=4, **kwargs):
     raise RuntimeError("quá nhiều chuyển hướng")
 
 
-# 19/12: ba tin Fresh News bị gắn tóm tắt của bài đứng đầu trang (Lễ hội Biển) vì bộ tách nội dung lấy nhầm khối.
-BODY_TITLE_CHECK_DOMAINS = ("freshnews.com.kh", "freshnewsasia.com")
-BODY_TITLE_MIN_SHARE = 0.12      # tỷ lệ cụm 5 ký tự của tiêu đề có trong thân bài; hai bài khác nhau thường < 0,1
-
-
-def body_matches_title(title, text):
-    """False khi thân bài gần như không chứa chữ nào của tiêu đề: nhiều khả năng là nội dung bài khác."""
-    def squash(value):
-        return re.sub(r"[\s\u200b-\u200d\ufeff]+", "", unicodedata.normalize("NFKC", str(value or "")).casefold())
-    t, body = squash(title), squash(text)
-    grams = {t[i:i + 5] for i in range(len(t) - 4)}
-    if len(grams) < 20 or not body:
-        return True      # tiêu đề quá ngắn: không đủ căn cứ
-    return sum(g in body for g in grams) / len(grams) >= BODY_TITLE_MIN_SHARE
-
-
 def _fetch_article_text(item, *, require_fulltext_setting=True):
     """Đọc toàn văn; FETCH_FULLTEXT chỉ khóa luồng tóm tắt thông thường."""
     if item.get("real_link") is None:
@@ -4170,10 +4155,10 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             item["pdf"] = True
         txt = trafilatura.extract(html_text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
-        if domain_in(dom, BODY_TITLE_CHECK_DOMAINS) and not body_matches_title(item.get("title"), cleaned):
+        if domain_in(dom, body_check.DOMAINS) and not body_check.matches_title(item.get("title"), cleaned):
             log.info("Thân bài không khớp tiêu đề, bỏ: %s | %s", dom, _sk(str(item.get("title") or ""))[:80])
             meta = collectors.extract_html_meta_description(html_text)
-            return meta if body_matches_title(item.get("title"), meta) else ""
+            return meta if body_check.matches_title(item.get("title"), meta) else ""
         if len(cleaned) < 80:
             meta_fallback = collectors.extract_html_meta_description(html_text)
             if len(meta_fallback) > len(cleaned):
