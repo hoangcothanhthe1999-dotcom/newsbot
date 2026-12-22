@@ -147,6 +147,19 @@ def classify(raw, parsed_ts=None, precise=False):
     return out
 
 
+_BING_DAY_ONLY_RE = re.compile(r"\b16:00:00\s*(?:GMT|UTC|\+0000)\s*$", re.IGNORECASE)
+INDEX_TZ = timezone(timedelta(hours=8))
+
+
+def index_day_only(raw, parsed_ts=None):
+    """Bing News RSS ghi 16:00:00 GMT (0 giờ UTC+8) khi chỉ biết NGÀY lập chỉ mục. Trả chuỗi ngày 'YYYY-MM-DD', không thì None.
+    22/12: classify() chỉ nhận ra 00:00:00 nên coi giờ giả này là giờ đăng thật, bài cũ được lập chỉ mục lại thành tin mới."""
+    if not _BING_DAY_ONLY_RE.search(str(raw or "")):
+        return None
+    ts = parsed_ts if parsed_ts is not None else parse_raw_datetime(raw)
+    return None if ts is None else datetime.fromtimestamp(int(ts), INDEX_TZ).date().isoformat()
+
+
 def resolve(src, discovered_at, first_discovered_at=None):
     """Áp dụng quy tắc ưu tiên. `src` là kết quả classify(). Trả về dict các trường thời gian của tin."""
     disc = float(discovered_at)
