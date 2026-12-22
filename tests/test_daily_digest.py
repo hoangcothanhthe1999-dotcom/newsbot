@@ -127,3 +127,41 @@ def test_sources_show_added_and_rejected_with_reason():
     part3 = dd.render(out, TODAY).split("3. Nguồn")[1]
     assert "Quốc hội Campuchia (national-assembly.org.kh): ✅ đã tự thêm vào theo dõi" in part3
     assert "Tòa Trọng tài (pca-cpa.org): ❌ không thêm: trang chặn bot (robots.txt)" in part3
+
+
+def test_undated_items_backfill_today_after_confirmed_and_past_stays_excluded():
+    rows = [
+        _row("Tin không ngày 1", "ADB hạ dự báo tăng trưởng GDP Campuchia", ev="u1"),
+        _row("Sự kiện hôm qua", "Hội nghị diễn ra hôm qua"),
+        _row("Biên giới hôm nay", "Cập nhật tình hình biên giới sáng nay", ev="t1"),
+        _row("Tin không ngày trùng", "ADB cập nhật báo cáo tăng trưởng", ev="u1"),
+        _row("Tin không ngày 2", "IMF khuyến nghị cải cách thuế", ev="u2"),
+    ]
+    answers = [
+        {"i": 1, "d": None, "org": "ADB", "site": "adb.org"},
+        _ans(2, "2026-12-17", "hôm qua"),
+        _ans(3, "2026-12-18", "sáng nay"),
+        {"i": 4, "d": None},
+    ]
+    out = dd.classify(answers, rows, TODAY)
+    assert [e["item"]["title"] for e in out["today"]] == [
+        "Biên giới hôm nay",
+        "Tin không ngày 1",
+        "Tin không ngày 2",
+    ]
+    assert out["today"][0].get("undated") is False
+    assert out["today"][1].get("undated") is True
+    assert out["today"][2].get("undated") is True
+    text = dd.render(out, TODAY)
+    assert "Sự kiện hôm qua" not in text
+    assert "Tin không ngày 1" in text and "(chưa nêu ngày sự kiện)" in text
+    # Undated items without ev must not crash section 3 rendering
+    assert all(e["ev"] is not None for e in out["sources"])
+
+
+def test_undated_items_are_capped_at_max_today():
+    rows = [_row(f"Tin không ngày {i}", "Báo cáo kinh tế Campuchia") for i in range(dd.MAX_TODAY + 3)]
+    answers = [{"i": i, "d": None} for i in range(1, dd.MAX_TODAY + 4)]
+    out = dd.classify(answers, rows, TODAY)
+    assert len(out["today"]) == dd.MAX_TODAY
+    assert all(e["undated"] is True for e in out["today"])
