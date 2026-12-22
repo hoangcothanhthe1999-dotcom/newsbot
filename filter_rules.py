@@ -1411,10 +1411,23 @@ def is_border_place_item(it: dict) -> bool:
     return any(w in text for w in _THAI_BORDER_WORDS_NORM) and any(p in text for p in _THAI_BORDER_PROVINCES_NORM)
 
 
+_REBROADCAST_TITLE_RE = re.compile(
+    r"^\s*(?:[\[【(]?\s*)?(?:ផ្សាយឡើងវិញ|ចាក់ផ្សាយឡើងវិញ|rebroadcast|re-broadcast)\b"
+    r"|(?:ផ្សាយឡើងវិញ|ចាក់ផ្សាយឡើងវិញ)\s*[:៖\-–—]",
+    re.IGNORECASE,
+)
+
+
+def is_rebroadcast_bulletin(it: dict) -> bool:
+    """Bản tin truyền hình phát lại ('ផ្សាយឡើងវិញ ៖ ព័ត៌មានជាតិ ម៉ោង ៧យប់…'): bản tin gộp cũ phát lại, không gửi."""
+    title = _norm_text(it.get("title"))
+    return bool(title and _REBROADCAST_TITLE_RE.search(title))
+
+
 def is_keyword_gate_priority(it: dict) -> bool:
     """20/12: tin nhắc Hun Manet/Hun Sen hoặc địa danh biên giới Campuchia–Thái được đưa tới AI chấm thay vì bị
     cổng từ khóa loại (đo bỏ sót 8–18/12: lời Hun Manet bằng tiếng Khmer và tin Ban Nong Chan bị loại ở đây)."""
-    if is_image_only_item(it) or is_calendar_only_title(it):
+    if is_image_only_item(it) or is_calendar_only_title(it) or is_rebroadcast_bulletin(it):
         return False
     return is_top_leader_item(it) or is_border_place_item(it)
 
@@ -1422,7 +1435,7 @@ def is_keyword_gate_priority(it: dict) -> bool:
 def is_leader_live_item(it: dict) -> bool:
     """Phát trực tiếp của Hun Manet/Hun Sen (kênh của hai ông hoặc nhắc tên) hoặc tuyên bố chính phủ về biên giới."""
     title = _norm_text(it.get("title"))
-    if not title or LIVE_PLACEHOLDER_RE.match(title):
+    if not title or LIVE_PLACEHOLDER_RE.match(title) or is_rebroadcast_bulletin(it):
         return False
     url = str(it.get("real_link") or it.get("link") or "")
     if not any(m in title for m in LIVE_MARKERS) and not _YT_LIVE_URL_RE.search(url):
@@ -1553,13 +1566,31 @@ THAI_MAJOR_CHANGE_MARKERS = THAI_GOV_UPHEAVAL_MARKERS + (
 )
 
 
+_GENERIC_BORDER_MARKERS = (
+    "border", "borders", "ceasefire", "landmine",
+    "ชายแดน", "ด่าน", "หยุดยิง", "ทุ่นระเบิด", "ปะทะ", "ระเบิด",
+)
+_OTHER_THAI_NEIGHBOR_MARKERS = (
+    "myanmar", "burma", "laos", "malaysia",
+    "เมียนมา", "พม่า", "ลาว", "มาเลเซีย", "缅甸", "老挝", "马来西亚",
+)
+
+
 def is_thai_domestic_only_news(it: dict) -> bool:
     """Báo Thái đưa tin nội bộ Thái KHÔNG đáng gửi AI: tiêu đề và mô tả không nhắc Campuchia, biên giới, quân sự,
     Mekong, ASEAN, và cũng không phải biến động chính phủ lớn/biện pháp thương mại quốc gia (tin đó để AI cân nhắc)."""
     if not is_thai_outlet(it):
         return False
+    domain = str(it.get("domain") or domain_of(str(it.get("real_link") or it.get("link") or ""))).lower()
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
-    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS + THAI_MAJOR_CHANGE_MARKERS)
+    is_foreign_gov = bool(it.get("official") or domain.endswith(".go.th"))
+    has_other_neighbor = any(_marker_matches(text, n) for n in _OTHER_THAI_NEIGHBOR_MARKERS)
+    keep_markers = (
+        tuple(m for m in THAI_DOMESTIC_KEEP_MARKERS if m not in _GENERIC_BORDER_MARKERS)
+        if (has_other_neighbor and not is_foreign_gov)
+        else THAI_DOMESTIC_KEEP_MARKERS
+    )
+    return not any(_marker_matches(text, m) for m in keep_markers + THAI_MAJOR_CHANGE_MARKERS)
 
 
 _ASEAN_ONLY_MARKERS = ("asean", "อาเซียน")
@@ -1571,8 +1602,10 @@ def thai_item_needs_cambodia_link(it: dict) -> bool:
     if not is_thai_outlet(it):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:600])
-    # 21/12: chỉ chữ ASEAN chưa đủ làm neo (SCGP đầu tư "tại ASEAN" lọt)
-    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS if m not in _ASEAN_ONLY_MARKERS)
+    has_other_neighbor = any(_marker_matches(text, n) for n in _OTHER_THAI_NEIGHBOR_MARKERS)
+    excluded = _ASEAN_ONLY_MARKERS + (_GENERIC_BORDER_MARKERS if has_other_neighbor else ())
+    # 21/12: chỉ chữ ASEAN chưa đủ làm neo; 22/12: chữ "biên giới"/"ชายแดน" đi kèm Myanmar/Lào/Malaysia không phải neo Campuchia
+    return not any(_marker_matches(text, m) for m in THAI_DOMESTIC_KEEP_MARKERS if m not in excluded)
 
 
 # Cơ chế tác động hợp lệ (Boss 21/12): phải TRỰC TIẾP tới Campuchia (biên giới, quân sự, quan hệ song phương, chính

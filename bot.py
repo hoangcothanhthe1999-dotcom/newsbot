@@ -92,6 +92,7 @@ from filter_rules import (  # noqa: F401
     _source_country_context,
     _strip_publisher_suffix,
     is_leader_live_item,
+    is_rebroadcast_bulletin,
     is_top_leader_speech,
 )
 from global_discovery import (
@@ -5813,8 +5814,8 @@ def pre_decide(tag, it):
         return False        # 17/12: msn.com/vi-vn là bản tiếng Việt, domain không phải .vn
     if it.get("vn") or is_vn(str(it.get("domain") or "").lower()) or is_daily_fx_table(it):
         return False        # 21/12: báo Việt Nam (Boss: loại) và bảng tỷ giá hằng ngày lọt qua cả tag 👁
-    if is_foreign_only_without_cambodia_anchor(it) or is_routine_daily_event(it):
-        return False        # 22/12 Boss duyệt: tin nước ngoài không neo Campuchia và việc thường ngày, áp cho cả tag 👁 (W16 W38 W52 W24 W39 W40 W46 W57 W60)
+    if is_foreign_only_without_cambodia_anchor(it) or is_routine_daily_event(it) or is_rebroadcast_bulletin(it):
+        return False        # 22/12 Boss duyệt: tin nước ngoài không neo Campuchia, việc thường ngày và bản tin truyền hình phát lại ('ផ្សាយឡើងវិញ')
     if not tag.startswith("👁 ") and is_leader_live_item(it):
         return True         # 19/12 Boss: phát trực tiếp của Hun Manet/Hun Sen, tuyên bố chính phủ về biên giới
     if not tag.startswith("👁 ") and is_pure_courtesy_title(it):
@@ -5878,7 +5879,7 @@ def _fallback_boss_keep_signal(title):
 
 def fallback_ok(it):
     """AI hết lượt: chỉ giữ bài có tín hiệu chủ đề rõ; không coi nguồn chính thức là bằng chứng đủ về liên quan."""
-    if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it)
+    if (is_clear_non_news_noise(it) or is_pure_courtesy_title(it) or is_rebroadcast_bulletin(it)
             or is_out_of_scope_cambo_content(it) or is_routine_admin_notice(it) or is_routine_weather_notice(it)
             or is_routine_kh_courtesy_event(it) or is_blocked_tabloid_domain(it) or is_third_country_only_news(it)
             or is_thai_domestic_only_news(it) or is_daily_fx_table(it) or is_routine_minor_item(it)
