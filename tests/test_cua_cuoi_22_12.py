@@ -220,3 +220,9 @@ def test_both_live_case_files_exist_are_valid_and_do_not_overlap():
     """Bộ xác nhận (#513) phải có thật, đúng dạng và không chứa tin nào của bộ dùng để chỉnh câu hỏi."""
     tune, confirm = eval_final_gate.load(eval_final_gate.PATH), eval_final_gate.load(eval_final_gate.HOLDOUT)
     assert not {c["id"] for c in tune} & {c["id"] for c in confirm}
+
+
+def test_production_turns_gate_on_with_measured_model_and_has_quick_off_switch():
+    wf = Path(bot.__file__).with_name(".github").joinpath("workflows", "newsbot.yml").read_text(encoding="utf-8")
+    assert "FINAL_GATE: ${{ vars.FINAL_GATE || '1' }}" in wf
+    assert bot.FINAL_GATE_TIERS_DEFAULT.startswith("gemini-3.5-flash-lite:high")      # đúng model đã đo đạt

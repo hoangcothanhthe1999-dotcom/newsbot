@@ -183,6 +183,7 @@ jobs:
           NIGHT_START_VN: ""
           MAX_AGE_HOURS: "24"
           GDELT_MAX_AGE_HOURS: "24"
+          FINAL_GATE: ${{ vars.FINAL_GATE || '1' }}   # Cửa kiểm cuối bằng AI (liên quan + trùng). Tắt nhanh: biến repo FINAL_GATE=0, lượt sau có hiệu lực
           FETCH_FULLTEXT: "1"       # Mở đọc toàn văn bài báo để tóm tắt chính xác
           EVENT_TIME: "0"           # Tắt hỏi AI thời điểm sự kiện vì format Telegram hiện tại không hiển thị dòng 📅
           APPS_PROXY_URL: ${{ secrets.APPS_PROXY_URL }}
