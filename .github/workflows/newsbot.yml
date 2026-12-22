@@ -26,9 +26,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'   # không chạy tay từ nhánh khác
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    permissions:
-      contents: read
-      actions: write          # chỉ để bước cuối tự kích lượt kế (lịch GitHub bắn rất thưa, 22/12)
+    outputs:
+      started: ${{ steps.start.outputs.ts }}
     env:
       # PR219: shadow Event Store (chỉ ghi quan sát, bot không đọc). "0" = TẮT, "1" = BẬT (bước 4, Boss duyệt 08/12).
       # Rollback: đặt lại "0". Snapshot giữ ở nhánh shadow-state của newsbot-ops, không đụng main.
@@ -37,7 +36,8 @@ jobs:
       NEWSBOT_INTEL_ENABLED: "1"
     steps:
       - name: Ghi giờ bắt đầu
-        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -402,33 +402,57 @@ jobs:
             --lease "$INTEL_LEASE" \
             --base "$INTEL_BASE"
 
-      # 22/12: không chờ lịch GitHub. Lượt này kích lượt kế (concurrency giữ nó chờ đến khi job này xong).
-      # Hủy tay thì chuỗi dừng; chạy dưới 20 phút (lỗi sớm) thì không nối, tránh lặp vô hạn.
-      # Tắt chuỗi: đặt biến repo NEWSBOT_CHAIN=0. Lịch cron và bộ hẹn ngoài vẫn là dự phòng.
+  # 22/12: chuỗi tự hồi phục. Job RIÊNG trên máy khác nên bot lỗi, hết giờ hay máy chạy chết vẫn nối được lượt kế.
+  # Chỉ dừng khi hủy tay cả lượt hoặc đặt biến repo NEWSBOT_CHAIN=0. Lượt chạy dưới 20 phút thì chờ 5 phút
+  # rồi mới nối (không lặp dồn dập). Lịch cron và bộ hẹn ngoài vẫn là dự phòng.
+  chain:
+    needs: run
+    if: ${{ !cancelled() && vars.NEWSBOT_CHAIN != '0' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write
+    steps:
       - name: Tự nối lượt kế tiếp
-        if: ${{ !cancelled() && vars.NEWSBOT_CHAIN != '0' && github.ref == 'refs/heads/main' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          STARTED: ${{ needs.run.outputs.started }}
         shell: bash
         run: |
-          set -euo pipefail
-          elapsed=$(( $(date +%s) - ${JOB_START:-$(date +%s)} ))
-          if [ "$elapsed" -lt 1200 ]; then
-            echo "::warning::Lượt chỉ chạy ${elapsed}s; không tự nối."
-            exit 0
+          set -uo pipefail
+          now=$(date +%s)
+          if [ -z "$STARTED" ] || [ $((now - STARTED)) -lt 1200 ]; then
+            echo "::warning::Lượt kết thúc sớm; chờ 5 phút rồi nối."
+            sleep 300
           fi
-          for i in 1 2 3; do
+          for i in $(seq 1 10); do
             if gh workflow run newsbot.yml --repo "$GITHUB_REPOSITORY" --ref main -f minutes=330; then
               echo "Đã kích lượt kế."
-              echo "CHAINED=1" >> "$GITHUB_ENV"
               exit 0
             fi
-            sleep $((i * 10))
+            sleep $((i * 30))
           done
-          echo "::warning::Không kích được lượt kế; chờ lịch hoặc bộ hẹn ngoài."
+          exit 1
+
+      # Chỉ tới đây khi GitHub từ chối cả 10 lần: báo chủ bot.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        if: failure()
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        if: failure()
+        with:
+          repository: hoangcothanhthe1999-dotcom/newsbot-ops
+          ref: main
+          token: ${{ secrets.NEWSBOT_STATE_TOKEN }}
+          path: .newsbot-state
+          persist-credentials: false
 
       - name: Báo khi đứt chuỗi
-        if: ${{ !cancelled() && env.CHAINED != '1' && vars.NEWSBOT_CHAIN != '0' && github.ref == 'refs/heads/main' }}
+        if: failure()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

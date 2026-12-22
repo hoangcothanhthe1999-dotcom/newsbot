@@ -15,7 +15,7 @@ def main() -> int:
     if not token or not owner:
         print("::error::Thiếu token hoặc owner, không gửi được cảnh báo đứt chuỗi.")
         return 1
-    text = ("⚠️ Chuỗi chạy bot bị đứt: lượt vừa rồi không kích được lượt kế (lỗi sớm hoặc GitHub từ chối). "
+    text = ("⚠️ Chuỗi chạy bot bị đứt: GitHub từ chối kích lượt kế sau 10 lần thử. "
             f"Bot có thể im. Xem: {os.environ.get('RUN_URL', '')}")
     daily_alert.send_telegram(token, owner, text)
     print("Đã báo đứt chuỗi.")
