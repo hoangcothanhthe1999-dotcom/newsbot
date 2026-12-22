@@ -146,6 +146,7 @@ except Exception:
     web_reader = None
 import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
+import event_match  # tìm tin đã gửi gần giống tin mới
 import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 
@@ -9365,7 +9366,7 @@ def _final_gate_verdicts(cid, entries, now):
             if not isinstance(old, dict) or str(old.get("id") or "") in ids:
                 continue
             ts = (old.get("to") or {}).get(str(cid))
-            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < final_gate.HISTORY_SEC:
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < event_match.HISTORY_SEC:
                 past.append((ts, dict(old)))
         past.sort(key=lambda p: p[0])
         book = STATE.get("final_gate_seen")
@@ -9374,7 +9375,7 @@ def _final_gate_verdicts(cid, entries, now):
         STATE["final_gate_seen"] = book
     items = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
     pool = [old for _ts, old in past] + items
-    picks = final_gate.candidates(
+    picks = event_match.candidates(
         [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
         [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
     out, todo = {}, []

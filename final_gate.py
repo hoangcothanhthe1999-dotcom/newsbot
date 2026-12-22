@@ -8,68 +8,20 @@ Không trả lời hợp lệ = CHƯA CHẤM: bot.py giữ tin lại, không g�
 """
 from __future__ import annotations
 
-import math
 import re
-import unicodedata
-from itertools import pairwise
 
-CANDIDATES = 8
-SAME_DAY_LEADER_EXTRA = 3
-HISTORY_SEC = 7 * 86400       # 72 giờ cũ để lọt bản gốc gửi 76-79 giờ trước
+from event_match import STOP, WORD_RE, norm
+
 BATCH = 6
 
 KEEP, DROP, HOLD = "keep", "drop", "hold"
 
-_STOP_TEXT = (
-    "campuchia cambodia thái lan vào ngày tại của và với các cho trong được đã có những một này năm tháng ông bà theo về từ đến "
-    "chính phủ hoàng gia bộ trưởng thủ tướng phó tỉnh việc nhằm để là không cùng trên sẽ khi samdech thipadei moha borvor ngài")
-_STOP = frozenset(_STOP_TEXT.split())
-_WORD_RE = re.compile(r"\w+")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
-
-
-def _norm(text) -> str:
-    return unicodedata.normalize("NFKC", str(text or "")).casefold()
-
-
-def features(text) -> set[str]:
-    """Từ và cặp từ liền nhau (tiếng Việt cần cặp từ mới đủ nghĩa: "thủy điện", "lãi suất")."""
-    words = [w for w in _WORD_RE.findall(_norm(text)) if len(w) > 1 or w.isdigit()]
-    pairs = {f"{a} {b}" for a, b in pairwise(words) if not (a in _STOP and b in _STOP)}
-    return {w for w in words if w not in _STOP} | pairs
-
-
-def candidates(texts, history, keys=None, history_keys=None, limit=CANDIDATES):
-    """Với mỗi tin mới: chỉ số các tin gần giống nhất trong history + tin đứng trước trong loạt.
-    keys/history_keys: khóa (lãnh đạo, ngày) hoặc None; cùng khóa thì thêm tối đa SAME_DAY_LEADER_EXTRA tin mới nhất,
-    vì nhiều báo trích các ý khác nhau của cùng một bài phát biểu nên ít chữ chung."""
-    pool = list(history) + list(texts)
-    pool_keys = list(history_keys or [None] * len(history)) + list(keys or [None] * len(texts))
-    feats = [features(t) for t in pool]
-    df: dict[str, int] = {}
-    for fs in feats:
-        for x in fs:
-            df[x] = df.get(x, 0) + 1
-    out = []
-    for k in range(len(texts)):
-        me = len(history) + k
-        scored = []
-        for j in range(me):
-            shared = feats[me] & feats[j]
-            if len(shared) >= 2:
-                score = sum(math.log(1 + len(pool) / df[x]) for x in shared) / math.sqrt(len(feats[j]) + 1)
-                scored.append((-score, -j))
-        picked = [-j for _s, j in sorted(scored)[:limit]]
-        if pool_keys[me]:
-            extra = [j for j in range(me - 1, -1, -1) if pool_keys[j] == pool_keys[me] and j not in picked]
-            picked += extra[:SAME_DAY_LEADER_EXTRA]
-        out.append(picked)
-    return out
 
 
 def _numbers(text) -> set[str]:
     """Con số có nghĩa: bỏ năm và ngày tháng, vì hai bài cùng sự kiện luôn khác nhau ở cách ghi ngày."""
-    t = re.sub(r"\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?|\d{1,2}h\d{0,2}", " ", _norm(text))
+    t = re.sub(r"\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?|\d{1,2}h\d{0,2}", " ", norm(text))
     out = set()
     for n in _NUM_RE.findall(t):
         n = n.replace(",", ".").strip(".")
@@ -81,11 +33,11 @@ def _numbers(text) -> set[str]:
 def fact_is_new(fact, kind, text, ref) -> bool:
     """Chi tiết mới của một tin "update" có thật không: phải nằm trong chính tin mới và chưa có trong tin đã gửi.
     kind: "số liệu" cần con số chưa có; "quyết định" cần phần lớn từ chưa có. Loại khác: không tính là mới (3a)."""
-    words = [w for w in _WORD_RE.findall(_norm(fact)) if len(w) > 1 and w not in _STOP]
-    body, old = set(_WORD_RE.findall(_norm(text))), set(_WORD_RE.findall(_norm(ref)))
+    words = [w for w in WORD_RE.findall(norm(fact)) if len(w) > 1 and w not in STOP]
+    body, old = set(WORD_RE.findall(norm(text))), set(WORD_RE.findall(norm(ref)))
     if len(words) < 2 or sum(w in body for w in words) / len(words) < 0.7:
         return False
-    kind = _norm(kind)
+    kind = norm(kind)
     if "số" in kind:
         return bool((_numbers(fact) & _numbers(text)) - _numbers(ref))
     if "quyết" in kind:

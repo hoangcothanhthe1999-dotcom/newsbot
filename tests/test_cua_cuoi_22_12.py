@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import bot
+import event_match
 import final_gate as fg
 from scripts import eval_final_gate
 
@@ -157,7 +158,7 @@ def test_no_failure_branch_lets_items_through():
 def test_same_leader_same_day_is_always_a_candidate():
     hist = ["Hun Manet kêu gọi hiện đại hóa ngành may mặc"] + [f"Tin khác số {i} về cầu đường" for i in range(20)]
     key = ("hun_manet", "2026-12-17")
-    got = fg.candidates(["Thủ tướng nêu tám hướng ưu tiên công nghiệp"], hist, [key], [key] + [None] * 20)[0]
+    got = event_match.candidates(["Thủ tướng nêu tám hướng ưu tiên công nghiệp"], hist, [key], [key] + [None] * 20)[0]
     assert 0 in got
 
 
