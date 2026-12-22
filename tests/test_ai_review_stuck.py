@@ -28,7 +28,7 @@ def test_review_answered_no(monkeypatch):
 
 def test_slow_model_rests_longer_each_time(monkeypatch):
     monkeypatch.setattr(bot, "_pref_slow_streak", {})
-    assert [bot._slow_cool_sec("m") for _ in range(5)] == [1800, 3600, 7200, 14400, 14400]
+    assert [bot._slow_cool_sec("m") for _ in range(5)] == [300, 600, 1200, 1800, 1800]
 
 
 def test_long_relevance_batch_skips_truncating_fallback(monkeypatch):
