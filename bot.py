@@ -9953,7 +9953,7 @@ def note_ai_review_expiry(cid, cs, expired_items, expiring_a):
         return
     shown = expiring_a[:5]
     lines = [f"⚠️ {len(expiring_a)} tin nhóm A chờ AI hơn {AI_REVIEW_WARN_SEC // 3600} giờ, đến 24 giờ sẽ bị bỏ:"]
-    lines += [f"• {html.escape(_sk(str(it.get("title", "")))[:150])}\n{html.escape(_trace_url(it.get("link")))}" for _item_id, it in shown]
+    lines += [f"• {html.escape(_sk(str(it.get('title', '')))[:150])}\n{html.escape(_trace_url(it.get('link')))}" for _item_id, it in shown]
     if len(expiring_a) > len(shown):
         lines.append(f"… và {len(expiring_a) - len(shown)} tin khác.")
     if send(target, "\n".join(lines)) is None:
