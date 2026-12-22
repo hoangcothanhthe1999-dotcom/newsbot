@@ -1,8 +1,10 @@
 """Báo cáo tổng hợp cuối ngày gửi vào nhóm (không gọi mạng; bot.py gọi AI đúng 1 lần rồi đưa kết quả vào đây).
 
 Ba phần:
-1. Sự kiện nổi bật trong ngày: CHỈ tin mà bài nói rõ sự kiện diễn ra đúng hôm nay (theo ngày diễn ra, không theo
-   ngày báo đăng). Sự kiện hôm qua, hoặc bắt đầu từ trước hôm nay, bị loại.
+1. Sự kiện nổi bật trong ngày: ưu tiên tin mà bài nói rõ sự kiện diễn ra đúng hôm nay; nếu chưa đủ MAX_TODAY thì bù
+   bằng các tin quan trọng không nêu ngày sự kiện (d = null, gắn nhãn "(chưa nêu ngày sự kiện)"). Sự kiện đã xác nhận
+   xảy ra hôm qua hoặc trước hôm nay vẫn bị loại; ngày do AI tự gán nhưng thiếu bằng chứng hợp lệ cũng không được coi
+   là sự kiện hôm nay.
 2. Sự kiện sắp tới đáng theo dõi: sự kiện bài nói rõ sẽ diễn ra sau hôm nay.
 3. Nguồn nên thêm: trang chính thức của cơ quan/tổ chức đứng sau các sự kiện ở phần 1 và 2, trừ trang bot đã đọc.
    bot.follow_digest_sources tự kiểm tra từng trang và tự theo dõi trang đạt; báo cáo ghi trang nào đã thêm, trang nào
@@ -86,12 +88,10 @@ def classify(answers, rows, today, known_domains=()):
                 by_i.setdefault(int(str(d.get("i"))), d)
             except (TypeError, ValueError):
                 continue
-    today_rows, upcoming, seen_ev = [], [], set()
+    today_rows, undated_rows, upcoming, seen_ev = [], [], [], set()
     for n, (item, pub, haystack) in enumerate(rows, 1):
         d = by_i.get(n)
         ev, _why = event_time.parse_entry(d, pub, haystack)
-        if not ev:
-            continue
         # Event shadow stores per-chat verdict dictionaries. Independent events all
         # have the same shape, so the dict itself is not an event identity.
         ev_value = item.get("ev")
@@ -105,7 +105,12 @@ def classify(answers, rows, today, known_domains=()):
         if group and group in seen_ev:        # nhiều bài cùng một sự kiện đã gộp: chỉ nêu một lần
             continue
         entry = {"item": item, "ev": ev, "org": event_time.clean((d or {}).get("org"), 80),
-                 "site": clean_site((d or {}).get("site"))}
+                 "site": clean_site((d or {}).get("site")), "undated": False}
+        if not ev:
+            if (d or {}).get("d") in (None, ""):
+                entry["undated"] = True
+                undated_rows.append((group, entry))
+            continue
         if ev["prec"] == "day" and ev["start"] == today:
             today_rows.append(entry)
         elif ev["start"] > today:
@@ -115,10 +120,21 @@ def classify(answers, rows, today, known_domains=()):
         if group:
             seen_ev.add(group)
     today_rows = today_rows[:MAX_TODAY]
+    seen_undated = set()
+    for group, entry in undated_rows:
+        if len(today_rows) >= MAX_TODAY:
+            break
+        if group and (group in seen_ev or group in seen_undated):
+            continue
+        today_rows.append(entry)
+        if group:
+            seen_undated.add(group)
     upcoming.sort(key=lambda e: (e["ev"]["start"], e["ev"]["prec"] != "day"))
     upcoming = upcoming[:MAX_UPCOMING]
     sources, taken = [], set()
     for entry in today_rows + upcoming:
+        if entry["ev"] is None:
+            continue
         site = entry["site"]
         if not site or not entry["org"] or site in taken or _covered(site, known):
             continue
@@ -158,7 +174,9 @@ def _when(ev, today):
 def _render(sections, today, with_link):
     out = [f"📋 <b>TỔNG HỢP CUỐI NGÀY {today:%d/%m/%Y}</b>", "", "<b>1. Sự kiện nổi bật trong ngày</b>"]
     if sections["today"]:
-        out += [f"• {_title(e['item'], with_link)}" for e in sections["today"]]
+        for e in sections["today"]:
+            suffix = " <i>(chưa nêu ngày sự kiện)</i>" if e.get("undated") else ""
+            out.append(f"• {_title(e['item'], with_link)}{suffix}")
     else:
         out.append("Hôm nay chưa có tin nào nói rõ sự kiện diễn ra trong ngày.")
     out += ["", "<b>2. Sự kiện sắp tới đáng theo dõi</b>"]
