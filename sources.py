@@ -329,6 +329,9 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
 
 
     {"name": "Bộ Môi trường", "url": "https://moe.gov.kh/"},
+    # 22/12/2026: đã dò bằng bộ đọc của bot trên runner (robots cho phép, lấy được bài thật).
+    {"name": "Bộ Văn hóa & Mỹ thuật (MCFA)", "url": "https://mcfa.gov.kh/"},
+    {"name": "Cơ quan Quản lý Viễn thông (TRC) – thông cáo", "url": "https://www.trc.gov.kh/en/media/news-releases", "no_rss_redirect": True},
     {"name": "Bộ Phát triển nông thôn", "url": "https://www.mrd.gov.kh/"},
     {"name": "Bộ Tư pháp – Thư viện pháp luật số", "url": "https://digitallibrary.moj.gov.kh/"},
     {"name": "Tổng cục Ngân khố Quốc gia", "url": "https://www.treasury.gov.kh/"},
