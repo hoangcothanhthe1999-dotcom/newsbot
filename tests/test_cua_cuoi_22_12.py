@@ -214,3 +214,9 @@ def test_eval_waiting_is_capped_when_model_is_down(monkeypatch):
     ask = eval_final_gate.Patient(tries=3, wait=65, max_wait=200)
     assert [ask("p") for _ in range(15)] == [None] * 15
     assert sum(slept) <= 200
+
+
+def test_both_live_case_files_exist_are_valid_and_do_not_overlap():
+    """Bộ xác nhận (#513) phải có thật, đúng dạng và không chứa tin nào của bộ dùng để chỉnh câu hỏi."""
+    tune, confirm = eval_final_gate.load(eval_final_gate.PATH), eval_final_gate.load(eval_final_gate.HOLDOUT)
+    assert not {c["id"] for c in tune} & {c["id"] for c in confirm}

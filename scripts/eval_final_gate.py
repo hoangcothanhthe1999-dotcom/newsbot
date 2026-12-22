@@ -18,7 +18,9 @@ import bot
 import final_gate
 
 PATH = os.path.join(ROOT, "golden", "final_gate_cases.jsonl")          # bộ dùng để chỉnh câu hỏi
-HOLDOUT = os.path.join(ROOT, "golden", "final_gate_holdout.jsonl")     # bộ kiểm chứng: không chỉnh theo bộ này
+# Bộ xác nhận: nhãn đọc lại và chốt trước khi chạy AI, không chỉnh câu hỏi theo bộ này. final_gate_holdout.jsonl từng giữ
+# vai này nhưng đã được xem để chỉnh câu hỏi (và có tin trùng bị gắn nhãn "ổn"), nên nay chỉ để tham khảo.
+HOLDOUT = os.path.join(ROOT, "golden", "final_gate_confirm.jsonl")
 MIN = {"ổn": 0.90, "rác": 0.70, "trùng": 0.80}     # giữ tin ổn đứng đầu: không đổi rác lấy sót
 MAX_UNJUDGED = 0.05
 
@@ -99,10 +101,10 @@ def report(results):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--holdout", action="store_true", help="đo trên bộ kiểm chứng; phải đạt cả hai bộ mới được bật cửa cuối")
+    ap.add_argument("--holdout", action="store_true", help="đo trên bộ xác nhận; bộ này phải đạt mới được bật cửa cuối")
     a = ap.parse_args()
     cases = load(HOLDOUT if a.holdout else PATH)
-    print("Bộ ca: " + ("KIỂM CHỨNG" if a.holdout else "CHỈNH"))
+    print("Bộ ca: " + ("XÁC NHẬN" if a.holdout else "CHỈNH"))
     print("Bậc model: " + ", ".join(":".join(t) for t in bot._final_gate_tiers()))
     results = judge(cases[:a.limit] if a.limit else cases, Patient())
     for n, (c, verdict, why, model, _ai) in enumerate(results):
