@@ -9421,11 +9421,19 @@ _SEND_PERMIT_SEC = 6 * 3600
 _send_permits = {}        # (chat, id tin) -> hạn
 
 
+def _screen_and_permit(cid, cs, entries, now):
+    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): chỉ tin được qua mới có giấy phép."""
+    kept = _pre_send_screen(cid, cs, entries, now)
+    _grant_send_permits(cid, kept, time.time())
+    return kept
+
+
 def _grant_send_permits(cid, entries, now):
     for key in [k for k, until in _send_permits.items() if until < now]:
         _send_permits.pop(key, None)
     for it, _tags in entries:
-        _send_permits[(str(cid), str(it.get("id") or ""))] = now + _SEND_PERMIT_SEC
+        if it.get("id"):      # tin không có id thì không phân biệt được với tin khác: không cấp phép
+            _send_permits[(str(cid), str(it["id"]))] = now + _SEND_PERMIT_SEC
 
 
 def send_news(to, cid, text, entries, **kwargs):
@@ -9441,13 +9449,6 @@ def send_news(to, cid, text, entries, **kwargs):
 
 
 def _pre_send_screen(cid, cs, entries, now):
-    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): cấp giấy phép cho tin được qua."""
-    kept = _pre_send_screen_impl(cid, cs, entries, now)
-    _grant_send_permits(cid, kept, time.time())
-    return kept
-
-
-def _pre_send_screen_impl(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
     _DEDUPE_HOLD_IDS.clear()
@@ -9486,6 +9487,7 @@ def _pre_send_screen_impl(cid, cs, entries, now):
             verdicts = _final_gate_verdicts(cid, remaining, now)
         except Exception as exc:
             log.exception("Cửa kiểm cuối lỗi (%s): giữ mọi tin đến lần sau, không gửi.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
             verdicts = {}
         for it, _tags in remaining:
             item_id = str(it.get("id") or "")
@@ -9715,7 +9717,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
 
-    screened = _pre_send_screen(cid, cs, sendable, now)
+    screened = _screen_and_permit(cid, cs, sendable, now)
     screened_ids = {str(it.get("id") or "") for it, _tags in screened}
     for it, _tags in sendable:
         if str(it.get("id") or "") not in screened_ids:
@@ -9939,7 +9941,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
         save_state()
         return
-    entries = _pre_send_screen(cid, cs, entries, now)
+    entries = _screen_and_permit(cid, cs, entries, now)
     if not entries:
         save_state()
         return
