@@ -1089,9 +1089,10 @@ def mark_ok(url, item_count=None, last_published_item=None):
 
 
 def _is_deliberate_block(err):
-    """Lỗi do nguồn cố ý chặn (403/401/429, robots disallow, chặn bot): giữ cooldown dài 6 giờ."""
+    """Lỗi do nguồn cố ý chặn (403/401, robots disallow, chặn bot): giữ cooldown dài 6 giờ.
+    HTTP 429 là giới hạn tốc độ tạm thời nên không gộp vào đây (vẫn tôn trọng Retry-After trong mark_fail)."""
     e = re.sub(r"https?://\S+|port=\d+", " ", str(err).lower())
-    status = re.search(r"(?<![\w/.:-])(401|403|429)(?!\w)", e) is not None
+    status = re.search(r"(?<![\w/.:-])(401|403)(?!\w)", e) is not None
     if "không xác minh được" in e:
         return status or any(k in e for k in ("bị từ chối", "chặn", "forbidden"))
     return status or any(k in e for k in ("robots", "bị từ chối", "chặn"))
@@ -1660,6 +1661,10 @@ def log_run_ledger():
                   "fetched": sum(d["n"] for d in S["src"].values()),
                   "cache_hits": sum(d.get("cache_hit", 0) for d in S["src"].values()),
                   "cooldown_skips": sum(d.get("cooldown_skip", 0) for d in S["src"].values()),
+                  "cooldown_top": dict(sorted(
+                      ((k, d.get("cooldown_skip", 0)) for k, d in S["src"].items() if d.get("cooldown_skip", 0) > 0),
+                      key=lambda kv: -kv[1],
+                  )[:10]),
                   "not_reported": sum(d.get("not_reported", 0) for d in S["src"].values()),
                   "ai": S.get("ai", {}),
                   "rel_model": dict(sorted(S.get("rel_model", {}).items(), key=lambda kv: -kv[1])[:10]),
