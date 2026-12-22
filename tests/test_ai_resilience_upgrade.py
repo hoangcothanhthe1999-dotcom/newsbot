@@ -29,25 +29,23 @@ def test_ai_provider_health_snapshot_reports_ready_cooldown_unconfigured(bot_mod
     now = 1_700_000_000.0
     monkeypatch.setattr(bot_mod, "GEMINI_KEY", "g")
     monkeypatch.setattr(bot_mod, "GROQ_KEY", "q")
-    monkeypatch.setattr(bot_mod, "CEREBRAS_KEY", "c")
     monkeypatch.setattr(bot_mod, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot_mod, "CF_KEY", "f")
 
     bot_mod._gem_cool[0] = now + 600
     bot_mod.AI["disabled_until"] = 0.0
     bot_mod._groq["off_until"] = 0.0
-    bot_mod._cerebras["off_until"] = 0.0
     bot_mod._orr["off_until"] = 0.0
     bot_mod._cf["off_until"] = now + 120
 
     snap = bot_mod.ai_provider_health_snapshot(now=now)
-    assert snap["configured_count"] == 4
-    assert snap["ready_count"] == 2
+    assert snap["configured_count"] == 3
+    assert snap["ready_count"] == 1
     assert snap["cooldown_count"] == 2
     assert snap["providers"]["gemini"]["status"] == "cooldown"
     assert snap["providers"]["gemini"]["cooldown_remaining_sec"] == 600
     assert snap["providers"]["groq"]["status"] == "ready"
-    assert snap["providers"]["cerebras"]["status"] == "ready"
+    assert "cerebras" not in snap["providers"]
     assert snap["providers"]["openrouter"]["status"] == "unconfigured"
     assert snap["providers"]["cloudflare"]["status"] == "cooldown"
 

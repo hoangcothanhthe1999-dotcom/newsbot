@@ -188,8 +188,6 @@ GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()      # AI dự phòng khi 
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
 _groq_chars = str(os.environ.get("GROQ_MAX_PROMPT_CHARS", "") or "").strip()
 GROQ_MAX_PROMPT_CHARS = max(1000, int(_groq_chars) if _groq_chars.isdecimal() else 9500)   # sai định dạng: dùng mặc định
-CEREBRAS_KEY = os.environ.get("CEREBRAS_API_KEY", "").strip()   # AI dự phòng miễn phí không cần thẻ (1M token/ngày)
-CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "").strip() or "gpt-oss-120b"
 OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()   # AI dự phòng kế tiếp (chỉ dùng khi các tầng trước hết lượt)
 OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "").strip() or "nvidia/nemotron-3.5-super-vl:free"
 YOUTUBE_API_KEY = os.environ.get("YOUTUBE_API_KEY", "").strip()
@@ -1558,7 +1556,6 @@ def ai_track(name, fn, prompt):
             "gemini": getattr(_tls, "gemini_last_model", None)
                       or (_models.get("good") if "_models" in globals() else None) or GEMINI_MODEL,
             "groq": GROQ_MODEL,
-            "cerebras": CEREBRAS_MODEL,
             "openrouter": OPENROUTER_MODEL,
             "cloudflare": CF_MODEL,
         }.get(name, "")
@@ -3534,7 +3531,6 @@ def configured_ai_providers():
     return tuple(name for name, key in (
         ("gemini", _gemini_keys()),
         ("groq", GROQ_KEY),
-        ("cerebras", CEREBRAS_KEY),
         ("openrouter", OPENROUTER_KEY),
         ("cloudflare", CF_KEY),
     ) if key)
@@ -4196,18 +4192,16 @@ class urgent_ai:
 
 _gem_cool = [0.0]    # Gemini nghỉ đến lúc này (chỉ dùng khi có AI dự phòng)
 _groq = {"off_until": 0.0, "last": 0.0}
-_cerebras = {"off_until": 0.0, "last": 0.0}
 _orr = {"off_until": 0.0, "last": 0.0}
 _cf = {"off_until": 0.0, "last": 0.0}
 
 
 def ai_provider_health_snapshot(now=None):
-    """Trạng thái sẵn sàng / cooldown của từng nhà cung cấp AI (Gemini, Groq, Cerebras, OpenRouter, Cloudflare)."""
+    """Trạng thái sẵn sàng / cooldown của từng nhà cung cấp AI (Gemini, Groq, OpenRouter, Cloudflare)."""
     ts_now = float(now if now is not None else time.time())
     specs = (
         ("gemini", bool(_gemini_keys()), max(float(_gem_cool[0] or 0.0), float(AI.get("disabled_until") or 0.0))),
         ("groq", bool(GROQ_KEY), float(_groq.get("off_until") or 0.0)),
-        ("cerebras", bool(CEREBRAS_KEY), float(_cerebras.get("off_until") or 0.0)),
         ("openrouter", bool(OPENROUTER_KEY), float(_orr.get("off_until") or 0.0)),
         ("cloudflare", bool(CF_KEY), float(_cf.get("off_until") or 0.0)),
     )
@@ -4291,17 +4285,17 @@ def ai_review_queue_metrics(now=None):
 
 
 def _is_small_fallback_active():
-    """Return True when Gemini is unavailable and Groq/Cerebras is the next fallback."""
+    """Return True when Gemini is unavailable and Groq is the next fallback."""
     gemini_unavailable = (
         not _active_gemini_keys()
         or time.time() < _gem_cool[0]
         or time.time() < AI["disabled_until"]
     )
-    return bool((GROQ_KEY or CEREBRAS_KEY) and gemini_unavailable)
+    return bool(GROQ_KEY and gemini_unavailable)
 
 
 def ai_fallback_batch_size(default):
-    """Use smaller AI batches while Gemini is unavailable and Groq/Cerebras is the next fallback.
+    """Use smaller AI batches while Gemini is unavailable and Groq is the next fallback.
 
     Free chat-completion fallbacks enforce tighter payload/TPM caps. Shrinking batches
     during a Gemini outage keeps free fallbacks usable without increasing normal Gemini traffic.
@@ -4380,7 +4374,7 @@ def _retry_after_header_seconds(headers):
 
 
 def _try_again_hint_seconds(body):
-    """'Please try again in 10m48.5s' (Groq/Cerebras, kiểu OpenAI) trong thân lỗi -> số giây; None nếu không có."""
+    """'Please try again in 10m48.5s' (Groq, kiểu OpenAI) trong thân lỗi -> số giây; None nếu không có."""
     if isinstance(body, bytes):
         body = body.decode("utf-8", "replace")
     m = _TRY_AGAIN_RE.search(str(body or ""))
@@ -4394,7 +4388,7 @@ def _try_again_hint_seconds(body):
 def _rate_limit_cooldown(headers, default=60.0, body=None, trust_daily_hint=False):
     """Compute cooldown from provider reset headers; fail closed for daily quotas.
 
-    trust_daily_hint=True (Groq/Cerebras: cửa sổ ngày trượt, gợi ý chờ là chính xác): hạn mức ngày vẫn ưu tiên
+    trust_daily_hint=True (Groq: cửa sổ ngày trượt, gợi ý chờ là chính xác): hạn mức ngày vẫn ưu tiên
     Retry-After hoặc "try again in XmYs" (trần 24 giờ); chỉ khi không có gợi ý nào mới nghỉ 24 giờ."""
     # Daily quota wins over any short reset header for providers whose daily window
     # resets at a fixed time (Gemini, Cloudflare…): retrying sooner only invites more 429s.
@@ -4538,7 +4532,7 @@ def _cf_call(prompt):
 
 
 def _openai_compat_call(provider_label, endpoint_url, api_key, model, state, prompt, *, gap=2.5, timeout=40):
-    """Gọi OpenAI-compatible chat/completions API dùng chung cho Groq và Cerebras."""
+    """Gọi OpenAI-compatible chat/completions API cho Groq."""
     if not api_key or time.time() < state["off_until"]:
         return None
     wait = state["last"] + gap - time.time()
@@ -4699,21 +4693,6 @@ def _groq_call(prompt):
     )
 
 
-def _cerebras_call(prompt):
-    """AI dự phòng miễn phí (Cerebras Cloud, tương thích OpenAI). Trả về văn bản hoặc None."""
-    prompt = _compact_prompt_for_limit(prompt, GROQ_MAX_PROMPT_CHARS)
-    return _openai_compat_call(
-        "Cerebras",
-        "https://api.cerebras.ai/v1/chat/completions",
-        CEREBRAS_KEY,
-        CEREBRAS_MODEL,
-        _cerebras,
-        prompt,
-        gap=2.5,
-        timeout=40,
-    )
-
-
 RELEVANCE_PROMPT_HEAD = "LỌC TIN THẬT KỸ"
 
 
@@ -4727,7 +4706,7 @@ def _try_gemini_provider(prompt):
     _tls.gemini_soft_fail = False
     out = ai_track("gemini", _gemini_call, prompt)
     if (not out and not getattr(_tls, "gemini_soft_fail", False)
-            and (GROQ_KEY or CEREBRAS_KEY or OPENROUTER_KEY or CF_KEY)):
+            and (GROQ_KEY or OPENROUTER_KEY or CF_KEY)):
         # chỉ lỗi mạng/5xx/429 mới nghỉ 5 phút; phản hồi 200 rỗng của MỘT lời gọi không được khóa mọi lời gọi khác
         _gem_cool[0] = max(_gem_cool[0], time.time() + 300)  # không ghi đè thời gian quota ngày
     return out or None
@@ -4735,15 +4714,13 @@ def _try_gemini_provider(prompt):
 
 def _try_fallback_providers(prompt):
     out = None
-    # Groq/Cerebras cắt giữa lời nhắc quá dài: với lô lọc tin là mất dòng bài, chỉ chấm được một phần mà bot
+    # Groq cắt giữa lời nhắc quá dài: với lô lọc tin là mất dòng bài, chỉ chấm được một phần mà bot
     # vẫn coi là đã trả lời. Còn dự phòng (OpenRouter/Cloudflare) cũng rút gọn theo GROQ_MAX_PROMPT_CHARS nhưng
-    # giữ đủ mọi dòng bài (chỉ cắt ngắn mô tả), nên bỏ qua hai tầng này khi có một trong hai.
+    # giữ đủ mọi dòng bài (chỉ cắt ngắn mô tả), nên bỏ qua tầng này khi có một trong hai.
     cut_list = (str(prompt).startswith(RELEVANCE_PROMPT_HEAD) and len(str(prompt)) > GROQ_MAX_PROMPT_CHARS
                 and bool(OPENROUTER_KEY or CF_KEY))
     if GROQ_KEY and not cut_list:
         out = ai_track("groq", _groq_call, prompt)
-    if not out and CEREBRAS_KEY and not cut_list:
-        out = ai_track("cerebras", _cerebras_call, prompt)
     if not out and OPENROUTER_KEY:
         out = ai_track("openrouter", _openrouter_call, prompt)
     if not out and CF_KEY:
@@ -4761,8 +4738,8 @@ def _count_ai_stage(stage):
 
 
 def gemini(prompt):
-    """Gọi AI theo chuỗi: Gemini -> Groq -> Cerebras -> OpenRouter -> Cloudflare (hoặc ngược lại khi prefer_fallback)."""
-    if not _gemini_keys() and not GROQ_KEY and not CEREBRAS_KEY and not OPENROUTER_KEY and not CF_KEY:
+    """Gọi AI theo chuỗi: Gemini -> Groq -> OpenRouter -> Cloudflare (hoặc ngược lại khi prefer_fallback)."""
+    if not _gemini_keys() and not GROQ_KEY and not OPENROUTER_KEY and not CF_KEY:
         return None
     _count_ai_stage(sys._getframe(1).f_code.co_name)
     if not getattr(_tls, "urgent", False):
@@ -5458,7 +5435,7 @@ def translate_titles(items):
 
     return translated
 
-FALLBACK_AI_PROVIDERS = frozenset({"groq", "cerebras", "openrouter", "cloudflare"})
+FALLBACK_AI_PROVIDERS = frozenset({"groq", "openrouter", "cloudflare"})
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_cache_provider = {}  # (id, kw) -> provider used for in-session fallback invalidation
 _relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại

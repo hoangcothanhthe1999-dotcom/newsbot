@@ -72,7 +72,6 @@ def test_groq_413_does_not_lock_provider_for_subsequent_small_calls(monkeypatch)
 def test_summarize_uses_smaller_batches_and_content_when_gemini_unavailable(monkeypatch):
     monkeypatch.setattr(bot, "GEMINI_KEY", "gem-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "groq-key")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "")
     monkeypatch.setattr(bot, "_gem_cool", [time.time() + 600.0])

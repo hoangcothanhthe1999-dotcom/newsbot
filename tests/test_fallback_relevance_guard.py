@@ -29,7 +29,6 @@ def bot(monkeypatch, tmp_path):
     mod._gem_cool[0] = 0.0
     mod.AI["disabled_until"] = 0.0
     mod._groq.update(off_until=0.0, last=0.0)
-    mod._cerebras.update(off_until=0.0, last=0.0)
     mod._orr.update(off_until=0.0, last=0.0)
     mod._cf.update(off_until=0.0, last=0.0)
     yield mod
@@ -51,7 +50,6 @@ def _story(item_id, title, domain="jianhuadaily.com", source="Jianhua Daily", de
 def _mock_fallback_cloudflare(bot, monkeypatch, payload_fn):
     monkeypatch.setattr(bot, "GEMINI_KEY", "gem-key")
     monkeypatch.setattr(bot, "GROQ_KEY", "")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "")
     monkeypatch.setattr(bot, "OPENROUTER_KEY", "")
     monkeypatch.setattr(bot, "CF_KEY", "cf-key")
     monkeypatch.setattr(bot, "_gemini_call", lambda _prompt: None)

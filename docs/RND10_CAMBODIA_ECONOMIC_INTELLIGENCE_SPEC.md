@@ -46,7 +46,7 @@ Tài liệu này mô tả kiến trúc và hợp đồng kỹ thuật của phâ
 3. **Chống trùng 3 cấp (#127):** `build_dedupe_prompt()` trong `ai_pipeline.py` và `has_substantive_stage_transition()` trong `economic_audit.py` phân biệt **Sự kiện lớn**, **Diễn biến mới** và **Cập nhật** để không nuốt tin diễn biến mới cùng hội nghị/chuyến thăm/thỏa thuận.
 4. **Phạm vi loại trừ (#121):** `sources.py` và `filter_rules.py` (`has_strategic_env_or_resource_signal`) bảo vệ các tin chính sách tài nguyên/nguồn nước Mekong, năng lượng và viện trợ quốc tế chiến lược khỏi bị loại nhầm bởi danh sách loại trừ chung.
 5. **AI Resilience (`bot.py`):**
-   - `ai_provider_health_snapshot()`: theo dõi trạng thái sẵn sàng/cooldown của 5 nhà cung cấp (`gemini`, `groq`, `cerebras`, `openrouter`, `cloudflare`).
+   - `ai_provider_health_snapshot()`: theo dõi trạng thái sẵn sàng/cooldown của 4 nhà cung cấp (`gemini`, `groq`, `openrouter`, `cloudflare`).
    - `item_priority_grade()`: phân cấp `A` (trực tiếp Campuchia/chính thức/kinh tế) → `B` (tác động khu vực) → `C` (ứng viên khác), sắp xếp trước khi gọi `ai_relevant()`.
    - `ai_review_queue_metrics()`: thống kê tổng tin chờ, thời gian chờ lâu nhất, số tin retry, số tin hết hạn TTL 24h và phân bổ theo lĩnh vực/cấp A-B-C, hiển thị trong `health_report()`.
    - `is_structured_economic_fasttrack()`: giữ xác định các bản công bố kinh tế chính thức đã kiểm chứng ngay cả khi mọi provider AI đều cạn hạn mức.

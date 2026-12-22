@@ -230,10 +230,9 @@ def test_daily_quota_prefers_hint_when_trusted(bot):
     assert bot._rate_limit_cooldown({"retry-after": "648"}, body=GROQ_TPD) == 86400.0
 
 
-@pytest.mark.parametrize("call,state", [("_groq_call", "_groq"), ("_cerebras_call", "_cerebras")])
-def test_groq_cerebras_tpd_with_hint_not_disabled_for_a_day(bot, monkeypatch, call, state):
+@pytest.mark.parametrize("call,state", [("_groq_call", "_groq")])
+def test_groq_tpd_with_hint_not_disabled_for_a_day(bot, monkeypatch, call, state):
     monkeypatch.setattr(bot, "GROQ_KEY", "fake")
-    monkeypatch.setattr(bot, "CEREBRAS_KEY", "fake")
     getattr(bot, state).update(off_until=0.0, last=0.0)
     monkeypatch.setattr(bot.time, "sleep", lambda *_a: None)
     monkeypatch.setattr(bot.requests, "post", lambda *a, **k: SimpleNamespace(
