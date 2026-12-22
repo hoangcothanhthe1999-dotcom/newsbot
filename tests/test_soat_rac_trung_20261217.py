@@ -11,6 +11,11 @@ NOW = datetime(2026, 12, 17, 10, 0, tzinfo=bot.VN_TZ).timestamp()
 CID = "4242"
 SEARCH_TAG = "🔎 Campuchia: chính trị – quân sự – ngoại giao – kinh tế"
 
+@pytest.fixture(autouse=True)
+def _loi_soat_trung_cu(monkeypatch):
+    """Các ca ở tệp này kiểm lối soát trùng cũ, còn giữ làm đường lui khi đặt FINAL_GATE=0."""
+    monkeypatch.setenv("FINAL_GATE", "0")
+
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):

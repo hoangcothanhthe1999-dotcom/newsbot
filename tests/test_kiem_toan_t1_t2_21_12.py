@@ -33,7 +33,7 @@ def test_tran_ban_tin_tinh_ca_buoi_sang(monkeypatch):
     monkeypatch.setattr(bot, "drop_irrelevant", lambda e, held=None: (list(e), []))
     monkeypatch.setattr(bot, "_dedupe_morning_batch", lambda c, cs, e, n: list(e))
     monkeypatch.setattr(bot, "_ai_dedupe_morning_batch", lambda c, cs, e, n: list(e))
-    monkeypatch.setattr(bot, "_pre_send_screen", lambda c, cs, e, n: list(e))
+    monkeypatch.setattr(bot, "_pre_send_screen_impl", lambda c, cs, e, n: list(e))
     monkeypatch.setattr(bot, "translate_titles", lambda items: {str(i["id"]) for i in items})
     monkeypatch.setattr(bot, "news_target", lambda cid: cid)
     monkeypatch.setattr(bot, "_tg_chat_cooling", lambda to: False)
