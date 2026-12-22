@@ -1902,3 +1902,59 @@ def has_protected_news_signal(it: dict) -> bool:
         return True
     has_kh_leader = any(w in text for w in ("hun manet", "hun sen", "sihamoni", "ហ៊ុន ម៉ាណែត", "ហ៊ុន សែន", "សម្តេចតេជោ", "洪玛奈", "洪森"))
     return bool(has_kh_leader and any(w in text for w in ("policy", "agreement", "border", "military", "defense", "defence", "trade", "investment", "loan", "aid", "visit", "talks", "កិច្ចព្រមព្រៀង", "គោលនយោបាយ")))
+
+
+# 22/12 soát rác (Boss duyệt 22/12, đề xuất 1 và 3). Tin nước ngoài không nhắc Campuchia và việc thường ngày
+# lọt AI; nhiều tin đi qua tag 👁 (luật cũ bỏ qua tag này) nên các luật dưới đây áp cho mọi tag, trừ phát biểu lãnh đạo.
+_CAMBODIA_ANCHORS = tuple(_KH_WORDS) + (
+    "cambodian", "funan techo", "preah vihear", "siem reap", "sihanoukville", "ភ្នំពេញ", "ខ្មែរ",
+    "mekong", "មេគង្គ", "แม่น้ำโขง", "湄公河", "biên giới", "border", "ព្រំដែន", "ชายแดน", "边境",
+)
+_FOREIGN_ONLY_KEEP_EXCEPTIONS = (
+    "sanction", "ranking", "trừng phạt", "ទណ្ឌកម្ម", "制裁", "ลงโทษ", "ความสัมพันธ์", "diplomatic", "ambassador",
+    "ឯកអគ្គរាជទូត", "ទំនាក់ទំនង", "thailand", "thai ", "ថៃ", "ไทย", "泰国", "แม่โขง", "ล้านช้าง", "lancang", "lan thương", "澜沧",
+)
+
+
+def is_foreign_only_without_cambodia_anchor(it: dict) -> bool:
+    """Bài ở mục quốc tế của báo (đường dẫn /international/...) mà tiêu đề và mô tả không nhắc Campuchia, biên giới hay
+    Mekong. Luật cũ is_pure_international_news chỉ chạy cho tag 🇰🇭 và loại cả tin Việt Nam/ASEAN/Myanmar; luật này chạy
+    cho mọi tag (W16 chip Mỹ, W38 thương mại Việt Nam, 22/12). Giữ ngoại lệ trừng phạt/xếp hạng/ngoại giao/Mekong."""
+    if is_top_leader_item(it) or is_top_leader_speech(it):
+        return False
+    link = str(it.get("real_link") or it.get("link") or "").strip()
+    try:
+        path = urlparse(link).path or link
+    except ValueError:
+        path = link
+    if not link or not (_INTL_NEWS_PATH_RE.search(path) or re.search(r"/international/", path, re.IGNORECASE)):
+        return False
+    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
+    if any(a.casefold() in text for a in _CAMBODIA_ANCHORS):
+        return False
+    return not any(m.casefold() in text for m in _FOREIGN_ONLY_KEEP_EXCEPTIONS)
+
+
+ROUTINE_DAILY_EVENT_MARKERS = (
+    "សិក្ខាសាលាឆ្លុះបញ្ចាំង", "annual review workshop", "annual reflection workshop",   # hội thảo tổng kết dự án
+    "ហាមចាក់ត្រី", "ហាមចាក់សំណល់",                                                   # cấm đổ cá/phế phẩm
+    "បោះឆ្នោតជ្រើសរើសជាប្រធានសមាគម", "elected chairman of the", "elected president of the association",  # bầu chủ tịch hiệp hội
+    "សមាគមអតីតយុទ្ធជនទស្សនកិច្ច", "veterans association visits",                      # hội cựu chiến binh thăm công ty
+    "ការស្តារព្រៃឈើ", "forest restoration", "forest rehabilitation",                  # phục hồi rừng
+    "sea festival", "មហោស្រពសមុទ្រ",                                                   # lễ hội, lượt khách
+)
+_ROUTINE_DAILY_MONEY_EXCEPTIONS = ("usd", "us$", "$", "ដុល្លារ", "loan", "ប្រាក់កម្ចី", "khoản vay", "million", "billion", "លាន")
+
+
+def is_routine_daily_event(it: dict) -> bool:
+    """Việc thường ngày (hội thảo tổng kết, cấm đổ phế phẩm, bầu chủ tịch hiệp hội, đoàn thăm công ty, phục hồi rừng,
+    lễ hội). Ngoại lệ: có số tiền/khoản vay, ký kết chính sách, phát biểu lãnh đạo."""
+    if is_top_leader_item(it) or is_top_leader_speech(it):
+        return False
+    title = _norm_text(it.get("title"))
+    if any(_marker_matches(title, m) for m in _ROUTINE_MINOR_POLICY_EXCEPTIONS):
+        return False
+    if not any(_norm_text(m) in title for m in ROUTINE_DAILY_EVENT_MARKERS):
+        return False
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
+    return not any(m in text for m in _ROUTINE_DAILY_MONEY_EXCEPTIONS)

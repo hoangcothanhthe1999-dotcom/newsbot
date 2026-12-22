@@ -5812,6 +5812,8 @@ def pre_decide(tag, it):
         return False        # 17/12: msn.com/vi-vn là bản tiếng Việt, domain không phải .vn
     if it.get("vn") or is_vn(str(it.get("domain") or "").lower()) or is_daily_fx_table(it):
         return False        # 21/12: báo Việt Nam (Boss: loại) và bảng tỷ giá hằng ngày lọt qua cả tag 👁
+    if is_foreign_only_without_cambodia_anchor(it) or is_routine_daily_event(it):
+        return False        # 22/12 Boss duyệt: tin nước ngoài không neo Campuchia và việc thường ngày, áp cho cả tag 👁 (W16 W38 W52 W24 W39 W40 W46 W57 W60)
     if not tag.startswith("👁 ") and is_leader_live_item(it):
         return True         # 19/12 Boss: phát trực tiếp của Hun Manet/Hun Sen, tuyên bố chính phủ về biên giới
     if not tag.startswith("👁 ") and is_pure_courtesy_title(it):
@@ -8619,11 +8621,33 @@ def _nearest_year_date(d, m, today):
     return day
 
 
+UNDATED_DAYMONTH_STALE_DAYS = 60      # 22/12: bài có published_at (có thể sai) mà tóm tắt chỉ có "ngày d/m" cách đây hơn 60 ngày
+
+
+def _daymonth_only_is_stale(it, now):
+    """22/12 (W61 dailynews "ngày 25/7" gửi ngày 22/12): published_at do nguồn ghi có thể sai. Coi là cũ khi tóm tắt chỉ có
+    "ngày d/m" không năm, không có ngày đủ hay năm nay, và mọi mốc cách hôm nay hơn 60 ngày (rộng hơn 7 ngày để bài mới
+    nhắc việc cũ vẫn qua)."""
+    text = _item_summary_text(it)
+    if not text or _SUMMARY_DATE_RE.search(text):
+        return False
+    today = datetime.fromtimestamp(float(now), VN_TZ).date()
+    if any(int(y) >= today.year for y in _SUMMARY_YEAR_RE.findall(text)):
+        return False
+    days = []
+    for d, m in _SUMMARY_DAY_MONTH_RE.findall(text):
+        try:
+            days.append(_nearest_year_date(int(d), int(m), today))
+        except ValueError:
+            continue
+    return bool(days) and all((today - day).days > UNDATED_DAYMONTH_STALE_DAYS for day in days)
+
+
 def _undated_content_is_old(it, now):
     """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI mốc nêu trong tóm tắt đều cũ: ngày đủ hoặc
     "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên)."""
     if it.get("published_at") or it.get("time_basis") not in ("state_first_seen", "discovered"):
-        return False
+        return _daymonth_only_is_stale(it, now)
     text = _item_summary_text(it)
     today = datetime.fromtimestamp(float(now), VN_TZ).date()
     dates = []
@@ -8916,6 +8940,32 @@ def _event_merge_ask(work, now, updates=None):
     return same
 
 
+_REPLAY_TITLE_RE = re.compile(r"ផ្សាយឡើងវិញ|phát lại|\breplay\b|rebroadcast|重播", re.IGNORECASE)
+_FIGURE_RE = re.compile(r"\d[\d.,]*")
+
+
+def _ref_plain_text(ref):
+    return ref[0] if isinstance(ref, (tuple, list)) and ref else str(ref or "")
+
+
+def _update_lacks_new_facts(text, ref_text):
+    """AI chấm "update" nhưng tin chỉ lặp lại tin gốc: là bản phát lại bản tin, hoặc có từ 2 con số trở lên (bỏ năm) và
+    tất cả đều đã có trong tin gốc. Coi như nghi trùng (22/12: W19 TVK phát lại). Tin có ít hơn 2 con số thì giữ
+    nguyên là update vì không đủ căn cứ (cập nhật quyết định bằng chữ vẫn nối luồng)."""
+    if _REPLAY_TITLE_RE.search(str(text or "")):
+        return True
+
+    def figures(t):
+        out = set()
+        for f in _FIGURE_RE.findall(str(t or "")):
+            f = f.strip(".,")
+            if len(f) >= 2 and not re.fullmatch(r"20\d\d", f):
+                out.add(f)
+        return out
+    mine = figures(text)
+    return len(mine) >= 2 and mine <= figures(ref_text)
+
+
 def _event_merge_ids(cid, entries, now):
     """Gộp theo sự kiện ngay trước khi gửi (Boss bật 17/12). So với tin ĐÃ gửi trong 72h và (18/12) tin đứng trước trong
     cùng loạt; bỏ một tin khi AI chấm 'same' ở cả hai lần hỏi, nguồn của nó ghi vào tin giữ lại cùng loạt.
@@ -8964,6 +9014,11 @@ def _event_merge_ids(cid, entries, now):
             unheld += [it for it, _t, _r in chunk]
             continue
         for k, ref_text in updates.items():
+            # 22/12 Boss duyệt: "update" không có số liệu mới, hoặc là bản phát lại bản tin, thì hỏi lại như tin trùng
+            # (hai lần AI chấm same mới bỏ); cập nhật có số liệu/quyết định mới vẫn nối luồng như cũ.
+            if k not in first and _update_lacks_new_facts(chunk[k][1], _ref_plain_text(ref_text)):
+                first[k] = ref_text
+                continue
             # 21/12: soát 37 cặp AI chấm update, chỉ ~46% đúng; cặp sai đa số cách tin gốc > 24 giờ (cùng chủ đề/nhân vật,
             # khác sự kiện). Chỉ nối khi tin gốc gửi trong EVENT_THREAD_MAX_AGE_SEC.
             if sent_id_of.get(ref_text) and 0 <= now - sent_ts_of.get(ref_text, -1e18) < _event_thread_max_age_sec():

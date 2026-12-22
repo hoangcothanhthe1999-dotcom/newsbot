@@ -49,12 +49,56 @@ def test_same_twice_is_merged_and_recorded(monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [
-    [{"i": 1, "v": "update", "of": "C1"}], [{"i": 1, "v": "new"}], [{"i": 1, "v": "same"}],
+    [{"i": 1, "v": "new"}], [{"i": 1, "v": "same"}],
     [{"i": 1, "v": "same", "of": "C9"}], SAME + [{"i": 1, "v": "new"}], [], None,
 ])
 def test_first_answer_not_clearly_same_is_sent(monkeypatch, answer):
     merged, calls = _run(monkeypatch, answer)
     assert merged == set() and len(calls) == 1
+
+
+UPDATE = [{"i": 1, "v": "update", "of": "C1"}]
+
+
+def _run_text(monkeypatch, text, *answers):
+    queue, calls = list(answers), []
+    monkeypatch.setattr(bot, "gemini", lambda prompt: calls.append(prompt) or json.dumps(queue.pop(0)))
+    it = {"id": "b", "title": text, "title_vi": text, "source": "t", "link": "https://example.com/b", "ts": NOW}
+    return bot._event_merge_ids(CID, [(it, ["t"])], NOW), calls
+
+
+REPLAY = "Phát lại: " + B
+
+
+def test_replay_update_is_asked_again_and_merged_when_same(monkeypatch):
+    # 22/12 Boss duyệt: "update" là bản phát lại thì hỏi lại như tin trùng (W19 TVK phát lại bản tin)
+    merged, calls = _run_text(monkeypatch, REPLAY, UPDATE, SAME)
+    assert merged == {"b"} and len(calls) == 2
+
+
+def test_replay_update_is_sent_when_second_answer_disagrees(monkeypatch):
+    merged, calls = _run_text(monkeypatch, REPLAY, UPDATE, [{"i": 1, "v": "new"}])
+    assert merged == set() and len(calls) == 2
+
+
+def test_update_repeating_two_figures_is_asked_again(monkeypatch):
+    ref = "ADB cấp khoản vay 52 triệu USD, 18 dự án y tế Campuchia"
+    bot.STATE["items"]["a"].update(title=ref, title_vi=ref)
+    merged, calls = _run_text(monkeypatch, "Campuchia nhận 52 triệu USD từ ADB cho 18 dự án y tế", UPDATE, SAME)
+    assert merged == {"b"} and len(calls) == 2
+
+
+def test_update_with_text_decision_only_stays_update(monkeypatch):
+    merged, calls = _run_text(monkeypatch, B, UPDATE)
+    assert merged == set() and len(calls) == 1
+
+
+def test_update_with_new_figures_is_sent_after_one_question(monkeypatch):
+    it_text = "ADB cấp thêm khoản vay 75 triệu USD cho y tế Campuchia"
+    queue, calls = [UPDATE], []
+    monkeypatch.setattr(bot, "gemini", lambda prompt: calls.append(prompt) or json.dumps(queue.pop(0)))
+    it = {"id": "b", "title": it_text, "title_vi": it_text, "source": "t", "link": "https://example.com/b", "ts": NOW}
+    assert bot._event_merge_ids(CID, [(it, ["t"])], NOW) == set() and len(calls) == 1
 
 
 @pytest.mark.parametrize("second", [[{"i": 1, "v": "update", "of": "C1"}], [{"i": 1, "v": "new"}], [], None])
