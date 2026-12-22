@@ -39,15 +39,15 @@ def test_phan_trang_va_chi_goi_workflow_newsbot(monkeypatch):
     for u in fake.urls:
         assert "/actions/workflows/newsbot.yml/runs?" in u
         assert "status=completed" in u
-        assert "created=2026-11-30T09:15:00Z..2026-12-01T09:15:00Z" in u
+        assert "created=2026-11-30T14:00:00Z..2026-12-01T14:00:00Z" in u
 
 
-def test_list_day_run_ids_dung_cua_so_1615_vn(monkeypatch):
-    # cùng cửa sổ 16:15 -> 16:15 với daily_table.window (không còn ngày lịch 00:00-24:00 làm sót phiên đêm)
+def test_list_day_run_ids_dung_cua_so_2100_vn(monkeypatch):
+    # cùng cửa sổ 21:00 -> 21:00 với daily_table.window (không còn ngày lịch 00:00-24:00 làm sót phiên đêm)
     fake = Fake({1: _runs(1, 3, 2)})
     monkeypatch.setattr(check_run.subprocess, "run", fake)
     assert check_run.list_day_run_ids("2026-12-01") == [1, 2, 3]
-    assert "created=2026-11-30T09:15:00Z..2026-12-01T09:15:00Z" in fake.urls[0]
+    assert "created=2026-11-30T14:00:00Z..2026-12-01T14:00:00Z" in fake.urls[0]
 
 
 def test_bo_qua_dong_hong_va_trang_rong(monkeypatch):

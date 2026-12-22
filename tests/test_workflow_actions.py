@@ -46,9 +46,8 @@ def test_openrouter_runs_when_groq_fails_or_returns_no_final_verdict():
 
 def test_newsbot_runs_long_sessions_with_five_minute_restart_watchdog():
     content = (WORKFLOWS / "newsbot.yml").read_text(encoding="utf-8")
-    # Audit 16/12: bỏ khung nghỉ 09:15–12:55 UTC; phiên 330 phút để còn thời gian lưu state trước mốc 6 giờ.
-    assert 'cron: "*/5 0-8,13-23 * * *"' in content
-    assert 'cron: "0,5,10 9 * * *"' in content
+    # Bot chạy 24/24 (chỉ gom tin đêm 21:00-06:00 trong bot.py); phiên 330 phút để còn thời gian lưu state trước mốc 6 giờ.
+    assert 'cron: "*/5 * * * *"' in content
     assert "timeout-minutes: 360" in content
     assert "github.event_name == 'schedule' && '330' || '55'" in content
     assert 'CHECK_INTERVAL: "60"' in content
