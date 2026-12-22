@@ -1,8 +1,7 @@
 import sys,time,concurrent.futures as cf
 sys.path.insert(0,".")
 import bot
-H="ocm police cmaa cnmc fmis.mef oda.cdc cafiu serc ccfdg.moc cib-cdc khmersme camstat.nis idpoor eac apsaraauthority napv pas mlmupc tourism mcfa moh moeys rac moj moi supremecourt eccc trc phnompenh".split()
-U=[f"https://{h}.gov.kh/" for h in H]+["https://www.edc.com.kh/","https://www.ppap.com.kh/"]
+U=['https://pas.gov.kh/km/news-category/news-events', 'https://pas.gov.kh/km/news-category/announcement', 'https://napv.gov.kh/home/announcement.html?lang=kh', 'https://ccfdg.moc.gov.kh/news-events/', 'https://ccfdg.moc.gov.kh/feed/', 'https://www.trc.gov.kh/en/media/news-releases', 'https://cmaa.gov.kh/news', 'https://cmaa.gov.kh/', 'https://cnmc.gov.kh/feed/', 'https://cnmc.gov.kh/news/', 'https://cib-cdc.gov.kh/en/news']
 def one(u):
     try:
         if not bot.robots_allows(u): return u,"ROBOTS",[]
