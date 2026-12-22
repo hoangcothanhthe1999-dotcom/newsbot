@@ -15,6 +15,7 @@ def test_gemini_api_keys_extra_env_is_included_in_key_rotation(monkeypatch, tmp_
     monkeypatch.setenv("GEMINI_API_KEY", "fake-gem-key-1")
     monkeypatch.setenv("GEMINI_API_KEYS", "fake-gem-key-2,fake-gem-key-3")
     monkeypatch.setenv("GEMINI_API_KEYS_EXTRA", "fake-gem-key-5,fake-gem-key-3")
+    monkeypatch.setenv("GEMINI_API_KEYS_EXTRA_2", "fake-gem-key-6\nfake-gem-key-5")
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
 
     root = str(WORKTREE)
@@ -28,6 +29,7 @@ def test_gemini_api_keys_extra_env_is_included_in_key_rotation(monkeypatch, tmp_
             "fake-gem-key-2",
             "fake-gem-key-3",
             "fake-gem-key-5",
+            "fake-gem-key-6",
         ]
     finally:
         sys.modules.pop("bot", None)
@@ -38,3 +40,4 @@ def test_gemini_api_keys_extra_env_is_included_in_key_rotation(monkeypatch, tmp_
 def test_newsbot_workflow_passes_gemini_api_keys_extra_secret():
     wf = (WORKTREE / ".github" / "workflows" / "newsbot.yml").read_text(encoding="utf-8")
     assert "GEMINI_API_KEYS_EXTRA: ${{ secrets.GEMINI_API_KEYS_EXTRA }}" in wf
+    assert "GEMINI_API_KEYS_EXTRA_2: ${{ secrets.GEMINI_API_KEYS_EXTRA_2 }}" in wf
