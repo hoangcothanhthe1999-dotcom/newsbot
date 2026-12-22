@@ -9324,8 +9324,65 @@ def _dup_title_key(it):
 
 
 FINAL_GATE_CACHE_SEC = 24 * 3600
-FINAL_GATE_GEMINI_MODELS = tuple(
-    m.strip() for m in (os.environ.get("FINAL_GATE_GEMINI_MODELS", "") or "gemini-flash-latest").split(",") if m.strip())
+# 23/12: phép đo AI thật cho thấy chấm nhanh không suy nghĩ chỉ đúng khoảng 2/3 số ca; còn gemini-flash-latest hỏng 61/68 lần
+# vì bot tự cắt ở 35 giây. Cửa cuối ít lượt gọi (6 tin một lượt) nên có lối gọi riêng: chờ đủ lâu, cho model suy nghĩ.
+# Mỗi bậc là "model" hoặc "model:mức suy nghĩ", thử từ trái sang phải; hết bậc mà không ai trả lời thì tin được giữ lại.
+FINAL_GATE_TIERS_DEFAULT = "gemini-flash-latest,gemini-3.5-flash-lite:high"
+FINAL_GATE_TIMEOUT_SEC = 120.0
+
+
+def _final_gate_tiers():
+    raw = os.environ.get("FINAL_GATE_TIERS", "").strip() or FINAL_GATE_TIERS_DEFAULT
+    return [(m.strip(), level.strip()) for m, _sep, level in (t.partition(":") for t in raw.split(",")) if m.strip()]
+
+
+def _gate_tier_call(prompt, model, level, key):
+    """Một lần gọi. Trả (chữ hoặc None, có nên thử khóa kế với cùng model không)."""
+    config = {"temperature": 0.2, "responseMimeType": "application/json"}
+    if level:
+        config["thinkingConfig"] = {"thinkingLevel": level}
+    t0, status = time.time(), ""
+    try:
+        r = requests.post(f"{GEMINI_API}models/{model}:generateContent", headers={"x-goog-api-key": key},
+                          json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
+                          timeout=FINAL_GATE_TIMEOUT_SEC)
+        status = str(r.status_code)
+    except requests.RequestException as e:
+        status = type(e).__name__
+        return None, False      # chậm hay mất mạng là do model/đường truyền: xuống bậc kế, không đốt lượt của khóa khác
+    finally:
+        log.info("GATE_AI|model=%s:%s|sec=%.1f|status=%s", model, level, time.time() - t0, status)
+    if r.status_code == 200:
+        _tls.gemini_last_model = model
+        try:
+            parts = r.json()["candidates"][0]["content"]["parts"]
+            return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")) or None, False
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return None, False
+    if r.status_code == 429:
+        cool = max(60.0, _next_gemini_quota_reset() - time.time()) if _is_daily_quota_error(r.text) else \
+            min(600.0, _rate_limit_cooldown(r.headers, default=60.0, body=r.text))
+        _rest_pref_model(model, cool, why="cửa cuối: hết lượt")
+        return None, True
+    if r.status_code in (400, 401, 403, 404):
+        log.warning("Cửa cuối: %s:%s bị từ chối (HTTP %s): %s", model, level, r.status_code, " ".join(r.text.split())[:160])
+        return None, r.status_code in (401, 403)
+    return None, False
+
+
+def _gate_ai(prompt):
+    """Hỏi AI cho cửa cuối, chỉ dùng khóa Gemini miễn phí. None = chưa chấm được, bot giữ tin."""
+    for model, level in _final_gate_tiers():
+        for key in _active_gemini_keys():
+            _tls.gemini_key_fp = _gemini_key_fp(key)
+            if _gemini_model_is_cooled(_tls.gemini_key_fp, model):
+                continue
+            text, next_key = _gate_tier_call(prompt, model, level, key)
+            if text:
+                return text
+            if not next_key:
+                break
+    return None
 
 
 def _final_gate_on():
@@ -9406,12 +9463,9 @@ def _final_gate_verdicts(cid, entries, now):
     for start in range(0, len(todo), final_gate.BATCH):
         chunk = todo[start:start + final_gate.BATCH]
         blocks = [gate_block(n, it, text, refs) for n, (it, _id, text, _olds, refs, _sig) in enumerate(chunk, 1)]
-        _tls.gemini_prefer_models = FINAL_GATE_GEMINI_MODELS
-        try:
-            rows = final_gate.parse(ai_json(gemini(final_gate.build_prompt("\n\n".join(blocks)))),
-                                    [len(refs) for *_x, refs, _sig in chunk])
-        finally:
-            _tls.gemini_prefer_models = None
+        _count_ai_stage("_final_gate_verdicts")
+        answer = ai_track("gemini", _gate_ai, final_gate.build_prompt("\n\n".join(blocks)))
+        rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
         for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
             row = rows.get(k)
             verdict, why = final_gate.decide(row, text, refs, _gate_protected(it))
