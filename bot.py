@@ -2686,6 +2686,7 @@ def fetch_many(urls, prefer_cache=0):
 STALE_DROPPED = {"n": 0}
 EVENT_OLD_DROPPED = {"n": 0}   # tin bị loại vì ngày sự kiện cũ hơn hôm qua (đếm mỗi tin 1 lần/phiên)
 _EVENT_OLD_SEEN = set()
+_STALE_SEEN = set()   # trace_id các bài đã đếm "quá tuổi" trong phiên: một bài bị xét lại mỗi vòng chỉ đếm 1 lần
 
 # ---- Sổ quyết định (JSON Lines): mỗi quyết định về 1 bài ghi 1 dòng, để điều tra "vì sao bài X không được gửi".
 # Riêng audit liên quan lưu tiêu đề/mô tả RSS đã làm sạch và giới hạn, điểm/tin cậy/lý do ngắn, provider/model;
@@ -2867,6 +2868,10 @@ def _fresh_by_age(item, now, max_age=None):
     ok = bool(item.get("official") and last_end and ts >= last_end - 600
               and age <= CATCHUP_MAX_HOURS * 3600)
     if not ok:
+        tid = trace_id(item)
+        if tid in _STALE_SEEN:
+            return False
+        _STALE_SEEN.add(tid)
         STALE_DROPPED["n"] += 1
         trace("age", "dropped", "too_old", item, age_h=round(age / 3600, 1), limit_h=round(limit_hours, 1),
               basis=item.get("time_basis"), tflags=item.get("time_flags"))
@@ -4664,6 +4669,9 @@ def _cerebras_call(prompt):
     )
 
 
+RELEVANCE_PROMPT_HEAD = "LỌC TIN THẬT KỸ"
+
+
 def _try_gemini_provider(prompt):
     if not (_active_gemini_keys() and time.time() >= AI["disabled_until"] and time.time() >= _gem_cool[0]):
         return None
@@ -4682,9 +4690,13 @@ def _try_gemini_provider(prompt):
 
 def _try_fallback_providers(prompt):
     out = None
-    if GROQ_KEY:
+    # Groq/Cerebras cắt giữa lời nhắc quá dài: với lô lọc tin là mất dòng bài, chỉ chấm được một phần mà bot
+    # vẫn coi là đã trả lời. Còn dự phòng nhận đủ (OpenRouter/Cloudflare) thì bỏ qua hai tầng này.
+    cut_list = (str(prompt).startswith(RELEVANCE_PROMPT_HEAD) and len(str(prompt)) > GROQ_MAX_PROMPT_CHARS
+                and bool(OPENROUTER_KEY or CF_KEY))
+    if GROQ_KEY and not cut_list:
         out = ai_track("groq", _groq_call, prompt)
-    if not out and CEREBRAS_KEY:
+    if not out and CEREBRAS_KEY and not cut_list:
         out = ai_track("cerebras", _cerebras_call, prompt)
     if not out and OPENROUTER_KEY:
         out = ai_track("openrouter", _openrouter_call, prompt)
@@ -4834,6 +4846,17 @@ RELEVANCE_TIER_SEC = float(os.environ.get("RELEVANCE_TIER_SEC", "") or 35.0)
 RELEVANCE_LITE_RESERVE_SEC = float(os.environ.get("RELEVANCE_LITE_RESERVE_SEC", "") or 20.0)
 
 
+PREF_MODEL_SLOW_COOL_MAX_SEC = 4 * 3600
+_pref_slow_streak = {}   # model -> số lần quá thời gian liên tiếp; trả lời được thì xóa
+
+
+def _slow_cool_sec(model):
+    """30 phút, 1 giờ, 2 giờ, tối đa 4 giờ: mỗi lần chờ hụt tốn RELEVANCE_TIER_SEC giây của cả lô."""
+    n = _pref_slow_streak.get(model, 0) + 1
+    _pref_slow_streak[model] = n
+    return min(PREF_MODEL_SLOW_COOL_SEC * 2 ** min(n - 1, 6), PREF_MODEL_SLOW_COOL_MAX_SEC)
+
+
 def _pref_model_resting(model, now=None):
     ts = time.time() if now is None else now
     fp = getattr(_tls, "gemini_key_fp", "")
@@ -4913,7 +4936,7 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
             except Exception as e:
                 if model in _preferred_models():
                     log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=%s", model, time.time() - t_req, type(e).__name__)
-                    _rest_pref_model(model, PREF_MODEL_SLOW_COOL_SEC, all_keys=True, why=type(e).__name__)
+                    _rest_pref_model(model, _slow_cool_sec(model), all_keys=True, why=type(e).__name__)
                     break      # model cao chậm/quá thời gian: thử ngay model kế tiếp, không coi là lỗi mạng
                 log.warning("Gemini lỗi mạng: %s", type(e).__name__)
                 ai_set(False, f"lỗi mạng: {type(e).__name__}")
@@ -4922,6 +4945,7 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                     continue
                 return None, "other", 0.0   # lỗi mạng 2 lần: đổi model không giúp gì, trả về để chuyển AI dự phòng
             if r.status_code == 200:
+                _pref_slow_streak.pop(model, None)
                 _tls.gemini_last_model = model   # model thật đã trả lời (để ghi sổ/RUNSUM theo model)
                 if only_models is not None:
                     log.info("AI_TIER_TIME|model=%s|sec=%.1f|status=200", model, time.time() - t_req)
@@ -5440,7 +5464,7 @@ def ai_relevant(pairs):
             for n, (it, kw) in enumerate(chunk, 1)
         ]
         prompt = (
-            "LỌC TIN THẬT KỸ cho bot theo dõi từ khoá/chủ đề: trên MỌI chủ đề, chỉ giữ tin QUAN TRỌNG, tác động vĩ mô/tầm quốc gia (chính sách, luật, kinh tế–TM, đối ngoại cấp cao, QP–AN, hạ tầng trọng điểm) HOẶC dự án/FDI lớn.\n"
+            RELEVANCE_PROMPT_HEAD + " cho bot theo dõi từ khoá/chủ đề: trên MỌI chủ đề, chỉ giữ tin QUAN TRỌNG, tác động vĩ mô/tầm quốc gia (chính sách, luật, kinh tế–TM, đối ngoại cấp cao, QP–AN, hạ tầng trọng điểm) HOẶC dự án/FDI lớn.\n"
             "TRUNG TÂM CAMPUCHIA: Không giữ chỉ vì nguồn Thái/TQ/ASEAN/chính phủ hay chứa từ Cambodia.\n"
             "- Cấp độ A (Trực tiếp, TẦM QUỐC GIA: biên giới, QP, đối ngoại, luật/chính sách mới, GDP/XNK/FDI/SEZ, vay ADB/WB/IMF/AIIB/JICA — kể cả thiếu 'Cambodia') => GIỮ. Campuchia chỉ là địa điểm của việc tỉnh/huyện, việc nhỏ => KHÔNG.\n"
             "- Cấp độ B (Gián tiếp tác động Campuchia: Thái đổi chính sách/an ninh biên giới với Campuchia, Mỹ áp thuế dệt may/xuất khẩu ảnh hưởng Campuchia, TQ/ASEAN đổi đầu tư/thương mại trực tiếp tác động Campuchia) => GIỮ. LOẠI tin nội bộ Thái/Myanmar (phí du lịch, lính đánh thuê sang Nga) và tin nước thứ 3 nếu không nêu tác động trực tiếp tới Campuchia.\n"
@@ -5646,7 +5670,18 @@ def restore_ai_review_hold(item_id, record, tags):
     for tag in tags:
         criterion = tag_criterion(tag)
         if criterion:
-            _relevance_pending.add((str(item_id), criterion))
+            key = (str(item_id), criterion)
+            # Câu trả lời cũ (vd "không", độ tin cậy thấp) còn trong cache thì AI không được hỏi lại,
+            # tin kẹt trong hàng đợi đến hết hạn 24 giờ.
+            _relevance_cache.pop(key, None)
+            _relevance_cache_provider.pop(key, None)
+            _relevance_pending.add(key)
+
+
+def review_answered_no(item_id, tags):
+    """AI đã trả lời "không giữ" cho mọi tiêu chí của tin."""
+    audits = [_relevance_audit.get((item_id, tag_criterion(tag))) for tag in tags if tag_criterion(tag)]
+    return bool(audits) and all((a or {}).get("decision") == "drop" for a in audits)
 
 
 def unpack_review_candidate(candidate):
@@ -7989,6 +8024,8 @@ def intelligence_shutdown(timeout=10.0):
         pass
 
 
+AI_REVIEW_WARN_SEC = 20 * 3600   # tin nhóm A chờ AI quá mốc này (hạn bỏ là 24h) thì nhắc chủ bot 1 lần
+AI_REVIEW_MAX_NO = 3   # tin chờ soát lại mà AI vẫn trả "không" sau ngần này lượt thì chốt bỏ
 AI_REVIEW_QUEUE_MAX = 1500  # gần đủ 24h theo tải outage quan sát được (265 ứng viên/6h), có dư địa cho backlog.
 
 
@@ -8096,6 +8133,11 @@ def filter_new(cs, c, entries, now):
             item_id = str(it.get("id") or "")
             if not item_id:
                 continue
+            prior = review_queue.get(item_id)
+            prior_attempts = prior.get("attempts", 0) if isinstance(prior, dict) else 0
+            if (isinstance(prior_attempts, int) and prior_attempts >= AI_REVIEW_MAX_NO
+                    and review_answered_no(item_id, tags)):
+                continue   # đã hỏi lại đủ số lần, AI vẫn bảo không: chốt bỏ, tin rời hàng đợi
             review_ids.add(item_id)
             if item_id not in review_queue and len(review_queue) >= AI_REVIEW_QUEUE_MAX:
                 oldest = min(
@@ -8131,6 +8173,7 @@ def filter_new(cs, c, entries, now):
                 "queued_at": float(old_queued_at),
                 "last_attempt": float(now),
                 "attempts": old_attempts + 1,
+                "warned": bool(isinstance(old_record, dict) and old_record.get("warned")),
                 "positive_low_confidence": bool(
                     positive_low_confidence
                     or (isinstance(old_record, dict) and old_record.get("positive_low_confidence"))
@@ -9823,6 +9866,7 @@ def run_cycle():
         new_tags = set()
         subs = list(chat_subs(c, fetched, now))
         active_tags = {tag for _key, tag, _items in subs}
+        expired_items, expiring_a = [], []
         with state_lock:
             # Khôi phục tin AI chưa chấm được từ state.json; quá 24 giờ thì hết hạn.
             # Chỉ đánh giá lại theo các chủ đề/từ khóa người dùng vẫn đang theo dõi.
@@ -9837,6 +9881,10 @@ def run_cycle():
                     if expired:
                         stats = STATE.setdefault("ai_review_stats", {})
                         stats["expired"] = int(stats.get("expired") or 0) + 1
+                        if isinstance(record, dict) and isinstance(record.get("item"), dict):
+                            d = _day_stats()
+                            d["ai_expired"] = d.get("ai_expired", 0) + 1
+                            expired_items.append(record["item"])
                     continue
                 item = record["item"]
                 if str(item.get("id") or "") != str(item_id):
@@ -9846,6 +9894,9 @@ def run_cycle():
                 if not tags:
                     review_queue.pop(item_id, None)
                     continue
+                if (now - queued_at >= AI_REVIEW_WARN_SEC and not record.get("warned")
+                        and item_priority_grade(item) == "A"):
+                    expiring_a.append((item_id, item))
                 last_attempt = record.get("last_attempt", queued_at)
                 if isinstance(last_attempt, (int, float)) and now - last_attempt < 15 * 60:
                     continue  # tối đa một lần retry / 15 phút để không đốt quota khi mọi provider đều lỗi
@@ -9873,6 +9924,7 @@ def run_cycle():
                     if item_id in cs["sent"]:
                         continue
                     cand[item_id] = [it, {tag}]
+        note_ai_review_expiry(cid, cs, expired_items, expiring_a)
         shadow_observe(list(cand.values()))
         out = filter_new(cs, c, [(it, tags) for it, tags in cand.values()], now)
         approved_ids.update(str(it.get("id") or "") for it, _tags in out)
@@ -9981,6 +10033,29 @@ def revalidate_dispatch(cid, snapshot, entries, fetched, now):
         return current, filtered
 
 
+def note_ai_review_expiry(cid, cs, expired_items, expiring_a):
+    """Ghi sổ tin bị bỏ vì chờ AI quá 24h, và nhắc chủ bot về tin nhóm A sắp hết hạn. Gọi ngoài state_lock."""
+    for it in expired_items:
+        trace("ai_review", "dropped", "ai_review_expired", it, chat=str(cid))
+        log.warning("Chat %s: bỏ tin chờ AI quá 24 giờ | %s | %s", cid,
+                    _sk(str(it.get("source") or "?")), _sk(str(it.get("title", "")))[:100])
+    target = _owner_target() if expiring_a else None
+    if not target:
+        return
+    shown = expiring_a[:5]
+    lines = [f"⚠️ {len(expiring_a)} tin nhóm A chờ AI hơn {AI_REVIEW_WARN_SEC // 3600} giờ, đến 24 giờ sẽ bị bỏ:"]
+    lines += [f"• {html.escape(_sk(str(it.get('title', '')))[:150])}\n{html.escape(_trace_url(it.get('link')))}" for _item_id, it in shown]
+    if len(expiring_a) > len(shown):
+        lines.append(f"… và {len(expiring_a) - len(shown)} tin khác.")
+    if send(target, "\n".join(lines)) is None:
+        return   # gửi lỗi: vòng sau nhắc lại
+    with state_lock:
+        queue = cs.get("ai_review") or {}
+        for item_id, _it in expiring_a:
+            if isinstance(queue.get(item_id), dict):
+                queue[item_id]["warned"] = True
+
+
 def _owner_target():
     """Chat riêng của chủ bot: TELEGRAM_OWNER_ID / chủ trong state, không thì ID người dùng hợp lệ nhỏ nhất của
     ALLOWED_USERS (bỏ '*' và giá trị không phải ID người dùng)."""
@@ -10047,6 +10122,7 @@ def note_session_end():
         STALE_DROPPED["n"] = 0
         EVENT_OLD_DROPPED["n"] = 0
         _EVENT_OLD_SEEN.clear()
+        _STALE_SEEN.clear()
         save_state()
 
 
@@ -10170,7 +10246,7 @@ def health_report():
         f"AI Resilience: {ai_health['ready_count']}/{ai_health['configured_count']} provider sẵn sàng"
         + (f" ({ai_health['cooldown_count']} đang cooldown)" if ai_health["cooldown_count"] else "")
         + f"; hàng đợi ai_review={rq_metrics['total']} (A={rq_metrics['by_grade']['A']}, B={rq_metrics['by_grade']['B']}, "
-          f"lâu nhất={rq_metrics['oldest_wait_sec'] // 60}p, retry={rq_metrics['retried_count']}, hết hạn={rq_metrics['expired_count']})."
+          f"lâu nhất={rq_metrics['oldest_wait_sec'] // 60}p, retry={rq_metrics['retried_count']}, hết hạn hôm nay={d.get('ai_expired', 0)}, cộng dồn={rq_metrics['expired_count']})."
     )
     lines.append(
         f"Economic Intelligence: đang theo dõi {econ_rep['tracked_buckets']} chuỗi chỉ số"
