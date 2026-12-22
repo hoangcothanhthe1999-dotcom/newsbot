@@ -7070,7 +7070,7 @@ def _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, 
                     release_send_claim(cs, it)
                 continue
             try:
-                ok = bool(send(to, text, silent=True))
+                ok = bool(send_news(to, cid, text, chunk, silent=True))
             except Exception:
                 log.exception("Lỗi khi gửi nhóm tin cho chat %s", cid)
                 ok = False
@@ -9307,6 +9307,38 @@ def _dup_title_key(it):
     return hashlib.sha1(f"{source}\n{title}\n{desc}".encode()).hexdigest()[:16]
 
 
+# ---- Giấy phép gửi: hàm gửi tin từ chối tin chưa qua cửa cuối, nên không đường nào đi vòng được.
+_SEND_PERMIT_SEC = 6 * 3600
+_send_permits = {}        # (chat, id tin) -> hạn
+
+
+def _screen_and_permit(cid, cs, entries, now):
+    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): chỉ tin được qua mới có giấy phép."""
+    kept = _pre_send_screen(cid, cs, entries, now)
+    _grant_send_permits(cid, kept, time.time())
+    return kept
+
+
+def _grant_send_permits(cid, entries, now):
+    for key in [k for k, until in _send_permits.items() if until < now]:
+        _send_permits.pop(key, None)
+    for it, _tags in entries:
+        if it.get("id"):      # tin không có id thì không phân biệt được với tin khác: không cấp phép
+            _send_permits[(str(cid), str(it["id"]))] = now + _SEND_PERMIT_SEC
+
+
+def send_news(to, cid, text, entries, **kwargs):
+    """Cách DUY NHẤT để phát tin. entries: các tin có trong `text`; thiếu giấy phép của bất kỳ tin nào thì không gửi."""
+    now = time.time()
+    missing = [it for it, _tags in entries if _send_permits.get((str(cid), str(it.get("id") or "")), 0) < now]
+    if missing or not entries:
+        for it in missing:
+            trace("send", "blocked", "no_gate_permit", it, chat=str(cid))
+        log.error("CHẶN GỬI: %d tin chưa qua cửa kiểm cuối.", len(missing))
+        return None
+    return send(to, text, **kwargs)
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
@@ -9345,31 +9377,36 @@ def _pre_send_screen(cid, cs, entries, now):
         for item_id in _final_dedupe_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "duplicate_event")
     except Exception as exc:
-        log.warning("Soát trùng lần cuối lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Soát trùng lần cuối lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
     remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
     try:
         for item_id in _event_merge_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "duplicate_event")
     except Exception as exc:
-        log.warning("Gộp sự kiện lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Gộp sự kiện lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
     remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
     try:
         for item_id in _leader_event_cap_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "leader_event_cap")
     except Exception as exc:
-        log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
     try:
         lives = [e for e in entries if str(e[0].get("id") or "") not in drops]
         for item_id in _leader_live_dup_ids(cid, lives, now):
             drops[item_id] = ("final_dedupe", "leader_live_dup")
     except Exception as exc:
-        log.warning("Soát trùng phát trực tiếp lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Soát trùng phát trực tiếp lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in entries if is_leader_live_item(e[0]))
     held = set()
+    entry_ids = {str(it.get("id") or "") for it, _tags in entries}
     with state_lock:
         book = cs.get("dedupe_hold")
         book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
                 if isinstance(v, (int, float)) and 0 <= now - v < 24 * 3600}
-        for item_id in _DEDUPE_HOLD_IDS - set(drops):
+        for item_id in (_DEDUPE_HOLD_IDS & entry_ids) - set(drops):
             first = book.setdefault(item_id, now)
             if now - first < DEDUPE_HOLD_MAX_SEC:
                 held.add(item_id)
@@ -9553,7 +9590,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
 
-    screened = _pre_send_screen(cid, cs, sendable, now)
+    screened = _screen_and_permit(cid, cs, sendable, now)
     screened_ids = {str(it.get("id") or "") for it, _tags in screened}
     for it, _tags in sendable:
         if str(it.get("id") or "") not in screened_ids:
@@ -9645,7 +9682,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                 release_send_claim(cs, it)
             return
         try:
-            result = send(to, message, silent=True)
+            result = send_news(to, cid, message, chunk, silent=True)
         except Exception:
             log.exception("Lỗi khi gửi hàng đợi buổi sáng cho chat %s", cid)
             result = None
@@ -9777,7 +9814,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
         save_state()
         return
-    entries = _pre_send_screen(cid, cs, entries, now)
+    entries = _screen_and_permit(cid, cs, entries, now)
     if not entries:
         save_state()
         return
@@ -9822,7 +9859,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             break
         reply_ref, reply_mid = _event_reply_target(it, to, time.time())
         try:
-            r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it),
+            r = send_news(to, cid, fmt_item(it, tags, c["summary"]), [(it, tags)], silent=not should_ring(cs, it),
                      **({"reply_to": reply_mid} if reply_mid else {}))
         except Exception:
             log.exception("Lỗi khi gửi tin cho chat %s", cid)
