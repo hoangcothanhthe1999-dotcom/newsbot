@@ -10189,9 +10189,9 @@ def run_cycle():
 
     # Merge source context before summarization, while preserving the existing
     # final screen as the place that commits duplicate drops to chat state.
-    for cid, entries in plan.items():
-        if _final_gate_on():
-            break      # cửa cuối xét trùng một lần, sau khi đã dịch và tóm tắt
+    # Có cửa cuối thì bỏ riêng bước gộp sớm này (mọi chat vẫn đi tiếp bên dưới): cửa cuối xét trùng sau khi đã dịch và tóm tắt.
+    early_merge = {} if _final_gate_on() else plan
+    for cid, entries in early_merge.items():
         try:
             merged_ids = _event_merge_ids(cid, entries, now)
             for it, _tags in entries:

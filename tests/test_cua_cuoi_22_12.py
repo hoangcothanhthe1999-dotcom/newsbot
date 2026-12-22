@@ -115,3 +115,27 @@ def test_eval_scores_and_never_passes_on_missing_answers():
 def test_eval_refuses_a_broken_case_file(bad):
     with pytest.raises(SystemExit):
         eval_final_gate.validate(bad)
+
+
+@pytest.mark.parametrize("gate,early_calls", [("1", 0), ("0", 2)])
+def test_every_chat_is_still_delivered_when_gate_replaces_early_merge(monkeypatch, gate, early_calls):
+    """Cửa cuối chỉ thay bước gộp sớm; vòng quét vẫn phải giao tin cho MỌI chat."""
+    monkeypatch.setenv("FINAL_GATE", gate)
+    chat = {"topics": ["campuchia"], "keywords": [], "watch_topics": [], "paused": False, "summary": False, "scope": {"intl": False},
+            "hot_only": False, "langs": [], "sources": [], "lang_order": [], "init": {"t:campuchia": True}, "sent": {}, "titles": []}
+    monkeypatch.setattr(bot, "STATE", {"items": {}, "health": {}, "chats": {c: json.loads(json.dumps(chat)) for c in ("1", "2")}})
+    merged, delivered = [], []
+    noon = time.mktime(time.struct_time((2026, 12, 23, 5, 0, 0, 0, 0, 0)))
+    monkeypatch.setattr(bot, "should_defer_to_morning", lambda now: False)
+    monkeypatch.setattr(bot, "_in_morning_flush_window", lambda now: False)
+    monkeypatch.setattr(bot, "should_release_morning_queue", lambda now: False)
+    monkeypatch.setattr(bot, "fetch_many", lambda urls: {})
+    monkeypatch.setattr(bot, "chat_subs", lambda c, f, n, *a: [("t:campuchia", bot.CAMBO_TAG, [_it(1, ts=noon)])])
+    monkeypatch.setattr(bot, "filter_new", lambda cs, c, entries, now: entries)
+    monkeypatch.setattr(bot, "_event_merge_ids", lambda cid, e, n: merged.append(cid) or set())
+    monkeypatch.setattr(bot, "deliver", lambda cid, *a, **k: delivered.append(cid))
+    for name in ("release_pending_queues", "ensure_expansions", "note_ai_review_expiry", "shadow_observe", "run_dynamic_watchlist",
+                 "prune_state", "observe_discovery_publishers", "probe_discovery_publishers"):
+        monkeypatch.setattr(bot, name, lambda *a, **k: None)
+    bot.run_cycle()
+    assert sorted(delivered) == ["1", "2"] and len(merged) == early_calls
