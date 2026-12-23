@@ -39,3 +39,9 @@ def test_source_score_uses_latest_days_by_calendar():
     rows = [{"date": d, "kind": "ok", "item": {"source": d}} for d in ("30/11/2026", "02/12/2026", "17/12/2026")]
     dates, out = source_score.score(rows, days=2)
     assert dates == ["02/12/2026", "17/12/2026"] and len(out) == 2
+
+
+def test_frame_end_defaults_to_1610_vn():
+    from datetime import datetime
+    assert soat_prep.frame_end("18/12/2026") == datetime(2026, 12, 18, 16, 10, tzinfo=soat_prep.VN).timestamp()
+    assert soat_prep.frame_end("18/12/2026", "21:00") == datetime(2026, 12, 18, 21, 0, tzinfo=soat_prep.VN).timestamp()
