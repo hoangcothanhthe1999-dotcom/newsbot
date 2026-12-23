@@ -2062,3 +2062,19 @@ def is_routine_daily_event(it: dict) -> bool:
         return False
     text = title + " " + _norm_text(str(it.get("desc") or "")[:300])
     return not any(m in text for m in _ROUTINE_DAILY_MONEY_EXCEPTIONS)
+
+
+# 23/12 (Boss duyệt): bộ ngành Campuchia cùng tổ chức quốc tế KHỞI ĐỘNG chương trình/chính sách (MISTI–UNCTAD 17/12 bị sót).
+# Chỉ xét tiêu đề; hội thảo, tập huấn, lễ tổng kết không tính.
+_LAUNCH_MINISTRY_RE = re.compile(r"ក្រសួង|\bministry\b|\bmisti\b")
+_LAUNCH_ORG_RE = re.compile(
+    r"\b(?:unctad|unido|undp|unesco|unicef|escap|wipo|oecd|jica|koica|giz|adb|imf|fao|ilo|un women|world bank|"
+    r"asian development bank)(?![a-z])|ធនាគារពិភពលោក|ធនាគារអភិវឌ្ឍន៍អាស៊ី")
+_LAUNCH_ACT_RE = re.compile(r"\blaunch(?:es|ed)?\b|ពិគ្រោះយោបល់|ដាក់ឱ្យដំណើរការ|ដាក់ឲ្យដំណើរការ")
+_LAUNCH_EVENT_RE = re.compile(r"workshop|seminar|training|forum|celebrat|anniversary|closing|សិក្ខាសាលា|បណ្ដុះបណ្ដាល|បណ្តុះបណ្តាល|វេទិកា")
+
+
+def is_ministry_intl_launch(it: dict) -> bool:
+    title = _norm_text(it.get("title", ""))
+    return (bool(_LAUNCH_MINISTRY_RE.search(title) and _LAUNCH_ORG_RE.search(title) and _LAUNCH_ACT_RE.search(title))
+            and not _LAUNCH_EVENT_RE.search(title))

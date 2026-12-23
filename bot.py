@@ -5857,6 +5857,8 @@ def pre_decide(tag, it):
         return False
     if (is_clear_non_news_noise(it)):
         return False
+    if is_ministry_intl_launch(it):
+        return True         # 23/12 Boss: bộ + tổ chức quốc tế khởi động chương trình/chính sách; cửa cuối vẫn chấm
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
         return False
