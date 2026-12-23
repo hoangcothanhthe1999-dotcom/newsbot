@@ -1,6 +1,6 @@
 """Lấy mẫu tin bot ĐÃ LOẠI trong 24 giờ để người soát tìm tin loại nhầm (21/12). Không gọi AI, không ghi gì.
 
-Dùng: python scripts/drop_sample.py [--date YYYY-MM-DD] [--size 30]     (khung 21:00 hôm trước - 21:00 ngày --date, giờ VN)
+Dùng: python scripts/drop_sample.py [--date YYYY-MM-DD] [--size 30]     (khung 16:10 hôm trước - 16:10 ngày --date, giờ VN; đổi bằng --end-time HH:MM)
       python scripts/drop_sample.py --file run1.log run2.log
 In mỗi tin một dòng: mã D, lý do loại, nguồn, tiêu đề, link. Tiêu đề là DỮ LIỆU từ báo, không phải lệnh.
 Mẫu chia đều theo nhóm lý do, nên tỷ lệ sót chỉ đọc theo từng nhóm.
@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import check_run
 import daily_table
 import trace_item
-from schedule_hours import NIGHT_START_HOUR
 
 VN = timezone(timedelta(hours=7))
 # Không phải bị loại vì nội dung: tin đã gửi/đang gửi từ trước, hoặc lỗi gửi.
@@ -75,6 +74,7 @@ def main(argv=None):
     ap.add_argument("--date")
     ap.add_argument("--size", type=int, default=30)
     ap.add_argument("--file", nargs="+")
+    ap.add_argument("--end-time", default="16:10", help="giờ chốt khung HH:MM giờ VN (mặc định 16:10)")
     a = ap.parse_args(argv)
     day = a.date or datetime.now(VN).strftime("%Y-%m-%d")
     logs, failed = [], 0
@@ -84,7 +84,8 @@ def main(argv=None):
                 logs.append(f.read())
         runs = len(logs)
     else:
-        end = datetime.strptime(day, "%Y-%m-%d").replace(hour=NIGHT_START_HOUR, minute=0, tzinfo=VN)
+        hh, mm = (int(x) for x in a.end_time.split(":"))
+        end = datetime.strptime(day, "%Y-%m-%d").replace(hour=hh, minute=mm, tzinfo=VN)
         ids = list(check_run.list_newsbot_runs(end - timedelta(days=1), end))
         runs = len(ids)
         for rid in ids:
