@@ -59,3 +59,9 @@ def test_failed_run_alert_recent_only():
 def test_failed_run_alert_any_hour():
     now = datetime(2026, 11, 25, 12, 10, tzinfo=timezone.utc)  # 19:10 VN, ngoài giờ bot
     assert watchdog.failed_runs_alert(now, [_run("failure", "2026-11-25T12:00:00Z")]) is not None
+
+
+def test_no_activity_alerts_once_not_every_hour():
+    now = t(10, 0)
+    assert watchdog.decide(now, None) is not None
+    assert watchdog.decide(now, None, prev_run=t(9, 0)) is None

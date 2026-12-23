@@ -69,7 +69,7 @@ def test_health_report_persists_si_history(bot, monkeypatch):
     class FixedDT(datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 12, 13, 17, 0, 0, tzinfo=tz)
+            return cls(2026, 12, 13, 21, 0, 0, tzinfo=tz)
 
     monkeypatch.setattr(bot, "datetime", FixedDT)
     bot.health_report()

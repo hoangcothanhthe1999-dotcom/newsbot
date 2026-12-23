@@ -45,7 +45,7 @@ def test_health_report_includes_discovery_line(bot, monkeypatch):
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)

@@ -6732,12 +6732,17 @@ def _scrub_tg(x):
     return re.sub(r"/bot\d+:[\w-]+", "/bot***", s)
 
 
-def tg(method, **params):
+def _reset_tg_error_state():
+    """Xóa trạng thái lỗi Telegram của luồng này. Gọi đầu mỗi lần gửi và khi từ chối gửi mà không gọi Telegram."""
     _last_tg_error[0] = ""
     _tg_error_ctx.perm = None
     _tg_error_ctx.timeout = False
     _tg_error_ctx.rate_limited = False
     _tg_error_ctx.retry_after = 0.0
+
+
+def tg(method, **params):
+    _reset_tg_error_state()
     for attempt in range(5):
         status = None
         try:
@@ -8324,7 +8329,11 @@ def apply_hot_filter(cs, c, entries, now):
 _update_failures = {}       # update_id -> số lần xử lý lỗi (chỉ trong phiên)
 UPDATE_MAX_ATTEMPTS = 3     # lệnh Telegram lỗi: thử lại tối đa 3 lần rồi bỏ để không kẹt vì update độc
 
-NIGHT_START_HOUR, NIGHT_END_HOUR = 21, 6   # giờ VN: giữ tin đêm trong hàng đợi từ 21h đến 06h sáng
+from schedule_hours import (  # giờ VN: giữ tin đêm trong hàng đợi từ 21h đến 06h sáng
+    NIGHT_END_HOUR,
+    NIGHT_START_HOUR,
+)
+
 NIGHT_MORNING_UNTIL_HOUR = 8                # phiên chạy trước giờ này (VN) được nhận tin đêm quá MAX_AGE_HOURS
 NIGHT_MAX_HOURS = 16                        # tuổi tối đa của tin đêm khi nhận ở phiên sáng
 
@@ -9533,6 +9542,8 @@ def send_news(to, cid, text, entries, **kwargs):
         for it in missing:
             trace("send", "blocked", "no_gate_permit", it, chat=str(cid))
         log.error("CHẶN GỬI: %d tin chưa qua cửa kiểm cuối.", len(missing))
+        # không có lần gửi Telegram nào: xóa cờ lỗi của lần gửi trước để người gọi không đọc nhầm
+        _reset_tg_error_state()
         return None
     return send(to, text, **kwargs)
 
@@ -10439,10 +10450,10 @@ def note_session_end():
 
 
 def health_report():
-    """Cuối ngày (từ 16h giờ VN, mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
+    """Cuối ngày (từ 21h giờ VN, cùng khung với tổng hợp cuối ngày; mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
     now = datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (16 <= now.hour < 20) or STATE.get("hr_day") == tag:
+    if not (NIGHT_START_HOUR <= now.hour < 24) or STATE.get("hr_day") == tag:
         return
     target = _owner_target()
     if not target:
@@ -10653,7 +10664,7 @@ def daily_briefing(now=None):
     Chat của chủ bot nhận qua news_target, tức vào nhóm NEWS_CHAT_ID nếu có, giống tin thường."""
     now = now or datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (21 <= now.hour < 24) or STATE.get("briefing_day") == tag:
+    if not (NIGHT_START_HOUR <= now.hour < 24) or STATE.get("briefing_day") == tag:
         return False
     active_chats = []
     for cid in list(STATE.get("chats") or {}):
