@@ -2447,6 +2447,8 @@ def fetch_proxy(url):
         if error or not link:
             src_errors[source] = _redact(error or "endpoint trả bản ghi không có link")[:100]
             continue
+        if is_image_only_item({"title": title, "link": link}):
+            continue    # 23/12: ảnh/biểu trưng của trang (MISTI "Image N: …"), không phải bài
         if not title:
             src_errors[source] = "proxy trả bài thiếu tiêu đề"
             continue

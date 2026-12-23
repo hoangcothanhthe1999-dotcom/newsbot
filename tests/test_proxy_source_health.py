@@ -54,3 +54,20 @@ def test_proxy_empty_relevance_result_still_marks_source_fetch_ok(bot, monkeypat
     assert bot.fetch_proxy("px:docho") == []
     assert bot.STATE["health"]["px:ASEAN"]["ok"] == 1
     assert bot.STATE["health"]["px:ASEAN"]["fail"] == 0
+
+
+def test_proxy_skips_page_images(bot, monkeypatch):
+    monkeypatch.setattr(bot, "APPS_PROXY_URL", "https://script.google.com/macros/s/fake/exec")
+    payload = [
+        {"source": "MISTI", "title": "Image 11: Minister Background",
+         "link": "https://www.misti.gov.kh/assets/img/frame-background.svg"},
+        {"source": "MISTI", "title": "MISTI launches national research agenda",
+         "link": "https://www.misti.gov.kh/pressroom/news-and-events/abc123"},
+    ]
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+    monkeypatch.setattr(bot, "_proxy_fetch", lambda _url: response)
+
+    items = bot.fetch_proxy("px:docho")
+
+    assert [i["title"] for i in items] == ["MISTI launches national research agenda"]
+    assert bot.STATE["health"]["px:MISTI"]["fail"] == 0
