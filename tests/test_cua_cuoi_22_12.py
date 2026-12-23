@@ -226,3 +226,9 @@ def test_production_turns_gate_on_with_measured_model_and_has_quick_off_switch()
     wf = Path(bot.__file__).with_name(".github").joinpath("workflows", "newsbot.yml").read_text(encoding="utf-8")
     assert "FINAL_GATE: ${{ vars.FINAL_GATE || '1' }}" in wf
     assert bot.FINAL_GATE_TIERS_DEFAULT.startswith("gemini-3.5-flash-lite:high")      # đúng model đã đo đạt
+
+
+def test_gate_busy_retries_cover_a_few_minutes_of_overload_and_stay_bounded():
+    """23/12: đợt 503 kéo dài vài phút làm 4 tin bị giữ; thử lại phải đủ dài nhưng không vô hạn (STOP vẫn ngắt được)."""
+    assert len(bot.GATE_BUSY_WAITS) >= 4
+    assert 60 <= sum(bot.GATE_BUSY_WAITS) <= 180
