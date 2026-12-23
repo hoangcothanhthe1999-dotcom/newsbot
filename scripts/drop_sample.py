@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import check_run
 import daily_table
 import trace_item
+from schedule_hours import NIGHT_START_HOUR
 
 VN = timezone(timedelta(hours=7))
 # Không phải bị loại vì nội dung: tin đã gửi/đang gửi từ trước, hoặc lỗi gửi.
@@ -83,7 +84,7 @@ def main(argv=None):
                 logs.append(f.read())
         runs = len(logs)
     else:
-        end = datetime.strptime(day, "%Y-%m-%d").replace(hour=21, minute=0, tzinfo=VN)
+        end = datetime.strptime(day, "%Y-%m-%d").replace(hour=NIGHT_START_HOUR, minute=0, tzinfo=VN)
         ids = list(check_run.list_newsbot_runs(end - timedelta(days=1), end))
         runs = len(ids)
         for rid in ids:

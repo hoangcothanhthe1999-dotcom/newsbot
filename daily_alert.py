@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import quality_metrics
+from schedule_hours import NIGHT_START_HOUR
 
 MAX_CHARS = 900
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -34,7 +35,7 @@ def report_day(now: datetime | None = None) -> str:
     if now is None:
         now = datetime.now(timezone.utc)
     local_now = now.replace(tzinfo=VN_TZ) if now.tzinfo is None else now.astimezone(VN_TZ)
-    if (local_now.hour, local_now.minute) < (21, 0):
+    if (local_now.hour, local_now.minute) < (NIGHT_START_HOUR, 0):
         local_now -= timedelta(days=1)
     return local_now.date().isoformat()
 

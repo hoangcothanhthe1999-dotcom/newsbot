@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--state", required=True)
     ap.add_argument("--date", default=datetime.now(VN).strftime("%d/%m/%Y"))
     a = ap.parse_args()
-    end = datetime.strptime(a.date, "%d/%m/%Y").replace(hour=21, minute=0, tzinfo=VN).timestamp()
+    end = datetime.strptime(a.date, "%d/%m/%Y").replace(hour=bot.NIGHT_START_HOUR, minute=0, tzinfo=VN).timestamp()
     with open(a.state, encoding="utf-8") as f:
         print("\n".join(lines(json.load(f), end)))
 

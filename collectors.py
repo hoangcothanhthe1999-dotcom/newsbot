@@ -7,6 +7,8 @@ import re
 from datetime import datetime
 from html.parser import HTMLParser
 
+from schedule_hours import NIGHT_END_HOUR, NIGHT_START_HOUR
+
 
 class _MetaAndJsonLdParser(HTMLParser):
     """Extract meta descriptions and JSON-LD script bodies from HTML safely."""
@@ -133,6 +135,6 @@ def is_night_timestamp(ts: float | None, tz) -> bool:
         return False
     try:
         h = datetime.fromtimestamp(float(ts), tz).hour
-        return h >= 21 or h < 6
+        return h >= NIGHT_START_HOUR or h < NIGHT_END_HOUR
     except (TypeError, ValueError, OSError, OverflowError):
         return False
