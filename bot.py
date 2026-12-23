@@ -7238,6 +7238,9 @@ def store_item(it, cid=None, tags=None):
             "source": it["source"], "ts": it["ts"],
             "published_at": it.get("published_at"), "published_raw": it.get("published_raw"),
             "time_basis": it.get("time_basis"),
+            # Mốc bot THẤY tin lần đầu (khác giờ nguồn đăng): để soát hằng ngày đo độ trễ nguồn → bot mà không phải grep log
+            "discovered_at": it.get("discovered_at") or old.get("discovered_at"),
+            "first_discovered_at": it.get("first_discovered_at") or old.get("first_discovered_at"),
             "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""),
