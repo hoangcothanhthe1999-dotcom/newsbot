@@ -9384,13 +9384,16 @@ def _gate_ai(prompt):
     for model, level in _final_gate_tiers():
         waits = list(GATE_BUSY_WAITS)
         for key in _active_gemini_keys():
+            if STOP.is_set():   # 23/12: phiên đang dừng thì không mở lượt gọi mới, tin được giữ cho phiên sau
+                return None
             _tls.gemini_key_fp = _gemini_key_fp(key)
             if _gemini_model_is_cooled(_tls.gemini_key_fp, model):
                 continue
             t0 = time.time()
             text, outcome = _gate_tier_call(prompt, model, level, key)
             while outcome == "busy" and waits and time.time() - t0 < GATE_BUSY_FAST_SEC:
-                time.sleep(waits.pop(0))
+                if STOP.wait(waits.pop(0)):
+                    return None
                 t0 = time.time()
                 text, outcome = _gate_tier_call(prompt, model, level, key)
             if text:
@@ -9479,8 +9482,10 @@ def _final_gate_verdicts(cid, entries, now):
     for start in range(0, len(todo), final_gate.BATCH):
         chunk = todo[start:start + final_gate.BATCH]
         blocks = [gate_block(n, it, text, refs) for n, (it, _id, text, _olds, refs, _sig) in enumerate(chunk, 1)]
-        _count_ai_stage("_final_gate_verdicts")
-        answer = ai_track("gemini", _gate_ai, final_gate.build_prompt("\n\n".join(blocks)))
+        answer = None       # đang dừng: bỏ qua, không tính là AI hỏng
+        if not STOP.is_set():
+            _count_ai_stage("_final_gate_verdicts")
+            answer = ai_track("gemini", _gate_ai, final_gate.build_prompt("\n\n".join(blocks)))
         rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
         for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
             row = rows.get(k)
@@ -10798,6 +10803,10 @@ def worker():
         WAKE.wait(CHECK_INTERVAL)
 
 
+# 23/12: một lượt gọi AI treo tới 120s; 150s không đủ nên phiên 14:37 bỏ qua ghi số cuối phiên.
+STOP_WORKER_TIMEOUT_SEC = 300
+
+
 def stop_worker(thread, timeout=120):
     """Bound shutdown wait; caller must skip final writes if a worker remains alive."""
     STOP.set()
@@ -10972,7 +10981,7 @@ def main():
     except KeyboardInterrupt:
         log.info("Đã dừng bằng Ctrl+C")
     finally:
-        worker_stopped = stop_worker(th, timeout=150)
+        worker_stopped = stop_worker(th, timeout=STOP_WORKER_TIMEOUT_SEC)
         prewarm_thread.join(timeout=30)
         if not worker_stopped or prewarm_thread.is_alive():
             log.critical("Worker/prewarm chưa dừng sau timeout; bỏ qua ghi state cuối để tránh race.")
