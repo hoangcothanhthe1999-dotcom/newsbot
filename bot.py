@@ -149,6 +149,7 @@ import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/
 import event_match  # tìm tin đã gửi gần giống tin mới
 import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
+import source_lag  # đo độ trễ listing nguồn chính thức và ứng viên của cửa cuối (chỉ log)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -9508,6 +9509,10 @@ def _final_gate_verdicts(cid, entries, now):
             out[item_id] = (verdict, why)
             log.info("CỬA CUỐI | %s | %s | %s | %s", verdict, why, _sk(_gate_title_vi(it))[:100],
                      _sk(str((row or {}).get("why") or ""))[:80])
+            try:   # chỉ đo: các tin đã gửi được đưa vào làm ứng viên cùng sự kiện
+                log.info("%s", _sk(source_lag.candidate_line(item_id, [_gate_title_vi(o) for o in olds])))
+            except Exception:
+                log.exception("Ghi GATE_CAND lỗi; bỏ qua.")
             if row is None:
                 continue
             old = olds[row["ref"]] if row["ref"] is not None else None
@@ -10184,6 +10189,11 @@ def run_cycle():
         for c in active.values()
     )
     log.info("Đã tải %d nguồn trong %.1fs", len(set(urls)), time.time() - t0)
+    try:   # chỉ đo: độ trễ listing của AKP / World Bank (source_lag.py); lỗi không được chặn vòng quét
+        for line in source_lag.summarize(fetched, now):
+            log.info(line)
+    except Exception:
+        log.exception("Ghi LAG_NGUỒN lỗi; bỏ qua.")
 
     plan = {}  # cid -> list of (item, tags)
     approved_ids = set()
