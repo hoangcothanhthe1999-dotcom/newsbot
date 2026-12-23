@@ -42,6 +42,10 @@ def lines(state, end, suspects=3):
         codes = {r[2]: r for r in reversed(earlier)}
         cands = bot._final_dedupe_candidates([text], [r[2] for r in earlier])[0][:suspects]
         row = f"W{w} {datetime.fromtimestamp(t, VN):%H:%M} [{x.get('source', '?')}] {text[:230]}"
+        seen, pub = x.get("discovered_at"), x.get("published_at")
+        if isinstance(seen, (int, float)):          # mốc bot thấy tin lần đầu (từ 23/12); tin cũ hơn không có
+            lag = f"; nguồn đăng {datetime.fromtimestamp(pub, VN):%d/%m %H:%M}" if isinstance(pub, (int, float)) else ""
+            row += f"\n    thấy {datetime.fromtimestamp(seen, VN):%d/%m %H:%M}{lag}; gửi sau thấy {int((t - seen) // 60)} phút"
         for c in cands:
             ref = codes.get(c)
             if ref:
