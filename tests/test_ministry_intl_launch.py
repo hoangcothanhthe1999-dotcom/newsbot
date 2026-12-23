@@ -21,6 +21,15 @@ def test_launch_kept(title):
     "Ministry and UNICEF celebrate anniversary, launch campaign",
     "MISTI reviews progress data for STI Roadmap 2030",
     "UNDP launches report on Cambodia",
+    "Ministry of Commerce launches digital trade project",
+    "MISTI, UNDP launch innovation workshop",
+    "Cambodia policy update",
 ])
 def test_routine_not_forced(title):
     assert not is_ministry_intl_launch({"title": title})
+
+
+def test_unrelated_item_stays_blocked_by_earlier_rules():
+    it = {"id": "y", "title": "Ministry of Commerce, UNDP launch project", "desc": "", "domain": "msn.com",
+          "link": "https://www.msn.com/vi-vn/1"}
+    assert bot.pre_decide(CAMBO_TAG, it) is False
