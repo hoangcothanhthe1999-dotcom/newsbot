@@ -1928,6 +1928,9 @@ def fetch_source(home, name="", allow_fallback=True):
             latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
+            # Đo độ trễ API World Bank: ngày bài mới nhất API trả về (UTC), để so với ngày thông cáo thật
+            log.info("WB_API|items=%d|latest_utc=%s", len(items),
+                     time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(latest_pub)) if latest_pub else "none")
         except Exception as e:
             mark_fail(key, e)
             stat_src(key, err=e)
