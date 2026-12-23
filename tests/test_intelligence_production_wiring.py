@@ -109,7 +109,7 @@ def test_bot_osint_sukien_baocao_and_health_report(monkeypatch, tmp_path):
     monkeypatch.setattr(
         bot,
         "datetime",
-        type("_FakeDT", (), {"now": staticmethod(lambda tz=None: real_dt(2026, 12, 13, 17, 0, tzinfo=tz)), "fromtimestamp": real_dt.fromtimestamp}),
+        type("_FakeDT", (), {"now": staticmethod(lambda tz=None: real_dt(2026, 12, 13, 21, 0, tzinfo=tz)), "fromtimestamp": real_dt.fromtimestamp}),
     )
     bot.health_report()
     assert any("OSINT Platform:" in text for _cid, text in sent)

@@ -9533,6 +9533,8 @@ def send_news(to, cid, text, entries, **kwargs):
         for it in missing:
             trace("send", "blocked", "no_gate_permit", it, chat=str(cid))
         log.error("CHẶN GỬI: %d tin chưa qua cửa kiểm cuối.", len(missing))
+        # không có lần gửi Telegram nào: xóa cờ lỗi của lần gửi trước để người gọi không đọc nhầm
+        _tg_error_ctx.perm, _tg_error_ctx.timeout, _tg_error_ctx.rate_limited = None, False, False
         return None
     return send(to, text, **kwargs)
 
@@ -10439,10 +10441,10 @@ def note_session_end():
 
 
 def health_report():
-    """Cuối ngày (từ 16h giờ VN, mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
+    """Cuối ngày (từ 21h giờ VN, cùng khung với tổng hợp cuối ngày; mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
     now = datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (16 <= now.hour < 20) or STATE.get("hr_day") == tag:
+    if not (21 <= now.hour < 24) or STATE.get("hr_day") == tag:
         return
     target = _owner_target()
     if not target:

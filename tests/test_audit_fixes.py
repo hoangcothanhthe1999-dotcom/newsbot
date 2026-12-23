@@ -181,7 +181,7 @@ def test_health_report_includes_failed_proxy_sources(bot, monkeypatch):
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -202,7 +202,7 @@ def test_health_report_counts_src_and_proxy_failures_separately(bot, monkeypatch
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -226,7 +226,7 @@ def test_health_report_prefers_registered_name_for_proxy_source(bot, monkeypatch
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -245,7 +245,7 @@ def test_health_report_uses_proxy_fallback_label_for_empty_proxy_key(bot, monkey
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -278,7 +278,7 @@ def test_health_report_includes_failed_telegram_channels(bot, monkeypatch):
     class FixedDateTime(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)

@@ -1,7 +1,7 @@
 """Chuẩn bị bản rút gọn cho lần soát tin rác và tin trùng hằng ngày, để AI đọc ít hơn.
 
 Dùng: python scripts/soat_prep.py --state <state.json> [--date 18/12/2026]
-In mỗi tin đã gửi trong khung 16:10 hôm trước – 16:10 ngày --date (mặc định hôm nay, giờ VN) trên một dòng:
+In mỗi tin đã gửi trong khung 21:00 hôm trước – 21:00 ngày --date (mặc định hôm nay, giờ VN) trên một dòng:
 mã W, giờ, nguồn, tiêu đề tiếng Việt, tóm tắt ngắn, các tin gửi trước nghi trùng (mã W/P), nút Boss đã bấm.
 "Nghi" chỉ là gợi ý theo từ chung; kết luận trùng vẫn do người soát đọc và quyết.
 """
@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--state", required=True)
     ap.add_argument("--date", default=datetime.now(VN).strftime("%d/%m/%Y"))
     a = ap.parse_args()
-    end = datetime.strptime(a.date, "%d/%m/%Y").replace(hour=16, minute=10, tzinfo=VN).timestamp()
+    end = datetime.strptime(a.date, "%d/%m/%Y").replace(hour=21, minute=0, tzinfo=VN).timestamp()
     with open(a.state, encoding="utf-8") as f:
         print("\n".join(lines(json.load(f), end)))
 

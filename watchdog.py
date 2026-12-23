@@ -1,7 +1,6 @@
 """Canh gác: báo Telegram cho chủ bot khi bot im quá 4 giờ trong giờ chạy.
 
-Giờ chạy (giờ VN): phiên đêm 20:00-06:00 nối liền phiên ngày 06:00-16:15 (newsbot.yml đặt NIGHT_START_VN=20:00,
-END_TIME_VN=16:15; bot.py chỉ thoát ngay trong 16:15-20:00). Giờ nghỉ 16:15-20:00 không báo.
+Giờ chạy: bot chạy 24/24 (từ 23/12; ban đêm 21:00-06:00 chỉ quét và gom tin), nên không có giờ nghỉ.
 Chạy bởi .github/workflows/watchdog.yml (mỗi giờ). Không chạm vào bot.py, không đọc/ghi state.
 Chỉ báo MỘT lần cho mỗi đợt im: dựa vào lần chạy watchdog THÀNH CÔNG gần nhất (prev_run), không dựa vào cửa sổ giờ cố định
 (cron GitHub có thể trễ/bỏ lượt). Token/ID không bao giờ in ra log.
@@ -37,8 +36,9 @@ def decide(now: datetime, last_activity: datetime | None, prev_run: datetime | N
     """
     n = now.astimezone(VN)
     if last_activity is None:
-        when = "chưa có phiên nào được ghi nhận"
-        return f"⚠️ Bot im trong giờ chạy ({when}). Kiểm tra máy canh/Actions."
+        if prev_run is not None:
+            return None   # lần chạy thành công trước cũng không thấy phiên nào: đã báo rồi, không báo lặp mỗi giờ
+        return "⚠️ Bot im trong giờ chạy (chưa có phiên nào được ghi nhận). Kiểm tra máy canh/Actions."
     ref = last_activity.astimezone(VN)
     gap = n - ref
     if prev_run is not None and prev_run - ref >= SILENT_AFTER:

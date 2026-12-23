@@ -123,6 +123,7 @@ def test_permanent_errors_in_deliver_deferred_and_send_batch_groups(bot_mod, mon
     assert "m-1" in cs["pending"]
 
     item_b = _make_item("b-1", "Batch Cambodia news", now - 30)
+    bot_mod._grant_send_permits("111", [(item_b, {"campuchia"})], bot_mod.time.time())
     cs["translation_pending"]["b-1"] = {"item": dict(item_b), "tags": ["campuchia"], "queued_at": now - 30}
     for _ in range(bot_mod.SEND_MAX_FAILS + 1):
         bot_mod.send_batch_groups(

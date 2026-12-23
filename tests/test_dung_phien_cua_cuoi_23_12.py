@@ -41,3 +41,11 @@ def test_stop_during_call_prevents_retries(gate, monkeypatch, outcome):
 
 def test_shutdown_wait_covers_a_hung_gate_call():
     assert bot.STOP_WORKER_TIMEOUT_SEC >= bot.FINAL_GATE_TIMEOUT_SEC + 120
+
+
+def test_blocked_send_news_clears_stale_telegram_error_flags(monkeypatch):
+    import bot
+    bot._tg_error_ctx.perm, bot._tg_error_ctx.timeout, bot._tg_error_ctx.rate_limited = True, True, True
+    assert bot.send_news("1", "c", "x", [({"id": "no-permit"}, [])]) is None
+    assert not bot._is_last_tg_permanent_error()
+    assert not bot._is_last_tg_timeout() and not bot._is_last_tg_rate_limited()

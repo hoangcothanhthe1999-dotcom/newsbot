@@ -406,7 +406,7 @@ def test_health_report_explains_legacy_and_inventory_counts(bot, monkeypatch):
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+            return cls(2026, 12, 1, 21, 0, tzinfo=tz)
 
     sent = []
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
@@ -432,7 +432,7 @@ def test_health_report_retries_after_telegram_send_failure(bot, monkeypatch):
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     monkeypatch.setattr(bot, "datetime", FixedDateTime)
     monkeypatch.setattr(bot, "_owner_target", lambda: "111")
@@ -469,7 +469,7 @@ def test_health_report_shows_safe_error_and_last_poll_time(bot, monkeypatch):
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 11, 29, 17, 0, tzinfo=tz)
+            return cls(2026, 11, 29, 21, 0, tzinfo=tz)
 
     import datetime as _dt
     import time as _time
@@ -731,7 +731,7 @@ def test_health_report_exposes_proxy_children_without_endpoint_reports(bot, monk
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+            return cls(2026, 12, 1, 21, 0, tzinfo=tz)
 
     sent = []
     bot.ALL_FEEDS = ["px:docho"]
@@ -830,7 +830,7 @@ def test_health_report_counts_stale_sources_and_shows_last_poll(bot, monkeypatch
     class FixedDateTime(bot.datetime):
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 12, 1, 17, 0, tzinfo=tz)
+            return cls(2026, 12, 1, 21, 0, tzinfo=tz)
 
     key = "src:https://stale.example/"
     last_attempt = bot.time.time() - bot.SOURCE_HEALTH_STALE_SECONDS - 60
