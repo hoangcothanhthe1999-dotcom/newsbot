@@ -9329,7 +9329,7 @@ FINAL_GATE_CACHE_SEC = 24 * 3600
 # 23/12: phép đo AI thật cho thấy chấm nhanh không suy nghĩ chỉ đúng khoảng 2/3 số ca; còn gemini-flash-latest hỏng 61/68 lần
 # vì bot tự cắt ở 35 giây. Cửa cuối ít lượt gọi (6 tin một lượt) nên có lối gọi riêng: chờ đủ lâu, cho model suy nghĩ.
 # Mỗi bậc là "model" hoặc "model:mức suy nghĩ", thử từ trái sang phải; hết bậc mà không ai trả lời thì tin được giữ lại.
-FINAL_GATE_TIERS_DEFAULT = "gemini-3.5-flash-lite:high,gemini-flash-latest"   # bậc đầu là model đã đo đạt; bậc sau chỉ khi hết lượt
+FINAL_GATE_TIERS_DEFAULT = "gemini-3.5-flash-lite:high,gemini-flash-latest,gemini-3.1-flash-lite"   # bậc đầu là model đã đo đạt; bậc sau chỉ khi hết lượt hoặc quá tải (23/12: 17/58 lần 503, 2 ReadTimeout); bậc 3 CHƯA đo bằng eval_final_gate
 FINAL_GATE_TIMEOUT_SEC = 120.0
 
 
