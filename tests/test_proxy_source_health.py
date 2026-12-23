@@ -61,6 +61,8 @@ def test_proxy_skips_page_images(bot, monkeypatch):
     payload = [
         {"source": "MISTI", "title": "Image 11: Minister Background",
          "link": "https://www.misti.gov.kh/assets/img/frame-background.svg"},
+        {"source": "MISTI", "title": "Image 3: Minister Portrait",
+         "link": "https://www.misti.gov.kh/assets/img/portrait.jpg"},
         {"source": "MISTI", "title": "MISTI launches national research agenda",
          "link": "https://www.misti.gov.kh/pressroom/news-and-events/abc123"},
     ]
