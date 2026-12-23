@@ -408,7 +408,7 @@ jobs:
   # rồi mới nối (không lặp dồn dập). Lịch cron và bộ hẹn ngoài vẫn là dự phòng.
   chain:
     needs: run
-    if: ${{ !cancelled() && vars.NEWSBOT_CHAIN != '0' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && format('{0}', vars.NEWSBOT_CHAIN) != '0' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
