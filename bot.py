@@ -9375,7 +9375,7 @@ def _gate_tier_call(prompt, model, level, key):
     return None, "busy" if r.status_code >= 500 else "stop"
 
 
-GATE_BUSY_WAITS = (5.0, 15.0)      # Google báo quá tải (5xx) thường chỉ sau 1-2 giây: chờ ngắn rồi hỏi lại, rẻ hơn bỏ cuộc
+GATE_BUSY_WAITS = (5.0, 15.0, 30.0, 60.0)      # Google báo quá tải (5xx) sau 1-2 giây: chờ rồi hỏi lại, rẻ hơn bỏ cuộc. 23/12: đợt 503 kéo dài vài phút làm 4 tin bị giữ, nên thêm 30s và 60s (tổng 110s, STOP.wait ngắt được)
 GATE_BUSY_FAST_SEC = 10.0          # quá tải mà đã chờ lâu thì xuống bậc kế, không chờ thêm
 
 
