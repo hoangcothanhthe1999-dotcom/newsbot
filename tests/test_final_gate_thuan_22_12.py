@@ -59,3 +59,22 @@ def test_same_leader_same_day_is_always_a_candidate():
 ])
 def test_same_number_in_another_script_or_rounding_is_not_new(fact, ref, new):
     assert fg.fact_is_new(fact, "số liệu", fact, ref) is new
+
+
+MEETING = "XEM VIDEO: Ông Chea Thirith trình bày kết quả cuộc gặp giữa Samdech Techo Hun Sen và ông Vương Hữu Ninh"
+
+
+@pytest.mark.parametrize("fact,text,new", [
+    # Boss 23/12: giữ tin nêu cam kết cụ thể sau cuộc gặp đã báo
+    ("phía Trung Quốc cam kết thúc đẩy thực hiện nhanh chóng",
+     "Campuchia đề nghị đẩy nhanh các dự án đã cam kết, phía Trung Quốc cam kết thúc đẩy thực hiện nhanh chóng sau cuộc gặp với Samdech Techo", True),
+    ("kết quả cuộc gặp giữa Samdech Techo Hun Sen và ông Vương Hữu Ninh",
+     "Fresh News: kết quả cuộc gặp giữa Samdech Techo Hun Sen và ông Vương Hữu Ninh", False),
+])
+def test_concrete_commitment_after_a_reported_meeting_is_an_update(fact, text, new):
+    assert fg.fact_is_new(fact, "quyết định", text, MEETING) is new
+
+
+def test_prompt_counts_concrete_commitments_but_not_friendship_talk():
+    prompt = fg.build_prompt("TIN 1")
+    assert "Cam kết hay thỏa thuận cụ thể giữa hai bên" in prompt and "tình hữu nghị, ủng hộ chung chung thì không" in prompt
