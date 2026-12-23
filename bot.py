@@ -8264,8 +8264,12 @@ def filter_new(cs, c, entries, now):
         trace("ai_review", "dropped", "ai_review_queue_full_evicted", evicted_item, chat=str(cs.get("_id", "")))
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
-    out, dups = ai_dedupe(out, recent_titles(cs) + queued_titles,
-                          history=_dedupe_history_titles(cs))
+    if _final_gate_owns_dedupe():
+        dups = []
+        _DEDUPE_UNAVAILABLE_IDS.clear()
+    else:
+        out, dups = ai_dedupe(out, recent_titles(cs) + queued_titles,
+                              history=_dedupe_history_titles(cs))
     if _DEDUPE_UNAVAILABLE_IDS:
         with state_lock:
             review_queue = cs.setdefault("ai_review", {})
@@ -9426,6 +9430,12 @@ def _final_gate_on():
     return os.environ.get("FINAL_GATE", "0").strip() == "1"
 
 
+def _final_gate_owns_dedupe():
+    """Cửa cuối đang chạy thì chỉ nó quyết trùng sự kiện. Lọc sớm ai_dedupe chỉ có tiêu đề + mô tả ngắn, từng loại nhầm
+    tin biên giới AKP 22/12 vì "trùng" với thông cáo hôm trước (việc khác)."""
+    return _final_gate_on() and ai_available()
+
+
 def _gate_title_vi(it):
     return str(it.get("title_vi") or (_summary_cache.get(it.get("id"), {}) or {}).get("title_vi") or it.get("title") or "")
 
@@ -9694,6 +9704,10 @@ def _ai_dedupe_morning_batch(cid, cs, entries, now):
     """Soát trùng sự kiện (khác báo, khác ngôn ngữ) một lần trên cả loạt tin đêm trước khi phát.
     Chỉ bỏ tin AI xác nhận trùng; AI hỏng hoặc lỗi thì trả None (giữ loạt để thử lại ở vòng sau) trong tối đa MORNING_DEDUPE_RETRY_SEC,
     quá hạn thì phát nguyên loạt."""
+    if _final_gate_owns_dedupe():      # cửa cuối soát cả loạt này ngay trước khi phát, trước trần bản tin sáng
+        with state_lock:
+            cs.pop("morning_dedupe_wait", None)
+        return entries
     history = _dedupe_history_titles(cs)
     if not entries or len(entries) + len(history) < 2:
         return entries
