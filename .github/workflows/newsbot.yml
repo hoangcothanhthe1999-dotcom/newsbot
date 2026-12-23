@@ -39,7 +39,7 @@ jobs:
         id: start
         run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
@@ -71,7 +71,7 @@ jobs:
 
       - name: Checkout kho state riêng tư
         id: private_state_checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
           ref: main
@@ -437,13 +437,13 @@ jobs:
           exit 1
 
       # Chỉ tới đây khi GitHub từ chối cả 10 lần: báo chủ bot.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: failure()
         with:
           ref: main
           persist-credentials: false
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: failure()
         with:
           repository: hoangcothanhthe1999-dotcom/newsbot-ops
