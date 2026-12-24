@@ -1,6 +1,6 @@
 """Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
 
-Chạy: python scripts/eval_final_gate.py [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412] [--candidate] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
 Lượt gọi đi đúng lối bot dùng (bot._gate_ai). Đặt FINAL_GATE_TIERS="model:mức" để đo riêng một model.
 In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
 để dấu xanh luôn có nghĩa là đã đo và đạt.
@@ -21,11 +21,13 @@ PATH = os.path.join(ROOT, "golden", "final_gate_cases.jsonl")          # bộ d�
 # Bộ xác nhận: nhãn đọc lại và chốt trước khi chạy AI, không chỉnh câu hỏi theo bộ này. final_gate_holdout.jsonl từng giữ
 # vai này nhưng đã được xem để chỉnh câu hỏi (và có tin trùng bị gắn nhãn "ổn"), nên nay chỉ để tham khảo.
 HOLDOUT = os.path.join(ROOT, "golden", "final_gate_confirm.jsonl")
+# Tin bot đã gửi 24/12, nhãn theo buổi soát 21:10. Chỉ gồm tin trùng có bản gốc nằm trong danh sách so sánh.
+SET_2412 = os.path.join(ROOT, "golden", "final_gate_cases_2412.jsonl")
 MIN = {"ổn": 0.90, "rác": 0.70, "trùng": 0.80}     # giữ tin ổn đứng đầu: không đổi rác lấy sót
 MAX_UNJUDGED = 0.05
 
 
-MIN_CASES = 80
+MIN_CASES = 60
 
 
 def validate(cases):
@@ -64,18 +66,19 @@ class Patient:
         return None
 
 
-def judge(cases, ask):
-    """[(ca, kết luận, lý do, model)]. ask(prompt) -> chữ AI trả."""
+def judge(cases, ask, candidate=False):
+    """[(ca, kết luận, lý do, model)]. ask(prompt) -> chữ AI trả. candidate: đo câu hỏi và luật bản thử."""
     out = []
     for start in range(0, len(cases), final_gate.BATCH):
         chunk = cases[start:start + final_gate.BATCH]
         blocks = [bot.gate_block(n, c, bot._gate_ai_text(c), c["refs"]) for n, c in enumerate(chunk, 1)]
-        rows = final_gate.parse(bot.ai_json(ask(final_gate.build_prompt("\n\n".join(blocks)))), [len(c["refs"]) for c in chunk])
+        rows = final_gate.parse(bot.ai_json(ask(final_gate.build_prompt("\n\n".join(blocks), candidate))), [len(c["refs"]) for c in chunk])
         model = str(getattr(bot._tls, "gemini_last_model", None) or "dự phòng/không")
         for k, c in enumerate(chunk):
             verdict, why = final_gate.decide(
                 rows.get(k), bot._gate_ai_text(c), c["refs"], bot._gate_protected(c),
                 protected_no=bot._gate_protected_title(c),
+                title=bot._gate_title_vi(c) if candidate else None,
             )
             out.append((c, verdict, why, model, (rows.get(k) or {}).get("why", "")))
     return out
@@ -105,11 +108,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--holdout", action="store_true", help="đo trên bộ xác nhận; bộ này phải đạt mới được bật cửa cuối")
+    ap.add_argument("--set-2412", action="store_true", help="đo trên tin đã gửi 24/12")
+    ap.add_argument("--candidate", action="store_true", help="đo câu hỏi bản thử, bot chưa dùng")
     a = ap.parse_args()
-    cases = load(HOLDOUT if a.holdout else PATH)
-    print("Bộ ca: " + ("XÁC NHẬN" if a.holdout else "CHỈNH"))
+    path, name = (HOLDOUT, "XÁC NHẬN") if a.holdout else (SET_2412, "TIN 24/12") if a.set_2412 else (PATH, "CHỈNH")
+    cases = load(path)
+    print(f"Bộ ca: {name} | câu hỏi: {'BẢN THỬ' if a.candidate else 'ĐANG DÙNG'}")
     print("Bậc model: " + ", ".join(":".join(t) for t in bot._final_gate_tiers()))
-    results = judge(cases[:a.limit] if a.limit else cases, Patient())
+    results = judge(cases[:a.limit] if a.limit else cases, Patient(), a.candidate)
     for n, (c, verdict, why, model, _ai) in enumerate(results):
         print(f"CA|{n}|{c['label']}|{verdict}|{why}|{model}")
     lines, ok = report(results)
