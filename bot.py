@@ -9557,11 +9557,13 @@ def _final_gate_verdicts(cid, entries, now):
             out[item_id] = (verdict, why)
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
             ev_detail = ""
-            if row is not None and row["ev"] != "new":
-                ev_detail = (
-                    f" | ev={row['ev']} of={_sk(str((old or {}).get('id') or ''))}"
-                    f" kind={_sk(row['kind'])} fact={_sk(row['fact'])[:80]}"
-                )
+            if row is not None:
+                parts = [f"rel={row['rel']}"]
+                if row["ev"] != "new":
+                    clean_kind = " ".join(re.sub(r"[\r\n|]+", " ", _sk(row["kind"])).split())
+                    clean_fact = " ".join(re.sub(r"[\r\n|]+", " ", _sk(row["fact"])).split())[:80]
+                    parts.append(f"ev={row['ev']} of={_sk(str((old or {}).get('id') or ''))} kind={clean_kind} fact={clean_fact}")
+                ev_detail = " | " + " ".join(parts)
             log.info("CỬA CUỐI | %s | %s | %s | %s%s", verdict, why, _sk(_gate_title_vi(it))[:100],
                      _sk(str((row or {}).get("why") or ""))[:80], ev_detail)
             try:   # chỉ đo: các tin đã gửi được đưa vào làm ứng viên cùng sự kiện
