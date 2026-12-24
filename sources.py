@@ -406,6 +406,21 @@ GLOSSARY = {
     "ทบ.": "Lục quân Thái Lan (RTA)",
     "กองทัพภาคที่ 2": "Quân khu 2 của Thái (phụ trách biên giới Campuchia)",
     "ฉก.": "lực lượng đặc nhiệm",
+    # 24/12: cấp bậc quân đội/công an và chức danh cảnh sát (bot từng dịch ឧត្តមសេនីយ៍ឯក thành 'Thiếu úy Đặc biệt').
+    "នាយឧត្តមសេនីយ៍": "Đại tướng",
+    "ឧត្តមសេនីយ៍ឯក": "Trung tướng",
+    "ឧត្តមសេនីយ៍ទោ": "Thiếu tướng",
+    "ឧត្តមសេនីយ៍ត្រី": "Chuẩn tướng",
+    "វរសេនីយ៍ឯក": "Đại tá",
+    "វរសេនីយ៍ទោ": "Trung tá",
+    "វរសេនីយ៍ត្រី": "Thiếu tá",
+    "អនុសេនីយ៍ឯក": "Đại úy",
+    "អនុសេនីយ៍ទោ": "Trung úy",
+    "អនុសេនីយ៍ត្រី": "Thiếu úy",
+    "អគ្គស្នងការនគរបាលជាតិ": "Tổng ủy viên Cảnh sát Quốc gia",
+    "អគ្គស្នងការរងនគរបាលជាតិ": "Phó Tổng ủy viên Cảnh sát Quốc gia",
+    "ស្នងការនគរបាលខេត្ត": "Giám đốc Công an tỉnh",
+    "ស្នងការរងនគរបាលខេត្ត": "Phó Giám đốc Công an tỉnh",
 }
 
 
