@@ -10914,7 +10914,7 @@ def setup_profile():
         tg("setMyDescription", description=(
             "Newsbot theo dõi Campuchia: chính trị và hoạt động lãnh đạo; ngoại giao; "
             "biên giới Campuchia–Thái Lan và Việt Nam–Campuchia; quốc phòng, an ninh; "
-            "kinh tế, tài chính, thương mại; lừa đảo trực tuyến và tội phạm xuyên quốc gia; "
+            "kinh tế, tài chính, thương mại; lừa đảo trực tuyến khi thành vấn đề quốc tế; "
             "vay vốn, viện trợ và quan hệ quốc tế.\n\n"
             "Telegram chỉ gửi tiêu đề và link gốc. Tin biên giới được gắn nhãn [Biên giới].\n\n"
             "/bat – bật bot\n/tat – tắt bot\n"

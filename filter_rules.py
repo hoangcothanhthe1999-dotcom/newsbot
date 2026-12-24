@@ -867,10 +867,18 @@ FALLBACK_ROUTINE_ADMIN_WORDS = (
 )
 
 
+NATIONAL_TOURISM_TERMS = (
+    "ministry of tourism", "tourism ministry", "national tourism", "international arrivals", "ក្រសួងទេសចរណ៍",
+)
+
+
 def has_fallback_routine_admin_word(text: str) -> bool:
     """Mốc hành chính thường kỳ theo ranh giới từ bên trái: "culture" không khớp "agriculture",
     "sports" không khớp "transports"/"passports"; vẫn nhận dạng số nhiều ("students", "workshops")."""
+    national_tourism = any(w in text for w in NATIONAL_TOURISM_TERMS)  # Boss 24/12: giữ số liệu, chính sách quốc gia
     for marker in FALLBACK_ROUTINE_ADMIN_WORDS:
+        if national_tourism and marker in ("tourism", "ទេសចរណ៍"):
+            continue
         if marker.isascii():
             if re.search(r"(?<![a-z0-9])" + re.escape(marker), text):
                 return True
