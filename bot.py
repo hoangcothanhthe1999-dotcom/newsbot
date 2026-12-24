@@ -2776,8 +2776,10 @@ _trace_lock = threading.Lock()
 LEDGER_BUF = []   # bản cắt gọn các quyết định đáng chú ý (không gồm too_old/keyword_mismatch) để in vào log, tối đa LEDGER_MAX dòng
 LEDGER_MAX = 150
 DEC_BUF = []   # MỌI quyết định (kể cả too_old/keyword_mismatch/trùng tiêu đề) để in vào log dạng DEC|..., cho C truy từng tin bằng trace_item.py
-DEC_MAX = 4000
-DEC_LOW_MAX = 3000   # quyết định ít giá trị (too_old/keyword_mismatch/trùng tiêu đề) chỉ được ghi tới mốc này; 1000 chỗ cuối dành cho quyết định quan trọng (ai_*, event_dedupe...)
+# 25/12: phiên 5,5 giờ có 9.500-12.400 quyết định (~315 byte/dòng); trần cũ 4000/3000 cắt mọi phiên, mất tới 1.151 quyết định quan trọng/phiên.
+# Mức mới tốn tối đa ~6 MB log mỗi phiên.
+DEC_MAX = 18000
+DEC_LOW_MAX = 12000  # quyết định ít giá trị (too_old/keyword_mismatch/trùng tiêu đề) chỉ được ghi tới mốc này; 6000 chỗ cuối dành cho quyết định quan trọng (ai_*, event_dedupe...)
 DEC_LOW_REASONS = {"too_old", "keyword_mismatch", "title_dedupe"}
 DEC_DROPPED = {"n": 0, "low": 0}   # số quyết định bị bỏ vì buffer đầy (trước đây im lặng)
 LEDGER_SKIP = {"too_old", "keyword_mismatch", "duplicate_title"}

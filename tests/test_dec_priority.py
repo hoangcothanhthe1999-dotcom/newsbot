@@ -45,3 +45,14 @@ def test_no_cut_no_flag(bot):
     bot.trace("age", "dropped", "too_old", {"title": "x", "link": "https://a.example/1", "source": "A"})
     assert bot.DEC_DROPPED["n"] == 0
     assert "dec_cut" not in bot.run_flags({"dec_cut": False})
+
+
+def test_real_session_volume_is_logged_in_full(bot):
+    """24/12: phiên thật có tới 9.974 quyết định ít giá trị và 2.151 quyết định quan trọng; trần cũ 4.000 dòng làm mất cả hai."""
+    for i in range(9974):
+        bot.trace("age", "dropped", "too_old", {"title": f"cũ {i}", "link": f"https://a.example/{i}", "source": "A"})
+    for i in range(2151):
+        bot.trace("ai_relevance", "dropped", "ai_offtopic", {"title": f"tin {i}", "link": f"https://k.example/{i}", "source": "K"})
+    assert sum("|ai_offtopic|" in d for d in bot.DEC_BUF) == 2151
+    assert len(bot.DEC_BUF) == 9974 + 2151
+    assert bot.DEC_DROPPED == {"n": 0, "low": 0}
