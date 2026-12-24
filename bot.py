@@ -1167,6 +1167,16 @@ def page_title(html_text):
     return strip_html(m.group(1))[:80] if m else ""
 
 
+# Trang chờ / trang chặn trả HTTP 200: nội dung không phải trang thật nên kết luận "không có RSS" chỉ là tạm.
+_BLOCK_PAGE_TITLES = ("one moment, please", "just a moment", "attention required", "access denied", "request rejected",
+                      "rejected request", "account suspended")
+BLOCK_PAGE_RETRY_TTL = 2 * 3600   # mỗi lần dò lại tốn tới 13 lượt tải, nên thưa hơn ROBOTS_RETRY_TTL
+
+
+def is_block_page_title(name):
+    return str(name or "").strip().casefold().startswith(_BLOCK_PAGE_TITLES)
+
+
 _NO_RSS_REDIRECT_URLS = {s["url"] for s in OFFICIAL_SITES if s.get("no_rss_redirect")}
 
 
@@ -1177,6 +1187,9 @@ def resolve_source(url, force=False):
         r = STATE["resolved"].get(_sk(url))
     # Lỗi dò nguồn (vd robots.txt HTTP 415/mạng) chỉ giữ ngắn hạn để thử lại, không khóa 7 ngày như kết quả hợp lệ.
     resolve_ttl = ROBOTS_RETRY_TTL if (r and r.get("error")) else 7 * 86400
+    # 24/12: AKP trả "One moment, please..." đúng lúc dò lại, RSS vẫn sống mà bị khóa ở kiểu "page" (tin không giờ đăng) tới 7 ngày.
+    if r and r.get("type") == "page" and not r.get("error") and is_block_page_title(r.get("name")):
+        resolve_ttl = BLOCK_PAGE_RETRY_TTL
     if r and not force and time.time() - r.get("at", 0) < resolve_ttl and not (
         url in _NO_RSS_REDIRECT_URLS and r.get("type") == "rss"
     ):

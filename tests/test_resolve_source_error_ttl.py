@@ -74,3 +74,52 @@ def test_resolve_source_error_stays_cached_within_retry_ttl(bot, monkeypatch):
     second = bot.resolve_source(url)
     assert second["error"] == first["error"]
     assert len(calls) == 1
+
+
+def _akp_site(bot, monkeypatch, home_title, rss_status):
+    """Trang chủ trả 200; rss.xml trả rss_status[0] (415 lúc bị chặn, 200 khi đã hồi phục)."""
+    home = f"<html><head><title>{home_title}</title></head><body></body></html>".encode()
+    rss = b'<rss version="2.0"><channel><title>AKP</title><item><title>T</title><link>https://akp.gov.kh/post/detail/1</link></item></channel></rss>'
+    calls = []
+
+    def get(u, **_kw):
+        calls.append(u)
+        if u == "https://akp.gov.kh/":
+            return SimpleNamespace(status_code=200, content=home, text=home.decode(), url=u)
+        status = rss_status[0] if u.endswith("/rss.xml") else 404
+        body = rss if status == 200 else b""
+        return SimpleNamespace(status_code=status, content=body, text=body.decode(), url=u)
+
+    monkeypatch.setattr(bot, "domain_slot", lambda _u: nullcontext())
+    monkeypatch.setattr(bot, "robots_allows", lambda _u: True)
+    monkeypatch.setattr(bot, "robots_get", get)
+    return calls
+
+
+@pytest.mark.parametrize("title", ["One moment, please...", "Just a moment...", "Request Rejected"])
+def test_block_page_does_not_lock_out_rss_for_7_days(bot, monkeypatch, title):
+    """24/12 07:19: AKP trả trang chờ + rss.xml 415, bot ghi "page" và bỏ RSS 7 ngày dù RSS đã chạy lại."""
+    now, rss_status = [1_700_000_000.0], [415]
+    monkeypatch.setattr(bot.time, "time", lambda: now[0])
+    calls = _akp_site(bot, monkeypatch, title, rss_status)
+    assert bot.resolve_source("https://akp.gov.kh/")["type"] == "page"
+
+    rss_status[0], before = 200, len(calls)
+    now[0] += 60
+    assert bot.resolve_source("https://akp.gov.kh/")["type"] == "page"
+    assert len(calls) == before   # chưa tới hạn thì không dò lại
+
+    now[0] += bot.BLOCK_PAGE_RETRY_TTL if hasattr(bot, "BLOCK_PAGE_RETRY_TTL") else 6 * 3600
+    again = bot.resolve_source("https://akp.gov.kh/")
+    assert (again["type"], again["url"]) == ("rss", "https://akp.gov.kh/rss.xml")
+
+
+def test_real_home_page_without_rss_is_still_cached_7_days(bot, monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(bot.time, "time", lambda: now[0])
+    calls = _akp_site(bot, monkeypatch, "Agence Kampuchea Presse", [404])
+    bot.resolve_source("https://akp.gov.kh/")
+    before = len(calls)
+    now[0] += 6 * 86400
+    assert bot.resolve_source("https://akp.gov.kh/")["type"] == "page"
+    assert len(calls) == before
