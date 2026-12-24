@@ -1,4 +1,6 @@
 # NEWSBOT — Hiệu chỉnh quy tắc lọc sau trắc nghiệm Boss vòng 1–2
+
+> Đã thay (24/12/2026): lừa đảo trực tuyến chỉ giữ khi thành vấn đề quốc tế; truy quét, bắt giữ thường ngày bị loại.
 **Ngày:** 01/12/2026  
 **Trạng thái:** Đề xuất đã đưa vào nhánh riêng; chưa merge, chưa deploy.
 
