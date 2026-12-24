@@ -9499,8 +9499,9 @@ def _gate_leader_key(it, ts):
 
 
 def _gate_protected(it):
-    """Tin biên giới Campuchia–Thái: AI nói "không liên quan"/"không chắc" cũng không bị bỏ vì lý do liên quan."""
-    return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}"})
+    """Tin biên giới Campuchia–Thái: AI nói "không liên quan"/"không chắc" cũng không bị bỏ vì lý do liên quan.
+    Chỉ xét tiêu đề (gốc + Việt) để tránh mô tả nền nhắc thoáng 'xung đột biên giới' cứu nhầm tin rác (W13, 24/12)."""
+    return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}", "desc": ""})
 
 
 def gate_block(n, it, text, refs):
