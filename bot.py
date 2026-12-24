@@ -147,6 +147,7 @@ except Exception:
 import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
 import event_match  # tìm tin đã gửi gần giống tin mới
+import event_reminder  # nhắc trước một ngày sự kiện trong tin đã gửi
 import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
 import source_lag  # đo độ trễ listing nguồn chính thức và ứng viên của cửa cuối (chỉ log)
@@ -7254,6 +7255,39 @@ def store_item(it, cid=None, tags=None):
         for kept in ("ev", "fb", "fb_at", "mid"):      # nhãn gộp sự kiện, biểu tượng Boss đã thả, mã tin nhắn Telegram
             if old.get(kept):
                 STATE["items"][it["id"]][kept] = old[kept]
+        if cid is not None:
+            _record_upcoming_event(it, info, str(cid))
+
+
+def _record_upcoming_event(it, info, cid):
+    """Gọi khi đang giữ state_lock. Lỗi ở đây không được làm hỏng việc lưu tin đã gửi."""
+    try:
+        today = _vn_day(time.time())
+        cached = _summary_cache.get(it.get("id"), {}) or {}
+        day = (event_age.stored_date(cached.get("event_date") or it.get("event_date"))
+               or event_age.title_event_date(it.get("title"), today))
+        event_reminder.record(STATE, it["id"], info.get("title_vi") or it.get("title_vi") or it["title"],
+                              it.get("real_link") or it["link"], day, cid, today)
+    except Exception:
+        log.exception("Không ghi được lịch sự kiện cho tin %s", it.get("id"))
+
+
+def send_event_reminders(active, now):
+    """Mỗi sự kiện nhắc một lần, vào ngày hôm trước, trong khung giờ gửi tin."""
+    local = datetime.fromtimestamp(now, VN_TZ)
+    if not event_reminder.SEND_FROM_HOUR <= local.hour < event_reminder.SEND_UNTIL_HOUR:
+        return
+    for cid in active:
+        try:
+            with state_lock:
+                rows = event_reminder.due(STATE, str(cid), local.date())
+            if rows and send(cid, event_reminder.message(rows, local.date())):
+                with state_lock:
+                    for _, rec in rows:
+                        rec["done"].append(str(cid))
+                save_state()
+        except Exception:
+            log.exception("Nhắc lịch sự kiện lỗi cho chat %s", cid)
 
 
 def is_quiet_now():
@@ -10185,6 +10219,7 @@ def run_cycle():
                 log.exception("Đóng hàng đợi sáng lỗi cho chat %s; chat khác vẫn chạy tiếp.", cid)
     # Xả hàng đợi trước khi tải nguồn/AI để không bị trễ bởi một vòng quét dài.
     release_pending_queues(active, now)
+    send_event_reminders(active, now)
     try:
         ensure_expansions({kw for c in active.values() for kw in c["keywords"] + c["watch_topics"]})
     except Exception:
