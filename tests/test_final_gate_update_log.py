@@ -1,0 +1,61 @@
+"""Regression test: CỬA CUỐI log records ev/of/kind/fact for update/same decisions (24/12)."""
+import importlib
+import json
+import logging
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture()
+def bot(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:FAKE-TOKEN_abcDEF")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    sys.path.insert(0, ROOT)
+    sys.modules.pop("bot", None)
+    mod = importlib.import_module("bot")
+    monkeypatch.setattr(mod, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(mod, "save_state", lambda: None)
+    yield mod
+    sys.path.remove(ROOT)
+
+
+def test_final_gate_log_includes_ref_kind_and_fact_for_update(bot, monkeypatch, caplog):
+    now = 1_798_090_000.0
+    old_item = {
+        "id": "old11111",
+        "title": "NBC notice",
+        "title_vi": "Ngân hàng Quốc gia Campuchia thông báo điều chỉnh KHQR",
+        "summary": "Điều chỉnh tạm thời dịch vụ thanh toán di động.",
+        "to": {"123": now - 3600},
+    }
+    new_item = {
+        "id": "new22222",
+        "title": "NBC limit",
+        "title_vi": "Ngân hàng Quốc gia Campuchia giới hạn KHQR 500 USD trong 2 tuần",
+        "summary": "Giới hạn giao dịch KHQR tối đa 500 USD mỗi giao dịch trong 2 tuần.",
+        "ts": now,
+    }
+    monkeypatch.setitem(bot.STATE, "items", {"old11111": old_item})
+    monkeypatch.setitem(bot.STATE, "final_gate_seen", {})
+    monkeypatch.setattr(bot, "_gate_ai", lambda _prompt: json.dumps([
+        {
+            "i": 1,
+            "viec": "NBC giới hạn KHQR 500 USD",
+            "rel": "yes",
+            "why": "Biện pháp mới của NBC",
+            "ev": "update",
+            "of": "C1",
+            "fact": "giới hạn KHQR tối đa 500 USD",
+            "kind": "số liệu",
+        }
+    ]))
+    with caplog.at_level(logging.INFO, logger="newsbot"):
+        res = bot._final_gate_verdicts("123", [(new_item, set())], now)
+    assert res["new22222"] == ("keep", "update")
+    gate_lines = [r.message for r in caplog.records if "CỬA CUỐI |" in r.message]
+    assert len(gate_lines) == 1
+    assert "ev=update of=old11111 kind=số liệu fact=giới hạn KHQR tối đa 500 USD" in gate_lines[0]

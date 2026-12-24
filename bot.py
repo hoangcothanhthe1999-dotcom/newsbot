@@ -9555,15 +9555,21 @@ def _final_gate_verdicts(cid, entries, now):
             row = rows.get(k)
             verdict, why = final_gate.decide(row, text, refs, _gate_protected(it))
             out[item_id] = (verdict, why)
-            log.info("CỬA CUỐI | %s | %s | %s | %s", verdict, why, _sk(_gate_title_vi(it))[:100],
-                     _sk(str((row or {}).get("why") or ""))[:80])
+            old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
+            ev_detail = ""
+            if row is not None and row["ev"] != "new":
+                ev_detail = (
+                    f" | ev={row['ev']} of={_sk(str((old or {}).get('id') or ''))}"
+                    f" kind={_sk(row['kind'])} fact={_sk(row['fact'])[:80]}"
+                )
+            log.info("CỬA CUỐI | %s | %s | %s | %s%s", verdict, why, _sk(_gate_title_vi(it))[:100],
+                     _sk(str((row or {}).get("why") or ""))[:80], ev_detail)
             try:   # chỉ đo: các tin đã gửi được đưa vào làm ứng viên cùng sự kiện
                 log.info("%s", _sk(source_lag.candidate_line(item_id, [_gate_title_vi(o) for o in olds])))
             except Exception:
                 log.exception("Ghi GATE_CAND lỗi; bỏ qua.")
             if row is None:
                 continue
-            old = olds[row["ref"]] if row["ref"] is not None else None
             if verdict == final_gate.KEEP and row["ev"] == "update" and old is not None and old.get("to"):
                 sent_ts = (old.get("to") or {}).get(str(cid))
                 if isinstance(sent_ts, (int, float)) and 0 <= now - sent_ts < _event_thread_max_age_sec():
