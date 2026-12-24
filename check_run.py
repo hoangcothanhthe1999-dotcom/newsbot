@@ -68,9 +68,11 @@ def analyse(text, show_all=False):
             out.append("ℹ AI: " + "; ".join(f"{k} {v['ok']}/{v['calls']} lượt, {v['sec']}s" for k, v in s["ai"].items()))
         if s.get("ledger_cut"):
             out.append("🟡 Sổ LEDGER bị cắt ở giới hạn, có thể thiếu dòng")
+    # LEDGER (bot.trace): r = [mã tin, nguồn, khâu, TRẠNG THÁI, lý do, tiêu đề]. Lý do "sent" chỉ có ở tin gửi lẻ;
+    # hàng sáng là "sent_morning_queue", danh sách gom là "sent_overflow_list"..., nên phải xét trạng thái.
     seen = {}
     for r in ledger:
-        if len(r) >= 6 and r[4] == "sent":
+        if len(r) >= 6 and r[3] == "sent":     # mọi đường gửi (lẻ, hàng sáng, danh sách gom), không chỉ tin lẻ
             seen[r[0]] = seen.get(r[0], 0) + 1
     dup = [t for t, n in seen.items() if n > 1]
     if dup:
@@ -162,7 +164,7 @@ def summarize_day(day_runs):
             t[1] += v["ok"]
             t[2] += v["sec"]
         for r in ledger:
-            if len(r) >= 6 and r[4] == "sent":
+            if len(r) >= 6 and r[3] == "sent":
                 sent_titles.append(f"{r[1]} | {r[5]}")
             if len(r) >= 6 and r[4].endswith("_lowconf"):
                 lowconf[r[0]] = ("loại" if r[3] == "dropped" else "giữ", r[1], r[5])

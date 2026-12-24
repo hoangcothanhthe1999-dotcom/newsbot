@@ -20,6 +20,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import quality_metrics
+from schedule_hours import NIGHT_START_HOUR
+
 MAX_CHARS = 900
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -32,7 +35,7 @@ def report_day(now: datetime | None = None) -> str:
     if now is None:
         now = datetime.now(timezone.utc)
     local_now = now.replace(tzinfo=VN_TZ) if now.tzinfo is None else now.astimezone(VN_TZ)
-    if (local_now.hour, local_now.minute) < (21, 0):
+    if (local_now.hour, local_now.minute) < (NIGHT_START_HOUR, 0):
         local_now -= timedelta(days=1)
     return local_now.date().isoformat()
 
@@ -92,6 +95,17 @@ def send_telegram(token, chat_id, text, attempts=3):
             time.sleep(min(max(wait, 1), 60))
 
 
+def quality_report(day: str) -> str:
+    """Phép đo cũ/trùng trên tin đã gửi (quality_metrics.py). Không đọc được state thì báo rõ, không coi là bình thường."""
+    path = os.environ.get("NEWSBOT_STATE_PATH", "") or ".newsbot-state/runtime-state/state.json"
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        return "\n".join(quality_metrics.report_lines(quality_metrics.measure(state, *quality_metrics.window(day))))
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        return f"🔴 Không đo được chất lượng tin đã gửi ({type(exc).__name__})"
+
+
 def main() -> int:
     day = report_day()
     try:
@@ -102,7 +116,8 @@ def main() -> int:
         report = out.stdout.strip()
         if out.returncode != 0:
             print(f"::warning::check_run.py thoát mã {out.returncode}")
-    print(report or "(báo cáo trống)")
+    report = "\n".join(x for x in (report, quality_report(day)) if x)
+    print(report)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:

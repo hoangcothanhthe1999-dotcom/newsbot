@@ -12,6 +12,11 @@ CID = "4242"
 A = "Campuchia nhận khoản vay 52 triệu USD từ ADB cho y tế"
 B = "ADB cấp khoản vay 52 triệu USD cho y tế Campuchia"
 
+@pytest.fixture(autouse=True)
+def _loi_soat_trung_cu(monkeypatch):
+    """Các ca ở tệp này kiểm lối soát trùng cũ, còn giữ làm đường lui khi đặt FINAL_GATE=0."""
+    monkeypatch.setenv("FINAL_GATE", "0")
+
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
@@ -146,7 +151,7 @@ def test_screen_drops_merged_item(monkeypatch):
     assert [it["id"] for it, _t in bot._pre_send_screen(CID, {}, entries, NOW)] == ["c"]
 
 
-def test_screen_sends_when_merge_raises(monkeypatch):
+def test_screen_holds_when_merge_raises(monkeypatch):
     monkeypatch.setattr(bot, "_final_dedupe_ids", lambda *_a: set())
 
     def boom(*_a):
@@ -154,7 +159,7 @@ def test_screen_sends_when_merge_raises(monkeypatch):
 
     monkeypatch.setattr(bot, "_event_merge_ids", boom)
     entries = [({"id": "b", "title": B}, [])]
-    assert bot._pre_send_screen(CID, {}, entries, NOW) == entries
+    assert bot._pre_send_screen(CID, {}, entries, NOW) == []      # 22/12: lỗi thì giữ, không "gửi như thường"
 
 
 def test_prep_lists_merged_items_of_the_window():

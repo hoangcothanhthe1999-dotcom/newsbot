@@ -81,6 +81,7 @@ def test_night_list_goes_out_as_digest_and_live_kept(monkeypatch):
     monkeypatch.delenv("MORNING_DIGEST", raising=False)
     entries = [(_it(1), ["t"]), (_it(2), ["t"]), (_it(3, id="live"), ["t"])]
     entries[2][0]["id"] = "live"
+    bot._grant_send_permits("1", entries, bot.time.time())
     bot.send_batch_groups("-1", "1", {"summary": False}, entries, NOW, True, "sent_night_list", "send_error")
     assert len(sent) == 2
     assert sent[1].startswith("🌙 <b>Bản tin đêm</b>: 2 tin")
@@ -94,6 +95,7 @@ def test_kill_switch_keeps_old_night_list(monkeypatch):
     for name in ("complete_send_claim", "store_item", "release_send_claim", "trace"):
         monkeypatch.setattr(bot, name, lambda *a, **k: None)
     monkeypatch.setenv("MORNING_DIGEST", "0")
+    bot._grant_send_permits("1", [(_it(1), ["t"])], bot.time.time())
     bot.send_batch_groups("-1", "1", {"summary": False}, [(_it(1), ["t"])], NOW, True, "sent_night_list", "send_error")
     assert sent and "Bản tin đêm" not in sent[0] and sent[0].startswith("\U0001f319")
 

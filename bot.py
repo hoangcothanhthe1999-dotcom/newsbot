@@ -144,8 +144,12 @@ try:
     import web_reader  # đọc kênh công khai qua t.me/s (không cần tài khoản phụ)
 except Exception:
     web_reader = None
+import body_check  # thân bài có đúng là của tiêu đề không
 import event_age  # loại tin có ngày sự kiện cũ hơn hôm qua (Boss 18/12/2026)
+import event_match  # tìm tin đã gửi gần giống tin mới
+import final_gate  # cửa kiểm cuối: liên quan + trùng sự kiện xét một lần trên đủ nội dung
 import item_time  # thời điểm đăng hiệu lực của tin: published_at / discovered_at / effective_published_at
+import source_lag  # đo độ trễ listing nguồn chính thức và ứng viên của cửa cuối (chỉ log)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -1925,6 +1929,9 @@ def fetch_source(home, name="", allow_fallback=True):
             latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
+            # Đo độ trễ API World Bank: ngày bài mới nhất API trả về (UTC), để so với ngày thông cáo thật
+            log.info("WB_API|items=%d|latest_utc=%s", len(items),
+                     time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(latest_pub)) if latest_pub else "none")
         except Exception as e:
             mark_fail(key, e)
             stat_src(key, err=e)
@@ -2444,6 +2451,9 @@ def fetch_proxy(url):
         if error or not link:
             src_errors[source] = _redact(error or "endpoint trả bản ghi không có link")[:100]
             continue
+        # is_image_only_item được định nghĩa ở filter_rules.py, nạp vào bot.py bằng import filter_rules ở đầu tệp
+        if is_image_only_item({"title": title, "link": link}):
+            continue    # 23/12: ảnh/biểu trưng của trang (MISTI "Image N: …"), không phải bài
         if not title:
             src_errors[source] = "proxy trả bài thiếu tiêu đề"
             continue
@@ -2658,7 +2668,11 @@ def _fetch_feed(url):
             item["discovery"] = "bing_news"
         # Giờ đăng chính xác -> dùng. Chỉ có ngày (feedparser tự gán 00:00), thiếu ngày giờ, sai hoặc ở tương lai vô lý
         # -> lấy lúc bot phát hiện (lần đầu, lưu bền). Không đoán múi giờ, không sửa -7h.
-        stamp_feed_time(item, url, raw_time, ts, scan_now)
+        index_day = item_time.index_day_only(raw_time, ts) if is_bing else None
+        if index_day:
+            stamp_feed_time(item, url, index_day, None, scan_now)
+        else:
+            stamp_feed_time(item, url, raw_time, ts, scan_now)
         items.append(item)
     mark_ok(url, item_count=len(items), last_published_item=_latest_published_ts(items))
     _feed_cache[url] = {"etag": r.headers.get("ETag"), "modified": r.headers.get("Last-Modified"),
@@ -4150,6 +4164,10 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
             item["pdf"] = True
         txt = trafilatura.extract(html_text, include_comments=False, include_tables=False) or ""
         cleaned = re.sub(r"\s+", " ", txt).strip()[:3000]
+        if domain_in(dom, body_check.DOMAINS) and not body_check.matches_title(item.get("title"), cleaned):
+            log.info("Thân bài không khớp tiêu đề, bỏ: %s | %s", dom, _sk(str(item.get("title") or ""))[:80])
+            meta = collectors.extract_html_meta_description(html_text)
+            return meta if body_check.matches_title(item.get("title"), meta) else ""
         if len(cleaned) < 80:
             meta_fallback = collectors.extract_html_meta_description(html_text)
             if len(meta_fallback) > len(cleaned):
@@ -5238,7 +5256,7 @@ def summarize(items):
     max_content_chars = 2500 if small_fallback else 6000
     eligible = []
     for it, fetched in zip(todo, texts):
-        content = str(fetched or it.get("desc") or "").strip()
+        content = event_age.thai_years_to_gregorian(str(fetched or it.get("desc") or "")).strip()
         if len(re.sub(r"\s+", " ", content)) >= 80:
             eligible.append((it, content[:max_content_chars]))
     if not eligible:
@@ -5521,7 +5539,8 @@ def ai_relevant(pairs):
             'JSON: [{"i":1,"ok":true,"c":"hi","s":5,"level":"A","domain":3,"r":"..."},...]\n\n' + "\n".join(lines)
         )
         _tls.ai_attempts = []
-        _tls.gemini_prefer_models = RELEVANCE_GEMINI_MODELS
+        # Có cửa cuối thì khâu này chỉ sàng thô hàng nghìn ứng viên bằng model thường; lượt của model mạnh để dành cho cửa cuối.
+        _tls.gemini_prefer_models = None if _final_gate_on() else RELEVANCE_GEMINI_MODELS
         t_call = time.time()
         try:
             raw = gemini(prompt)
@@ -5590,7 +5609,7 @@ def ai_relevant(pairs):
                     # 21/12 chiều (Boss): tin nội bộ Thái chỉ giữ khi AI nêu được tác động cụ thể tới Campuchia.
                     # flash-lite và model dự phòng nhỏ đã tự suy diễn "gián tiếp tác động" ngày 20-21/12: không giao chúng việc này.
                     tac = _untrusted(d.get("tac", ""), 200)
-                    if is_fallback or "lite" in str(ai_used.get("model") or "").lower():
+                    if not _final_gate_on() and (is_fallback or "lite" in str(ai_used.get("model") or "").lower()):
                         decision = False
                         rat_text = ("[bỏ: tin nội bộ Thái cần model chấm mạnh, flash-lite/dự phòng không đủ] " + rat_text)[:240]
                     elif thai_cambodia_link_ok(tac, gov_upheaval=is_thai_gov_upheaval(it)):
@@ -5695,6 +5714,17 @@ def tag_criterion(tag):
     if tag in FILTER_TOPICS:
         return "chủ đề " + FILTER_TOPICS[tag]
     return None
+
+
+def _plain_topic(name):
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", str(name or "")).casefold()))
+
+
+def single_criterion_tags(tags):
+    """Từ khóa "🔎 X" trùng tên với chủ đề đang theo dõi "<biểu tượng> X" là CÙNG một câu hỏi: chỉ hỏi AI theo chủ đề.
+    22/12: hai câu gần giống nhau được hỏi riêng và một phiếu thuận là gửi (58/104 tin rác chỉ có một phiếu)."""
+    topics = {_plain_topic(t["name"]): t["name"] for t in TOPICS.values()}
+    return {topics.get(_plain_topic(tag[2:]), tag) if tag.startswith("🔎 ") else tag for tag in tags}
 
 
 def restore_ai_review_hold(item_id, record, tags):
@@ -5834,6 +5864,8 @@ def pre_decide(tag, it):
         return False
     if (is_clear_non_news_noise(it)):
         return False
+    if is_ministry_intl_launch(it):
+        return True         # 23/12 Boss: bộ + tổ chức quốc tế khởi động chương trình/chính sách; cửa cuối vẫn chấm
     if (is_greeting_only(it) or is_pure_courtesy_title(it) or is_routine_red_cross_activity(it)
             or is_generic_recruitment_warning(it)):
         return False
@@ -6115,6 +6147,8 @@ def _log_ai_keep(it, review_rows):
 def drop_irrelevant(entries, review_candidates=None):
     """entries = [(item, tags)]. Bỏ tag mà AI cho là lạc đề; bỏ hẳn bài nếu hết tag.
     review_candidates nhận bài AI chưa chấm được hoặc có kết quả giữ tin dương tính độ tin cậy thấp."""
+    if _final_gate_on():
+        entries = [(it, single_criterion_tags(tags)) for it, tags in entries]
     pairs = [(it, tag_criterion(t)) for it, tags in entries for t in tags
              if tag_criterion(t) and not is_calendar_only_title(it)
              and not strong_match(t, it)
@@ -6702,12 +6736,17 @@ def _scrub_tg(x):
     return re.sub(r"/bot\d+:[\w-]+", "/bot***", s)
 
 
-def tg(method, **params):
+def _reset_tg_error_state():
+    """Xóa trạng thái lỗi Telegram của luồng này. Gọi đầu mỗi lần gửi và khi từ chối gửi mà không gọi Telegram."""
     _last_tg_error[0] = ""
     _tg_error_ctx.perm = None
     _tg_error_ctx.timeout = False
     _tg_error_ctx.rate_limited = False
     _tg_error_ctx.retry_after = 0.0
+
+
+def tg(method, **params):
+    _reset_tg_error_state()
     for attempt in range(5):
         status = None
         try:
@@ -7062,7 +7101,7 @@ def _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, 
                     release_send_claim(cs, it)
                 continue
             try:
-                ok = bool(send(to, text, silent=True))
+                ok = bool(send_news(to, cid, text, chunk, silent=True))
             except Exception:
                 log.exception("Lỗi khi gửi nhóm tin cho chat %s", cid)
                 ok = False
@@ -7201,6 +7240,9 @@ def store_item(it, cid=None, tags=None):
             "source": it["source"], "ts": it["ts"],
             "published_at": it.get("published_at"), "published_raw": it.get("published_raw"),
             "time_basis": it.get("time_basis"),
+            # Mốc bot THẤY tin lần đầu (khác giờ nguồn đăng): để soát hằng ngày đo độ trễ nguồn → bot mà không phải grep log
+            "discovered_at": it.get("discovered_at") or old.get("discovered_at"),
+            "first_discovered_at": it.get("first_discovered_at") or old.get("first_discovered_at"),
             "desc": it["desc"][:400], "vn": it.get("vn", True),
             "gnews": it.get("gnews", False), "domain": it.get("domain", ""),
             "summary": info.get("summary") or old.get("summary", ""),
@@ -8223,8 +8265,12 @@ def filter_new(cs, c, entries, now):
         trace("ai_review", "dropped", "ai_review_queue_full_evicted", evicted_item, chat=str(cs.get("_id", "")))
     out.sort(key=lambda e: prio_key(e[0], c))      # bản của nguồn ưu tiên hơn được giữ khi trùng sự kiện
     dedupe_input = list(out)
-    out, dups = ai_dedupe(out, recent_titles(cs) + queued_titles,
-                          history=_dedupe_history_titles(cs))
+    if _final_gate_owns_dedupe():
+        dups = []
+        _DEDUPE_UNAVAILABLE_IDS.clear()
+    else:
+        out, dups = ai_dedupe(out, recent_titles(cs) + queued_titles,
+                              history=_dedupe_history_titles(cs))
     if _DEDUPE_UNAVAILABLE_IDS:
         with state_lock:
             review_queue = cs.setdefault("ai_review", {})
@@ -8295,7 +8341,11 @@ def apply_hot_filter(cs, c, entries, now):
 _update_failures = {}       # update_id -> số lần xử lý lỗi (chỉ trong phiên)
 UPDATE_MAX_ATTEMPTS = 3     # lệnh Telegram lỗi: thử lại tối đa 3 lần rồi bỏ để không kẹt vì update độc
 
-NIGHT_START_HOUR, NIGHT_END_HOUR = 21, 6   # giờ VN: giữ tin đêm trong hàng đợi từ 21h đến 06h sáng
+from schedule_hours import (  # giờ VN: giữ tin đêm trong hàng đợi từ 21h đến 06h sáng
+    NIGHT_END_HOUR,
+    NIGHT_START_HOUR,
+)
+
 NIGHT_MORNING_UNTIL_HOUR = 8                # phiên chạy trước giờ này (VN) được nhận tin đêm quá MAX_AGE_HOURS
 NIGHT_MAX_HOURS = 16                        # tuổi tối đa của tin đêm khi nhận ở phiên sáng
 
@@ -8638,8 +8688,11 @@ def _daymonth_only_is_stale(it, now):
 
 def _undated_content_is_old(it, now):
     """Bài không có ngày đăng (giờ là lúc bot thấy lần đầu) mà MỌI mốc nêu trong tóm tắt đều cũ: ngày đủ hoặc
-    "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên)."""
-    if it.get("published_at") or it.get("time_basis") not in ("state_first_seen", "discovered"):
+    "ngày d/m" quá 7 ngày; không có ngày nào thì xét "năm YYYY" (chỉ nhắc năm cũ từ 2 năm trở lên).
+    22/12: giờ của chỉ mục (Bing, GDELT) là lúc chỉ mục thấy bài, không phải ngày đăng, nên xét như bài không ngày đăng."""
+    undated = not it.get("published_at") and it.get("time_basis") in (
+        "state_first_seen", "discovered", "date_noon", "gdelt_index_seen")
+    if not undated and it.get("discovery") != "bing_news":
         return _daymonth_only_is_stale(it, now)
     text = _item_summary_text(it)
     today = datetime.fromtimestamp(float(now), VN_TZ).date()
@@ -8668,17 +8721,21 @@ _CUMULATIVE_ECON_FRESH_SEC = 48 * 3600
 
 
 def _event_date_verdict(it, now):
-    """Trả (ngày_sự_kiện, nguồn='ai'|'title') nếu bài vi phạm hạn ngày sự kiện, ngược lại None."""
+    """Trả (ngày_sự_kiện, nguồn='ai'|'title'|'summary') nếu bài vi phạm hạn ngày sự kiện, ngược lại None."""
     today = _vn_day(now)
     cached = _summary_cache.get(it.get("id"), {}) or {}
     ev = event_age.stored_date(cached.get("event_date") or it.get("event_date"))
     ev_src = "ai" if ev is not None else "title"
     if ev is None:
         ev = event_age.title_event_date(it.get("title"), today)
+    if ev is None:
+        # 22/12: AI để trống event_date (thiếu câu trích, không chắc) nhưng tóm tắt vẫn mở đầu "Vào ngày 25/7, ...".
+        # Đó là BIẾT ngày, không phải "không rõ ngày" (Boss chọn 1c: chỉ tin thật sự không rõ ngày mới cho qua).
+        ev, ev_src = event_age.followup_safe_lead_date(it.get("title"), _item_summary_text(it), today), "summary"
     if ev is None or not event_age.is_old(ev, today):
         return None
     if (
-        ev_src == "ai"
+        ev_src != "title"
         and is_priority_economic_item(it)
         and event_age.is_cumulative_period_report(it.get("title"))
     ):
@@ -9292,6 +9349,227 @@ def _dup_title_key(it):
     return hashlib.sha1(f"{source}\n{title}\n{desc}".encode()).hexdigest()[:16]
 
 
+FINAL_GATE_CACHE_SEC = 24 * 3600
+# 23/12: phép đo AI thật cho thấy chấm nhanh không suy nghĩ chỉ đúng khoảng 2/3 số ca; còn gemini-flash-latest hỏng 61/68 lần
+# vì bot tự cắt ở 35 giây. Cửa cuối ít lượt gọi (6 tin một lượt) nên có lối gọi riêng: chờ đủ lâu, cho model suy nghĩ.
+# Mỗi bậc là "model" hoặc "model:mức suy nghĩ", thử từ trái sang phải; hết bậc mà không ai trả lời thì tin được giữ lại.
+FINAL_GATE_TIERS_DEFAULT = "gemini-3.5-flash-lite:high,gemini-flash-latest"   # bậc đầu là model đã đo đạt; bậc sau chỉ khi hết lượt. 23/12: gemini-3.1-flash-lite đo KHÔNG ĐẠT (ổn 74-79%, trùng 67-77%), không dùng làm bậc dự phòng
+FINAL_GATE_TIMEOUT_SEC = 120.0
+
+
+def _final_gate_tiers():
+    raw = os.environ.get("FINAL_GATE_TIERS", "").strip() or FINAL_GATE_TIERS_DEFAULT
+    return [(m.strip(), level.strip()) for m, _sep, level in (t.partition(":") for t in raw.split(",")) if m.strip()]
+
+
+def _gate_tier_call(prompt, model, level, key):
+    """Một lần gọi. Trả (chữ hoặc None, "ok" | "busy" quá tải | "next_key" thử khóa kế | "stop" bỏ model này)."""
+    config = {"temperature": 0.2, "responseMimeType": "application/json"}
+    if level:
+        config["thinkingConfig"] = {"thinkingLevel": level}
+    t0, status = time.time(), ""
+    try:
+        r = requests.post(f"{GEMINI_API}models/{model}:generateContent", headers={"x-goog-api-key": key},
+                          json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
+                          timeout=FINAL_GATE_TIMEOUT_SEC)
+        status = str(r.status_code)
+    except requests.RequestException as e:
+        status = type(e).__name__
+        return None, "stop"      # chậm hay mất mạng là do model/đường truyền: xuống bậc kế, không đốt lượt của khóa khác
+    finally:
+        log.info("GATE_AI|model=%s:%s|sec=%.1f|status=%s", model, level, time.time() - t0, status)
+    if r.status_code == 200:
+        _tls.gemini_last_model = model
+        try:
+            parts = r.json()["candidates"][0]["content"]["parts"]
+            return "".join(str(p.get("text") or "") for p in parts if not p.get("thought")) or None, "ok"
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return None, "ok"
+    if r.status_code == 429:
+        cool = max(60.0, _next_gemini_quota_reset() - time.time()) if _is_daily_quota_error(r.text) else \
+            min(600.0, _rate_limit_cooldown(r.headers, default=60.0, body=r.text))
+        _rest_pref_model(model, cool, why="cửa cuối: hết lượt")
+        return None, "next_key"
+    if r.status_code in (400, 401, 403, 404):
+        log.warning("Cửa cuối: %s:%s bị từ chối (HTTP %s): %s", model, level, r.status_code, " ".join(r.text.split())[:160])
+        return None, "next_key" if r.status_code in (401, 403) else "stop"
+    return None, "busy" if r.status_code >= 500 else "stop"
+
+
+GATE_BUSY_WAITS = (5.0, 15.0, 30.0, 60.0)      # Google báo quá tải (5xx) sau 1-2 giây: chờ rồi hỏi lại, rẻ hơn bỏ cuộc. 23/12: đợt 503 kéo dài vài phút làm 4 tin bị giữ, nên thêm 30s và 60s (tổng 110s, STOP.wait ngắt được)
+GATE_BUSY_FAST_SEC = 10.0          # quá tải mà đã chờ lâu thì xuống bậc kế, không chờ thêm
+
+
+def _gate_ai(prompt):
+    """Hỏi AI cho cửa cuối, chỉ dùng khóa Gemini miễn phí. None = chưa chấm được, bot giữ tin."""
+    for model, level in _final_gate_tiers():
+        waits = list(GATE_BUSY_WAITS)
+        for key in _active_gemini_keys():
+            if STOP.is_set():   # 23/12: phiên đang dừng thì không mở lượt gọi mới, tin được giữ cho phiên sau
+                return None
+            _tls.gemini_key_fp = _gemini_key_fp(key)
+            if _gemini_model_is_cooled(_tls.gemini_key_fp, model):
+                continue
+            t0 = time.time()
+            text, outcome = _gate_tier_call(prompt, model, level, key)
+            while outcome == "busy" and waits and time.time() - t0 < GATE_BUSY_FAST_SEC:
+                if STOP.wait(waits.pop(0)):
+                    return None
+                t0 = time.time()
+                text, outcome = _gate_tier_call(prompt, model, level, key)
+            if text:
+                return text
+            if outcome != "next_key":
+                break
+    return None
+
+
+def _final_gate_on():
+    """FINAL_GATE=1: cửa cuối một lần. newsbot.yml bật (23/12, sau khi scripts/eval_final_gate.py đạt
+    trên bộ xác nhận); tắt nhanh bằng biến repo FINAL_GATE=0. Chạy ngoài workflow mà không đặt biến thì TẮT;
+    tắt thì dùng soát trùng cuối + gộp sự kiện kiểu cũ (giấy phép gửi vẫn áp dụng)."""
+    return os.environ.get("FINAL_GATE", "0").strip() == "1"
+
+
+def _final_gate_owns_dedupe():
+    """Cửa cuối đang chạy thì chỉ nó quyết trùng sự kiện. Lọc sớm ai_dedupe chỉ có tiêu đề + mô tả ngắn, từng loại nhầm
+    tin biên giới AKP 22/12 vì "trùng" với thông cáo hôm trước (việc khác)."""
+    return _final_gate_on() and ai_available()
+
+
+def _gate_title_vi(it):
+    return str(it.get("title_vi") or (_summary_cache.get(it.get("id"), {}) or {}).get("title_vi") or it.get("title") or "")
+
+
+def _gate_match_text(it):
+    """Chữ dùng để tìm bản gốc: chỉ tiếng Việt, mô tả tiếng Khmer/Thái/Trung không khớp được với tin đã gửi."""
+    summary = str(it.get("summary") or "") if "to" in it else _item_summary_text(it)
+    return f"{_gate_title_vi(it)} — {summary[:700]}"
+
+
+def _gate_ai_text(it):
+    """Chữ đưa AI đọc: có tóm tắt thì dùng tóm tắt, không thì tiêu đề gốc + mô tả nguồn (AI đọc được tiếng Khmer)."""
+    summary = str(it.get("summary") or "") if "to" in it else _item_summary_text(it)
+    if summary:
+        return f"{_gate_title_vi(it)} — {summary}"
+    return f"{_gate_title_vi(it)} | {it.get('title') or ''} — {str(it.get('desc') or '')[:400]}"
+
+
+def _gate_leader_key(it, ts):
+    text = _live_norm(str(it.get("title") or "") + " " + _gate_title_vi(it))
+    who = next((k for k, ms in LEADER_EVENT_MARKERS.items() if any(m.casefold() in text for m in ms)), None)
+    return (who, _vn_day(ts).isoformat()) if who else None
+
+
+def _gate_protected(it):
+    """Tin biên giới Campuchia–Thái: AI nói "không liên quan"/"không chắc" cũng không bị bỏ vì lý do liên quan."""
+    return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}"})
+
+
+def gate_block(n, it, text, refs):
+    """Một TIN và các tin C của nó, đúng dạng final_gate.build_prompt cần (dùng chung cho bot và scripts/eval_final_gate.py)."""
+    lines = [f"TIN {n} [nguồn: {_untrusted(it.get('source'), 60)}; {_source_country_context(it)}]: {_untrusted(text, 700)}"]
+    lines += [f"   C{m}. {_untrusted(r, 350)}" for m, r in enumerate(refs, 1)]
+    return "\n".join(lines)
+
+
+def _final_gate_verdicts(cid, entries, now):
+    """Xét một lần cho mỗi tin: {id: (keep|drop|hold, lý do)}. Tin so với tin ĐÃ GỬI 7 ngày và tin đứng trước trong loạt.
+    AI hỏng hoặc bỏ sót dòng nào thì tin đó là hold. Kết luận được nhớ theo đúng bộ tin so sánh để không hỏi lại mỗi vòng."""
+    ids = {str(it.get("id") or "") for it, _tags in entries}
+    with state_lock:
+        past = []
+        for old in (STATE.get("items") or {}).values():
+            if not isinstance(old, dict) or str(old.get("id") or "") in ids:
+                continue
+            ts = (old.get("to") or {}).get(str(cid))
+            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts < event_match.HISTORY_SEC:
+                past.append((ts, dict(old)))
+        past.sort(key=lambda p: p[0])
+        book = STATE.get("final_gate_seen")
+        book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
+                if isinstance(v, dict) and 0 <= now - float(v.get("at") or 0) < FINAL_GATE_CACHE_SEC}
+        STATE["final_gate_seen"] = book
+    items = sorted((it for it, _tags in entries), key=lambda x: x.get("ts") or 0)
+    pool = [old for _ts, old in past] + items
+    picks = event_match.candidates(
+        [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
+        [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
+    out, todo = {}, []
+    for it, pick in zip(items, picks):
+        item_id = str(it.get("id") or "")
+        text = _gate_ai_text(it)
+        refs = [_gate_ai_text(pool[j]) for j in pick]
+        sig = hashlib.sha1("\n".join([text, *refs]).encode("utf-8")).hexdigest()[:16]
+        seen = book.get(f"{cid}|{item_id}")
+        if isinstance(seen, dict) and seen.get("sig") == sig:
+            out[item_id] = (seen["v"], seen["why"])
+        else:
+            todo.append((it, item_id, text, [pool[j] for j in pick], refs, sig))
+    for start in range(0, len(todo), final_gate.BATCH):
+        chunk = todo[start:start + final_gate.BATCH]
+        blocks = [gate_block(n, it, text, refs) for n, (it, _id, text, _olds, refs, _sig) in enumerate(chunk, 1)]
+        answer = None       # đang dừng: bỏ qua, không tính là AI hỏng
+        if not STOP.is_set():
+            _count_ai_stage("_final_gate_verdicts")
+            answer = ai_track("gemini", _gate_ai, final_gate.build_prompt("\n\n".join(blocks)))
+        rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
+        for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
+            row = rows.get(k)
+            verdict, why = final_gate.decide(row, text, refs, _gate_protected(it))
+            out[item_id] = (verdict, why)
+            log.info("CỬA CUỐI | %s | %s | %s | %s", verdict, why, _sk(_gate_title_vi(it))[:100],
+                     _sk(str((row or {}).get("why") or ""))[:80])
+            try:   # chỉ đo: các tin đã gửi được đưa vào làm ứng viên cùng sự kiện
+                log.info("%s", _sk(source_lag.candidate_line(item_id, [_gate_title_vi(o) for o in olds])))
+            except Exception:
+                log.exception("Ghi GATE_CAND lỗi; bỏ qua.")
+            if row is None:
+                continue
+            old = olds[row["ref"]] if row["ref"] is not None else None
+            if verdict == final_gate.KEEP and row["ev"] == "update" and old is not None and old.get("to"):
+                sent_ts = (old.get("to") or {}).get(str(cid))
+                if isinstance(sent_ts, (int, float)) and 0 <= now - sent_ts < _event_thread_max_age_sec():
+                    _remember_event_update(it, str(old.get("id") or ""), now)
+            with state_lock:
+                STATE["final_gate_seen"][f"{cid}|{item_id}"] = {"sig": sig, "v": verdict, "why": why, "at": now}
+    return out
+
+
+# ---- Giấy phép gửi: hàm gửi tin từ chối tin chưa qua cửa cuối, nên không đường nào đi vòng được.
+_SEND_PERMIT_SEC = 6 * 3600
+_send_permits = {}        # (chat, id tin) -> hạn
+
+
+def _screen_and_permit(cid, cs, entries, now):
+    """Cửa kiểm cuối của MỌI đường gửi (tin lẻ, danh sách gom, hàng đợi sáng, tin soát lại): chỉ tin được qua mới có giấy phép."""
+    kept = _pre_send_screen(cid, cs, entries, now)
+    _grant_send_permits(cid, kept, time.time())
+    return kept
+
+
+def _grant_send_permits(cid, entries, now):
+    for key in [k for k, until in _send_permits.items() if until < now]:
+        _send_permits.pop(key, None)
+    for it, _tags in entries:
+        if it.get("id"):      # tin không có id thì không phân biệt được với tin khác: không cấp phép
+            _send_permits[(str(cid), str(it["id"]))] = now + _SEND_PERMIT_SEC
+
+
+def send_news(to, cid, text, entries, **kwargs):
+    """Cách DUY NHẤT để phát tin. entries: các tin có trong `text`; thiếu giấy phép của bất kỳ tin nào thì không gửi."""
+    now = time.time()
+    missing = [it for it, _tags in entries if _send_permits.get((str(cid), str(it.get("id") or "")), 0) < now]
+    if missing or not entries:
+        for it in missing:
+            trace("send", "blocked", "no_gate_permit", it, chat=str(cid))
+        log.error("CHẶN GỬI: %d tin chưa qua cửa kiểm cuối.", len(missing))
+        # không có lần gửi Telegram nào: xóa cờ lỗi của lần gửi trước để người gọi không đọc nhầm
+        _reset_tg_error_state()
+        return None
+    return send(to, text, **kwargs)
+
+
 def _pre_send_screen(cid, cs, entries, now):
     """Chặn ngay trước khi phát: bài không ngày đăng nhưng nội dung cũ, và tin trùng sự kiện. Trả các entry được gửi.
     Tin nghi trùng mà AI không chấm được thì giữ lại (vẫn nằm trong hàng chờ) đến lần chạy sau, tối đa DEDUPE_HOLD_MAX_SEC."""
@@ -9326,38 +9604,61 @@ def _pre_send_screen(cid, cs, entries, now):
     remaining = [e for e in entries if str(e[0].get("id") or "") not in drops]
     # 19/12 Boss: bản phát trực tiếp của lãnh đạo không bị soát trùng/gộp sự kiện loại chỉ vì đã có tin báo trước.
     remaining = [e for e in remaining if not is_leader_live_item(e[0])]
-    try:
-        for item_id in _final_dedupe_ids(cid, remaining, now):
-            drops[item_id] = ("final_dedupe", "duplicate_event")
-    except Exception as exc:
-        log.warning("Soát trùng lần cuối lỗi (%s), gửi như thường.", type(exc).__name__)
-    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
-    try:
-        for item_id in _event_merge_ids(cid, remaining, now):
-            drops[item_id] = ("final_dedupe", "duplicate_event")
-    except Exception as exc:
-        log.warning("Gộp sự kiện lỗi (%s), gửi như thường.", type(exc).__name__)
-    remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    if _final_gate_on() and ai_available():
+        try:
+            verdicts = _final_gate_verdicts(cid, remaining, now)
+        except Exception as exc:
+            log.exception("Cửa kiểm cuối lỗi (%s): giữ mọi tin đến lần sau, không gửi.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+            verdicts = {}
+        for it, _tags in remaining:
+            item_id = str(it.get("id") or "")
+            verdict, why = verdicts.get(item_id, (final_gate.HOLD, "gate_not_judged"))
+            if verdict == final_gate.DROP:
+                drops[item_id] = ("final_dedupe" if why in ("duplicate_event", "update_without_new_fact") else "final_gate", why)
+            elif verdict != final_gate.KEEP:
+                _DEDUPE_HOLD_IDS.add(item_id)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+    else:
+        try:
+            for item_id in _final_dedupe_ids(cid, remaining, now):
+                drops[item_id] = ("final_dedupe", "duplicate_event")
+        except Exception as exc:
+            log.warning("Soát trùng lần cuối lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
+        try:
+            for item_id in _event_merge_ids(cid, remaining, now):
+                drops[item_id] = ("final_dedupe", "duplicate_event")
+        except Exception as exc:
+            log.warning("Gộp sự kiện lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+            _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
+        remaining = [e for e in remaining if str(e[0].get("id") or "") not in drops]
     try:
         for item_id in _leader_event_cap_ids(cid, remaining, now):
             drops[item_id] = ("final_dedupe", "leader_event_cap")
     except Exception as exc:
-        log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Giới hạn tin cùng sự kiện lãnh đạo lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in remaining)
     try:
         lives = [e for e in entries if str(e[0].get("id") or "") not in drops]
         for item_id in _leader_live_dup_ids(cid, lives, now):
             drops[item_id] = ("final_dedupe", "leader_live_dup")
     except Exception as exc:
-        log.warning("Soát trùng phát trực tiếp lỗi (%s), gửi như thường.", type(exc).__name__)
+        log.warning("Soát trùng phát trực tiếp lỗi (%s), giữ tin đến lần sau.", type(exc).__name__)
+        _DEDUPE_HOLD_IDS.update(str(e[0].get("id") or "") for e in entries if is_leader_live_item(e[0]))
     held = set()
+    by_id = {str(it.get("id") or ""): it for it, _tags in entries}
     with state_lock:
         book = cs.get("dedupe_hold")
         book = {k: v for k, v in (book if isinstance(book, dict) else {}).items()
                 if isinstance(v, (int, float)) and 0 <= now - v < 24 * 3600}
-        for item_id in _DEDUPE_HOLD_IDS - set(drops):
+        for item_id in (_DEDUPE_HOLD_IDS & set(by_id)) - set(drops):
             first = book.setdefault(item_id, now)
             if now - first < DEDUPE_HOLD_MAX_SEC:
                 held.add(item_id)
+            elif _final_gate_on() and not (_gate_protected(by_id[item_id]) or fallback_strict_ok(by_id[item_id])):
+                drops[item_id] = ("final_gate", "gate_unavailable_expired")   # 6 giờ không AI nào chấm được: chỉ tin biên giới/chắc chủ đề mới đi
         for item_id in list(book):
             if item_id in drops:
                 book.pop(item_id, None)
@@ -9404,6 +9705,10 @@ def _ai_dedupe_morning_batch(cid, cs, entries, now):
     """Soát trùng sự kiện (khác báo, khác ngôn ngữ) một lần trên cả loạt tin đêm trước khi phát.
     Chỉ bỏ tin AI xác nhận trùng; AI hỏng hoặc lỗi thì trả None (giữ loạt để thử lại ở vòng sau) trong tối đa MORNING_DEDUPE_RETRY_SEC,
     quá hạn thì phát nguyên loạt."""
+    if _final_gate_owns_dedupe():      # cửa cuối soát cả loạt này ngay trước khi phát, trước trần bản tin sáng
+        with state_lock:
+            cs.pop("morning_dedupe_wait", None)
+        return entries
     history = _dedupe_history_titles(cs)
     if not entries or len(entries) + len(history) < 2:
         return entries
@@ -9538,7 +9843,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
     untranslated = [(it, tags) for it, tags in sendable if str(it.get("id") or "") not in translated_ids]
     sendable = [(it, tags) for it, tags in sendable if str(it.get("id") or "") in translated_ids]
 
-    screened = _pre_send_screen(cid, cs, sendable, now)
+    screened = _screen_and_permit(cid, cs, sendable, now)
     screened_ids = {str(it.get("id") or "") for it, _tags in screened}
     for it, _tags in sendable:
         if str(it.get("id") or "") not in screened_ids:
@@ -9630,7 +9935,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
                 release_send_claim(cs, it)
             return
         try:
-            result = send(to, message, silent=True)
+            result = send_news(to, cid, message, chunk, silent=True)
         except Exception:
             log.exception("Lỗi khi gửi hàng đợi buổi sáng cho chat %s", cid)
             result = None
@@ -9762,7 +10067,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         log.warning("Chat %s: chưa dịch được tiêu đề nào; giữ tin trong translation_pending, không gửi nguyên văn.", cid)
         save_state()
         return
-    entries = _pre_send_screen(cid, cs, entries, now)
+    entries = _screen_and_permit(cid, cs, entries, now)
     if not entries:
         save_state()
         return
@@ -9807,7 +10112,7 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
             break
         reply_ref, reply_mid = _event_reply_target(it, to, time.time())
         try:
-            r = send(to, fmt_item(it, tags, c["summary"]), None, silent=not should_ring(cs, it),
+            r = send_news(to, cid, fmt_item(it, tags, c["summary"]), [(it, tags)], silent=not should_ring(cs, it),
                      **({"reply_to": reply_mid} if reply_mid else {}))
         except Exception:
             log.exception("Lỗi khi gửi tin cho chat %s", cid)
@@ -9899,6 +10204,11 @@ def run_cycle():
         for c in active.values()
     )
     log.info("Đã tải %d nguồn trong %.1fs", len(set(urls)), time.time() - t0)
+    try:   # chỉ đo: độ trễ listing của AKP / World Bank (source_lag.py); lỗi không được chặn vòng quét
+        for line in source_lag.summarize(fetched, now):
+            log.info(line)
+    except Exception:
+        log.exception("Ghi LAG_NGUỒN lỗi; bỏ qua.")
 
     plan = {}  # cid -> list of (item, tags)
     approved_ids = set()
@@ -10010,7 +10320,9 @@ def run_cycle():
 
     # Merge source context before summarization, while preserving the existing
     # final screen as the place that commits duplicate drops to chat state.
-    for cid, entries in plan.items():
+    # Có cửa cuối thì bỏ riêng bước gộp sớm này (mọi chat vẫn đi tiếp bên dưới): cửa cuối xét trùng sau khi đã dịch và tóm tắt.
+    early_merge = {} if _final_gate_on() else plan
+    for cid, entries in early_merge.items():
         try:
             merged_ids = _event_merge_ids(cid, entries, now)
             for it, _tags in entries:
@@ -10169,10 +10481,10 @@ def note_session_end():
 
 
 def health_report():
-    """Cuối ngày (từ 16h giờ VN, mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
+    """Cuối ngày (từ 21h giờ VN, cùng khung với tổng hợp cuối ngày; mỗi ngày 1 lần): 1 tin tổng kết sức khỏe của bot."""
     now = datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (16 <= now.hour < 20) or STATE.get("hr_day") == tag:
+    if not (NIGHT_START_HOUR <= now.hour < 24) or STATE.get("hr_day") == tag:
         return
     target = _owner_target()
     if not target:
@@ -10383,7 +10695,7 @@ def daily_briefing(now=None):
     Chat của chủ bot nhận qua news_target, tức vào nhóm NEWS_CHAT_ID nếu có, giống tin thường."""
     now = now or datetime.now(VN_TZ)
     tag = now.strftime("%Y-%m-%d")
-    if not (21 <= now.hour < 24) or STATE.get("briefing_day") == tag:
+    if not (NIGHT_START_HOUR <= now.hour < 24) or STATE.get("briefing_day") == tag:
         return False
     active_chats = []
     for cid in list(STATE.get("chats") or {}):
@@ -10531,6 +10843,10 @@ def worker():
         if STOP.is_set():
             break
         WAKE.wait(CHECK_INTERVAL)
+
+
+# 23/12: một lượt gọi AI treo tới 120s; 150s không đủ nên phiên 14:37 bỏ qua ghi số cuối phiên.
+STOP_WORKER_TIMEOUT_SEC = 300
 
 
 def stop_worker(thread, timeout=120):
@@ -10707,7 +11023,7 @@ def main():
     except KeyboardInterrupt:
         log.info("Đã dừng bằng Ctrl+C")
     finally:
-        worker_stopped = stop_worker(th, timeout=150)
+        worker_stopped = stop_worker(th, timeout=STOP_WORKER_TIMEOUT_SEC)
         prewarm_thread.join(timeout=30)
         if not worker_stopped or prewarm_thread.is_alive():
             log.critical("Worker/prewarm chưa dừng sau timeout; bỏ qua ghi state cuối để tránh race.")
