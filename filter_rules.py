@@ -405,12 +405,20 @@ DRUG_CASE_EXCEPTIONS = (
 )
 
 
+DRUG_AGENCY_TERMS = (
+    "anti-drug authority", "national authority for combating drugs", "nacd", "អាជ្ញាធរជាតិប្រយុទ្ធប្រឆាំងគ្រឿងញៀន",
+)
+DRUG_SUMMARY_TERMS = ("annual review", "annual report", "annual meeting", "campaign plan", "បូកសរុប", "ប្រចាំឆ្នាំ", "ផែនការ")
+
+
 def is_routine_drug_enforcement(it: dict) -> bool:
     text = _cambo_text(it)
     if not any(_drug_term_present(text, w) for w in DRUG_ACTION_WORDS):
         return False
     if not any(_drug_term_present(text, w) for w in DRUG_SUBSTANCE_WORDS):
         return False
+    if any(w in text for w in DRUG_AGENCY_TERMS) and any(w in text for w in DRUG_SUMMARY_TERMS):
+        return False  # Boss 24/12: tổng kết/kế hoạch của cơ quan chống ma túy quốc gia
     return not any(_drug_term_present(text, w) for w in DRUG_CASE_EXCEPTIONS)
 
 

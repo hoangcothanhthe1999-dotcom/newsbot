@@ -31,7 +31,7 @@ def test_minister_generic_urging_is_dropped(monkeypatch):
 def test_domains_are_only_for_classification(monkeypatch):
     p = _prompt(monkeypatch)
     assert "PHÂN LOẠI 8 LĨNH VỰC (chỉ để gán domain, KHÔNG phải lý do giữ)" in p
-    assert len(p) < 5800
+    assert len(p) < 6700
 
 
 def test_ai_keep_logs_score_and_reason(monkeypatch, caplog):

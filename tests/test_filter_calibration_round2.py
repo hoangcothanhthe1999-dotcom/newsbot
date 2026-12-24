@@ -50,10 +50,9 @@ def test_prompt_keeps_strategic_private_investment_and_aml_risk_reports(bot, mon
 
 def test_prompt_requires_scale_for_online_scam_enforcement(bot, monkeypatch):
     p = _prompt(bot, monkeypatch, "Police raid an online scam compound and arrest dozens")
-    assert "cơ sở scam thực tế có quy mô đáng kể" in p
+    assert "CHỈ GIỮ khi thành vấn đề quốc tế" in p
     assert "việc có phối hợp nước ngoài đơn thuần chưa đủ để giữ" in p
-    assert "bắt giữ vài chục người ngay tại cơ sở là ví dụ đủ để xếp có quy mô" in p
-    assert "mạng lưới xuyên quốc gia có tổ chức và quy mô lớn" in p
+    assert "kể cả đông người" in p  # Boss 24/12: lừa đảo chỉ giữ khi thành vấn đề quốc tế
 
 
 def test_routine_human_trafficking_rescue_is_dropped_but_systemic_case_is_not(bot):
