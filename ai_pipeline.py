@@ -8,7 +8,7 @@ import time
 import unicodedata
 from datetime import date
 
-AI_PROMPT_VERSION = "rnd-v3-chu-de-2412"
+AI_PROMPT_VERSION = "rnd-v4-siet-rac-2412"
 AI_CACHE_TTL_SEC = 48 * 3600
 AI_REL_CACHE_MAX = 1500
 AI_SUM_CACHE_MAX = 800
