@@ -6831,7 +6831,7 @@ def split_message(text, limit=3800):
     return parts or [text[:limit]]
 
 
-_sent_parts = {}   # (chat, mã băm tin, số thứ tự phần) -> giờ gửi; chỉ cho tin dài bị gửi dở
+_sent_parts = {}   # (chat, mã băm tin, số thứ tự phần) -> (giờ gửi, kết quả Telegram); chỉ cho tin dài bị gửi dở
 SENT_PARTS_TTL_SEC = 3600
 
 
@@ -6839,10 +6839,10 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
     parts = split_message(text)
     base = (str(cid), hashlib.sha256(str(text).encode("utf-8", "replace")).hexdigest())
     now = time.time()
-    for key, at in list(_sent_parts.items()):
+    for key, (at, _res) in list(_sent_parts.items()):
         if now - at > SENT_PARTS_TTL_SEC:
             _sent_parts.pop(key, None)
-    delivered = []
+    delivered = {}
     res = None
     all_ok = True
     any_sent = False
@@ -6850,6 +6850,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
     for i, part in enumerate(parts):
         if (*base, i) in _sent_parts:      # lần trước đã tới nơi: không gửi lặp
             any_sent = True
+            res = _sent_parts[(*base, i)][1]   # trả đúng message_id của phần cuối dù lượt này chỉ gửi bù phần giữa
             continue
         params = {"chat_id": cid, "text": part, "parse_mode": "HTML",
                   "link_preview_options": {"is_disabled": not LINK_PREVIEW}}
@@ -6905,7 +6906,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
                 break    # phần đầu lỗi không-vĩnh-viễn, chưa có gì tới nơi: không gửi các phần sau (tránh tin lẻ/trùng)
         if res:
             any_sent = True
-            delivered.append(i)
+            delivered[i] = res
         else:
             all_ok = False     # một phần lỗi thì cả tin coi như chưa gửi được (không báo thành công nhờ phần cuối)
     if not all_ok and any_timeout and not _is_last_tg_permanent_error():
@@ -6914,7 +6915,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
         if all_ok:
             _sent_parts.pop((*base, i), None)
         elif i in delivered and len(parts) > 1:
-            _sent_parts[(*base, i)] = now
+            _sent_parts[(*base, i)] = (now, delivered[i])
     return res if all_ok else None
 
 
