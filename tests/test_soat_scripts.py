@@ -35,6 +35,21 @@ def test_source_advice(junk, dup, ok, advice):
     assert source_score.score(rows)[1][0]["advice"] == advice
 
 
+def test_source_score_counts_stale_items_written_by_soat_cases():
+    """soat_cases.py ghi cả ca `stale` (tin cũ, từ 22/12); bảng điểm phải đếm chứ không dừng vì KeyError."""
+    rows = [{"date": "24/12/2026", "kind": k, "item": {"source": "x"}} for k in ("ok", "ok", "ok", "stale")]
+    _dates, out = source_score.score(rows)
+    assert (out[0]["n"], out[0]["ok"], out[0]["stale"], out[0]["junk_pct"]) == (4, 3, 1, 0)
+
+
+def test_source_score_prints_stale_column(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "cases.jsonl"
+    path.write_text('{"date": "24/12/2026", "kind": "stale", "item": {"source": "x"}}\n', encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["source_score.py", str(path)])
+    source_score.main()
+    assert "| x | 1 | 0 | 1 | 0 (0%) | 0 (0%) | chưa đủ mẫu |" in capsys.readouterr().out
+
+
 def test_source_score_uses_latest_days_by_calendar():
     rows = [{"date": d, "kind": "ok", "item": {"source": d}} for d in ("30/11/2026", "02/12/2026", "17/12/2026")]
     dates, out = source_score.score(rows, days=2)
