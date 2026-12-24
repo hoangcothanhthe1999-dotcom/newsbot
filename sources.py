@@ -426,6 +426,10 @@ GLOSSARY = {
     "អគ្គស្នងការរងនគរបាលជាតិ": "Phó Tổng cục trưởng Cảnh sát Quốc gia",
     "ស្នងការនគរបាលខេត្ត": "Giám đốc Công an tỉnh",
     "ស្នងការរងនគរបាលខេត្ត": "Phó Giám đốc Công an tỉnh",
+    # 24/12: tránh dịch sai Chủ tịch Quốc hội thành Thủ tướng (W67) và giữ tên tiếng Anh gây trượt so trùng (W19).
+    "សម្តេចប្រធានរដ្ឋសភា": "Chủ tịch Quốc hội Campuchia (Samdech Chủ tịch Quốc hội – KHÔNG phải Thủ tướng)",
+    "ប្រធានរដ្ឋសភា": "Chủ tịch Quốc hội",
+    "National Bank of Cambodia": "Ngân hàng Quốc gia Campuchia (NBC)",
 }
 
 
