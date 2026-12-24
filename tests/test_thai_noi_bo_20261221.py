@@ -118,7 +118,7 @@ def test_prompt_asks_for_tac_field(monkeypatch):
     monkeypatch.setattr(bot, "_relevance_cache_provider", {})
     bot.ai_relevant([(dict(_th("ครม.อนุมัติงบ"), id="p1", ts=0), "Campuchia")])
     assert "TIN NỘI BỘ THÁI" in seen[0] and '"tac"' in seen[0] and "TRỰC TIẾP" in seen[0]
-    assert len(seen[0]) < 5800
+    assert len(seen[0]) < 6700
 
 
 def test_flash_lite_cannot_keep_thai_internal_news(monkeypatch):

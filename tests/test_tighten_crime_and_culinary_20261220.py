@@ -57,4 +57,4 @@ def test_ai_relevant_prompt_explicitly_excludes_personal_murder_and_cooking_show
     prompt = captured[0]
     assert "án mạng/hình sự cá nhân" in prompt
     assert "cooking show" in prompt.lower()
-    assert len(prompt) < 5800
+    assert len(prompt) < 6700

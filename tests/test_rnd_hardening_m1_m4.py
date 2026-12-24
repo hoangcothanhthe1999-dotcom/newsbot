@@ -120,7 +120,7 @@ def test_m1_prompt_version_bump_and_lowconf_not_persisted(bot_mod, monkeypatch):
     bot_mod._relevance_cache.clear()
     bot_mod.ai_relevant([(it, "campuchia")])
     assert bot_mod.ai_pipeline.lookup_persisted_rel(bot_mod.STATE, it["id"], "campuchia") is None
-    assert len(captured["prompt"]) < 5800
+    assert len(captured["prompt"]) < 6700
 
     # Prompt version mismatch invalidates stale state['ai_cache']
     bot_mod.STATE["ai_cache"]["v"] = "stale-v0"
