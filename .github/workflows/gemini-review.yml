@@ -273,7 +273,6 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CF_REVIEW_MODEL: ${{ vars.CF_REVIEW_MODEL }}
           CF_REVIEW_ENABLED: ${{ vars.CF_REVIEW_ENABLED }}
           PR_HEAD_ROOT: .pr-head
         run: python scripts/cloudflare_review.py

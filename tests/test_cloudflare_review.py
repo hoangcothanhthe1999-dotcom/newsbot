@@ -1,4 +1,6 @@
 """Tests for the fail-closed Cloudflare Workers AI reviewer."""
+from pathlib import Path
+
 from scripts import cloudflare_review as cf
 
 
@@ -67,3 +69,10 @@ def test_cloudflare_error_code_handles_invalid_body():
 def test_extract_summary_null_content_reports_finish_reason():
     null_content = {"choices": [{"message": {"content": None, "reasoning_content": "..."}, "finish_reason": "length"}]}
     assert cf.extract_summary(null_content) == ("", "null_content_length")
+
+
+def test_workflow_khong_lay_model_tu_bien_repo():
+    """24/12: biến repo CF_REVIEW_MODEL trỏ tới model ngoài danh sách cho phép làm tầng Cloudflare luôn UNAPPROVED_MODEL."""
+    workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "gemini-review.yml"
+    assert "CF_REVIEW_MODEL" not in workflow.read_text(encoding="utf-8")
+    assert cf.DEFAULT_MODEL in cf.ALLOWED_MODELS
