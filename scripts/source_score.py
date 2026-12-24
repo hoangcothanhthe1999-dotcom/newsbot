@@ -1,7 +1,7 @@
 """Chấm điểm nguồn tin từ các ca soát đã tích lũy (tệp do scripts/soat_cases.py --out ghi).
 
 Dùng: python scripts/source_score.py <soat_cases.jsonl> [--days 7] [--min 10]
-Chỉ tính tin đã được soát là ổn, rác hoặc trùng (không tính lưng chừng). Chỉ in bảng và đề xuất, không sửa nguồn nào.
+Chỉ tính tin đã được soát là ổn, cũ, rác hoặc trùng (không tính lưng chừng). Chỉ in bảng và đề xuất, không sửa nguồn nào.
 """
 import argparse
 import json
@@ -15,7 +15,7 @@ def score(rows, days=7, minimum=10):
             continue
         src = r.get("source") or r.get("item", {}).get("source") or ""
         if src:
-            table.setdefault(src, {"ok": 0, "junk": 0, "dup": 0})[r["kind"]] += 1
+            table.setdefault(src, {"ok": 0, "stale": 0, "junk": 0, "dup": 0})[r["kind"]] += 1
     out = []
     for src, c in table.items():
         n = sum(c.values())
@@ -44,9 +44,9 @@ def main():
         print("Chưa có ca soát nào.")
         return
     print(f"{len(dates)} ngày soát: {dates[0]} – {dates[-1]}")
-    print("| Nguồn | Tin | Ổn | Rác | Trùng | Đề xuất |\n|---|---|---|---|---|---|")
+    print("| Nguồn | Tin | Ổn | Cũ | Rác | Trùng | Đề xuất |\n|---|---|---|---|---|---|---|")
     for x in out:
-        print(f"| {x['source']} | {x['n']} | {x['ok']} | {x['junk']} ({x['junk_pct']}%) | {x['dup']} ({x['dup_pct']}%) | {x['advice']} |")
+        print(f"| {x['source']} | {x['n']} | {x['ok']} | {x['stale']} | {x['junk']} ({x['junk_pct']}%) | {x['dup']} ({x['dup_pct']}%) | {x['advice']} |")
 
 
 if __name__ == "__main__":
