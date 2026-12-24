@@ -73,7 +73,10 @@ def judge(cases, ask):
         rows = final_gate.parse(bot.ai_json(ask(final_gate.build_prompt("\n\n".join(blocks)))), [len(c["refs"]) for c in chunk])
         model = str(getattr(bot._tls, "gemini_last_model", None) or "dự phòng/không")
         for k, c in enumerate(chunk):
-            verdict, why = final_gate.decide(rows.get(k), bot._gate_ai_text(c), c["refs"], bot._gate_protected(c))
+            verdict, why = final_gate.decide(
+                rows.get(k), bot._gate_ai_text(c), c["refs"], bot._gate_protected(c),
+                protected_no=bot._gate_protected_title(c),
+            )
             out.append((c, verdict, why, model, (rows.get(k) or {}).get("why", "")))
     return out
 

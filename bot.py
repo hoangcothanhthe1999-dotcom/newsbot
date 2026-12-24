@@ -9499,8 +9499,13 @@ def _gate_leader_key(it, ts):
 
 
 def _gate_protected(it):
-    """Tin biên giới Campuchia–Thái: AI nói "không liên quan"/"không chắc" cũng không bị bỏ vì lý do liên quan."""
+    """Tin biên giới Campuchia–Thái (tiêu đề + mô tả): dùng cho rel=unsure và gate_unavailable_expired."""
     return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}"})
+
+
+def _gate_protected_title(it):
+    """Tin biên giới chỉ theo tiêu đề (gốc + Việt): dùng riêng cho nhánh rel=no để mô tả nền không cứu nhầm tin rác (W13)."""
+    return is_border_news({**it, "title": f"{it.get('title') or ''} {_gate_title_vi(it)}", "desc": ""})
 
 
 def gate_block(n, it, text, refs):
@@ -9553,7 +9558,7 @@ def _final_gate_verdicts(cid, entries, now):
         rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
         for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
             row = rows.get(k)
-            verdict, why = final_gate.decide(row, text, refs, _gate_protected(it))
+            verdict, why = final_gate.decide(row, text, refs, _gate_protected(it), protected_no=_gate_protected_title(it))
             out[item_id] = (verdict, why)
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
             ev_detail = ""

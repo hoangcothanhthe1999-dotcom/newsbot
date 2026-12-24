@@ -132,15 +132,17 @@ def parse(data, sizes) -> dict[int, dict]:
     return out
 
 
-def decide(row, text, refs, protected) -> tuple[str, str]:
-    """(KEEP|DROP|HOLD, lý do). row: kết luận của parse() hoặc None; refs: chữ của các tin C; protected: tin biên giới."""
+def decide(row, text, refs, protected, *, protected_no=None) -> tuple[str, str]:
+    """(KEEP|DROP|HOLD, lý do). row: kết luận của parse() hoặc None; refs: chữ của các tin C;
+    protected: bảo vệ tin biên giới khi rel=unsure; protected_no: bảo vệ riêng cho rel=no (mặc định bằng protected)."""
     if row is None:
         return HOLD, "gate_not_judged"
     if row["ev"] == "same":
         return DROP, "duplicate_event"
     if row["ev"] == "update" and not fact_is_new(row["fact"], row["kind"], text, refs[row["ref"]]):
         return DROP, "update_without_new_fact"
-    if row["rel"] == "no" and not protected:
+    guard_no = protected if protected_no is None else protected_no
+    if row["rel"] == "no" and not guard_no:
         return DROP, "not_relevant"
     if row["rel"] == "unsure" and not protected:
         return DROP, "relevance_unsure"
