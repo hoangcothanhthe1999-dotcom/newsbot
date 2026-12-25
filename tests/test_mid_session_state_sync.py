@@ -310,3 +310,37 @@ def test_git_simulation_token_not_in_bot_env_and_not_on_disk_but_sync_passes(tmp
     subprocess.run(["git", "clone", "-q", str(bare), str(verify)], check=True)
     assert json.loads((verify / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 77
 
+
+
+def test_git_simulation_sync_publishes_decisions_live_and_survives_missing_file(tmp_path: Path):
+    """Đồng bộ giữa phiên đẩy đuôi decisions.jsonl lên kho riêng tư; không có tệp thì state.json vẫn đồng bộ."""
+    bash_bin = _find_bash()
+    bare, work, _peer, runner_temp = _init_bare_and_clones(tmp_path)
+    state_file = work / ".newsbot-state" / "runtime-state" / "state.json"
+    run_bot_script = _extract_step_run("Chạy bot")
+    sync_fn_block = run_bot_script.split("(\n  SLEEP_PID")[0]
+    env = scrub_secret_env()
+    env["RUNNER_TEMP"] = runner_temp.as_posix()
+    env["STATE_FILE"] = state_file.as_posix()
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
+
+    env["DECISIONS_FILE"] = (work / "decisions.jsonl").as_posix()
+
+    def _sync():
+        subprocess.run([bash_bin, "-euo", "pipefail", "-c", f"{sync_fn_block}\nsync_state_once"], cwd=work, env=env, check=True)
+
+    state_file.write_text(_valid_state(5), encoding="utf-8")
+    _sync()  # chưa có decisions.jsonl: vẫn đồng bộ state
+    v1 = tmp_path / "v1"
+    subprocess.run(["git", "clone", "-q", str(bare), str(v1)], check=True)
+    assert json.loads((v1 / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 5
+    assert not (v1 / "runtime-state" / "decisions-live.jsonl").exists()
+
+    (work / "decisions.jsonl").write_text("".join(f'{{"n": {i}}}\n' for i in range(12050)), encoding="utf-8")
+    state_file.write_text(_valid_state(6), encoding="utf-8")
+    _sync()
+    v2 = tmp_path / "v2"
+    subprocess.run(["git", "clone", "-q", str(bare), str(v2)], check=True)
+    lines = (v2 / "runtime-state" / "decisions-live.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 12000 and lines[-1] == '{"n": 12049}'
+    assert json.loads((v2 / "runtime-state" / "state.json").read_text(encoding="utf-8"))["offset"] == 6

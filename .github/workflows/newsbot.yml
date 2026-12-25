@@ -251,6 +251,12 @@ jobs:
               if _git_sync -C "$SYNC_REPO" fetch origin main && git -C "$SYNC_REPO" reset --hard origin/main; then
                 cp "$tmp_state" "$SYNC_REPO/runtime-state/state.json" || return 1
                 git -C "$SYNC_REPO" add -- runtime-state/state.json
+                # Sổ quyết định giữa phiên: log Actions chỉ có sau khi phiên kết thúc, nên kiểm toán không thấy phiên đang chạy.
+                # Chỉ ghi kho riêng tư, lỗi ở đây KHÔNG được làm hỏng việc đồng bộ state.json.
+                if [ -f "${DECISIONS_FILE:-decisions.jsonl}" ]; then
+                  tail -n 12000 "${DECISIONS_FILE:-decisions.jsonl}" > "$SYNC_REPO/runtime-state/decisions-live.jsonl" 2>/dev/null \
+                    && git -C "$SYNC_REPO" add -- runtime-state/decisions-live.jsonl || true
+                fi
                 if git -C "$SYNC_REPO" diff --cached --quiet; then
                   return 0
                 fi
