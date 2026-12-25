@@ -9573,7 +9573,14 @@ def _final_gate_verdicts(cid, entries, now):
         rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
         for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
             row = rows.get(k)
-            verdict, why = final_gate.decide(row, text, refs, _gate_protected(it), protected_no=_gate_protected_title(it))
+            ref_eligible = [
+                bool(o.get("to")) or (out.get(str(o.get("id") or "")) or (None, None))[0] == final_gate.KEEP
+                for o in olds
+            ]
+            verdict, why = final_gate.decide(
+                row, text, refs, _gate_protected(it),
+                protected_no=_gate_protected_title(it), ref_eligible=ref_eligible,
+            )
             out[item_id] = (verdict, why)
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
             ev_detail = ""

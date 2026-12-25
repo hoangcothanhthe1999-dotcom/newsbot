@@ -79,3 +79,82 @@ def test_w6_legit_first_detail_update_over_empty_summary_ref_is_kept():
     )
     row = _update_row(0, "giới hạn chuyển khoản qua mã KHQR tối đa 500 USD", "số liệu")
     assert fg.decide(row, w6, [w4, other_bank], False) == (fg.KEEP, "update")
+
+
+def test_dropped_same_batch_ref_does_not_block_next_item():
+    """Tin A cùng lô bị loại (ref_eligible=False) chứa số 146 KHÔNG được chặn tin B cùng sự kiện đến sau."""
+    dropped_a = (
+        "Cảnh sát Hàn Quốc hồi hương 146 tội phạm trốn chạy nước ngoài trong chiến dịch quy mô lớn — "
+        "Lực lượng cảnh sát Hàn Quốc phối hợp với 7 quốc gia trục xuất 146 đối tượng trốn truy nã quốc tế."
+    )
+    old_sent = "Hàn Quốc mở chiến dịch truy bắt tội phạm trốn chạy nước ngoài tại nhiều quốc gia."
+    item_b = (
+        "Cảnh sát Hàn Quốc vinh danh lực lượng trục xuất kỷ lục 146 tội phạm quốc tế — "
+        "Cảnh sát Hàn Quốc biểu dương lực lượng tham gia chiến dịch trục xuất kỷ lục 146 tội phạm trốn truy nã quốc tế từ 7 quốc gia."
+    )
+    row = _update_row(1, "trục xuất kỷ lục 146 tội phạm quốc tế", "số liệu")
+    assert fg.decide(row, item_b, [dropped_a, old_sent], False, ref_eligible=[False, True]) == (fg.KEEP, "update")
+    assert fg.decide(row, item_b, [dropped_a, old_sent], False, ref_eligible=[True, True]) == (fg.DROP, "update_without_new_fact")
+
+
+def test_bot_final_gate_verdicts_ignores_dropped_same_batch_ref_and_uses_kept(monkeypatch):
+    """Đo thẳng bot._final_gate_verdicts: tin A cùng lô bị drop không chặn tin B; nếu A được keep thì chặn B."""
+    import json
+    import time
+
+    import bot
+
+    now = time.time()
+    past_item = {
+        "id": "past1",
+        "title": "Korea launches campaign against overseas fugitives",
+        "title_vi": "Hàn Quốc mở chiến dịch truy bắt tội phạm trốn chạy nước ngoài",
+        "summary": "Cảnh sát Hàn Quốc phối hợp với nhiều quốc gia triển khai chiến dịch truy bắt tội phạm lừa đảo xuyên quốc gia.",
+        "source": "Example",
+        "ts": now - 3600,
+        "to": {"111": now - 3600},
+    }
+    item_a = {
+        "id": "batch_a",
+        "title": "Korea repatriates 146 fugitives",
+        "title_vi": "Hàn Quốc hồi hương 146 tội phạm trốn chạy nước ngoài trong chiến dịch quy mô lớn",
+        "summary": "Cảnh sát Hàn Quốc phối hợp 7 quốc gia trục xuất 146 tội phạm trốn truy nã quốc tế trong chiến dịch quy mô lớn.",
+        "source": "Example A",
+        "ts": now - 20,
+    }
+    item_b = {
+        "id": "batch_b",
+        "title": "Korea police honor team for 146 fugitives",
+        "title_vi": "Cảnh sát Hàn Quốc vinh danh lực lượng trục xuất kỷ lục 146 tội phạm quốc tế",
+        "summary": "Cảnh sát Hàn Quốc biểu dương lực lượng tham gia chiến dịch trục xuất kỷ lục 146 tội phạm trốn truy nã quốc tế từ 7 quốc gia.",
+        "source": "Example B",
+        "ts": now - 10,
+    }
+
+    def _run_case(a_rel):
+        monkeypatch.setitem(bot.STATE, "items", {"past1": dict(past_item)})
+        monkeypatch.setitem(bot.STATE, "final_gate_seen", {})
+        # Trong chunk=[item_a, item_b], item_b thấy C1=item_a (cùng lô) và C2=past_item (hoặc ngược lại).
+        # Tìm đúng vị trí past_item trong prompt để AI trỏ vào past_item (chưa có 146).
+        def _fake_gate_ai(prompt):
+            b_block = prompt.split("TIN 2")[1]
+            c_lines = [l.strip() for l in b_block.splitlines() if l.strip().startswith("C")]
+            past_c = next(l.split(".")[0] for l in c_lines if "mở chiến dịch truy bắt" in l)
+            return json.dumps([
+                {"i": 1, "viec": "trục xuất 146 tội phạm", "rel": a_rel, "why": "test", "ev": "new"},
+                {"i": 2, "viec": "trục xuất 146 tội phạm", "rel": "yes", "why": "test", "ev": "update",
+                 "of": past_c, "fact": "trục xuất kỷ lục 146 tội phạm quốc tế", "kind": "số liệu"},
+            ], ensure_ascii=False)
+
+        monkeypatch.setattr(bot, "_gate_ai", _fake_gate_ai)
+        monkeypatch.setattr(bot, "ai_track", lambda _p, fn, *a, **kw: fn(*a, **kw))
+        monkeypatch.setattr(bot, "_count_ai_stage", lambda _s: None)
+        return bot._final_gate_verdicts("111", [(dict(item_a), set()), (dict(item_b), set())], now)
+
+    verdicts_a_dropped = _run_case("no")
+    assert verdicts_a_dropped["batch_a"][0] == fg.DROP
+    assert verdicts_a_dropped["batch_b"] == (fg.KEEP, "update")
+
+    verdicts_a_kept = _run_case("yes")
+    assert verdicts_a_kept["batch_a"][0] == fg.KEEP
+    assert verdicts_a_kept["batch_b"] == (fg.DROP, "update_without_new_fact")
