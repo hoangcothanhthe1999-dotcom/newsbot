@@ -8697,6 +8697,32 @@ def _expire_closed_morning_queue(cs, now):
     return dropped
 
 
+MORNING_EMPTY_NOTICE = "Đêm qua không có tin mới đáng gửi."
+
+
+def _notify_empty_morning(cid, cs, queued_ids, now):
+    """26/12: hàng đợi đêm bị loại hết thì báo một dòng mỗi ngày, để im lặng không bị hiểu là bot chết.
+    Không báo khi còn tin chờ, có tin chờ AI xét lại hoặc sáng nay đã gửi tin từ hàng đợi."""
+    if not queued_ids or not _in_morning_flush_window(now):
+        return
+    day = datetime.fromtimestamp(float(now), VN_TZ).strftime("%Y-%m-%d")
+    with state_lock:
+        if cs.get("pending") or queued_ids & set(cs.get("ai_review") or {}):
+            return
+        book = cs.get("morning_cap")
+        if (isinstance(book, dict) and book.get("day") == day) or cs.get("morning_empty_day") == day:
+            return
+    to = news_target(cid)
+    if not to or _tg_chat_cooling(to):
+        return
+    if send(to, MORNING_EMPTY_NOTICE, silent=True):
+        with state_lock:
+            cs["morning_empty_day"] = day
+        save_state()
+    else:
+        log.warning("Chat %s: không gửi được dòng báo sáng không có tin.", cid)
+
+
 def release_pending_queues(active, now):
     """Phát hàng đợi ngay đầu vòng quét đầu tiên từ 06:00; lỗi gửi thì giữ lại để thử ở vòng sau."""
     if not should_release_morning_queue(now):
@@ -8705,8 +8731,10 @@ def release_pending_queues(active, now):
         try:
             cs = chat_state(cid)
             if cs.get("pending"):
+                queued_ids = set(cs["pending"])
                 guard = lambda group, _cid=cid: revalidate_dispatch(_cid, active[_cid], group, {}, time.time())
                 deliver_deferred(cid, cs, pending_entries(cs, now), now, dispatch_guard=guard)
+                _notify_empty_morning(cid, cs, queued_ids, now)
         except Exception:
             log.exception("Xả hàng đợi sáng lỗi cho chat %s; chat khác vẫn chạy tiếp.", cid)
 
