@@ -27,7 +27,15 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
-from urllib.parse import parse_qsl, quote_plus, unquote, urlencode, urljoin, urlparse
+from urllib.parse import (
+    parse_qsl,
+    quote_plus,
+    unquote,
+    urlencode,
+    urljoin,
+    urlparse,
+    urlunparse,
+)
 
 import feedparser
 import requests
@@ -1320,13 +1328,35 @@ def _host_without_port(host: str) -> str:
     return h.rsplit(":", 1)[0] if ":" in h else h
 
 
+_AKP_MIRROR_HOSTS = frozenset({"akp.gov.kh", "www.akp.gov.kh", "vps.akp.gov.kh", "mail.akp.gov.kh"})
+_AKP_DETAIL_PATH_RE = re.compile(r"^(?:/kh)?/post/detail/\d+/?$")
+
+
+def canonical_article_url(url):
+    """Chuẩn hóa mirror URL của AKP (www/vps/mail, /index.php/) về một URL bài duy nhất."""
+    raw = str(url or "").strip()
+    if not raw:
+        return raw
+    try:
+        p = urlparse(raw)
+    except ValueError:
+        return raw
+    host = (p.hostname or "").lower().rstrip(".")
+    if host not in _AKP_MIRROR_HOSTS:
+        return raw
+    path = re.sub(r"^/index\.php(?=/|$)", "", p.path or "")
+    if not _AKP_DETAIL_PATH_RE.match(path):
+        return raw
+    return urlunparse(("https", "akp.gov.kh", path.rstrip("/"), "", p.query, ""))
+
+
 def _page_links(text, base_url):
     """Lấy các link bài viết (cùng tên miền) từ HTML của trang chủ."""
     dom = _host_without_port(domain_of(base_url))
     links = {}
     for m in re.finditer(r'<a\s([^>]*href=["\']([^"\'#]+)["\'][^>]*)>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
         href, label = m.group(2), _anchor_label(m.group(1), m.group(3), urljoin(base_url, m.group(2)))
-        full = urljoin(base_url, href)
+        full = canonical_article_url(urljoin(base_url, href))
         full_dom = _host_without_port(domain_of(full))
         if full_dom.split(".")[-_dom_labels(dom):] != dom.split(".")[-_dom_labels(dom):]:
             continue
@@ -2645,6 +2675,7 @@ def _fetch_feed(url):
             link = unwrap_bing_news_link(link)
             if not link or domain_of(link) in {"bing.com", "www.bing.com"}:
                 continue
+        link = canonical_article_url(link)
         title = strip_html(e.get("title", ""))
         if not link or not title:
             continue
