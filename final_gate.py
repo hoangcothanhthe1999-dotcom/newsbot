@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from event_match import STOP, WORD_RE, norm
+from event_match import STOP, WORD_RE, features, norm
 
 BATCH = 6
 
@@ -55,6 +55,23 @@ def fact_is_new(fact, kind, text, ref) -> bool:
     if "quyết" in kind:
         return sum(w not in old for w in words) / len(words) >= 0.5
     return False
+
+
+_OTHER_REF_MIN_SHARED = 10
+
+
+def fact_is_new_in_refs(fact, kind, text, refs, ref_idx) -> bool:
+    """Chi tiết mới của "update" phải mới so với tin C được AI trỏ tới, VÀ chưa xuất hiện ở một tin C khác cùng sự kiện.
+    Tránh lọt trùng khi nhiều tin C nói cùng việc (vd C2 rỗng tóm tắt hoặc là tin bị loại cùng lô, còn C1 đã gửi đủ số liệu)."""
+    if not fact_is_new(fact, kind, text, refs[ref_idx]):
+        return False
+    f_text = features(text)
+    for idx, other in enumerate(refs):
+        if idx == ref_idx:
+            continue
+        if len(f_text & features(other)) >= _OTHER_REF_MIN_SHARED and not fact_is_new(fact, kind, text, other):
+            return False
+    return True
 
 
 def fact_in_title(fact, kind, title, ref) -> bool:
@@ -170,7 +187,7 @@ def decide(row, text, refs, protected, *, protected_no=None, title=None) -> tupl
         return HOLD, "gate_not_judged"
     if row["ev"] == "same":
         return DROP, "duplicate_event"
-    if row["ev"] == "update" and not fact_is_new(row["fact"], row["kind"], text, refs[row["ref"]]):
+    if row["ev"] == "update" and not fact_is_new_in_refs(row["fact"], row["kind"], text, refs, row["ref"]):
         return DROP, "update_without_new_fact"
     if row["ev"] == "update" and title is not None and not protected and not fact_in_title(
             row["fact"], row["kind"], title, refs[row["ref"]]):
