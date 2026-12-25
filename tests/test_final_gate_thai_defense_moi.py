@@ -6,6 +6,7 @@ def test_prompt_keeps_thai_defense_org_reform_and_drops_foreign_moi():
     assert "cải tổ tổ chức" in prompt
     assert "luật tổ chức Bộ Quốc phòng" in prompt
     assert "không cần nhắc Campuchia" in prompt
+    assert "nhân sự tướng lĩnh" not in prompt      # ngoài phạm vi chủ đề quân sự Thái Lan đã duyệt
     assert "Bộ Nội vụ" in prompt and "nước ngoài" in prompt
     # Keep existing border/leader protections intact
     assert "Không áp dụng nếu tin có tác động tới xung đột biên giới" in prompt
