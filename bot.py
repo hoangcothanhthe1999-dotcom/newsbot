@@ -591,6 +591,8 @@ def load_state():
             _relevance_cache,
             _summary_cache,
             rel_audit=globals().get("_relevance_audit"),
+            rel_title=globals().get("_relevance_cache_title"),
+            sum_title=globals().get("_summary_cache_title"),
         )
     return st
 
@@ -3993,6 +3995,7 @@ def chat_subs(c, fetched, now, max_age=None):
 
 # ------------------------------------------------------------ AI tóm tắt --
 _summary_cache = {}
+_summary_cache_title = {}  # id -> title hash used to invalidate stale summaries/translations when titles change
 
 
 def resolve_link(item):
@@ -5262,7 +5265,14 @@ def summarize(items):
     """Tóm tắt theo lô; không tạo tóm tắt chỉ từ tiêu đề khi thiếu nội dung nguồn."""
     # translate_titles tạo sẵn mục cache chỉ có "title_vi": phải xét khóa "summary" (AI đã trả lời, kể cả rỗng)
     # chứ không xét id có trong cache, nếu không việc tóm tắt bù (process_pending_summaries) không bao giờ chạy.
-    todo = [it for it in items if "summary" not in (_summary_cache.get(it["id"]) or {})]
+    todo = []
+    for it in items:
+        item_id = it["id"]
+        if ai_pipeline.title_stale(_summary_cache_title.get(item_id), it.get("title")):
+            _summary_cache.pop(item_id, None)
+            _summary_cache_title.pop(item_id, None)
+        if "summary" not in (_summary_cache.get(item_id) or {}):
+            todo.append(it)
     if not todo or not ai_available():
         return
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -5355,12 +5365,17 @@ def summarize(items):
                         d, src_pub or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
                     if ev_day:
                         entry["event_date"] = ev_day.isoformat()
+                    src_th = ai_pipeline.title_hash(src_it.get("title"))
                     old_title_vi = (_summary_cache.get(chunk[n - 1][0]["id"]) or {}).get("title_vi")
                     if not entry["title_vi"] and old_title_vi:
                         entry["title_vi"] = old_title_vi     # không xóa bản dịch tiêu đề đã có khi AI tóm tắt để trống
                     _summary_cache[chunk[n - 1][0]["id"]] = entry
+                    if src_th:
+                        _summary_cache_title[chunk[n - 1][0]["id"]] = src_th
                     with state_lock:
-                        ai_pipeline.record_sum_cache(STATE, chunk[n - 1][0]["id"], entry)
+                        ai_pipeline.record_sum_cache(
+                            STATE, chunk[n - 1][0]["id"], entry, title=src_it.get("title") or ""
+                        )
             except Exception as e:
                 log.warning("Không đọc được một dòng JSON từ Gemini: %s", type(e).__name__)
 
@@ -5377,17 +5392,28 @@ def translate_titles(items):
     translated = set()
     todo = []
     for item_id, it in unique.items():
+        original = str(it.get("title") or "").strip()
+        cur_th = ai_pipeline.title_hash(original)
+        if ai_pipeline.title_stale(_summary_cache_title.get(item_id), original):
+            _summary_cache.pop(item_id, None)
+            _summary_cache_title.pop(item_id, None)
         cached = _summary_cache.get(item_id, {})
         stored = STATE.get("items", {}).get(item_id, {})
-        existing = (it.get("title_vi") or cached.get("title_vi")
-                    or (stored.get("title_vi") if isinstance(stored, dict) else ""))
-        original = str(it.get("title") or "").strip()
+        stored_title = stored.get("title") if isinstance(stored, dict) else ""
+        stored_title_vi = (
+            stored.get("title_vi")
+            if isinstance(stored, dict) and not (stored_title and cur_th and ai_pipeline.title_hash(stored_title) != cur_th)
+            else ""
+        )
+        existing = it.get("title_vi") or cached.get("title_vi") or stored_title_vi
         if _valid_vietnamese_translation(existing, original):
             it["title_vi"] = str(existing).strip()
             translated.add(item_id)
         elif _is_vietnamese_title(original):
             it["title_vi"] = original
             _summary_cache.setdefault(item_id, {})["title_vi"] = original
+            if cur_th:
+                _summary_cache_title[item_id] = cur_th
             translated.add(item_id)
         else:
             todo.append((item_id, it))
@@ -5450,6 +5476,9 @@ def translate_titles(items):
                 continue
             item_id = str(it.get("id") or "")
             _summary_cache.setdefault(item_id, {})["title_vi"] = title_vi
+            cur_th = ai_pipeline.title_hash(it.get("title"))
+            if cur_th:
+                _summary_cache_title[item_id] = cur_th
             it["title_vi"] = title_vi
             translated.add(item_id)
         return True
@@ -5483,10 +5512,18 @@ def translate_titles(items):
 FALLBACK_AI_PROVIDERS = frozenset({"groq", "openrouter", "cloudflare"})
 _relevance_cache = {}  # (id, kw) -> True/False
 _relevance_cache_provider = {}  # (id, kw) -> provider used for in-session fallback invalidation
+_relevance_cache_title = {}  # (id, kw) -> title hash used to invalidate stale entries when titles change
 _relevance_pending = set()  # (id, criterion) -> AI trả CÓ nhưng thiếu/không rõ độ tin cậy; chờ đánh giá lại
 _relevance_lowconf = set()  # (id, kw) AI trả thiếu hoặc độ tin cậy thấp; không tự động gửi
 _relevance_audit = {}  # (id, criterion) -> metadata AI giới hạn, không lưu prompt hoặc toàn văn bài
-ai_pipeline.hydrate_ai_cache_from_state(STATE, _relevance_cache, _summary_cache, rel_audit=_relevance_audit)
+ai_pipeline.hydrate_ai_cache_from_state(
+    STATE,
+    _relevance_cache,
+    _summary_cache,
+    rel_audit=_relevance_audit,
+    rel_title=_relevance_cache_title,
+    sum_title=_summary_cache_title,
+)
 
 
 def _resolve_ai_attempt_provider():
@@ -5516,12 +5553,21 @@ RELEVANCE_SPLIT_SLOW_SEC = 30.0
 def ai_relevant(pairs):
     """Nhờ AI lọc lạc đề. Keep thiếu/độ tin cậy thấp được giữ trong review queue bền vững."""
     gemini_ready = bool(_active_gemini_keys()) and time.time() >= _gem_cool[0] and time.time() >= AI["disabled_until"]
-    if gemini_ready:
-        for it, kw in pairs:
-            key = (it["id"], kw)
-            if _relevance_cache_provider.get(key) in FALLBACK_AI_PROVIDERS:
-                _relevance_cache.pop(key, None)
-                _relevance_cache_provider.pop(key, None)
+    for it, kw in pairs:
+        key = (it["id"], kw)
+        saved_th = _relevance_cache_title.get(key)
+        cur_th = ai_pipeline.title_hash(it.get("title"))
+        if saved_th and cur_th and saved_th != cur_th:
+            _relevance_cache.pop(key, None)
+            _relevance_cache_provider.pop(key, None)
+            _relevance_cache_title.pop(key, None)
+            _relevance_audit.pop(key, None)
+            _relevance_pending.discard(key)
+            _relevance_lowconf.discard(key)
+        elif gemini_ready and _relevance_cache_provider.get(key) in FALLBACK_AI_PROVIDERS:
+            _relevance_cache.pop(key, None)
+            _relevance_cache_provider.pop(key, None)
+            _relevance_cache_title.pop(key, None)
     todo = [(it, kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache]
 
     def _run_chunk(chunk):
@@ -5663,12 +5709,18 @@ def ai_relevant(pairs):
                     _relevance_pending.add(key)
                     _relevance_cache.pop(key, None)
                     _relevance_cache_provider.pop(key, None)
+                    _relevance_cache_title.pop(key, None)
                 else:
                     _relevance_cache[key] = decision
                     _relevance_cache_provider[key] = provider
+                    it_th = ai_pipeline.title_hash(it.get("title"))
+                    if it_th:
+                        _relevance_cache_title[key] = it_th
                     if not is_fallback:
                         with state_lock:
-                            ai_pipeline.record_rel_cache(STATE, it["id"], kw, decision, audit=audit_row)
+                            ai_pipeline.record_rel_cache(
+                                STATE, it["id"], kw, decision, audit=audit_row, title=it.get("title") or ""
+                            )
                 if low_confidence:
                     _relevance_lowconf.add(key)
                 desc_len = len(str(it.get("desc") or "").strip())
@@ -5710,6 +5762,7 @@ def ai_relevant(pairs):
                 for it_e, kw in enriched:
                     _relevance_cache.pop((it_e["id"], kw), None)
                     _relevance_cache_provider.pop((it_e["id"], kw), None)
+                    _relevance_cache_title.pop((it_e["id"], kw), None)
                 _run_chunk(enriched)
     ok = {(it["id"], kw) for it, kw in pairs if _relevance_cache.get((it["id"], kw), False)}
     unknown = {(it["id"], kw) for it, kw in pairs if (it["id"], kw) not in _relevance_cache}
@@ -5758,6 +5811,7 @@ def restore_ai_review_hold(item_id, record, tags):
             # tin kẹt trong hàng đợi đến hết hạn 24 giờ.
             _relevance_cache.pop(key, None)
             _relevance_cache_provider.pop(key, None)
+            _relevance_cache_title.pop(key, None)
             _relevance_pending.add(key)
 
 
@@ -10874,9 +10928,14 @@ def prune_memory_caches():
     if rel_removed:
         for k in [k for k in _relevance_cache_provider if k not in _relevance_cache]:
             _relevance_cache_provider.pop(k, None)
+        for k in [k for k in _relevance_cache_title if k not in _relevance_cache]:
+            _relevance_cache_title.pop(k, None)
     if rel_removed or len(_relevance_lowconf) > lim["relevance"]:
         _relevance_lowconf.intersection_update(set(_relevance_cache) | set(_relevance_audit) | _relevance_pending)
     removed = rel_removed + _cap_oldest(_summary_cache, lim["summary"])
+    if removed:
+        for k in [k for k in _summary_cache_title if k not in _summary_cache]:
+            _summary_cache_title.pop(k, None)
     with _in_flight_lock:
         removed += _cap_oldest(_send_fail, lim["send"]) + _cap_oldest(_send_timeouts, lim["send"])
     if removed:

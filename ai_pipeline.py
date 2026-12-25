@@ -441,6 +441,8 @@ def hydrate_ai_cache_from_state(
     sum_cache: dict,
     now: float | None = None,
     rel_audit: dict | None = None,
+    rel_title: dict | None = None,
+    sum_title: dict | None = None,
 ) -> None:
     """Warm in-memory AI caches from persisted `state['ai_cache']` within TTL."""
     ts_now = float(now if now is not None else time.time())
@@ -454,6 +456,8 @@ def hydrate_ai_cache_from_state(
         crit = row.get("crit") or crits.get(crit_hash)
         if isinstance(crit, str) and crit and isinstance(ts, (int, float)) and ts_now - ts < AI_CACHE_TTL_SEC:
             rel_cache.setdefault((item_id, crit), bool(row.get("ok")))
+            if rel_title is not None and row.get("th"):
+                rel_title.setdefault((item_id, crit), str(row["th"]))
             if rel_audit is not None:
                 compact_audit = _compact_rel_audit(row.get("audit"))
                 if compact_audit:
@@ -466,6 +470,23 @@ def hydrate_ai_cache_from_state(
             entry = {kk: row[kk] for kk in SUM_CACHE_FIELDS if kk in row}
             if entry:
                 sum_cache.setdefault(str(k), entry)
+                if sum_title is not None and row.get("th"):
+                    sum_title.setdefault(str(k), str(row["th"]))
+
+
+def title_hash(title: object) -> str:
+    """Short normalized title fingerprint used to invalidate AI caches when a source renames an article/stream."""
+    norm_t = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(title or "")).strip()).casefold()
+    if not norm_t:
+        return ""
+    return hashlib.sha1(norm_t.encode("utf-8", "ignore")).hexdigest()[:10]
+
+
+def title_stale(saved_hash: object, title: object) -> bool:
+    """True only when a stored title hash exists and differs from the current title."""
+    saved = str(saved_hash or "")
+    cur = title_hash(title)
+    return bool(saved and cur and saved != cur)
 
 
 def record_rel_cache(
@@ -475,6 +496,7 @@ def record_rel_cache(
     decision: bool,
     now: float | None = None,
     audit: dict | None = None,
+    title: object = "",
 ) -> None:
     cache = ensure_ai_cache_state(st)
     crit_str = str(criterion or "")
@@ -482,6 +504,9 @@ def record_rel_cache(
     if crit_str:
         cache["crits"].setdefault(crit_hash, crit_str)
     row: dict = {"ok": bool(decision), "ts": int(now or time.time())}
+    th = title_hash(title)
+    if th:
+        row["th"] = th
     compact_audit = _compact_rel_audit(audit)
     if compact_audit:
         row["audit"] = compact_audit
@@ -506,9 +531,12 @@ def lookup_persisted_rel(st: dict, item_id: str, criterion: str, now: float | No
 SUM_CACHE_FIELDS = ("summary", "comment", "hot", "title_vi", "category", "event_date")
 
 
-def record_sum_cache(st: dict, item_id: str, entry: dict, now: float | None = None) -> None:
+def record_sum_cache(st: dict, item_id: str, entry: dict, now: float | None = None, title: object = "") -> None:
     cache = ensure_ai_cache_state(st)
     stored = {k: entry[k] for k in SUM_CACHE_FIELDS if k in entry}
+    th = title_hash(title)
+    if th:
+        stored["th"] = th
     stored["ts"] = int(now or time.time())
     cache["sum"][str(item_id)] = stored
 
