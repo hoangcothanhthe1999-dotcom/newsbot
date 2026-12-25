@@ -13,6 +13,7 @@ Hai lớp:
 """
 import re
 from datetime import date, timedelta
+from urllib.parse import urlparse
 
 import event_time
 
@@ -258,3 +259,47 @@ def followup_safe_lead_date(title, summary, today):
     if _SKIP_WORDS.search(text) or _FOLLOWUP_WORDS.search(text):
         return None
     return summary_lead_date(summary, today)
+
+
+# 25/12: trang chép lời của Văn phòng Hội đồng Bộ trưởng đăng lại bài phát biểu sau nhiều tuần; ngày phát biểu chỉ nằm ở dòng
+# nhãn "CMF: 28/11/2026" đầu thân bài. Chỉ nhận đúng nhãn này: ngày trần ở đầu bài có thể là số/ngày văn bản được dẫn.
+_BODY_LABEL_DATE_RE = re.compile(r"(?<!\w)CMF\s*[:：]\s*(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(20\d{2})(?!\d)")
+BODY_LEAD_CHARS = 300
+
+
+def body_label_date(body):
+    """Ngày sự việc ghi ở nhãn "CMF: dd/mm/yyyy" trong phần đầu thân bài; không có nhãn thì None."""
+    m = _BODY_LABEL_DATE_RE.search(str(body or "").translate(_DIGITS)[:BODY_LEAD_CHARS])
+    return _make(int(m[3]), m[2], m[1], None) if m else None
+
+
+# 25/12 (SỔ LỖI #50 tái phát): Daily News chặn đọc bài, chỉ mục Bing ghi ngày đăng sai hoặc không có, nên bài tháng 7/2025 thành tin
+# mới. Số bài trong link của báo này tăng dần theo thời gian, dùng chung cho /news/ và /articles/. Mốc lấy từ bài đã biết ngày.
+# Chỉ nội suy tới mốc cuối: số bài lớn hơn mốc cuối luôn cho qua, nên bảng cũ đi cũng không chặn nhầm bài mới.
+_DAILYNEWS_ANCHORS = ((4952495, date(2025, 7, 25)), (6456907, date(2026, 12, 22)))
+_DAILYNEWS_PATH_RE = re.compile(r"^/(?:news|articles)/(\d{5,9})/?$")
+URL_SERIAL_MARGIN_DAYS = 60      # nội suy lệch khoảng hai tuần giữa hai mốc; chừa rộng để không chặn bài gần đây
+
+
+def url_serial_date(link):
+    """Ngày đăng ước tính theo số bài trong link Daily News; None nếu là báo khác hoặc bài mới hơn mốc cuối."""
+    try:
+        p = urlparse(str(link or ""))
+        host = (p.hostname or "").lower()
+    except ValueError:
+        return None
+    m = _DAILYNEWS_PATH_RE.match(p.path or "") if host in ("dailynews.co.th", "www.dailynews.co.th") else None
+    if not m:
+        return None
+    serial, (n0, d0), (n1, d1) = int(m[1]), *_DAILYNEWS_ANCHORS
+    if serial >= n1:
+        return None
+    if serial <= n0:
+        return d0        # cũ hơn hoặc bằng mốc đầu: chắc chắn không mới hơn ngày này
+    return d0 + timedelta(days=round((serial - n0) * (d1 - d0).days / (n1 - n0)))
+
+
+def url_serial_is_old(link, today):
+    """True khi số bài cho thấy bài đăng cách `today` hơn URL_SERIAL_MARGIN_DAYS ngày."""
+    day = url_serial_date(link)
+    return day is not None and (today - day).days > URL_SERIAL_MARGIN_DAYS

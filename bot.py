@@ -2944,9 +2944,20 @@ def title_event_too_old(item, now):
     return True
 
 
+def url_serial_too_old(item, now):
+    """Số bài trong link cho thấy bài cũ, dù nguồn không ghi hoặc ghi sai ngày đăng (hiện chỉ Daily News)."""
+    today = _vn_day(now)
+    link = next((u for u in (item.get("real_link"), item.get("link")) if event_age.url_serial_is_old(u, today)), None)
+    if link is None:
+        return False
+    trace("age", "dropped", "url_serial_too_old", item, est=str(event_age.url_serial_date(link)))
+    return True
+
+
 def fresh(item, now, max_age=None):
-    """Tin còn trong hạn tuổi và tiêu đề không nêu ngày sự kiện cũ hơn hôm qua."""
-    return _fresh_by_age(item, now, max_age) and not title_event_too_old(item, now)
+    """Tin còn trong hạn tuổi, số bài trong link không cho thấy bài cũ và tiêu đề không nêu ngày sự kiện cũ hơn hôm qua."""
+    return (_fresh_by_age(item, now, max_age) and not url_serial_too_old(item, now)
+            and not title_event_too_old(item, now))
 
 
 def _fresh_by_age(item, now, max_age=None):
@@ -5394,6 +5405,7 @@ def summarize(items):
                     )
                     ev_day = event_age.ai_event_date(
                         d, src_pub or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
+                    ev_day = ev_day or event_age.body_label_date(src_content)
                     if ev_day:
                         entry["event_date"] = ev_day.isoformat()
                     src_th = ai_pipeline.title_hash(src_it.get("title"))
