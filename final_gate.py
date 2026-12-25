@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from event_match import STOP, WORD_RE, norm
+from event_match import STOP, WORD_RE, features, norm
 
 BATCH = 6
 
@@ -55,6 +55,26 @@ def fact_is_new(fact, kind, text, ref) -> bool:
     if "quyết" in kind:
         return sum(w not in old for w in words) / len(words) >= 0.5
     return False
+
+
+_OTHER_REF_MIN_SHARED = 10
+
+
+def fact_is_new_in_refs(fact, kind, text, refs, ref_idx, eligible=None) -> bool:
+    """Chi tiết mới của "update" phải mới so với tin C được AI trỏ tới, VÀ chưa xuất hiện ở một tin C khác cùng sự kiện
+    đã gửi hoặc được giữ (eligible[idx] == True). Tránh lọt trùng khi nhiều tin C nói cùng việc, đồng thời không để một tin
+    cùng lô bị loại/hoãn (người đọc chưa nhận) chặn mất tin kế tiếp."""
+    if not fact_is_new(fact, kind, text, refs[ref_idx]):
+        return False
+    f_text = features(text)
+    for idx, other in enumerate(refs):
+        if idx == ref_idx:
+            continue
+        if eligible is not None and not eligible[idx]:
+            continue
+        if len(f_text & features(other)) >= _OTHER_REF_MIN_SHARED and not fact_is_new(fact, kind, text, other):
+            return False
+    return True
 
 
 def fact_in_title(fact, kind, title, ref) -> bool:
@@ -162,15 +182,16 @@ def parse(data, sizes) -> dict[int, dict]:
     return out
 
 
-def decide(row, text, refs, protected, *, protected_no=None, title=None) -> tuple[str, str]:
+def decide(row, text, refs, protected, *, protected_no=None, title=None, ref_eligible=None) -> tuple[str, str]:
     """(KEEP|DROP|HOLD, lý do). row: kết luận của parse() hoặc None; refs: chữ của các tin C;
     protected: bảo vệ tin biên giới khi rel=unsure; protected_no: bảo vệ riêng cho rel=no (mặc định bằng protected).
-    title: chỉ bản thử truyền vào; khi đó điều mới của "update" phải nằm ở tiêu đề, trừ tin biên giới."""
+    title: chỉ bản thử truyền vào; khi đó điều mới của "update" phải nằm ở tiêu đề, trừ tin biên giới.
+    ref_eligible: danh sách bool cùng chiều với refs đánh dấu tin C nào đã gửi hoặc đã được giữ (tránh tin bị loại cùng lô chặn tin sau)."""
     if row is None:
         return HOLD, "gate_not_judged"
     if row["ev"] == "same":
         return DROP, "duplicate_event"
-    if row["ev"] == "update" and not fact_is_new(row["fact"], row["kind"], text, refs[row["ref"]]):
+    if row["ev"] == "update" and not fact_is_new_in_refs(row["fact"], row["kind"], text, refs, row["ref"], ref_eligible):
         return DROP, "update_without_new_fact"
     if row["ev"] == "update" and title is not None and not protected and not fact_in_title(
             row["fact"], row["kind"], title, refs[row["ref"]]):
