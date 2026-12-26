@@ -8269,6 +8269,28 @@ def _pending_titles(cs, exclude_ids=()):
     return [t for _ts, t in sorted(titles, key=lambda x: x[0] if isinstance(x[0], (int, float)) else 0)]
 
 
+_AS_OF_REPORT_RE = re.compile(r"(?:គិតត្រឹម|as\s+of)\s*([^.,;\n]{4,48})", re.IGNORECASE)
+
+
+def _is_newer_daily_official_report(it, matched_ts, now):
+    """Thông cáo hằng ngày của nguồn chính thức (vd Bộ Nội vụ: 'គិតត្រឹមថ្ងៃទី២៦ ខែធ្នូ ឆ្នាំ២០២៦')
+    hay bị cắt tiêu đề ở 200 ký tự nên giống hệt bản ngày hôm trước. Nếu ngày báo cáo mới hơn ngày VN
+    của bản đã gửi thì cho qua title_dedupe để AI/cửa cuối xét tiếp."""
+    if not it.get("official") or not isinstance(matched_ts, (int, float)) or isinstance(matched_ts, bool):
+        return False
+    ref_day = _vn_day(now)
+    matched_day = _vn_day(matched_ts)
+    if ref_day <= matched_day:
+        return False
+    blob = f"{it.get('title') or ''} {str(it.get('desc') or '')[:450]}"
+    dates = []
+    for match in _AS_OF_REPORT_RE.finditer(blob):
+        dates.extend(event_age.title_dates(match.group(1), ref_day))
+    max_day = ref_day + timedelta(days=1)
+    valid = [d for d in dates if d <= max_day]
+    return bool(valid) and max(valid) > matched_day
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
@@ -8277,10 +8299,12 @@ def filter_new(cs, c, entries, now):
         titles_48h = [t for t in cs["titles"] if now - t[1] < 48 * 3600]
         recent = [set(t[0]) for t in titles_48h]
         recent_raw = [str(t[2] if len(t) > 2 else "") for t in titles_48h]
+        recent_ts = [t[1] for t in titles_48h]
         # Tin đã xếp hàng đợi đêm cũng là "lịch sử": bài cùng sự kiện đến sau không được xếp hàng lần nữa.
         queued_titles = _pending_titles(cs, input_ids)
     recent += [title_tokens(t) for t in queued_titles]
     recent_raw += queued_titles
+    recent_ts += [now] * len(queued_titles)
     out, same = [], []
     event_titles = recent_titles(cs) + queued_titles
     n_hist_tk, n_hist_ev = len(recent), len(event_titles)
@@ -8292,11 +8316,15 @@ def filter_new(cs, c, entries, now):
         hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
         if hit is not None:
             matched_raw = recent_raw[hit] if hit < len(recent_raw) else ""
+            matched_ts = recent_ts[hit] if hit < len(recent_ts) else None
             if not (
-                matched_raw
-                and (
-                    economic_audit.has_material_update_delta(it, matched_raw)
-                    or economic_audit.has_substantive_stage_transition(it, matched_raw)
+                _is_newer_daily_official_report(it, matched_ts, now)
+                or (
+                    matched_raw
+                    and (
+                        economic_audit.has_material_update_delta(it, matched_raw)
+                        or economic_audit.has_substantive_stage_transition(it, matched_raw)
+                    )
                 )
             ):
                 same.append(it)
@@ -8326,10 +8354,12 @@ def filter_new(cs, c, entries, now):
         owner_tk[len(recent)] = it["id"]
         recent.append(tk)
         recent_raw.append(str(it.get("title") or ""))
+        recent_ts.append(it.get("ts") or now)
         if dk:
             owner_tk[len(recent)] = it["id"]
             recent.append(dk)
             recent_raw.append(str(it.get("desc") or ""))
+            recent_ts.append(it.get("ts") or now)
         owner_ev[len(event_titles)] = it["id"]
         event_titles.append(it["title"])
         out.append((it, tags))
