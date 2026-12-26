@@ -236,3 +236,33 @@ def test_morning_release_marks_every_queued_item_with_moon_even_if_source_time_i
     moon_lines = [line for msg in sent for line in msg.splitlines() if line.startswith("🌙 ")]
     assert len(headers) == 1
     assert len(moon_lines) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "hour", "expected"),
+    [("dropped", 6, 1), ("held_for_ai", 6, 0), ("still_pending", 6, 0), ("sent", 6, 0), ("dropped", 9, 0)],
+)
+def test_bao_mot_dong_khi_hang_doi_dem_bi_loai_het(bot, monkeypatch, outcome, hour, expected):
+    """26/12: 18 tin đêm bị loại hết, bot im nên tưởng chết."""
+    cs = {"pending": {"night-1": {"item": sample_item(bot), "tags": ["campuchia"]}}}
+    messages = []
+
+    def deliver(cid, state, entries, now, **_kwargs):
+        if outcome == "still_pending":
+            return
+        state["pending"].clear()
+        if outcome == "held_for_ai":
+            state["ai_review"] = {"night-1": {}}
+        if outcome == "sent":
+            state["morning_cap"] = {"day": "2026-12-07", "sent": 1}
+
+    monkeypatch.setattr(bot, "chat_state", lambda cid: cs)
+    monkeypatch.setattr(bot, "deliver_deferred", deliver)
+    monkeypatch.setattr(bot, "news_target", lambda cid: "-100")
+    monkeypatch.setattr(bot, "send", lambda cid, text, *a, **k: messages.append(text) or {"ok": True})
+    active = {"123": {"summary": False}}
+
+    bot.release_pending_queues(active, local_ts(bot, hour, 0))
+    bot.release_pending_queues(active, local_ts(bot, hour, 1))
+
+    assert messages == [bot.MORNING_EMPTY_NOTICE] * expected
