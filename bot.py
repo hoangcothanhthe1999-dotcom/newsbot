@@ -9655,6 +9655,44 @@ def gate_block(n, it, text, refs):
     return "\n".join(lines)
 
 
+# ---- 26/12: 3/8 tin trùng lọt vì bản gốc không có trong danh sách tin C, nên AI không thể biết là trùng.
+_THAI_PM_MARKERS = ("anutin", "อนุทิน", "อนุทิน", "អនុទីន", "អនុធិន", "阿努廷", "阿努汀", "thủ tướng thái lan", "นายกฯ")
+_THAI_PM_WINDOW_SEC = 36 * 3600
+_THAI_PM_EXTRA = 3
+
+
+def _gate_extra_refs_on():
+    """GATE_EXTRA_REFS=1 mới chạy. Mặc định TẮT: bật sau khi scripts/eval_final_gate.py --set-2612 --extra-refs đo đạt bằng AI thật."""
+    return os.environ.get("GATE_EXTRA_REFS", "0").strip() == "1"
+
+
+def _gate_source_words(it):
+    return event_match.source_words(
+        event_match.source_text(it.get("title"), it.get("desc")) + " " + _gate_match_text(it))
+
+
+def _is_thai_pm_item(it):
+    text = unicodedata.normalize("NFKC", f"{it.get('title') or ''} {_gate_match_text(it)}").casefold()
+    return any(unicodedata.normalize("NFKC", m).casefold() in text for m in _THAI_PM_MARKERS)
+
+
+def _gate_extra_picks(it, pool, ages, pick, me, words):
+    """Tin C xếp thêm SAU các tin event_match.candidates đã chọn: chung tên riêng ở chữ gốc, và các tin gần nhất về Thủ tướng Thái Lan (nhiều báo trích
+    các ý khác nhau của cùng một chương trình nên ít chữ chung). pool[:me] là tin đứng trước; words: bộ nhớ từ theo vị trí."""
+    def words_of(j):
+        if j not in words:
+            words[j] = _gate_source_words(pool[j])
+        return words[j]
+
+    near = [j for j in range(me) if ages[j] < event_match.SOURCE_HISTORY_SEC]
+    skip = {n for n, j in enumerate(near) if j in pick}
+    extra = [near[n] for n in event_match.source_extra(words_of(me), [words_of(j) for j in near], skip)]
+    if _is_thai_pm_item(it):
+        extra += [j for j in reversed(near) if ages[j] < _THAI_PM_WINDOW_SEC and j not in pick and j not in extra
+                  and _is_thai_pm_item(pool[j])][:_THAI_PM_EXTRA]
+    return extra
+
+
 def _final_gate_verdicts(cid, entries, now):
     """Xét một lần cho mỗi tin: {id: (keep|drop|hold, lý do)}. Tin so với tin ĐÃ GỬI 7 ngày và tin đứng trước trong loạt.
     AI hỏng hoặc bỏ sót dòng nào thì tin đó là hold. Kết luận được nhớ theo đúng bộ tin so sánh để không hỏi lại mỗi vòng."""
@@ -9677,6 +9715,9 @@ def _final_gate_verdicts(cid, entries, now):
     picks = event_match.candidates(
         [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
         [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
+    if _gate_extra_refs_on():
+        ages, words = [now - ts for ts, _old in past] + [0.0] * len(items), {}
+        picks = [pick + _gate_extra_picks(it, pool, ages, pick, len(past) + k, words) for k, (it, pick) in enumerate(zip(items, picks))]
     out, todo = {}, []
     for it, pick in zip(items, picks):
         item_id = str(it.get("id") or "")

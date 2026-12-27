@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: false
+      gate_dedupe_2612:
+        description: "Đo cửa cuối trên tin 25-27/12, có và không có tin C thêm. Chỉ đo, không đổi bot"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +58,7 @@ jobs:
           python scripts/eval_rnd108_live.py --dry-run
 
       - name: Live AI evaluation (Gemini only; explicit opt-in)
-        if: inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true
+        if: inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -64,13 +69,13 @@ jobs:
           python eval_golden.py --min-recall 1.0 --min-precision 0.9
 
       - name: Coverage check for added topics (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true }}
+        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python scripts/coverage_check.py
 
       - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true }}
+        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -85,8 +90,14 @@ jobs:
           GEMINI_API_KEYS_EXTRA_2: ${{ secrets.GEMINI_API_KEYS_EXTRA_2 }}
           GATE_TIERS: ${{ inputs.gate_tiers }}
           GATE_CANDIDATE: ${{ inputs.gate_candidate }}
+          GATE_DEDUPE_2612: ${{ inputs.gate_dedupe_2612 }}
         run: |
           failed=0
+          if [ "$GATE_DEDUPE_2612" = "true" ]; then
+            python -u scripts/eval_final_gate.py --set-2612 || true
+            python -u scripts/eval_final_gate.py --set-2612 --extra-refs || failed=1
+            exit "$failed"
+          fi
           if [ "$GATE_CANDIDATE" = "true" ]; then
             for set in "--set-2412" "--holdout" ""; do
               python -u scripts/eval_final_gate.py $set || true

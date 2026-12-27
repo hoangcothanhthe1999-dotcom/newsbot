@@ -1,6 +1,6 @@
 """Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
 
-Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412] [--candidate] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412 | --set-2612 [--extra-refs]] [--candidate] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
 Lượt gọi đi đúng lối bot dùng (bot._gate_ai). Đặt FINAL_GATE_TIERS="model:mức" để đo riêng một model.
 In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
 để dấu xanh luôn có nghĩa là đã đo và đạt.
@@ -23,6 +23,9 @@ PATH = os.path.join(ROOT, "golden", "final_gate_cases.jsonl")          # bộ d�
 HOLDOUT = os.path.join(ROOT, "golden", "final_gate_confirm.jsonl")
 # Tin bot đã gửi 24/12, nhãn theo buổi soát 21:10. Chỉ gồm tin trùng có bản gốc nằm trong danh sách so sánh.
 SET_2412 = os.path.join(ROOT, "golden", "final_gate_cases_2412.jsonl")
+# Tin bot đã gửi 25/12 - 27/12 06:10, nhãn theo buổi soát 21:50. refs = tin C bot đưa cho AI hôm đó, extra_refs = tin C thêm khi
+# GATE_EXTRA_REFS=1, ages_h = số giờ từ lúc gửi từng tin C (refs rồi extra_refs). Gồm cả tin trùng không có bản gốc trong refs.
+SET_2612 = os.path.join(ROOT, "golden", "final_gate_cases_2612.jsonl")
 MIN = {"ổn": 0.90, "rác": 0.70, "trùng": 0.80}     # giữ tin ổn đứng đầu: không đổi rác lấy sót
 MAX_UNJUDGED = 0.05
 
@@ -109,10 +112,18 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--holdout", action="store_true", help="đo trên bộ xác nhận; bộ này phải đạt mới được bật cửa cuối")
     ap.add_argument("--set-2412", action="store_true", help="đo trên tin đã gửi 24/12")
+    ap.add_argument("--set-2612", action="store_true", help="đo trên tin đã gửi 25/12 - 27/12 06:10")
+    ap.add_argument("--extra-refs", action="store_true", help="thêm tin C như khi GATE_EXTRA_REFS=1 (chỉ bộ 2612 có dữ liệu này)")
     ap.add_argument("--candidate", action="store_true", help="đo câu hỏi bản thử, bot chưa dùng")
     a = ap.parse_args()
-    path, name = (HOLDOUT, "XÁC NHẬN") if a.holdout else (SET_2412, "TIN 24/12") if a.set_2412 else (PATH, "CHỈNH")
+    path, name = (HOLDOUT, "XÁC NHẬN") if a.holdout else (SET_2412, "TIN 24/12") if a.set_2412 else \
+        (SET_2612, "TIN 25-27/12") if a.set_2612 else (PATH, "CHỈNH")
     cases = load(path)
+    if a.extra_refs:
+        if not a.set_2612:
+            ap.error("--extra-refs chỉ dùng với --set-2612")
+        cases = [{**c, "refs": c["refs"] + c["extra_refs"]} for c in cases]
+        print("Có thêm tin C tìm theo chữ gốc và Thủ tướng Thái Lan")
     print(f"Bộ ca: {name} | câu hỏi: {'BẢN THỬ' if a.candidate else 'ĐANG DÙNG'}")
     print("Bậc model: " + ", ".join(":".join(t) for t in bot._final_gate_tiers()))
     results = judge(cases[:a.limit] if a.limit else cases, Patient(), a.candidate)
