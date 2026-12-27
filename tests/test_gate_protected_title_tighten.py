@@ -123,3 +123,32 @@ def test_real_border_and_official_live_and_conflict_cross_border_still_protected
         "ts": 1_798_270_000.0,
     }
     assert _judge_one(bot, monkeypatch, w42_unsure, rel="unsure") == ("keep", "ok")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Thai cross-border shelling kills two Cambodian villagers",
+        "Cambodia condemns cross-border drone incursion",
+        "Cross-border artillery fire hits Cambodian village",
+        "Thailand, Cambodia trade cross-border gunfire",
+        "Pháo kích xuyên biên giới vào làng Campuchia",
+        "Thái Lan nổ súng xuyên biên giới vào Campuchia",
+        "Máy bay không người lái xâm nhập xuyên biên giới Campuchia",
+        "Thái Lan và Campuchia nối lại thương mại xuyên biên giới",
+    ],
+)
+def test_cross_border_conflict_or_both_countries_stays_protected(bot, title):
+    assert bot._gate_protected_title({"id": "x", "title": title, "title_vi": title, "link": "https://example.com/1"})
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Thái Lan - Trung Quốc thúc đẩy 3 dự án nước xuyên biên giới trên sông của mình",
+        "Thái Lan bàn xâm nhập mặn và nguồn nước xuyên biên giới",
+        "Cambodia joins ASEAN cross-border payment scheme",
+    ],
+)
+def test_cross_border_without_conflict_or_both_countries_not_protected(bot, title):
+    assert not bot._gate_protected_title({"id": "x", "title": title, "title_vi": title, "link": "https://example.com/1"})

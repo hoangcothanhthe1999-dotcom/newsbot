@@ -9649,10 +9649,18 @@ _NON_TERRITORIAL_BORDER_RE = re.compile(
 )
 _BORDER_CONFLICT_CUE_RE = re.compile(
     r"(?:truce|ceasefire|ngừng\s+bắn|หยุดยิง|បទឈប់បាញ់|clash|xung\s+đột|giao\s+tranh|đụng\s+độ|"
-    r"violat|vi\s+phạm|attack|tấn\s+công|landmine|mìn|mine\b|troop|quân|soldier|binh\s+sĩ|"
-    r"checkpoint|cửa\s+khẩu|displac|di\s+tản|tản\s+cư|occupat|chiếm\s+đóng|\brbc\b|\bgbc\b|\bjbc\b)",
+    r"violat|vi\s+phạm|attack|tấn\s+công|landmine|mìn\b|\bmines?\b|troop|quân|soldier|binh\s+sĩ|"
+    r"checkpoint|cửa\s+khẩu|displac|di\s+tản|tản\s+cư|occupat|chiếm\s+đóng|\brbc\b|\bgbc\b|\bjbc\b|"
+    r"shelling|artillery|pháo|rocket|gunfire|gunshot|shooting|nổ\s+súng|\bbắn|air\s*strike|không\s+kích|\bbom\b|\bbomb|"
+    r"\bdrones?\b|\buavs?\b|không\s+người\s+lái|incursion|xâm\s+nhập(?!\s+mặn)|xâm\s+phạm|sovereign|chủ\s+quyền|evacuat|sơ\s+tán|"
+    r"ปะทะ|โจมตี|ยิง|ทหาร|ทุ่นระเบิด|វាយប្រហារ|បាញ់|ទាហាន|យោធា|គ្រាប់មីន)",
     re.IGNORECASE,
 )
+_THAILAND_NAME_RE = re.compile(
+    r"\bthai(?:land)?\b|ថៃ|ไทย|泰国|泰國|泰方|(?<!\w)(?<!sinh )(?<!trạng )(?<!hình )(?<!động )thái(?!\w)(?! độ)",
+    re.IGNORECASE,
+)
+_CAMBODIA_NAME_RE = re.compile(r"cambodia|campuchia|កម្ពុជា|กัมพูชา|柬埔寨|柬方", re.IGNORECASE)
 _TALKSHOW_ROUNDUP_RE = re.compile(
     r"(?:fresh\s*talk|tọa\s*đàm\s*hàng\s*tuần|វេទិកាតុមូលប្រចាំសប្តាហ៍|/program/eveningnews/|"
     r"ข่าวค่ำ|bản\s*tin\s*gộp|bản\s*tin\s*tổng\s*hợp|điểm\s*tin\s*hàng\s*tuần)",
@@ -9664,7 +9672,11 @@ def _gate_protected_title(it):
     """Tin biên giới chỉ theo tiêu đề (gốc + Việt): dùng riêng cho nhánh rel=no để mô tả nền,
     cụm 'xuyên biên giới' không kèm xung đột, hay tọa đàm/bản tin gộp không cứu nhầm tin rác (W13, W42, W22, W23)."""
     title_both = f"{it.get('title') or ''} {_gate_title_vi(it)}"
-    cleaned = title_both if _BORDER_CONFLICT_CUE_RE.search(title_both) else _NON_TERRITORIAL_BORDER_RE.sub(" ", title_both)
+    # Chỉ bỏ cụm "xuyên biên giới" khi tiêu đề không có dấu hiệu xung đột VÀ không nêu cả Thái Lan lẫn Campuchia:
+    # "Thai cross-border shelling kills Cambodians" hay thương mại xuyên biên giới Thái-Campuchia vẫn là tin biên giới.
+    both_sides = _THAILAND_NAME_RE.search(title_both) and _CAMBODIA_NAME_RE.search(title_both)
+    keep_phrase = both_sides or _BORDER_CONFLICT_CUE_RE.search(title_both)
+    cleaned = title_both if keep_phrase else _NON_TERRITORIAL_BORDER_RE.sub(" ", title_both)
     if not is_border_news({**it, "title": cleaned, "desc": ""}):
         return False
     if is_leader_live_item(it) or it.get("official"):
