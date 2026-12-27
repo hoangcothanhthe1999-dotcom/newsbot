@@ -92,3 +92,9 @@ def test_eval_measures_the_same_question_the_bot_asks():
     out = ev.second_look([(case, fg.KEEP, "ok", "m", ""), (case, fg.DROP, "not_relevant", "m", "")], ask)
     assert [r[1:3] for r in out] == [(fg.DROP, "second_look"), (fg.DROP, "not_relevant")]
     assert len(asked) == 1 and "[gửi 0.5 giờ trước]" in asked[0] and asked[0] == fg.build_second_look(asked[0].split("giờ gửi.\n\n")[1].split("\n\nVới từng TIN")[0])
+
+
+def test_second_look_names_the_cases_that_are_not_duplicates():
+    prompt = fg.build_second_look("TIN 1: x")
+    for phrase in ("tổ chức KHÁC", "ý chính khác", "không tin C nào có"):
+        assert phrase in prompt
