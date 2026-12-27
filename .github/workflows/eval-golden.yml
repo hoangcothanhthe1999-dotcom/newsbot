@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       gate_dedupe_2612:
-        description: "Đo cửa cuối trên tin 25-27/12, có và không có tin C thêm. Chỉ đo, không đổi bot"
+        description: "Đo chống trùng: tin C thêm và lần soát thứ hai, trên cả 4 bộ tin (khoảng 110 lời gọi). Chỉ đo, không đổi bot"
         required: false
         type: boolean
         default: false
@@ -94,8 +94,11 @@ jobs:
         run: |
           failed=0
           if [ "$GATE_DEDUPE_2612" = "true" ]; then
-            python -u scripts/eval_final_gate.py --set-2612 || true
-            python -u scripts/eval_final_gate.py --set-2612 --extra-refs || failed=1
+            python -u scripts/eval_final_gate.py --set-2612 --second-look || true
+            python -u scripts/eval_final_gate.py --set-2612 --extra-refs --second-look || failed=1
+            for set in "--set-2412" "--holdout" ""; do
+              python -u scripts/eval_final_gate.py $set --second-look || failed=1
+            done
             exit "$failed"
           fi
           if [ "$GATE_CANDIDATE" = "true" ]; then
