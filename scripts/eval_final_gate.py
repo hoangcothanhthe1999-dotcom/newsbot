@@ -1,6 +1,6 @@
 """Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
 
-Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412 | --set-2612 [--extra-refs]] [--candidate] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412 | --set-2612 [--extra-refs]] [--candidate | --second-look] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
 Lượt gọi đi đúng lối bot dùng (bot._gate_ai). Đặt FINAL_GATE_TIERS="model:mức" để đo riêng một model.
 In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
 để dấu xanh luôn có nghĩa là đã đo và đạt.
@@ -87,6 +87,22 @@ def judge(cases, ask, candidate=False):
     return out
 
 
+def second_look(results, ask):
+    """Lần soát trùng thứ hai trên những tin câu chính cho gửi, đúng lối bot làm khi GATE_SECOND_LOOK=1.
+    Bộ ca cũ không có ages_h thì không ghi giờ gửi của tin C."""
+    out = list(results)
+    kept = [k for k, r in enumerate(results) if r[1] == final_gate.KEEP and r[0]["refs"]]
+    for start in range(0, len(kept), final_gate.BATCH):
+        chunk = kept[start:start + final_gate.BATCH]
+        refs = [list(zip(results[k][0]["refs"], results[k][0].get("ages_h") or [None] * len(results[k][0]["refs"]))) for k in chunk]
+        blocks = [bot.gate_second_block(n, results[k][0], r) for n, (k, r) in enumerate(zip(chunk, refs), 1)]
+        answer = bot.ai_json(ask(final_gate.build_second_look("\n\n".join(blocks))))
+        for n, ref in final_gate.parse_second_look(answer, [len(r) for r in refs]).items():
+            c, _verdict, _why, model, _ai = results[chunk[n]]
+            out[chunk[n]] = (c, final_gate.DROP, "second_look", model, f"trùng C{ref + 1}: {str(refs[n][ref][0])[:80]}")
+    return out
+
+
 def report(results):
     """(các dòng in, đạt?)"""
     right = {"ổn": final_gate.KEEP, "rác": final_gate.DROP, "trùng": final_gate.DROP}
@@ -114,6 +130,7 @@ def main():
     ap.add_argument("--set-2412", action="store_true", help="đo trên tin đã gửi 24/12")
     ap.add_argument("--set-2612", action="store_true", help="đo trên tin đã gửi 25/12 - 27/12 06:10")
     ap.add_argument("--extra-refs", action="store_true", help="thêm tin C như khi GATE_EXTRA_REFS=1 (chỉ bộ 2612 có dữ liệu này)")
+    ap.add_argument("--second-look", action="store_true", help="đo thêm lần soát trùng thứ hai, in cả hai kết quả")
     ap.add_argument("--candidate", action="store_true", help="đo câu hỏi bản thử, bot chưa dùng")
     a = ap.parse_args()
     path, name = (HOLDOUT, "XÁC NHẬN") if a.holdout else (SET_2412, "TIN 24/12") if a.set_2412 else \
@@ -126,7 +143,12 @@ def main():
         print("Có thêm tin C tìm theo chữ gốc và Thủ tướng Thái Lan")
     print(f"Bộ ca: {name} | câu hỏi: {'BẢN THỬ' if a.candidate else 'ĐANG DÙNG'}")
     print("Bậc model: " + ", ".join(":".join(t) for t in bot._final_gate_tiers()))
-    results = judge(cases[:a.limit] if a.limit else cases, Patient(), a.candidate)
+    ask = Patient()
+    results = judge(cases[:a.limit] if a.limit else cases, ask, a.candidate)
+    if a.second_look:
+        lines, _ok = report(results)
+        print("--- CHỈ CÂU CHÍNH\n" + "\n".join(lines) + "\n--- THÊM LẦN SOÁT THỨ HAI")
+        results = second_look(results, ask)
     for n, (c, verdict, why, model, _ai) in enumerate(results):
         print(f"CA|{n}|{c['label']}|{verdict}|{why}|{model}")
     lines, ok = report(results)

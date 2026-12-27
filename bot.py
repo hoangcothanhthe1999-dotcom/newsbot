@@ -9693,6 +9693,37 @@ def _gate_extra_picks(it, pool, ages, pick, me, words):
     return extra
 
 
+# ---- Lần soát trùng thứ hai (27/12): hỏi lại riêng chuyện trùng với những tin câu chính đã cho gửi.
+def _gate_second_look_on():
+    """GATE_SECOND_LOOK=1 mới chạy. Mặc định TẮT: bật sau khi scripts/eval_final_gate.py --second-look đo đạt bằng AI thật."""
+    return os.environ.get("GATE_SECOND_LOOK", "0").strip() == "1"
+
+
+def gate_second_block(n, it, refs):
+    """Một TIN cho lần soát thứ hai. refs: [(chữ tin C, gửi cách đây mấy giờ hoặc None)]. Dùng chung cho bot và eval."""
+    raw = event_match.source_text(it.get("title"), it.get("desc"))
+    lines = [f"TIN {n}: {_untrusted(_gate_ai_text(it), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
+    for m, (text, age_h) in enumerate(refs, 1):
+        when = "" if age_h is None else " [cùng loạt]" if age_h <= 0 else f" [gửi {age_h:.1f} giờ trước]"
+        lines.append(f"   C{m}{when}. {_untrusted(text, 350)}")
+    return "\n".join(lines)
+
+
+def _gate_ref_age_h(old, cid, now):
+    ts = (old.get("to") or {}).get(str(cid))
+    return (now - ts) / 3600 if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
+
+
+def _gate_second_look(asks):
+    """asks: [(tin, [(chữ tin C, tuổi giờ)])]. Trả {vị trí: chỉ số tin C trùng}. AI hỏng thì trả rỗng: giữ kết luận câu chính."""
+    if not asks or STOP.is_set():
+        return {}
+    _count_ai_stage("_gate_second_look")
+    blocks = [gate_second_block(n, it, refs) for n, (it, refs) in enumerate(asks, 1)]
+    answer = ai_track("gemini", _gate_ai, final_gate.build_second_look("\n\n".join(blocks)))
+    return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs in asks])
+
+
 def _final_gate_verdicts(cid, entries, now):
     """Xét một lần cho mỗi tin: {id: (keep|drop|hold, lý do)}. Tin so với tin ĐÃ GỬI 7 ngày và tin đứng trước trong loạt.
     AI hỏng hoặc bỏ sót dòng nào thì tin đó là hold. Kết luận được nhớ theo đúng bộ tin so sánh để không hỏi lại mỗi vòng."""
@@ -9718,12 +9749,13 @@ def _final_gate_verdicts(cid, entries, now):
     if _gate_extra_refs_on():
         ages, words = [now - ts for ts, _old in past] + [0.0] * len(items), {}
         picks = [pick + _gate_extra_picks(it, pool, ages, pick, len(past) + k, words) for k, (it, pick) in enumerate(zip(items, picks))]
+    second_look = _gate_second_look_on()
     out, todo = {}, []
     for it, pick in zip(items, picks):
         item_id = str(it.get("id") or "")
         text = _gate_ai_text(it)
         refs = [_gate_ai_text(pool[j]) for j in pick]
-        sig = hashlib.sha1("\n".join([text, *refs]).encode("utf-8")).hexdigest()[:16]
+        sig = hashlib.sha1("\n".join([text, *refs, *(["second_look"] if second_look else [])]).encode("utf-8")).hexdigest()[:16]
         seen = book.get(f"{cid}|{item_id}")
         if isinstance(seen, dict) and seen.get("sig") == sig:
             out[item_id] = (seen["v"], seen["why"])
@@ -9737,17 +9769,31 @@ def _final_gate_verdicts(cid, entries, now):
             _count_ai_stage("_final_gate_verdicts")
             answer = ai_track("gemini", _gate_ai, final_gate.build_prompt("\n\n".join(blocks)))
         rows = final_gate.parse(ai_json(answer), [len(refs) for *_x, refs, _sig in chunk])
-        for k, (it, item_id, text, olds, refs, sig) in enumerate(chunk):
-            row = rows.get(k)
+        for k, (it, item_id, text, olds, refs, _sig) in enumerate(chunk):
             ref_eligible = [
                 bool(o.get("to")) or (out.get(str(o.get("id") or "")) or (None, None))[0] == final_gate.KEEP
                 for o in olds
             ]
-            verdict, why = final_gate.decide(
-                row, text, refs, _gate_protected(it),
+            out[item_id] = final_gate.decide(
+                rows.get(k), text, refs, _gate_protected(it),
                 protected_no=_gate_protected_title(it), ref_eligible=ref_eligible,
             )
-            out[item_id] = (verdict, why)
+        twins = {}
+        if second_look:
+            asks = [(it, item_id, olds, refs) for it, item_id, _text, olds, refs, _sig in chunk
+                    if out[item_id][0] == final_gate.KEEP and refs]
+            found = _gate_second_look([
+                (it, [(ref, _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)]) for it, _id, olds, refs in asks])
+            for n, ref in sorted(found.items()):
+                _it, item_id, olds, _refs = asks[n]
+                twin = olds[ref]
+                # Bản gốc phải là tin người đọc đã nhận hoặc sắp nhận; bản cùng loạt vừa bị loại thì không tính.
+                if twin.get("to") or (out.get(str(twin.get("id") or "")) or (None, None))[0] == final_gate.KEEP:
+                    out[item_id] = (final_gate.DROP, "duplicate_event")
+                    twins[item_id] = twin
+        for k, (it, item_id, _text, olds, _refs, sig) in enumerate(chunk):
+            row = rows.get(k)
+            verdict, why = out[item_id]
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
             ev_detail = ""
             if row is not None:
@@ -9756,6 +9802,8 @@ def _final_gate_verdicts(cid, entries, now):
                     clean_kind = " ".join(re.sub(r"[\r\n|]+", " ", _sk(row["kind"])).split())
                     clean_fact = " ".join(re.sub(r"[\r\n|]+", " ", _sk(row["fact"])).split())[:80]
                     parts.append(f"ev={row['ev']} of={_sk(str((old or {}).get('id') or ''))} kind={clean_kind} fact={clean_fact}")
+                if item_id in twins:
+                    parts.append(f"second_look=same of={_sk(str(twins[item_id].get('id') or ''))}")
                 ev_detail = " | " + " ".join(parts)
             log.info("CỬA CUỐI | %s | %s | %s | %s%s", verdict, why, _sk(_gate_title_vi(it))[:100],
                      _sk(str((row or {}).get("why") or ""))[:80], ev_detail)
