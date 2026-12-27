@@ -9461,6 +9461,7 @@ def _leader_event_cap_ids(cid, entries, now):
 # Cùng một buổi = cùng video YouTube, hoặc cùng lãnh đạo + (cùng tỉnh/địa điểm hoặc một bên không nêu nơi) trong 3 giờ.
 # Ưu tiên trang chính chủ (kênh Hun Manet/Hun Sen, Press OCM); không có thì giữ tin đến trước. So bằng luật, không gọi AI.
 LEADER_LIVE_DEDUPE_SEC = 3 * 3600
+LEADER_LIVE_LOOKBACK_SEC = 24 * 3600  # quét rộng hơn để bắt bản phát trực tiếp cùng buổi nhưng đăng/tới bot trễ >3 giờ
 LIVE_EXTRA_PLACES = {"phnom_penh": ("ភ្នំពេញ", "phnom penh", "金边", "phnôm pênh", "nom pênh")}
 LIVE_OWNER_SOURCE_MARKERS = ("hun manet", "hunmanet", "hun sen", "hunsen", "press ocm", "pressocm",
                              "thủ tướng hun manet", "văn phòng chính phủ")
@@ -9511,9 +9512,14 @@ def _same_live(a, b):
     return not (pa and pb and not (pa & pb))
 
 
+def _live_pub_ts(it):
+    v = it.get("published_at")
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def _leader_live_dup_ids(cid, entries, now):
-    """Tin phát trực tiếp lãnh đạo trùng buổi với tin đã gửi trong 3 giờ hoặc tin khác trong cùng loạt: trả id bị bỏ.
-    Tắt: LEADER_LIVE_DEDUPE=0."""
+    """Tin phát trực tiếp lãnh đạo trùng buổi với tin đã gửi trong 3 giờ (hoặc trong 24 giờ nếu giờ đăng cách <=3 giờ)
+    hoặc tin khác trong cùng loạt: trả id bị bỏ. Tắt: LEADER_LIVE_DEDUPE=0."""
     if os.environ.get("LEADER_LIVE_DEDUPE", "1").strip() == "0":
         return set()
     lives = [it for it, _tags in entries if is_leader_live_item(it)]
@@ -9525,14 +9531,25 @@ def _leader_live_dup_ids(cid, entries, now):
             if not isinstance(past, dict):
                 continue
             ts = (past.get("to") or {}).get(str(cid))
-            if (isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts <= LEADER_LIVE_DEDUPE_SEC
+            if (isinstance(ts, (int, float)) and not isinstance(ts, bool) and 0 <= now - ts <= LEADER_LIVE_LOOKBACK_SEC
                     and is_leader_live_item(past)):
-                sent.append(dict(past))
+                copy = dict(past)
+                copy["_sent_ts"] = float(ts)
+                sent.append(copy)
+
+    def _sent_matches(it, past):
+        if not _same_live(it, past):
+            return False
+        if 0 <= now - past["_sent_ts"] <= LEADER_LIVE_DEDUPE_SEC:
+            return True
+        pa, pb = _live_pub_ts(it), _live_pub_ts(past)
+        return pa is not None and pb is not None and abs(pa - pb) <= LEADER_LIVE_DEDUPE_SEC
+
     lives.sort(key=lambda it: (not _is_live_owner(it), it.get("ts") or 0))
     kept, out = [], set()
     for it in lives:
         ts = it.get("ts") or now
-        twin = next((p for p in sent if _same_live(it, p)), None) or next(
+        twin = next((p for p in sent if _sent_matches(it, p)), None) or next(
             (k for k in kept if abs((k.get("ts") or now) - ts) <= LEADER_LIVE_DEDUPE_SEC and _same_live(it, k)), None)
         if twin is not None:
             out.add(str(it.get("id") or ""))
