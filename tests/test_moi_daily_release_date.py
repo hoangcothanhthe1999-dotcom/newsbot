@@ -90,3 +90,22 @@ def test_same_day_and_older_and_unofficial_still_deduped(bot, monkeypatch):
     cs3 = _make_state(bot, dec25)
     unoff = _moi_item("unoff26", "Press release as of 26 December 2026.", dec26, official=False)
     assert bot.filter_new(cs3, {}, [(unoff, {"tag"})], dec26) == []
+
+
+def test_repeat_of_today_release_still_deduped_when_yesterday_also_in_history(bot, monkeypatch):
+    dec25 = datetime(2026, 12, 25, 17, 26, tzinfo=VN).timestamp()
+    dec26 = datetime(2026, 12, 26, 18, 26, tzinfo=VN).timestamp()
+    monkeypatch.setattr(bot, "recent_titles", lambda _cs: [PREFIX_200])
+    desc = "Press release as of 26 December 2026."
+
+    # Both days already sent: a repost of the Dec 26 release is a duplicate.
+    cs1 = _make_state(bot, dec25)
+    cs1["titles"].append([sorted(bot.title_tokens(PREFIX_200)), dec26, PREFIX_200])
+    repeat = _moi_item("rep26", desc, dec26 + 900)
+    assert bot.filter_new(cs1, {}, [(repeat, {"tag"})], dec26 + 1800) == []
+
+    # Two copies of the Dec 26 release in one batch: only the first passes.
+    cs2 = _make_state(bot, dec25)
+    batch = [(_moi_item("first26", desc, dec26), {"tag"}), (_moi_item("second26", desc, dec26 + 60), {"tag"})]
+    out = bot.filter_new(cs2, {}, batch, dec26 + 1800)
+    assert [x[0]["id"] for x in out] == ["first26"]

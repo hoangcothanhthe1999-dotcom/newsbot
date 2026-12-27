@@ -8313,10 +8313,13 @@ def filter_new(cs, c, entries, now):
     for it, tags in sorted(entries, key=lambda x: x[0]["ts"] or now):
         tk = title_tokens(it["title"])
         dk = desc_tokens(it)     # tin kênh Telegram tiêu đề Khmer nhưng mô tả = tiêu đề tiếng Anh của bản web
-        hit = next((i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))), None)
+        hits = [i for i, o in enumerate(recent) if similar(tk, o) or (dk and similar(dk, o))]
+        hit = hits[0] if hits else None
         if hit is not None:
             matched_raw = recent_raw[hit] if hit < len(recent_raw) else ""
-            matched_ts = recent_ts[hit] if hit < len(recent_ts) else None
+            # So với bản MỚI NHẤT trong các bản giống: bản hôm nay đã gửi thì bản lặp hôm nay vẫn là trùng,
+            # dù bản hôm qua (đứng trước trong lịch sử) có ngày báo cáo cũ hơn.
+            matched_ts = max(recent_ts[i] for i in hits)
             if not (
                 _is_newer_daily_official_report(it, matched_ts, now)
                 or (
