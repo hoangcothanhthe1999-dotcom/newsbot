@@ -20,6 +20,7 @@ import event_time
 KEEP_FROM_DAYS_AGO = 1      # giữ sự kiện từ hôm qua trở đi
 MAX_BACK_YEARS = 3           # xa hơn nữa là mốc lịch sử, không phải bài cũ được lập chỉ mục lại
 TITLE_WINDOW_DAYS = 45      # ngày trong tiêu đề cũ hơn mức này: coi là mốc lịch sử/bối cảnh, không dùng để loại
+NOTICE_WINDOW_DAYS = 180     # riêng thông báo chính thức ghi rõ năm (giá xăng 01-11/11/2026): hết hạn lâu vẫn là tin cũ
 
 _DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩๐๑๒๓๔๕๖๗๘๙０１２３４５６７８９", "0123456789" * 3)
 
@@ -178,12 +179,25 @@ def title_dates(title, ref):
     return out
 
 
+# 27/12: chỉ nới cho thông báo, không nới chung. Tin mới hay nhắc mốc cũ ("tôn trọng lệnh ngừng bắn 28/7",
+# "thực thi tuyên bố chung 26/10"); nới chung lên 180 ngày thì các tin biên giới đó bị loại trước khi tới AI.
+_NOTICE_RE = re.compile(r"^\W*(?:សេចក្[តដ]ីជូនដំណឹង|public\s+(?:notification|notice)\b)", re.IGNORECASE)
+_DATED_RE = re.compile(r"ចុះ\s*ថ្ងៃ|\bdated\b", re.IGNORECASE)      # ngày ký văn bản được dẫn chiếu, không phải hạn thông báo
+
+
+def _is_expired_notice_date(title, day, ref):
+    text = str(title or "").translate(_DIGITS)
+    return ((ref - day).days <= NOTICE_WINDOW_DAYS and bool(_NOTICE_RE.search(text)) and not _DATED_RE.search(text)
+            and any(re.search(rf"(?<!\d){y}(?!\d)", text) for y in (day.year, day.year + 543)))
+
+
 def title_event_date(title, ref):
     """Ngày muộn nhất trong tiêu đề còn nằm trong cửa sổ tin tức, hoặc None nếu không dùng được.
     Lấy ngày muộn nhất để khoảng ngày ('10–20/12') hay 'họp 22/12 sau vụ 10/12' không bị loại nhầm."""
     if _SKIP_WORDS.search(str(title or "")):
         return None
-    dates = [d for d in title_dates(title, ref) if (ref - d).days <= TITLE_WINDOW_DAYS]
+    dates = [d for d in title_dates(title, ref)
+             if (ref - d).days <= TITLE_WINDOW_DAYS or _is_expired_notice_date(title, d, ref)]
     latest = max(dates) if dates else None
     if latest is not None and is_old(latest, ref) and _FOLLOWUP_WORDS.search(str(title or "")):
         return None        # diễn biến mới của sự việc cũ: để AI đọc cả bài quyết định
