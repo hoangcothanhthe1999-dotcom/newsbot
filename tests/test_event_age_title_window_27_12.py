@@ -50,3 +50,20 @@ def test_current_future_ending_notice_stays_kept():
 ])
 def test_historical_anniversary_and_followup_titles_stay_unblocked(title):
     assert ea.title_event_date(title, TODAY) is None
+
+
+@pytest.mark.parametrize("title", [
+    "Cambodia urges Thailand to honour 28 July ceasefire",
+    "Cambodia calls on Thailand to implement October 26 Joint Declaration",
+    "18 Cambodian soldiers captured on July 29 return home",
+    "កម្ពុជាអំពាវនាវឱ្យថៃគោរពកិច្ចព្រមព្រៀងឈប់បាញ់ថ្ងៃទី២៨ ខែកក្កដា",
+    "กัมพูชาเรียกร้องไทยปฏิบัติตามปฏิญญาร่วม 26 ตุลาคม",
+    "柬埔寨呼吁泰国遵守7月28日停火协议",
+    "Cambodia to implement law promulgated on 20 October 2026",
+    "Public Notification on enforcement of the sub-decree dated 3 October 2026",
+    "សេចក្តីជូនដំណឹង ស្តីពីការអនុវត្តអនុក្រឹត្យ ចុះថ្ងៃទី៣ ខែតុលា ឆ្នាំ២០២៦",
+    "Public Notification on the 28 July ceasefire",
+])
+def test_new_story_citing_older_date_is_not_flagged_old(title):
+    """Mốc cũ 46-180 ngày trong tin mới (ngừng bắn 28/7, tuyên bố chung 26/10, ngày ký văn bản) không phải ngày đưa tin."""
+    assert ea.title_event_date(title, TODAY) is None
