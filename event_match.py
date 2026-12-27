@@ -57,3 +57,37 @@ def candidates(texts, history, keys=None, history_keys=None, limit=CANDIDATES):
             picked += extra[:SAME_DAY_LEADER_EXTRA]
         out.append(picked)
     return out
+
+
+# ---- Tìm thêm bản gốc cho cửa cuối (27/12). Tóm tắt tiếng Việt hay bỏ mất tên riêng (RBC, Choam–Sa Ngam),
+# nên so thêm chữ Latinh ở tiêu đề và mô tả GỐC. Chỉ THÊM ứng viên, không thay tin mà candidates() đã chọn.
+SOURCE_EXTRA = 3
+SOURCE_HISTORY_SEC = 4 * 86400
+_BOILER_RE = re.compile(r"https?://\S+|#\w+|(?:read here|read more|join channel|join us|the post |connect with |📖).*", re.IGNORECASE | re.DOTALL)
+_LATIN_RE = re.compile(r"[a-z][a-z0-9]{2,}")
+_SOURCE_STOP = STOP | frozenset(
+    ["the", "and", "for", "with", "from", "that", "this", "are", "was", "were", "has", "have", "had", "will", "its", "into", "over", "under", "after", "before", "more", "than", "been", "their", "which", "while", "about", "between", "not", "but", "who", "also", "said", "says", "per", "new", "year", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "news", "national", "business", "cambodian", "thailand", "thai", "minister", "prime", "phnom", "penh", "khmer", "watch", "video", "live", "full", "press", "inside", "times", "post", "daily"])
+
+
+def source_text(title, desc, limit=600) -> str:
+    """Tiêu đề + mô tả gốc, bỏ link, thẻ # và câu mời theo dõi kênh."""
+    return " ".join(_BOILER_RE.sub(" ", f"{title or ''} {str(desc or '')[:limit]}").split())
+
+
+def source_words(text) -> set[str]:
+    return {w for w in _LATIN_RE.findall(norm(text)) if w not in _SOURCE_STOP}
+
+
+def source_extra(words, history_words, skip, limit=SOURCE_EXTRA):
+    """Chỉ số các tin trong history chung ít nhất hai từ Latinh hiếm với tin đang xét, trừ những tin đã có trong skip."""
+    df: dict[str, int] = {}
+    for ws in history_words:
+        for w in ws:
+            df[w] = df.get(w, 0) + 1
+    scored = []
+    for j, ws in enumerate(history_words):
+        shared = words & ws
+        if j not in skip and len(shared) >= 2:
+            score = sum(math.log(1 + (len(history_words) + 1) / df[w]) for w in shared) / math.sqrt(len(ws) + 5)
+            scored.append((-score, -j))
+    return [-j for _s, j in sorted(scored)[:limit]]
