@@ -1,0 +1,52 @@
+"""Regression tests for stale official notice titles older than 45 days (27/12/2026 audit)."""
+from datetime import date
+
+import pytest
+
+import event_age as ea
+
+TODAY = date(2026, 12, 27)
+
+
+@pytest.mark.parametrize("title, expected", [
+    (
+        "សេចក្តីជូនដំណឹង៖ ស្តីពីថ្លៃលក់រាយប្រេងឥន្ធនៈនៅតាមស្ថានីយសម្រាប់ការអនុវត្តចាប់ពីវេលាម៉ោង ១ រសៀលថ្ងៃទី១ ដល់ថ្ងៃទី១១ ខែវិច្ឆិកា ឆ្នាំ២០២៦ ថ្ងៃទី០១ ខែវិច្ឆិកា ឆ្នាំ២០២៦ អានបន្ថែម",
+        date(2026, 11, 11),
+    ),
+    (
+        "សេចក្តីជូនដំណឹង៖ ស្តីពីថ្លៃលក់រាយប្រេងឥន្ធនៈនៅតាមស្ថានីយសម្រាប់ការអនុវត្តចាប់ពីវេលាម៉ោង ១ រសៀលថ្ងៃទី២១ ខែតុលា ដល់ថ្ងៃទី១ ខែវិច្ឆិកា ឆ្នាំ២០២៦ ថ្ងៃទី២១ ខែតុលា ឆ្នាំ២០២៦ អានបន្ថែម",
+        date(2026, 11, 1),
+    ),
+    (
+        "សេចក្តីជូនដំណឹងស្តីពី៖ ការចូលរួមរបស់ព្រះរាជាណាចក្រកម្ពុជា ក្នុងពិព័រណ៍ SIAL Paris 2026 ថ្ងៃទី១៧ ដល់ថ្ងៃទី២១ ខែតុលា ឆ្នាំ២០២៦",
+        date(2026, 10, 21),
+    ),
+    (
+        "Public Notification On Resolving Issues Related on Internet Services Usage Escalation, 20 August 2026",
+        date(2026, 8, 20),
+    ),
+])
+def test_stale_notice_titles_between_46_and_180_days_are_flagged_old(title, expected):
+    ev = ea.title_event_date(title, TODAY)
+    assert ev == expected
+    assert ea.is_old(ev, TODAY)
+
+
+def test_current_future_ending_notice_stays_kept():
+    title = (
+        "សេចក្តីជូនដំណឹង៖ ស្តីពីថ្លៃលក់រាយប្រេងឥន្ធនៈនៅតាមស្ថានីយសម្រាប់ការអនុវត្តចាប់ពីថ្ងៃទី២១ ខែធ្នូ ឆ្នាំ២០២៦ "
+        "ដល់ថ្ងៃទី១ ខែមករា ឆ្នាំ២០២៧ ថ្ងៃទី២១ ខែធ្នូ ឆ្នាំ២០២៦ អានបន្ថែម"
+    )
+    ev = ea.title_event_date(title, TODAY)
+    assert ev == date(2027, 1, 1)
+    assert not ea.is_old(ev, TODAY)
+
+
+@pytest.mark.parametrize("title", [
+    "Remembering the 17 April 1975 evacuation",
+    "Cambodia marks 47th anniversary of 7 January 1979",
+    "Cambodia rejects Thai claims about 17 September 2026 clash",
+    "UN report recalls 10 October 2025 border talks in anniversary note",
+])
+def test_historical_anniversary_and_followup_titles_stay_unblocked(title):
+    assert ea.title_event_date(title, TODAY) is None

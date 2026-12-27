@@ -19,7 +19,7 @@ import event_time
 
 KEEP_FROM_DAYS_AGO = 1      # giữ sự kiện từ hôm qua trở đi
 MAX_BACK_YEARS = 3           # xa hơn nữa là mốc lịch sử, không phải bài cũ được lập chỉ mục lại
-TITLE_WINDOW_DAYS = 45      # ngày trong tiêu đề cũ hơn mức này: coi là mốc lịch sử/bối cảnh, không dùng để loại
+TITLE_WINDOW_DAYS = 180     # ngày trong tiêu đề cũ hơn mức này: coi là mốc lịch sử/bối cảnh, không dùng để loại
 
 _DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩๐๑๒๓๔๕๖๗๘๙０１２３４５６７８９", "0123456789" * 3)
 
