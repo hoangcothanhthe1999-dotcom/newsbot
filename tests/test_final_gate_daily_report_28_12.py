@@ -121,3 +121,38 @@ def test_same_day_duplicate_and_unofficial_still_dropped(bot, monkeypatch):
     _setup_state(bot, "old19248", dec23, "as of 23 December 2026")
     unoff = _moi_item("unoff28", "as of 28 December 2026", dec28_pm, official=False, src="Example Blog")
     assert bot._final_gate_verdicts("100", [(unoff, {"t"})], dec28_pm + 60)["unoff28"] == ("drop", "duplicate_event")
+
+
+def _verdict_same_of(bot, monkeypatch, it, ref, now):
+    monkeypatch.setattr(bot, "_gate_ai", lambda _p: json.dumps([
+        {"i": 1, "rel": "yes", "ev": "same", "of": ref, "why": "Thông cáo giống nhau"}
+    ]))
+    bot.STATE["final_gate_seen"] = {}
+    return bot._final_gate_verdicts("100", [(it, {"t"})], now)[it["id"]]
+
+
+def test_todays_report_already_sent_is_dropped_even_if_ai_points_to_older_copy(bot, monkeypatch):
+    """Bộ trưởng đăng 15:52 (đã gửi), Bộ đăng lại 20:16: AI chỉ vào bản 23/12 thì vẫn là trùng."""
+    dec23 = datetime(2026, 12, 23, 16, 32, tzinfo=VN).timestamp()
+    am = datetime(2026, 12, 28, 15, 52, tzinfo=VN).timestamp()
+    pm = datetime(2026, 12, 28, 20, 16, tzinfo=VN).timestamp()
+    _setup_state(bot, "old19248", dec23, "as of 23 December 2026")
+    sent_today = _moi_item("sar41942", "គិតត្រឹមថ្ងៃទី២៨ ខែធ្នូ ឆ្នាំ២០២៦", am)
+    sent_today["to"] = {"100": am + 60}
+    bot.STATE["items"]["sar41942"] = sent_today
+    it = _moi_item("new19323", "គិតត្រឹមថ្ងៃទី២៨ ខែធ្នូ ឆ្នាំ២០២៦", pm)
+    for ref in ("C1", "C2"):
+        assert _verdict_same_of(bot, monkeypatch, it, ref, pm + 60) == ("drop", "duplicate_event")
+
+
+def test_other_ministry_report_of_same_day_does_not_block_rescue(bot, monkeypatch):
+    dec23 = datetime(2026, 12, 23, 16, 32, tzinfo=VN).timestamp()
+    pm = datetime(2026, 12, 28, 20, 16, tzinfo=VN).timestamp()
+    _setup_state(bot, "old19248", dec23, "as of 23 December 2026")
+    bot.STATE["items"]["mef1"] = {
+        "id": "mef1", "title": "Customs revenue collection as of 28 December 2026", "title_vi": "Thu hải quan",
+        "desc": "Customs revenue reached a record as of 28 December 2026", "to": {"100": pm - 3600}, "ts": pm - 3600}
+    it = _moi_item("new19323", "គិតត្រឹមថ្ងៃទី២៨ ខែធ្នូ ឆ្នាំ២០២៦", pm)
+    old_ref = {"C1", "C2"}
+    assert ("keep", "newer_daily_official_report") in {
+        _verdict_same_of(bot, monkeypatch, it, ref, pm + 60) for ref in old_ref}

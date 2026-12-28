@@ -8336,6 +8336,23 @@ def _is_newer_daily_official_report(it, matched_ts, now, matched_item=None):
     return report_day is not None and report_day > matched_day
 
 
+def _daily_report_already_out(it, others, now):
+    """True nếu trong `others` (tin đã gửi hoặc sắp gửi) đã có đúng thông cáo này với ngày báo cáo bằng hoặc mới hơn.
+    AI có thể chỉ vào bản ngày cũ dù bản hôm nay cũng đã gửi (bộ và bộ trưởng cùng đăng), nên phải nhìn mọi bản."""
+    ref_day = _vn_day(now)
+    report_day = _daily_official_report_date(it, ref_day)
+    if report_day is None:
+        return False
+    title, desc = title_tokens(it.get("title") or ""), title_tokens(str(it.get("desc") or "")[:450])
+    for other in others:
+        other_day = _daily_official_report_date(other, ref_day)
+        if other_day is not None and other_day >= report_day and (
+                similar(title, title_tokens(other.get("title") or ""))
+                or similar(desc, title_tokens(str(other.get("desc") or "")[:450]))):
+            return True
+    return False
+
+
 def filter_new(cs, c, entries, now):
     """Lọc 3 lớp: trùng tiêu đề -> AI lạc đề -> AI trùng sự kiện. Trả về danh sách gửi được."""
     input_ids = {str(it.get("id") or "") for it, _tags in entries}
@@ -9966,7 +9983,10 @@ def _final_gate_verdicts(cid, entries, now):
                 matched_ts = (matched.get("to") or {}).get(str(cid))
                 if not isinstance(matched_ts, (int, float)) or isinstance(matched_ts, bool):
                     matched_ts = matched.get("ts")
-                if _is_newer_daily_official_report(it, matched_ts, now, matched_item=matched):
+                shown = [o for _ts, o in past] + [
+                    o for o in items if o is not it and (out.get(str(o.get("id") or "")) or (None, None))[0] == final_gate.KEEP]
+                if (_is_newer_daily_official_report(it, matched_ts, now, matched_item=matched)
+                        and not _daily_report_already_out(it, shown, now)):
                     verdict, why = final_gate.KEEP, "newer_daily_official_report"
                     out[item_id] = (verdict, why)
             ev_detail = ""
