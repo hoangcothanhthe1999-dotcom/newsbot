@@ -3953,7 +3953,7 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allo
     previous = _keyword_urls_seen.get((kw, when), set())
     gn = set(keyword_gnews_urls(kw, when, True, langs)) | previous
     for u, items in fetched.items():
-        if allowed_urls is not None and u not in allowed_urls:
+        if allowed_urls is not None and u.startswith("src:") and u not in allowed_urls:
             continue
         if "news.google.com" in u or u in gn:
             continue
