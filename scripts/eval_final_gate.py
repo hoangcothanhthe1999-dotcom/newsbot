@@ -1,6 +1,6 @@
 """Đo cửa kiểm cuối bằng AI THẬT trên golden/final_gate_cases.jsonl (tin đã gửi 16-22/12, có nhãn).
 
-Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412 | --set-2612 [--extra-refs]] [--candidate | --second-look] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
+Chạy: python scripts/eval_final_gate.py [--holdout | --set-2412 | --set-2612 [--extra-refs]] [--candidate | --second-look [--memo]] [--limit N] (cần khóa AI trong môi trường; khoảng 21 lời gọi).
 Lượt gọi đi đúng lối bot dùng (bot._gate_ai). Đặt FINAL_GATE_TIERS="model:mức" để đo riêng một model.
 In tỷ lệ chặn rác, chặn trùng, giữ tin ổn và model đã trả lời. Thoát mã 1 khi dưới ngưỡng hoặc AI chấm thiếu,
 để dấu xanh luôn có nghĩa là đã đo và đạt.
@@ -83,11 +83,27 @@ def judge(cases, ask, candidate=False):
                 protected_no=bot._gate_protected_title(c),
                 title=bot._gate_title_vi(c) if candidate else None,
             )
+            c["viec"] = (rows.get(k) or {}).get("viec", "")
             out.append((c, verdict, why, model, (rows.get(k) or {}).get("why", "")))
     return out
 
 
-def second_look(results, ask):
+MEMO_BATCH = 20
+
+
+def memo_refs(results, ask):
+    """{chữ tin C: việc}. Chỉ hỏi cho tin C của những tin câu chính cho gửi, mỗi tin C một lần."""
+    texts = list(dict.fromkeys(ref for c, verdict, *_x in results if verdict == final_gate.KEEP for ref in c["refs"]))
+    out = {}
+    for start in range(0, len(texts), MEMO_BATCH):
+        chunk = texts[start:start + MEMO_BATCH]
+        rows = final_gate.parse_viec(bot.ai_json(ask(final_gate.build_viec_prompt([t[:700] for t in chunk]))), len(chunk))
+        out.update(zip(chunk, rows))
+    print(f"Sổ việc: {sum(bool(v) for v in out.values())}/{len(texts)} tin C có việc")
+    return out
+
+
+def second_look(results, ask, memo=None):
     """Lần soát trùng thứ hai trên những tin câu chính cho gửi, đúng lối bot làm khi GATE_SECOND_LOOK=1.
     Bộ ca cũ không có ages_h thì không ghi giờ gửi của tin C."""
     out = list(results)
@@ -95,8 +111,10 @@ def second_look(results, ask):
     for start in range(0, len(kept), final_gate.BATCH):
         chunk = kept[start:start + final_gate.BATCH]
         refs = [list(zip(results[k][0]["refs"], results[k][0].get("ages_h") or [None] * len(results[k][0]["refs"]))) for k in chunk]
-        blocks = [bot.gate_second_block(n, results[k][0], r) for n, (k, r) in enumerate(zip(chunk, refs), 1)]
-        answer = bot.ai_json(ask(final_gate.build_second_look("\n\n".join(blocks))))
+        shown = [[(final_gate.with_viec(t, memo.get(t)) if memo is not None else t, age) for t, age in r] for r in refs]
+        blocks = [bot.gate_second_block(n, results[k][0], r, results[k][0].get("viec", "") if memo is not None else "")
+                  for n, (k, r) in enumerate(zip(chunk, shown), 1)]
+        answer = bot.ai_json(ask(final_gate.build_second_look("\n\n".join(blocks), memo is not None)))
         for n, ref in final_gate.parse_second_look(answer, [len(r) for r in refs]).items():
             c, _verdict, _why, model, _ai = results[chunk[n]]
             out[chunk[n]] = (c, final_gate.DROP, "second_look", model, f"trùng C{ref + 1}: {str(refs[n][ref][0])[:80]}")
@@ -131,8 +149,11 @@ def main():
     ap.add_argument("--set-2612", action="store_true", help="đo trên tin đã gửi 25/12 - 27/12 06:10")
     ap.add_argument("--extra-refs", action="store_true", help="thêm tin C như khi GATE_EXTRA_REFS=1 (chỉ bộ 2612 có dữ liệu này)")
     ap.add_argument("--second-look", action="store_true", help="đo thêm lần soát trùng thứ hai, in cả hai kết quả")
+    ap.add_argument("--memo", action="store_true", help="kèm --second-look: đo thêm lần soát thứ hai có sổ việc, trên cùng kết quả câu chính")
     ap.add_argument("--candidate", action="store_true", help="đo câu hỏi bản thử, bot chưa dùng")
     a = ap.parse_args()
+    if a.memo and not a.second_look:
+        ap.error("--memo phải đi cùng --second-look")
     path, name = (HOLDOUT, "XÁC NHẬN") if a.holdout else (SET_2412, "TIN 24/12") if a.set_2412 else \
         (SET_2612, "TIN 25-27/12") if a.set_2612 else (PATH, "CHỈNH")
     cases = load(path)
@@ -148,7 +169,12 @@ def main():
     if a.second_look:
         lines, _ok = report(results)
         print("--- CHỈ CÂU CHÍNH\n" + "\n".join(lines) + "\n--- THÊM LẦN SOÁT THỨ HAI")
-        results = second_look(results, ask)
+        main_results = results
+        results = second_look(main_results, ask)
+        if a.memo:
+            lines, _ok = report(results)
+            print("\n".join(lines) + "\n--- SOÁT THỨ HAI CÓ SỔ VIỆC")
+            results = second_look(main_results, ask, memo_refs(main_results, ask))
     for n, (c, verdict, why, model, _ai) in enumerate(results):
         print(f"CA|{n}|{c['label']}|{verdict}|{why}|{model}")
     lines, ok = report(results)
