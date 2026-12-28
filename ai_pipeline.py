@@ -314,7 +314,7 @@ def sanitize_ungrounded_pub_date(summary: str, source_text: str, pub_date: date 
     m_pat = rf"0?{m}" if m < 10 else str(m)
     date_alt = (
         rf"(?:{d_pat}[/\-\.]{m_pat}(?:[/\-\.]{y})?"
-        rf"|{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?)"
+        rf"|{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?)(?![/\-\.\d])"
     )
     lead_re = re.compile(
         rf"^(?:vào\s+ngày|vào\s+hôm|ngày|hôm)\s+{date_alt}\s*[,:\-–]?\s*",
