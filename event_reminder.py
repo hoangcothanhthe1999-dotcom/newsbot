@@ -24,7 +24,7 @@ def _same_story(a: str, b: str) -> bool:
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
 
 
-_RANGE_RE = re.compile(r"(?:từ\s+)?ngày\s+(\d{1,2})(?:/(\d{1,2}))?(?:/\d{4})?\s*(?:-|–|đến(?:\s+ngày)?)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", re.IGNORECASE)
+_RANGE_RE = re.compile(r"(?:từ\s+(?:ngày\s+)?|ngày\s+)(\d{1,2})(?:/(\d{1,2}))?(?:/\d{4})?\s*(?:-|–|đến(?:\s+ngày)?)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", re.IGNORECASE)
 
 
 def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
@@ -43,6 +43,17 @@ def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
         return start if today < start <= day else None
     explicit = re.search(rf"(?<!\d)0?{day.day}(?:/|\s+tháng\s+)0?{day.month}(?!\d)", summary)
     return day if explicit else None
+
+
+def _wrong_day(day: date, summary: str) -> bool:
+    """True nếu tóm tắt cho thấy ngày nhắc sai: là ngày CUỐI của một khoảng, hoặc ngày/tháng đó không hề được nhắc tới."""
+    for m in _RANGE_RE.finditer(summary):
+        d1, m1, d2, m2, _year = m.groups()
+        if (int(d1), int(m1 or m2)) == (day.day, day.month):
+            return False
+        if (int(d2), int(m2)) == (day.day, day.month):
+            return True
+    return not re.search(rf"(?<!\d)0?{day.day}(?:/|\s+tháng\s+)0?{day.month}(?!\d)", summary)
 
 
 def record(state: dict[str, Any], item_id: str, title: str, link: str, day: date | None,
@@ -64,10 +75,15 @@ def record(state: dict[str, Any], item_id: str, title: str, link: str, day: date
 
 
 def due(state: dict[str, Any], chat: str, today: date) -> list[tuple[str, dict[str, Any]]]:
-    """Sự kiện diễn ra NGÀY MAI mà chat này chưa được nhắc. Xóa luôn sự kiện đã qua."""
+    """Sự kiện diễn ra NGÀY MAI mà chat này chưa được nhắc. Xóa luôn sự kiện đã qua.
+    29/12: xóa cả mục ghi TRƯỚC khi có confirmed_day mà tóm tắt không ủng hộ ngày nhắc (bài The Diplomat bị ghi 01/01/2027).
+    Tin đã bị dọn khỏi state hoặc không có tóm tắt thì không kiểm được, giữ nguyên."""
     book = state.get(KEY) or {}
-    for key in [k for k, r in book.items() if r["date"] < today.isoformat()]:
-        del book[key]
+    items = state.get("items") or {}
+    for key, rec in list(book.items()):
+        summary = str((items.get(key) or {}).get("summary") or "")
+        if rec["date"] < today.isoformat() or (summary and _wrong_day(date.fromisoformat(rec["date"]), summary)):
+            del book[key]
     tomorrow = (today + timedelta(days=1)).isoformat()
     return [(k, r) for k, r in book.items()
             if r["date"] == tomorrow and chat in r["chats"] and chat not in r["done"]][:MAX_PER_MESSAGE]
