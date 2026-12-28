@@ -19,6 +19,7 @@ state.json.tmp
 
 # Tệp sinh ra khi chạy bot/workflow/công cụ (không commit)
 *.pre-restore-*
+*.pre-rollback.bak*
 deploy/may_chu.txt
 .newsbot-state/
 .gemini-review/

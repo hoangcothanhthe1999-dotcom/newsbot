@@ -237,6 +237,8 @@ ECONOMIC_PRIORITY_MAX_AGE_HOURS = env_int("ECONOMIC_PRIORITY_MAX_AGE_HOURS", 168
 CATCHUP_MAX_HOURS = env_int("CATCHUP_MAX_HOURS", 16)  # nguồn chính thức đăng lúc bot nghỉ: bắt bù tối đa N giờ
 # Giữ độ trễ 8 giờ đã đo cho AKP cho tới khi xác minh được thời điểm hiển thị chính xác của trang chủ/danh mục thay feed cũ.
 FEED_LAG_HOURS = {"akp.gov.kh": 8}
+# RSS của AKP ghi giờ UTC nhưng gắn nhãn "+0700" (28/12: mọi bài về bot "trễ" đúng 7,0-7,1 giờ, nhiều bài "đăng" 1-5 giờ sáng).
+MISLABELED_UTC_FEEDS = ("akp.gov.kh",)
 RUN_MINUTES = env_int("RUN_MINUTES", 0)              # 0 = chạy mãi; >0 = tự dừng sau N phút
 END_TIME_VN = os.environ.get("END_TIME_VN", "").strip()   # vd "16:15": quá giờ này (giờ VN) thì phiên tự dừng / phiên mới thoát ngay
 NIGHT_START_VN = os.environ.get("NIGHT_START_VN", "").strip()   # vd "20:00": từ mốc này (giờ VN) mở lại phiên quét đêm
@@ -666,6 +668,11 @@ def stamp_feed_time(item, store_key, raw, parsed_ts, now, precise=False):
     """Gán published_at / discovered_at / effective_published_at / ts cho tin từ nguồn có chuỗi thời gian thô `raw`.
     Quy tắc ở item_time.py; chỉ tin không có giờ đăng chính xác mới dùng mốc phát hiện lần đầu (lưu bền)."""
     src = item_time.classify(raw, parsed_ts, precise)
+    if src["kind"] == "exact" and str(raw or "").rstrip().endswith("+0700") and any(
+            store_key.startswith(f"https://{host}/") for host in MISLABELED_UTC_FEEDS):
+        fixed = src["ts"] + 7 * 3600
+        if fixed <= now + item_time.FUTURE_TOLERANCE_SEC:      # AKP sửa nhãn thì bài mới sẽ ra tương lai: giữ giờ gốc
+            src = {**src, "ts": fixed, "flags": [*src["flags"], "utc_mislabeled_ict"]}
     if src["kind"] in ("none", "invalid"):
         url_day = item_time.extract_url_date(item.get("real_link") or item.get("link") or item.get("url"))
         if url_day is not None:
@@ -7392,6 +7399,7 @@ def _record_upcoming_event(it, info, cid):
         cached = _summary_cache.get(it.get("id"), {}) or {}
         day = (event_age.stored_date(cached.get("event_date") or it.get("event_date"))
                or event_age.title_event_date(it.get("title"), today))
+        day = event_reminder.confirmed_day(day, str(info.get("summary") or ""), today)
         event_reminder.record(STATE, it["id"], info.get("title_vi") or it.get("title_vi") or it["title"],
                               it.get("real_link") or it["link"], day, cid, today)
     except Exception:
@@ -9600,6 +9608,26 @@ def _dup_title_key(it):
     return hashlib.sha1(f"{source}\n{title}\n{desc}".encode()).hexdigest()[:16]
 
 
+CROSS_TITLE_MIN_CHARS = 60
+CROSS_TITLE_TTL_SEC = 12 * 3600
+
+
+def _cross_title_key(it):
+    """Khóa tiêu đề KHÔNG kèm nguồn: cơ quan khác đăng lại nguyên văn một thông cáo đã bị loại vì trùng trong 12 giờ.
+    28/12: tuyên bố Bộ Ngoại giao bị loại trùng 10:47 và 11:22, bản Lục quân đăng lại y nguyên vẫn được gửi lúc 13:00."""
+    title = " ".join(unicodedata.normalize("NFKC", str(it.get("title") or "")).casefold().split())
+    if len(title) < CROSS_TITLE_MIN_CHARS or is_generic_title(title):
+        return ""
+    return "x" + hashlib.sha1(title.encode()).hexdigest()[:16]
+
+
+def _republished_by_other_source(it, seen_dups, now):
+    """Đúng tiêu đề đó đã bị loại vì trùng ở một nguồn KHÁC. Cùng nguồn thì theo _dup_title_key: bản tin định kỳ có nội dung mới."""
+    key = _cross_title_key(it)
+    own = key + ":" + str(it.get("source") or "").casefold()
+    return bool(key) and now - seen_dups.get(key, 0) < CROSS_TITLE_TTL_SEC and own not in seen_dups
+
+
 FINAL_GATE_CACHE_SEC = 24 * 3600
 # 23/12: phép đo AI thật cho thấy chấm nhanh không suy nghĩ chỉ đúng khoảng 2/3 số ca; còn gemini-flash-latest hỏng 61/68 lần
 # vì bot tự cắt ở 35 giây. Cửa cuối ít lượt gọi (6 tin một lượt) nên có lối gọi riêng: chờ đủ lâu, cho model suy nghĩ.
@@ -9987,7 +10015,7 @@ def _pre_send_screen(cid, cs, entries, now):
         seen_dups = {k: v for k, v in (seen_dups if isinstance(seen_dups, dict) else {}).items()
                      if isinstance(v, (int, float)) and 0 <= now - v < DUP_TITLE_TTL_SEC}
     for it, _tags in entries:
-        if _dup_title_key(it) in seen_dups and not is_leader_live_item(it):
+        if (_dup_title_key(it) in seen_dups or _republished_by_other_source(it, seen_dups, now)) and not is_leader_live_item(it):
             drops[str(it.get("id") or "")] = ("final_dedupe", "duplicate_event")
     drop_extras = {}
     for it, _tags in entries:
@@ -10089,8 +10117,11 @@ def _pre_send_screen(cid, cs, entries, now):
                 cs.setdefault("sent", {})[item_id] = now
             if verdict[0] == "final_dedupe":
                 key = _dup_title_key(it)
-                if key and verdict[1] == "duplicate_event":
-                    seen_dups.setdefault(key, now)
+                if verdict[1] == "duplicate_event":
+                    cross = _cross_title_key(it)
+                    own = cross and cross + ":" + str(it.get("source") or "").casefold()
+                    for k in filter(None, (key, cross, own)):
+                        seen_dups.setdefault(k, now)
                     cs["dup_titles"] = dict(sorted(seen_dups.items(), key=lambda kv: kv[1])[-DUP_TITLE_KEEP:])
                 log_dropped(cs, [it], "trùng sự kiện")
                 SESSION_STATS["ai_dup"] += 1
