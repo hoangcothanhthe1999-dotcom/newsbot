@@ -9001,6 +9001,10 @@ def _event_date_verdict(it, now):
     if ev is None:
         ev = event_age.title_event_date(it.get("title"), today)
     if ev is None:
+        ev = event_age.desc_event_date(it.get("desc"), it.get("title"), today)
+        if ev is not None:
+            ev_src = "desc"
+    if ev is None:
         # 22/12: AI để trống event_date (thiếu câu trích, không chắc) nhưng tóm tắt vẫn mở đầu "Vào ngày 25/7, ...".
         # Đó là BIẾT ngày, không phải "không rõ ngày" (Boss chọn 1c: chỉ tin thật sự không rõ ngày mới cho qua).
         ev, ev_src = event_age.followup_safe_lead_date(it.get("title"), _item_summary_text(it), today), "summary"

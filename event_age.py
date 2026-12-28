@@ -317,3 +317,49 @@ def url_serial_is_old(link, today):
     """True khi số bài cho thấy bài đăng cách `today` hơn URL_SERIAL_MARGIN_DAYS ngày."""
     day = url_serial_date(link)
     return day is not None and (today - day).days > URL_SERIAL_MARGIN_DAYS
+
+
+# 28/12: bản tin ngắn tiếng Anh mở đầu bằng ngày đăng tường minh ("December 28, 2026 #National ...")
+# nhưng nói việc chính xảy ra vào thứ trong tuần trước đó. "on Friday" một mình KHÔNG đủ: "convene in Manila on Friday",
+# "takes effect on Friday" là việc sắp tới, còn "protested ... tree planting on Thursday" là phản ứng mới về việc cũ.
+# Chỉ nhận ba khuôn chắc chắn là việc đã xong (_DESC_DONE_RE); thấy dấu hiệu tương lai, phản ứng, "today" hoặc
+# trùng thứ của ngày đăng thì trả None để giữ tin.
+_EN_WEEKDAYS = {
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+    "friday": 4, "saturday": 5, "sunday": 6,
+}
+_EN_WD = _alt(_EN_WEEKDAYS)
+_DESC_ANCHOR_EN_RE = re.compile(rf"^\s*({_EN_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.IGNORECASE)
+_DESC_ANY_WEEKDAY_RE = re.compile(rf"\b({_EN_WD})\b", re.IGNORECASE)
+_DESC_UNSURE_RE = re.compile(
+    r"\b(?:today|yesterday|tonight|this\s+(?:morning|afternoon|evening|week)"
+    r"|will|would|shall|next|upcoming|coming|due|slated|scheduled|expected|planned|plans?\s+to|set\s+to|to\s+be|(?:is|are)\s+to|ahead\s+of"
+    r"|protest\w*|condemn\w*|denounc\w*|demand\w*|reject\w*|den(?:y|ies|ied)|accus\w*|respon[ds]\w*|refut\w*)\b", re.IGNORECASE)
+_DESC_DONE_RE = re.compile(
+    # "The Ministry of Justice on Friday reviewed ..."
+    rf"\bon\s+(?P<a>{_EN_WD})\s+(?:reviewed|met|held|hosted|chaired|signed|approved|adopted|launched|inaugurated|opened|received"
+    rf"|visited|announced|issued|released|discussed|agreed|reaffirmed|presided)\b"
+    # "..., according to a Ministry of Commerce statement on Saturday."
+    rf"|\baccording\s+to\b[^.;]{{0,80}}\b(?:statement|announcement|press\s+release|release|report)\s+on\s+(?P<b>{_EN_WD})\b"
+    # "... following talks on Friday."
+    rf"|\bfollowing\s+(?:talks|a\s+meeting|meetings)\s+on\s+(?P<c>{_EN_WD})\b", re.IGNORECASE)
+
+
+def desc_event_date(desc, title, ref):
+    """Ngày sự việc đã xong suy từ thứ trong tuần khi mô tả mở đầu bằng ngày đăng tiếng Anh đầy đủ; không chắc thì None."""
+    title_text = str(title or "")
+    if _SKIP_WORDS.search(title_text) or _FOLLOWUP_WORDS.search(title_text):
+        return None
+    text = str(desc or "")
+    m_anchor = _DESC_ANCHOR_EN_RE.match(text)
+    if not m_anchor:
+        return None
+    anchor = _make(int(m_anchor.group(3)), _EN_MONTHS[m_anchor.group(1).lower()], m_anchor.group(2), ref)
+    if anchor is None or (ref - anchor).days > TITLE_WINDOW_DAYS or anchor > ref + timedelta(days=1):
+        return None
+    lead = re.split(r"(?<=[.!?])\s+|\bREAD\s+HERE\b", text[m_anchor.end():], maxsplit=1)[0]
+    if _DESC_UNSURE_RE.search(lead) or not _DESC_DONE_RE.search(lead):
+        return None
+    # Lấy thứ GẦN ngày đăng nhất trong câu; trùng thứ với ngày đăng nghĩa là có diễn biến ngay hôm đăng.
+    back = min((anchor.weekday() - _EN_WEEKDAYS[m.group(1).lower()]) % 7 for m in _DESC_ANY_WEEKDAY_RE.finditer(lead))
+    return anchor - timedelta(days=back) if back else None
