@@ -89,14 +89,23 @@ def is_priority_economic_item(item: dict) -> bool:
     )
     if not has_cambodia:
         return False
+    is_nbc_news = "nbc news" in text or "nbcnews.com" in domain
+    is_us_cdc = (
+        domain == "cdc.gov"
+        or domain.endswith(".cdc.gov")
+        or "centers for disease control" in text
+        or bool(re.search(r"\bu\.?s\.?\s+cdc\b", text))
+    )
+    inst_pattern = (
+        r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|international monetary fund|"
+        r"aiib|asian infrastructure investment bank|jica|gdce|general department of customs and excise|"
+        + ("" if is_nbc_news else r"nbc|")
+        + r"national bank of cambodia|nis|national institute of statistics|"
+        + ("" if is_us_cdc else r"cdc|")
+        + r"council for the development of cambodia|mef|dataef|moc|ministry of commerce)(?![a-z0-9])"
+    )
     has_institution = (
-        bool(re.search(
-            r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|international monetary fund|"
-            r"aiib|asian infrastructure investment bank|jica|gdce|general department of customs and excise|"
-            r"nbc|national bank of cambodia|nis|national institute of statistics|"
-            r"cdc|council for the development of cambodia|mef|dataef|moc|ministry of commerce)(?![a-z0-9])",
-            text,
-        ))
+        bool(re.search(inst_pattern, text))
         or any(marker in text for marker in (
             "世行", "世界银行", "亚行", "亚洲开发银行", "亚投行", "亚洲基础设施投资银行",
             "ธนาคารโลก", "ธนาคารพัฒนาเอเชีย", "ធនាគារពិភពលោក", "ធនាគារអភិវឌ្ឍន៍អាស៊ី",
@@ -2026,7 +2035,14 @@ def is_foreign_only_without_cambodia_anchor(it: dict) -> bool:
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
     if any(a.casefold() in text for a in _CAMBODIA_ANCHORS):
         return False
-    return not any(m.casefold() in text for m in _FOREIGN_ONLY_KEEP_EXCEPTIONS)
+    return not any(
+        (
+            bool(re.search(r"(?<![a-z0-9])" + re.escape(m.casefold().strip()) + r"(?![a-z0-9])", text))
+            if m.isascii() and m.strip() == m
+            else m.casefold() in text
+        )
+        for m in _FOREIGN_ONLY_KEEP_EXCEPTIONS
+    )
 
 
 ROUTINE_DAILY_EVENT_MARKERS = (

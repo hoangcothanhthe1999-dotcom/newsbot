@@ -103,7 +103,7 @@ jobs:
             fi
             git -C .newsbot-state commit -m "đo bỏ sót hằng tuần ${DAY} [skip ci]"
             if git -C .newsbot-state push origin HEAD:main; then
-              cat ".newsbot-state/${OUT}" >> "$GITHUB_STEP_SUMMARY"
+              echo "Đã ghi báo cáo bỏ sót hằng tuần vào kho riêng tư newsbot-ops (${OUT})." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "::warning::Push thất bại lần $i, thử lại."

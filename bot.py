@@ -5377,7 +5377,7 @@ def summarize(items):
                     except (TypeError, ValueError, OverflowError):
                         hot = 0
                     entry = {
-                        "summary": str(d.get("summary", "")).strip(),
+                        "summary": str(d.get("summary") or "").strip(),
                         "hot": hot,
                         "title_vi": str(d.get("title_vi", "") or "").strip(),
                     }
