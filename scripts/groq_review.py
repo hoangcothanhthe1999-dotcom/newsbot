@@ -58,7 +58,7 @@ SECRET_PATTERNS = (
     re.compile(r"\bcsk-[A-Za-z0-9]{20,}\b"),
     re.compile(r"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
     re.compile(r'''(?i)(?<![a-z0-9])[a-z0-9_]{0,40}(?:token|session|secret|api_?key|passwd|password)[a-z0-9_]{0,40}['"]?[ \t]*[:=][ \t]*['"]?(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{32,}'''),
-    re.compile(r"(?<![A-Za-z0-9_+/=-])1[A-Za-z0-9_+/-]{200,}={0,2}(?![A-Za-z0-9_+/=-])"),   # Telethon StringSession
+    re.compile(r"(?m)(?:^[+-]|(?<![A-Za-z0-9_+/=-]))1[A-Za-z0-9_+/-]{200,}={0,2}(?![A-Za-z0-9_+/=-])"),   # Telethon StringSession
 )
 
 
