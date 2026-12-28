@@ -66,7 +66,17 @@ def identify_agency(item: dict[str, Any]) -> str:
     if "asian development bank" in src or re.search(r"\badb\b", src):
         return "ADB"
     if re.search(r"\b(?:mef|nbc|cdc|imf|aiib)\b", src):
+        is_nbc_news = "nbc news" in text or "nbcnews.com" in dom
+        is_us_cdc = (
+            "cdc.gov" in dom
+            or "centers for disease control" in text
+            or bool(re.search(r"\bu\.?s\.?\s+cdc\b", text))
+        )
         for code in ("MEF", "NBC", "CDC", "IMF", "AIIB"):
+            if code == "NBC" and is_nbc_news:
+                continue
+            if code == "CDC" and is_us_cdc:
+                continue
             if re.search(rf"\b{code.lower()}\b", src):
                 return code
     if "akp.gov.kh" in dom:

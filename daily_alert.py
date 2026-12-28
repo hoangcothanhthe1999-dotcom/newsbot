@@ -116,6 +116,8 @@ def main() -> int:
         report = out.stdout.strip()
         if out.returncode != 0:
             print(f"::warning::check_run.py thoát mã {out.returncode}")
+            err_line = f"🔴 Báo cáo lỗi: check_run.py thoát mã {out.returncode}, số liệu ngày này chưa đầy đủ."
+            report = f"{err_line}\n{report}".strip() if report else err_line
     report = "\n".join(x for x in (report, quality_report(day)) if x)
     print(report)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

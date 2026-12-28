@@ -38,7 +38,7 @@ DIFF_TRUNCATION_MARKER = (
 )
 
 SECRET_PATTERNS = (
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED|PGP) )?PRIVATE KEY(?: BLOCK)?-----"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
@@ -49,7 +49,6 @@ SECRET_PATTERNS = (
     re.compile(r"\bsk[-_](?:live|test)[-_][A-Za-z0-9]{16,}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"),   # khóa kết thúc bằng "-" vẫn bắt
-    re.compile(r"(?<![A-Za-z0-9_+/=-])1[A-Za-z0-9_-]{350,}={0,2}(?![A-Za-z0-9_+/=-])"),   # Telethon StringSession
     re.compile(r"(?i)\bcf_api_token\s*[:=]\s*[A-Za-z0-9_-]{30,}"),
     re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
@@ -58,8 +57,8 @@ SECRET_PATTERNS = (
     re.compile(r"\b[A-Z][A-Z0-9_]*(?:API_KEY|_TOKEN|_SECRET)\s*=\s*[A-Za-z0-9._~+/=-]{16,}"),
     re.compile(r"\bcsk-[A-Za-z0-9]{20,}\b"),
     re.compile(r"(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
-    re.compile(r'''(?i)(?<![a-z0-9])[a-z0-9_]*(?:token|session|secret|api_?key|passwd|password)[a-z0-9_]*['"]?[ \t]*[:=][ \t]*['"]?(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{32,}'''),
-    re.compile(r"(?<![A-Za-z0-9_+/=-])1[A-Za-z0-9_+/-]{200,}={0,2}"),   # StringSession đứng trần
+    re.compile(r'''(?i)(?<![a-z0-9])[a-z0-9_]{0,40}(?:token|session|secret|api_?key|passwd|password)[a-z0-9_]{0,40}['"]?[ \t]*[:=][ \t]*['"]?(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{32,}'''),
+    re.compile(r"(?<![A-Za-z0-9_+/=-])1[A-Za-z0-9_+/-]{200,}={0,2}(?![A-Za-z0-9_+/=-])"),   # Telethon StringSession
 )
 
 

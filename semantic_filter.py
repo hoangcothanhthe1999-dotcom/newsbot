@@ -164,7 +164,10 @@ def evaluate_semantic_profile(item: dict[str, Any]) -> dict[str, Any]:
         imp += 1
     if has_num or len(macro_hits) >= 2 or len(crime_hits) >= 1:
         imp += 1
-    if any(k in text for k in ("royal decree", "sub-decree", "ceasefire", "sanction", "disburs", "approved", "gdp", "អនុក្រឹត្យ", "បទឈប់បាញ់")):
+    if (
+        any(k in text for k in ("royal decree", "sub-decree", "ceasefire", "disburs", "approved", "gdp", "អនុក្រឹត្យ", "បទឈប់បាញ់"))
+        or bool(re.search(r"\bsanctions?\b", text))
+    ):
         imp += 1
     if noise_hits:
         imp = min(imp, 2)
