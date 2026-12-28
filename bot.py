@@ -1459,6 +1459,7 @@ def _reader_links(url, base_url=None):
             r = HTTP.get("https://r.jina.ai/" + public, timeout=60,
                          headers={"X-Return-Format": "html", "Accept": "text/html,*/*;q=0.8"})
         if r.status_code != 200:
+            log.warning("Dịch vụ đọc hộ từ chối %s: HTTP %s", _sk(public)[:90], r.status_code)
             return None, None
         html_text = _response_html_text(r)
         links = _page_links(html_text, base_url or url)
