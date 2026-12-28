@@ -31,7 +31,7 @@ def find_diff_safety_violations(diff: str) -> list[str]:
             violations.append(f"unsafe_path:{raw_path}")
         elif "golden_holdout" in parts or "holdout" in parts or "secrets" in parts or name.startswith(("golden_holdout", "holdout_")):
             violations.append(f"protected_path:{raw_path}")
-        elif name in {"secrets.json", "credentials.json"} or name.startswith(".env") or name.endswith((".secret", ".secrets")):
+        elif name in {"secrets.json", "credentials.json"} or name.startswith(".env") or name.endswith((".secret", ".secrets", ".session")):
             violations.append(f"secret_file:{raw_path}")
     if openrouter_review.contains_secret(diff):
         violations.append("secret_pattern_detected")

@@ -148,7 +148,7 @@ def send_telegram(token, chat_id, text, attempts=3):
 
 def main() -> int:
     repo, gh_token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
-    data = _get(f"https://api.github.com/repos/{repo}/actions/workflows/newsbot.yml/runs?per_page=20", gh_token)
+    data = _get(f"https://api.github.com/repos/{repo}/actions/workflows/newsbot.yml/runs?per_page=100", gh_token)
     last = last_activity_from_runs(data.get("workflow_runs", []))
     now = datetime.now(timezone.utc)
     prev = None
