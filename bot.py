@@ -2961,6 +2961,8 @@ def fresh(item, now, max_age=None):
 
 
 def _fresh_by_age(item, now, max_age=None):
+    if "bootstrap_backdated" in (item.get("time_flags") or ()):
+        return False
     ts = effective_ts(item)
     if ts is None:
         return True
@@ -3941,7 +3943,7 @@ def cambodia_kh_outlet(it):
     return bool(m and m.group(1).lower() in CAMBODIA_KH_CHANNELS)
 
 
-def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allow_khmer_outlets=False):
+def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allow_khmer_outlets=False, allowed_urls=None):
     res = []
     x = kw_expansion(kw)
     en = ", ".join(x["en"])
@@ -3951,6 +3953,8 @@ def collect_keyword(kw, fetched, now, when="1d", max_age=None, langs=(), *, allo
     previous = _keyword_urls_seen.get((kw, when), set())
     gn = set(keyword_gnews_urls(kw, when, True, langs)) | previous
     for u, items in fetched.items():
+        if allowed_urls is not None and u not in allowed_urls:
+            continue
         if "news.google.com" in u or u in gn:
             continue
         for it in items:
@@ -4012,15 +4016,18 @@ def chat_urls(c):
 
 def chat_subs(c, fetched, now, max_age=None):
     langs = c.get("langs", []) if c["scope"].get("intl", True) else []
+    allowed_urls = set(chat_urls(c))
     subs = [("t:" + t, TOPICS[t]["name"], collect_topic(t, fetched, now, max_age, c["scope"].get("intl", True), langs))
             for t in eff_topics(c) if t in TOPICS]
     subs += [("k:" + kw, "🔎 " + kw,
               collect_keyword(kw, fetched, now, "1d", max_age, langs,
-                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate"))))
+                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate")),
+                              allowed_urls=allowed_urls))
              for kw in c["keywords"]]
     subs += [("w:" + topic, "👁 " + topic,
               collect_keyword(topic, fetched, now, "1d", max_age, langs,
-                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate"))))
+                              allow_khmer_outlets=bool(c.get("khmer_keyword_gate")),
+                              allowed_urls=allowed_urls))
              for topic in c.get("watch_topics", [])]
     for src in c.get("sources", []):
         if src.get("disabled"):
@@ -6000,7 +6007,10 @@ def pre_decide(tag, it):
         # Tên lãnh đạo/chức danh + từ Cambodia/Khmer chỉ giúp nhận diện ứng viên,
         # không phải bằng chứng đủ để tự động giữ. Chỉ tín hiệu lõi biên giới/
         # ngừng bắn/trừng phạt mới được tự động qua cổng; nội dung khác hỏi AI.
-        if not any(w in text for w in STRONG_CORE_WORDS):
+        if not any(
+            (bool(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", text)) if w.isascii() else w in text)
+            for w in STRONG_CORE_WORDS
+        ):
             return None
         return True
     return None
