@@ -89,10 +89,15 @@ def backup_artifacts(
         if not dp.exists():
             raise FileNotFoundError(f"DB file not found: {dp}")
         dst_db = out_dir / "event_store.db"
-        _sqlite_backup(dp, dst_db)
-        audit_errs = _audit_sqlite(dst_db)
-        if audit_errs:
-            raise RuntimeError(f"Backup SQLite audit failed: {audit_errs[:3]}")
+        tmp_db = dst_db.with_suffix(".db.staging.tmp")
+        try:
+            _sqlite_backup(dp, tmp_db)
+            audit_errs = _audit_sqlite(tmp_db)
+            if audit_errs:
+                raise RuntimeError(f"Backup SQLite audit failed: {audit_errs[:3]}")
+            os.replace(tmp_db, dst_db)
+        finally:
+            tmp_db.unlink(missing_ok=True)
         artifacts["db"] = {
             "filename": "event_store.db",
             "sha256": _sha256_file(dst_db),
@@ -181,6 +186,15 @@ def restore_backup(
     artifacts = manifest["artifacts"]
     restored: dict[str, str] = {}
 
+    # Verify DB target is unlocked BEFORE overwriting state_dest to avoid partial restore.
+    db_target_released = False
+    if "db" in artifacts and db_dest:
+        dest_db_check = Path(db_dest)
+        dest_db_check.parent.mkdir(parents=True, exist_ok=True)
+        if dest_db_check.exists():
+            _release_sqlite_target(dest_db_check)
+            db_target_released = True
+
     if "state" in artifacts and state_dest:
         dest = Path(state_dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +210,8 @@ def restore_backup(
         dest_db = Path(db_dest)
         dest_db.parent.mkdir(parents=True, exist_ok=True)
         if dest_db.exists():
-            _release_sqlite_target(dest_db)
+            if not db_target_released:
+                _release_sqlite_target(dest_db)
             _sqlite_backup(dest_db, _pre_rollback_path(dest_db, dest_db.with_suffix(".db.pre-rollback.bak")))
         src_db = bdir / artifacts["db"]["filename"]
         expected_sha = artifacts["db"]["sha256"]
