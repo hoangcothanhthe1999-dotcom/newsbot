@@ -67,9 +67,25 @@ def test_future_mixed_undated_or_followup_desc_stays_unblocked(title, desc):
     assert ea.desc_event_date(desc, title, TODAY) is None
 
 
+@pytest.mark.parametrize("title, lead", [
+    # tin thật 21/12: phản đối mới về việc hôm thứ Năm
+    ("Cambodia demands halt to Thai activities at Khnar Temple",
+     "The Ministry of Culture and Fine Arts has issued its strongest renewed protest against unilateral actions by the Thai military, which organised student visits to plant bamboo trees within the grounds of Khnar Temple on Thursday, describing the act as an unacceptable violation."),
+    ("Cambodia speaks out on shelling", "Cambodia on Monday protested Thailand's shelling of Banteay Meanchey on Friday."),
+    ("Hun Manet arrives in Beijing", "Prime Minister Hun Manet arrived in Beijing on Monday, following talks on Friday."),
+    ("Hun Manet to visit China", "Prime Minister Hun Manet is to visit China on Thursday."),
+    ("PM trip to Hanoi", "The Prime Minister is due to arrive in Hanoi on Wednesday for talks."),
+    ("ASEAN ministers convene", "ASEAN foreign ministers convene in Manila on Friday for a special meeting on the border."),
+    ("New customs rule", "The customs rule takes effect on Friday, the ministry announced."),
+    ("Troops remain in village", "Thai troops have continued to occupy the village they entered on Friday, the Defence Ministry said."),
+])
+def test_ongoing_reaction_or_untensed_future_stays_unblocked(title, lead):
+    assert ea.desc_event_date("December 28, 2026 #National " + lead, title, TODAY) is None
+
+
 def test_sunday_event_on_monday_is_not_old():
     ev = ea.desc_event_date(
-        "December 28, 2026 #National Prime Minister met business leaders on Sunday in Guilin.",
+        "December 28, 2026 #National The Prime Minister on Sunday met business leaders in Guilin.",
         "Prime Minister meets business leaders",
         TODAY,
     )
