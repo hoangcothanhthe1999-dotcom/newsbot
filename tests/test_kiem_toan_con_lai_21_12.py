@@ -301,7 +301,8 @@ def test_g1_vong_thu_lai_khong_chet_khi_fetch_loi(name):
     assert "if ! git -C .newsbot-state fetch origin main || ! git -C .newsbot-state reset --hard origin/main; then" in y
     assert "continue" in y.split("reset --hard origin/main; then")[1].split("fi")[0]
     if name == "weekly-recall.yml":
-        assert 'cat ".newsbot-state/${OUT}" >> "$GITHUB_STEP_SUMMARY"' in y
+        assert 'cat ".newsbot-state/${OUT}" >> "$GITHUB_STEP_SUMMARY"' not in y
+        assert 'echo "Đã ghi báo cáo bỏ sót hằng tuần vào kho riêng tư newsbot-ops (${OUT})." >> "$GITHUB_STEP_SUMMARY"' in y
 
 
 def test_g2_gemini_review_co_buoc_diff_safety_truoc_holdout():
