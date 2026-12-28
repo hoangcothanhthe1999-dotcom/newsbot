@@ -69,7 +69,7 @@ def test_extra_refs_only_append_and_never_replace(monkeypatch):
     off, on = _blocks(monkeypatch, RBC_OLD, RBC_NEW, False), _blocks(monkeypatch, RBC_OLD, RBC_NEW, True)
     olds = [line for line in off.splitlines() if line.startswith("   C")]
     news = [line for line in on.splitlines() if line.startswith("   C")]
-    assert news[:len(olds)] == olds and 0 < len(news) - len(olds) <= event_match.SOURCE_EXTRA + bot._THAI_PM_EXTRA
+    assert news[:len(olds)] == olds and 0 < len(news) - len(olds) <= event_match.SOURCE_EXTRA + event_match.KHMER_EXTRA + bot._THAI_PM_EXTRA
 
 
 def test_channel_boilerplate_and_common_words_do_not_link_unrelated_items():
