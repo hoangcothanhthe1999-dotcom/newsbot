@@ -314,10 +314,10 @@ def sanitize_ungrounded_pub_date(summary: str, source_text: str, pub_date: date 
     m_pat = rf"0?{m}" if m < 10 else str(m)
     date_alt = (
         rf"(?:{d_pat}[/\-\.]{m_pat}(?:[/\-\.]{y})?"
-        rf"|{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?)(?![/\-\.\d])"
+        rf"|{d_pat}\s+tháng\s+{m_pat}(?:\s+năm\s+{y})?)(?![/\-\.]?\d)"
     )
     lead_re = re.compile(
-        rf"^(?:vào\s+ngày|vào\s+hôm|ngày|hôm)\s+{date_alt}\s*[,:\-–]?\s*",
+        rf"^(?:vào\s+ngày|vào\s+hôm|ngày|hôm)\s+{date_alt}\s*[,.:\-–]?\s*",
         re.IGNORECASE,
     )
     cleaned = lead_re.sub("", text, count=1).lstrip(" ,:-–")
@@ -325,7 +325,10 @@ def sanitize_ungrounded_pub_date(summary: str, source_text: str, pub_date: date 
         rf"\s*,?\s*(?:vào\s+ngày|vào\s+hôm)\s+{date_alt}\s*,?\s*",
         re.IGNORECASE,
     )
-    cleaned = mid_re.sub(" ", cleaned).strip()
+    # Ngày đứng ngay trước dấu câu thì bỏ luôn khoảng trắng, tránh "họp ." ở cuối câu.
+    cleaned = mid_re.sub(
+        lambda hit: "" if hit.string[hit.end():hit.end() + 1] in ".;:!?)" else " ", cleaned
+    ).strip()
     cleaned = re.sub(r"\s{2,}", " ", cleaned)
     if cleaned and cleaned[0].islower():
         cleaned = cleaned[0].upper() + cleaned[1:]
