@@ -14,10 +14,11 @@ NEW = {"id": "w12", "title": "อนุทิน ย้ำการเปิด�
        "desc": "คุยกับนายกฯ อนุทิน https://x.y/a"}
 
 
-def _run(monkeypatch, second, first=None, on="1", items=(NEW,), sent=(OLD,)):
+def _run(monkeypatch, second, first=None, on="1", items=(NEW,), sent=(OLD,), keep_seen=False):
     """second: chuỗi AI trả cho lần hỏi thứ hai, None = AI hỏng. Trả (kết luận, các câu hỏi đã gửi)."""
     monkeypatch.setitem(bot.STATE, "items", {i["id"]: {**i, "ts": NOW - 1920, "to": {"1": NOW - 1920}} for i in sent})
-    monkeypatch.setitem(bot.STATE, "final_gate_seen", {})
+    if not keep_seen:
+        monkeypatch.setitem(bot.STATE, "final_gate_seen", {})
     monkeypatch.setenv("GATE_SECOND_LOOK", on)
     first = first or [{"i": n, "rel": "yes", "ev": "new", "why": "x"} for n in range(1, len(items) + 1)]
     prompts = []
@@ -43,9 +44,30 @@ def test_duplicate_missed_by_the_main_question_is_dropped(monkeypatch):
     assert len(prompts) == 2 and "[gửi 0.5 giờ trước]" in prompts[1] and "https://" not in prompts[1]
 
 
-def test_real_news_and_broken_ai_keep_the_main_answer(monkeypatch):
-    for answer in (OTHER, None, "không phải JSON", '[{"i":1,"gan":"C9","trung":"co"}]', '[{"i":1,"trung":"co"}]'):
+def test_real_news_and_malformed_answer_keep_the_main_answer(monkeypatch):
+    for answer in (OTHER, "không phải JSON", '[{"i":1,"gan":"C9","trung":"co"}]', '[{"i":1,"trung":"co"}]'):
         assert _run(monkeypatch, answer)[0]["w12"] == (fg.KEEP, "ok"), answer
+
+
+def test_ai_down_during_second_look_holds_then_sends_after_the_limit(monkeypatch):
+    """28/12 16:28: Google 503 ở lần soát thứ hai thì tin phải chờ, không được gửi khi chưa ai soát trùng."""
+    monkeypatch.setitem(bot.STATE, "final_gate_seen", {})
+    key = f"1|{NEW['id']}"
+    assert _run(monkeypatch, None)[0]["w12"] == (fg.HOLD, "second_look_unavailable")
+    seen = bot.STATE["final_gate_seen"][key]
+    assert seen["sig"] == "" and seen["wait"] == NOW
+    # vòng sau AI sống lại: hỏi lại cả hai câu và chặn được tin trùng
+    waiting = {key: {**seen, "wait": NOW - 300, "at": NOW - 300}}
+    monkeypatch.setitem(bot.STATE, "final_gate_seen", dict(waiting))
+    out, prompts = _run(monkeypatch, SAME, keep_seen=True)
+    assert out["w12"] == (fg.DROP, "duplicate_event") and len(prompts) == 2
+    # vẫn hỏng nhưng chưa đủ 10 phút: giữ, và mốc chờ không bị đặt lại
+    monkeypatch.setitem(bot.STATE, "final_gate_seen", dict(waiting))
+    assert _run(monkeypatch, None, keep_seen=True)[0]["w12"][0] == fg.HOLD
+    assert bot.STATE["final_gate_seen"][key]["wait"] == NOW - 300
+    # quá 10 phút: gửi theo câu chính, không giữ mãi
+    monkeypatch.setitem(bot.STATE, "final_gate_seen", {key: {**seen, "wait": NOW - 601, "at": NOW - 60}})
+    assert _run(monkeypatch, None, keep_seen=True)[0]["w12"] == (fg.KEEP, "ok")
 
 
 def test_off_by_default_asks_only_once(monkeypatch):
