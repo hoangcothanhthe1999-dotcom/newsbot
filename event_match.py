@@ -62,9 +62,11 @@ def candidates(texts, history, keys=None, history_keys=None, limit=CANDIDATES):
 # ---- Tìm thêm bản gốc cho cửa cuối (27/12). Tóm tắt tiếng Việt hay bỏ mất tên riêng (RBC, Choam–Sa Ngam),
 # nên so thêm chữ Latinh ở tiêu đề và mô tả GỐC. Chỉ THÊM ứng viên, không thay tin mà candidates() đã chọn.
 SOURCE_EXTRA = 3
+KHMER_EXTRA = 2
 SOURCE_HISTORY_SEC = 4 * 86400
 _BOILER_RE = re.compile(r"https?://\S+|#\w+|(?:read here|read more|join channel|join us|the post |connect with |📖).*", re.IGNORECASE | re.DOTALL)
 _LATIN_RE = re.compile(r"[a-z][a-z0-9]{2,}")
+_KHMER_SPAN_RE = re.compile(r"[\u1780-\u17ff]{6,}")
 _SOURCE_STOP = STOP | frozenset(
     ["the", "and", "for", "with", "from", "that", "this", "are", "was", "were", "has", "have", "had", "will", "its", "into", "over", "under", "after", "before", "more", "than", "been", "their", "which", "while", "about", "between", "not", "but", "who", "also", "said", "says", "per", "new", "year", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "news", "national", "business", "cambodian", "thailand", "thai", "minister", "prime", "phnom", "penh", "khmer", "watch", "video", "live", "full", "press", "inside", "times", "post", "daily"])
 
@@ -89,5 +91,33 @@ def source_extra(words, history_words, skip, limit=SOURCE_EXTRA):
         shared = words & ws
         if j not in skip and len(shared) >= 2:
             score = sum(math.log(1 + (len(history_words) + 1) / df[w]) for w in shared) / math.sqrt(len(ws) + 5)
+            scored.append((-score, -j))
+    return [-j for _s, j in sorted(scored)[:limit]]
+
+
+def khmer_shingles(text, size=6) -> set[str]:
+    """Chuỗi con Khmer liên tiếp `size` ký tự (tách riêng với từ Latinh để độ dài không làm loãng điểm IDF)."""
+    out: set[str] = set()
+    for span in _KHMER_SPAN_RE.findall(norm(text)):
+        for i in range(len(span) - size + 1):
+            out.add(span[i:i + size])
+    return out
+
+
+def khmer_extra(shingles, history_shingles, skip, limit=KHMER_EXTRA):
+    """Chỉ số các tin trong history chung ít nhất 4 chuỗi Khmer hiếm, trừ những tin đã có trong skip."""
+    if len(shingles) < 4:
+        return []
+    df: dict[str, int] = {}
+    for ws in history_shingles:
+        for w in ws:
+            df[w] = df.get(w, 0) + 1
+    scored = []
+    for j, ws in enumerate(history_shingles):
+        if j in skip or len(ws) < 4:
+            continue
+        shared = shingles & ws
+        if len(shared) >= 4:
+            score = sum(math.log(1 + (len(history_shingles) + 1) / df[w]) for w in shared) / math.sqrt(len(ws) + 10)
             scored.append((-score, -j))
     return [-j for _s, j in sorted(scored)[:limit]]

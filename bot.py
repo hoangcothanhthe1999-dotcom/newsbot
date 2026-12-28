@@ -9813,22 +9813,36 @@ def _gate_source_words(it):
         event_match.source_text(it.get("title"), it.get("desc")) + " " + _gate_match_text(it))
 
 
+def _gate_khmer_shingles(it):
+    return event_match.khmer_shingles(event_match.source_text(it.get("title"), it.get("desc")))
+
+
 def _is_thai_pm_item(it):
     text = unicodedata.normalize("NFKC", f"{it.get('title') or ''} {_gate_match_text(it)}").casefold()
     return any(unicodedata.normalize("NFKC", m).casefold() in text for m in _THAI_PM_MARKERS)
 
 
-def _gate_extra_picks(it, pool, ages, pick, me, words):
-    """Tin C xếp thêm SAU các tin event_match.candidates đã chọn: chung tên riêng ở chữ gốc, và các tin gần nhất về Thủ tướng Thái Lan (nhiều báo trích
-    các ý khác nhau của cùng một chương trình nên ít chữ chung). pool[:me] là tin đứng trước; words: bộ nhớ từ theo vị trí."""
+def _gate_extra_picks(it, pool, ages, pick, me, words, km_words=None):
+    """Tin C xếp thêm SAU các tin event_match.candidates đã chọn: chung tên riêng ở chữ gốc Latinh, chuỗi Khmer hiếm ở chữ gốc,
+    và các tin gần nhất về Thủ tướng Thái Lan (nhiều báo trích các ý khác nhau của cùng một chương trình nên ít chữ chung).
+    pool[:me] là tin đứng trước; words/km_words: bộ nhớ từ theo vị trí."""
     def words_of(j):
         if j not in words:
             words[j] = _gate_source_words(pool[j])
         return words[j]
 
+    def km_of(j):
+        cache = km_words if km_words is not None else {}
+        if j not in cache:
+            cache[j] = _gate_khmer_shingles(pool[j])
+        return cache[j]
+
     near = [j for j in range(me) if ages[j] < event_match.SOURCE_HISTORY_SEC]
     skip = {n for n, j in enumerate(near) if j in pick}
     extra = [near[n] for n in event_match.source_extra(words_of(me), [words_of(j) for j in near], skip)]
+    if km_words is not None:
+        skip_km = skip | {n for n, j in enumerate(near) if j in extra}
+        extra += [near[n] for n in event_match.khmer_extra(km_of(me), [km_of(j) for j in near], skip_km)]
     if _is_thai_pm_item(it):
         extra += [j for j in reversed(near) if ages[j] < _THAI_PM_WINDOW_SEC and j not in pick and j not in extra
                   and _is_thai_pm_item(pool[j])][:_THAI_PM_EXTRA]
@@ -9896,8 +9910,8 @@ def _final_gate_verdicts(cid, entries, now):
         [_gate_match_text(it) for it in items], [_gate_match_text(old) for _ts, old in past],
         [_gate_leader_key(it, now) for it in items], [_gate_leader_key(old, ts) for ts, old in past])
     if _gate_extra_refs_on():
-        ages, words = [now - ts for ts, _old in past] + [0.0] * len(items), {}
-        picks = [pick + _gate_extra_picks(it, pool, ages, pick, len(past) + k, words) for k, (it, pick) in enumerate(zip(items, picks))]
+        ages, words, km_words = [now - ts for ts, _old in past] + [0.0] * len(items), {}, {}
+        picks = [pick + _gate_extra_picks(it, pool, ages, pick, len(past) + k, words, km_words) for k, (it, pick) in enumerate(zip(items, picks))]
     second_look = _gate_second_look_on()
     memo = second_look and _gate_event_memo_on()
     out, todo = {}, []
