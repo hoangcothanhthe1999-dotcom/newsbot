@@ -9910,13 +9910,23 @@ def _gate_ref_age_h(old, cid, now):
     return (now - ts) / 3600 if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
 
 
+# 28/12 16:28: Google quá tải đúng lúc soát lần hai, tin Chủ tịch Quốc hội Lào (trùng) được gửi luôn mà không ai soát.
+# Trong log hôm đó mọi tin bị giữ đều được chấm lại sau 3-8 phút, nên chờ tối đa 10 phút rồi mới gửi theo câu chính.
+SECOND_LOOK_WAIT_SEC = 600
+
+
 def _gate_second_look(asks):
-    """asks: [(tin, [(chữ tin C, tuổi giờ)])]. Trả {vị trí: chỉ số tin C trùng}. AI hỏng thì trả rỗng: giữ kết luận câu chính."""
-    if not asks or STOP.is_set():
+    """asks: [(tin, [(chữ tin C, tuổi giờ)])]. Trả {vị trí: chỉ số tin C trùng}, hoặc None khi không AI nào trả lời
+    (Google quá tải, phiên đang dừng). Trả lời sai dạng thì coi như không trùng."""
+    if not asks:
         return {}
+    if STOP.is_set():
+        return None
     _count_ai_stage("_gate_second_look")
     blocks = [gate_second_block(n, it, refs) for n, (it, refs) in enumerate(asks, 1)]
     answer = ai_track("gemini", _gate_ai, final_gate.build_second_look("\n\n".join(blocks), _gate_event_memo_on()))
+    if not answer:
+        return None
     return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs in asks])
 
 
@@ -9979,13 +9989,22 @@ def _final_gate_verdicts(cid, entries, now):
         for k, (it, *_x) in enumerate(chunk):
             it["viec"] = (rows.get(k) or {}).get("viec", "")
         twins = {}
+        waiting = {}        # id tin -> lúc bắt đầu chờ soát lần hai
         if second_look:
             asks = [(it, item_id, olds, refs) for it, item_id, _text, olds, refs, _sig in chunk
                     if out[item_id][0] == final_gate.KEEP and refs]
             found = _gate_second_look([
                 (it, [(final_gate.with_viec(ref, o.get("viec") if memo else ""), _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)])
                 for it, _id, olds, refs in asks])
-            for n, ref in sorted(found.items()):
+            if found is None:
+                for _it, item_id, _olds, _refs in asks:
+                    first = float((book.get(f"{cid}|{item_id}") or {}).get("wait") or now)
+                    if now - first < SECOND_LOOK_WAIT_SEC:
+                        waiting[item_id] = first
+                        out[item_id] = (final_gate.HOLD, "second_look_unavailable")
+                    else:
+                        log.warning("CỬA CUỐI | soát lần hai hỏng quá %d phút, gửi theo câu chính.", SECOND_LOOK_WAIT_SEC // 60)
+            for n, ref in sorted((found or {}).items()):
                 _it, item_id, olds, _refs = asks[n]
                 twin = olds[ref]
                 # Bản gốc phải là tin người đọc đã nhận hoặc sắp nhận; bản cùng loạt vừa bị loại thì không tính.
@@ -10029,8 +10048,11 @@ def _final_gate_verdicts(cid, entries, now):
                 sent_ts = (old.get("to") or {}).get(str(cid))
                 if isinstance(sent_ts, (int, float)) and 0 <= now - sent_ts < _event_thread_max_age_sec():
                     _remember_event_update(it, str(old.get("id") or ""), now)
+            entry = {"sig": sig, "v": verdict, "why": why, "at": now, "viec": row["viec"]}
+            if item_id in waiting:
+                entry.update(sig="", wait=waiting[item_id])      # sig rỗng: vòng sau hỏi lại, không nhớ kết luận dở dang
             with state_lock:
-                STATE["final_gate_seen"][f"{cid}|{item_id}"] = {"sig": sig, "v": verdict, "why": why, "at": now, "viec": row["viec"]}
+                STATE["final_gate_seen"][f"{cid}|{item_id}"] = entry
     return out
 
 
