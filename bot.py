@@ -8305,23 +8305,35 @@ def _pending_titles(cs, exclude_ids=()):
 _AS_OF_REPORT_RE = re.compile(r"(?:គិតត្រឹម|as\s+of)\s*([^.,;\n]{4,48})", re.IGNORECASE)
 
 
-def _is_newer_daily_official_report(it, matched_ts, now):
-    """Thông cáo hằng ngày của nguồn chính thức (vd Bộ Nội vụ: 'គិតត្រឹមថ្ងៃទី២៦ ខែធ្នូ ឆ្នាំ២០២៦')
-    hay bị cắt tiêu đề ở 200 ký tự nên giống hệt bản ngày hôm trước. Nếu ngày báo cáo mới hơn ngày VN
-    của bản đã gửi thì cho qua title_dedupe để AI/cửa cuối xét tiếp."""
-    if not it.get("official") or not isinstance(matched_ts, (int, float)) or isinstance(matched_ts, bool):
-        return False
-    ref_day = _vn_day(now)
-    matched_day = _vn_day(matched_ts)
-    if ref_day <= matched_day:
-        return False
+def _daily_official_report_date(it, ref_day):
+    """Ngày báo cáo tường minh sau cụm 'គិតត្រឹម'/'as of' trong thông cáo chính thức, hoặc None."""
+    if not isinstance(it, dict):
+        return None
     blob = f"{it.get('title') or ''} {str(it.get('desc') or '')[:450]}"
     dates = []
     for match in _AS_OF_REPORT_RE.finditer(blob):
         dates.extend(event_age.title_dates(match.group(1), ref_day))
     max_day = ref_day + timedelta(days=1)
     valid = [d for d in dates if d <= max_day]
-    return bool(valid) and max(valid) > matched_day
+    return max(valid) if valid else None
+
+
+def _is_newer_daily_official_report(it, matched_ts, now, matched_item=None):
+    """Thông cáo hằng ngày của nguồn chính thức (vd Bộ Nội vụ: 'គិតត្រឹមថ្ងៃទី២៦ ខែធ្នូ ឆ្នាំ២០២៦')
+    hay bị cắt tiêu đề ở 200 ký tự nên giống hệt bản ngày hôm trước. Nếu ngày báo cáo mới hơn ngày VN
+    (hoặc ngày báo cáo) của bản đã gửi thì cho qua title_dedupe/final_gate."""
+    if not it.get("official") or not isinstance(matched_ts, (int, float)) or isinstance(matched_ts, bool):
+        return False
+    ref_day = _vn_day(now)
+    matched_day = _vn_day(matched_ts)
+    if matched_item is not None:
+        other_report_day = _daily_official_report_date(matched_item, ref_day)
+        if other_report_day is not None:
+            matched_day = max(matched_day, other_report_day)
+    if ref_day <= matched_day:
+        return False
+    report_day = _daily_official_report_date(it, ref_day)
+    return report_day is not None and report_day > matched_day
 
 
 def filter_new(cs, c, entries, now):
@@ -9949,6 +9961,14 @@ def _final_gate_verdicts(cid, entries, now):
             row = rows.get(k)
             verdict, why = out[item_id]
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
+            matched = twins.get(item_id) or old
+            if verdict == final_gate.DROP and why in ("duplicate_event", "update_without_new_fact") and matched is not None:
+                matched_ts = (matched.get("to") or {}).get(str(cid))
+                if not isinstance(matched_ts, (int, float)) or isinstance(matched_ts, bool):
+                    matched_ts = matched.get("ts")
+                if _is_newer_daily_official_report(it, matched_ts, now, matched_item=matched):
+                    verdict, why = final_gate.KEEP, "newer_daily_official_report"
+                    out[item_id] = (verdict, why)
             ev_detail = ""
             if row is not None:
                 parts = [f"rel={row['rel']}"]
