@@ -24,6 +24,27 @@ def _same_story(a: str, b: str) -> bool:
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
 
 
+_RANGE_RE = re.compile(r"(?:từ\s+)?ngày\s+(\d{1,2})(?:/(\d{1,2}))?(?:/\d{4})?\s*(?:-|–|đến(?:\s+ngày)?)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", re.IGNORECASE)
+
+
+def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
+    """Ngày dùng để nhắc. Khoảng ngày thì lấy ngày BẮT ĐẦU; tóm tắt không ghi đủ ngày/tháng (chỉ "tháng 1 năm 2027") thì không nhắc.
+    28/12: 3/3 mục nhắc cho 29/12 sai vì lấy ngày cuối của hội nghị 27-29/12."""
+    if day is None:
+        return None
+    for m in _RANGE_RE.finditer(summary):
+        d1, m1, d2, m2, year = m.groups()
+        if (int(d2), int(m2)) != (day.day, day.month):
+            continue
+        try:
+            start = date(int(year or day.year), int(m1 or m2), int(d1))
+        except ValueError:
+            return None
+        return start if today < start <= day else None
+    explicit = re.search(rf"(?<!\d)0?{day.day}(?:/|\s+tháng\s+)0?{day.month}(?!\d)", summary)
+    return day if explicit else None
+
+
 def record(state: dict[str, Any], item_id: str, title: str, link: str, day: date | None,
            chat: str, today: date) -> bool:
     """Ghi sự kiện ở TƯƠNG LAI. Cùng ngày và tiêu đề gần giống thì chỉ giữ một."""
