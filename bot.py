@@ -7384,6 +7384,7 @@ def store_item(it, cid=None, tags=None):
             "merged_sources": info.get("merged_sources") or old.get("merged_sources") or [],
             "hot": info.get("hot") or old.get("hot", 0),
             "category": _normalize_category(info.get("category") or old.get("category", "")),
+            "viec": it.get("viec") or old.get("viec", ""),      # "ai làm gì, ở đâu, khi nào" do cửa cuối ghi, để soát trùng về sau
             "stored": old.get("stored", time.time()), "to": to, "tags": tg_map}
         for kept in ("ev", "fb", "fb_at", "mid"):      # nhãn gộp sự kiện, biểu tượng Boss đã thả, mã tin nhắn Telegram
             if old.get(kept):
@@ -9840,10 +9841,17 @@ def _gate_second_look_on():
     return os.environ.get("GATE_SECOND_LOOK", "0").strip() == "1"
 
 
+def _gate_event_memo_on():
+    """GATE_EVENT_MEMO=1 mới dùng sổ việc khi soát trùng. Mặc định TẮT: bật sau khi scripts/eval_final_gate.py --memo đo đạt bằng AI thật.
+    Sổ luôn được ghi (không tốn thêm lượt AI) để khi bật là có dữ liệu ngay."""
+    return os.environ.get("GATE_EVENT_MEMO", "0").strip() == "1"
+
+
 def gate_second_block(n, it, refs):
     """Một TIN cho lần soát thứ hai. refs: [(chữ tin C, gửi cách đây mấy giờ hoặc None)]. Dùng chung cho bot và eval."""
     raw = event_match.source_text(it.get("title"), it.get("desc"))
-    lines = [f"TIN {n}: {_untrusted(_gate_ai_text(it), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
+    viec = it.get("viec") if _gate_event_memo_on() else ""
+    lines = [f"TIN {n}: {_untrusted(final_gate.with_viec(_gate_ai_text(it), viec), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
     for m, (text, age_h) in enumerate(refs, 1):
         when = "" if age_h is None else " [cùng loạt]" if age_h <= 0 else f" [gửi {age_h:.1f} giờ trước]"
         lines.append(f"   C{m}{when}. {_untrusted(text, 350)}")
@@ -9861,7 +9869,7 @@ def _gate_second_look(asks):
         return {}
     _count_ai_stage("_gate_second_look")
     blocks = [gate_second_block(n, it, refs) for n, (it, refs) in enumerate(asks, 1)]
-    answer = ai_track("gemini", _gate_ai, final_gate.build_second_look("\n\n".join(blocks)))
+    answer = ai_track("gemini", _gate_ai, final_gate.build_second_look("\n\n".join(blocks), _gate_event_memo_on()))
     return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs in asks])
 
 
@@ -9891,15 +9899,17 @@ def _final_gate_verdicts(cid, entries, now):
         ages, words = [now - ts for ts, _old in past] + [0.0] * len(items), {}
         picks = [pick + _gate_extra_picks(it, pool, ages, pick, len(past) + k, words) for k, (it, pick) in enumerate(zip(items, picks))]
     second_look = _gate_second_look_on()
+    memo = second_look and _gate_event_memo_on()
     out, todo = {}, []
     for it, pick in zip(items, picks):
         item_id = str(it.get("id") or "")
         text = _gate_ai_text(it)
         refs = [_gate_ai_text(pool[j]) for j in pick]
-        sig = hashlib.sha1("\n".join([text, *refs, *(["second_look"] if second_look else [])]).encode("utf-8")).hexdigest()[:16]
+        sig = hashlib.sha1("\n".join([text, *refs, *(["second_look"] if second_look else []), *(["memo"] if memo else [])]).encode("utf-8")).hexdigest()[:16]
         seen = book.get(f"{cid}|{item_id}")
         if isinstance(seen, dict) and seen.get("sig") == sig:
             out[item_id] = (seen["v"], seen["why"])
+            it["viec"] = final_gate.clean_viec(seen.get("viec"))
         else:
             todo.append((it, item_id, text, [pool[j] for j in pick], refs, sig))
     for start in range(0, len(todo), final_gate.BATCH):
@@ -9919,12 +9929,15 @@ def _final_gate_verdicts(cid, entries, now):
                 rows.get(k), text, refs, _gate_protected(it),
                 protected_no=_gate_protected_title(it), ref_eligible=ref_eligible,
             )
+        for k, (it, *_x) in enumerate(chunk):
+            it["viec"] = (rows.get(k) or {}).get("viec", "")
         twins = {}
         if second_look:
             asks = [(it, item_id, olds, refs) for it, item_id, _text, olds, refs, _sig in chunk
                     if out[item_id][0] == final_gate.KEEP and refs]
             found = _gate_second_look([
-                (it, [(ref, _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)]) for it, _id, olds, refs in asks])
+                (it, [(final_gate.with_viec(ref, o.get("viec") if memo else ""), _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)])
+                for it, _id, olds, refs in asks])
             for n, ref in sorted(found.items()):
                 _it, item_id, olds, _refs = asks[n]
                 twin = olds[ref]
@@ -9959,7 +9972,7 @@ def _final_gate_verdicts(cid, entries, now):
                 if isinstance(sent_ts, (int, float)) and 0 <= now - sent_ts < _event_thread_max_age_sec():
                     _remember_event_update(it, str(old.get("id") or ""), now)
             with state_lock:
-                STATE["final_gate_seen"][f"{cid}|{item_id}"] = {"sig": sig, "v": verdict, "why": why, "at": now}
+                STATE["final_gate_seen"][f"{cid}|{item_id}"] = {"sig": sig, "v": verdict, "why": why, "at": now, "viec": row["viec"]}
     return out
 
 
