@@ -24,7 +24,7 @@ def _numbers(text) -> set[float]:
     """Con số có nghĩa, đổi mọi kiểu chữ số (Khmer, Thái) về một dạng để so được giữa các thứ tiếng.
     Bỏ năm và ngày tháng, vì hai bài cùng sự kiện luôn khác nhau ở cách ghi ngày."""
     t = "".join(str(unicodedata.digit(c)) if c.isdigit() and unicodedata.digit(c, None) is not None else c for c in norm(text))
-    t = re.sub(r"\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?|\d{1,2}h\d{0,2}", " ", t)
+    t = re.sub(r"\d{1,2}\s*/\s*\d{1,2}(?:\s*/\s*\d{2,4})?|\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}|\d{1,2}h\d{0,2}", " ", t)
     out = set()
     for n in _NUM_RE.findall(t):
         if re.fullmatch(r"20\d\d", n):

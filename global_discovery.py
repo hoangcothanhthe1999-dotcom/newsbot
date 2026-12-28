@@ -38,7 +38,7 @@ GDELT_QUERY = (
 
 BING_NEWS_RSS_URL = "https://www.bing.com/news/search"
 BING_NEWS_MARKETS = {
-    "en": "en-US", "th": "th-TH", "zh": "zh-CN", "zh-tw": "zh-TW",
+    "en": "en-US", "th": "th-TH", "zh": "zh-HK", "zh-tw": "zh-TW",
     "ko": "ko-KR", "ja": "ja-JP", "fr": "fr-FR", "ru": "ru-RU",
     "id": "id-ID", "ms": "ms-MY", "ar": "ar-SA",
 }

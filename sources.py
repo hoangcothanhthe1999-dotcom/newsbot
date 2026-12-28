@@ -482,4 +482,8 @@ DEFAULT_CHANNELS = [
     {"u": "sabaydigital", "title": "Sabay News", "official": False},
     {"u": "cmaa_cambodia", "title": "Cơ quan Hành động bom mìn Campuchia (CMAA)", "official": True},
     {"u": "MLMUPCofCambodia", "title": "Bộ Quản lý đất đai (MLMUPC)", "official": True},
+    # 28/12/2026: đường đọc hộ qua r.jina.ai trả 401 từ 25/12 nên mất MISTI và Thượng viện. infomisti được chính trang misti.gov.kh
+    # dẫn tới; spmhunsen (có dấu xác minh) là kênh của Chủ tịch Thượng viện, Chủ tịch CPP. senateCambodia chỉ đăng link nội bộ hỏng.
+    {"u": "infomisti", "title": "Bộ Công nghiệp, KH, CN và Đổi mới (MISTI)", "official": True},
+    {"u": "spmhunsen", "title": "Chủ tịch Thượng viện Hun Sen", "official": True},
 ]
