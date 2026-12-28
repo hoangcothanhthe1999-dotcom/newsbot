@@ -70,7 +70,7 @@ Cập nhật bản mới: chép file mới vào thư mục rồi chạy lại `D
 5. Vào tab **Actions** → bấm nút bật Actions nếu được hỏi → chọn **NewsBot** ở cột trái → **Run workflow**.
 6. Mở Telegram, tìm bot của bạn → gõ `/start` → `/bat`. Xong!
 
-Từ giờ GitHub cứ 5 phút xếp sẵn một phiên kế tiếp; mỗi phiên chạy tối đa 330 phút (chạy tay: 55 phút) nối tiếp nhau, chỉ một phiên chạy cùng lúc. Bot nghỉ từ 16:15 đến 20:00 giờ VN (trong khung này lịch không khởi động phiên), 20:00 mở lại phiên quét đêm. Lúc chuyển phiên có thể trễ vài phút; lệnh bạn gõ lúc đó sẽ được xử lý ngay khi phiên mới bắt đầu.
+Từ giờ GitHub cứ 5 phút xếp sẵn một phiên kế tiếp; mỗi phiên chạy tối đa 330 phút (chạy tay: 55 phút) nối tiếp nhau, chỉ một phiên chạy cùng lúc. Bot chạy 24/24: 06:00–21:00 (giờ VN) gửi tin ngay, 21:00–06:00 chỉ quét và gom vào hàng đợi đêm. Lúc chuyển phiên có thể trễ vài phút; lệnh bạn gõ lúc đó sẽ được xử lý ngay khi phiên mới bắt đầu.
 
 > Lưu ý: với GitHub Actions, trạng thái vận hành được lưu trong repository riêng tư `newsbot-ops`, không lưu trong repository mã nguồn công khai. Cần cấu hình Actions secret `NEWSBOT_STATE_TOKEN` có quyền Contents Read/Write trên repository riêng tư này trước khi bật workflow. Chỉ dùng **một** token Read/Write này cho mọi workflow: NewsBot cần ghi để lưu state; các workflow kiểm tra (Private state access check, Watchdog, DailyReport) dùng cùng secret nhưng chỉ đọc. Giới hạn token đúng một repo `newsbot-ops` và đặt hạn dùng. Với VPS, file state vẫn được lưu cục bộ trên máy chủ.
 
@@ -102,7 +102,7 @@ Bot không có bàn phím nút. Mọi thao tác bằng lệnh gõ trong **chat r
 
 **Chấm tin bằng biểu tượng:** chủ bot thả 👎 lên một tin gửi lẻ để đánh dấu rác hoặc trùng, thả ❤ cho tin quan trọng. Bỏ thả thì xóa nhãn. Nhãn này dùng cho lần soát tin hằng ngày (`scripts/soat_prep.py`). Bấm vào nút Rác/Trùng cũ trên tin đã gửi trước đây chỉ gỡ nút đó đi.
 
-**Hàng đợi sáng:** từ 16:00 đến trước 06:00 (giờ VN) bot chỉ thu thập và giữ tin trong hàng đợi; từ 06:00 phát hàng đợi rồi gửi tin mới ngay. Một lượt quá `MAX_PER_CYCLE` tin (mặc định 40) thì phần dư gửi thành một danh sách gọn.
+**Hàng đợi sáng:** từ 21:00 đến trước 06:00 (giờ VN) bot chỉ thu thập và giữ tin trong hàng đợi; từ 06:00 phát hàng đợi rồi gửi tin mới ngay. Một lượt quá `MAX_PER_CYCLE` tin (mặc định 40) thì phần dư gửi thành một danh sách gọn.
 
 **Lọc trước khi gửi:** cổng lọc theo luật → AI loại tin lạc đề → chống trùng (tiêu đề, AI, tin đã gửi trong 72 giờ) → gộp tin cùng sự kiện (nhiều báo đưa cùng một chuyện chỉ gửi một tin, trừ khi có diễn biến mới; tắt bằng `EVENT_MERGE=0`).
 
