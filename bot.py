@@ -7984,8 +7984,21 @@ def claim_send(cs, it):
                 trace("claim_send", "dropped", "similar_title_in_flight", it, chat=key[0])
                 return False
         now = time.time()
-        for t in cs["titles"][-400:]:
-            if now - t[1] < 48 * 3600 and similar(tk, set(t[0])):
+        hits = [t for t in cs["titles"][-400:] if now - t[1] < 48 * 3600 and similar(tk, set(t[0]))]
+        if hits:
+            matched_ts = max(t[1] for t in hits)
+            update_ok = _is_newer_daily_official_report(it, matched_ts, now)
+            if not update_ok:
+                raws = [str(t[2] if len(t) > 2 else "") for t in hits]
+                update_ok = all(
+                    raw
+                    and (
+                        economic_audit.has_material_update_delta(it, raw)
+                        or economic_audit.has_substantive_stage_transition(it, raw)
+                    )
+                    for raw in raws
+                )
+            if not update_ok:
                 _claim_reject_reason.reason = "similar_title_48h"
                 trace("claim_send", "dropped", "similar_title_48h", it, chat=str(cs.get("_id", "")))
                 return False

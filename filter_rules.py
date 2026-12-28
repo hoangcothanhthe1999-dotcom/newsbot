@@ -951,7 +951,12 @@ def has_positive_marker(text: str, markers) -> bool:
     )
     for clause in clauses:
         for marker in markers:
-            matches = marker.finditer(clause) if isinstance(marker, re.Pattern) else re.finditer(re.escape(marker), clause)
+            if isinstance(marker, re.Pattern):
+                matches = marker.finditer(clause)
+            elif marker.isascii():
+                matches = re.finditer(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", clause)
+            else:
+                matches = re.finditer(re.escape(marker), clause)
             for match in matches:
                 prefix = clause[:match.start()].replace("not only", "")
                 suffix = clause[match.end():match.end() + 80]
