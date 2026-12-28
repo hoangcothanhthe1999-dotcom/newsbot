@@ -317,3 +317,48 @@ def url_serial_is_old(link, today):
     """True khi số bài cho thấy bài đăng cách `today` hơn URL_SERIAL_MARGIN_DAYS ngày."""
     day = url_serial_date(link)
     return day is not None and (today - day).days > URL_SERIAL_MARGIN_DAYS
+
+
+# 28/12: bản tin ngắn tiếng Anh mở đầu bằng ngày đăng tường minh ("December 28, 2026 #National ...")
+# nhưng nói việc chính xảy ra vào thứ trong tuần trước đó ("on Friday" / "statement on Saturday").
+# Chỉ xét khi câu đầu có ngày neo tường minh ở đầu đoạn, không có "today/yesterday", không có ngữ cảnh
+# tương lai, và tiêu đề không phải kỷ niệm/phản hồi việc cũ.
+_EN_WEEKDAYS = {
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+    "friday": 4, "saturday": 5, "sunday": 6,
+}
+_DESC_ANCHOR_EN_RE = re.compile(rf"^\s*({_EN_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.IGNORECASE)
+_DESC_ON_WEEKDAY_RE = re.compile(rf"\bon\s+({_alt(_EN_WEEKDAYS)})\b", re.IGNORECASE)
+_DESC_TODAY_YDAY_RE = re.compile(r"\b(?:today|yesterday|this\s+(?:morning|afternoon|evening))\b", re.IGNORECASE)
+_DESC_FUTURE_WD_RE = re.compile(
+    rf"\b(?:will|would|set\s+to|scheduled\s+(?:for|to)|expected\s+to|plans?\s+to|next|upcoming|coming|"
+    rf"ahead\s+of|starting|from|until|through|by)\b[^.;]{{0,35}}\bon\s+(?:{_alt(_EN_WEEKDAYS)})\b"
+    rf"|\bon\s+(?:{_alt(_EN_WEEKDAYS)})\s+(?:will|would|to|(?:morning|afternoon|evening|night)\s+will)\b",
+    re.IGNORECASE,
+)
+
+
+def desc_event_date(desc, title, ref):
+    """Ngày sự việc suy từ 'on Friday/Saturday' khi mô tả mở đầu bằng ngày đăng tiếng Anh đầy đủ; ngược lại None."""
+    title_text = str(title or "")
+    if _SKIP_WORDS.search(title_text) or _FOLLOWUP_WORDS.search(title_text):
+        return None
+    text = str(desc or "")
+    m_anchor = _DESC_ANCHOR_EN_RE.match(text)
+    if not m_anchor:
+        return None
+    anchor = _make(int(m_anchor.group(3)), _EN_MONTHS[m_anchor.group(1).lower()], m_anchor.group(2), ref)
+    if anchor is None or (ref - anchor).days > TITLE_WINDOW_DAYS or anchor > ref + timedelta(days=1):
+        return None
+    lead = re.split(r"(?<=[.!?])\s+|\bREAD\s+HERE\b", text[m_anchor.end():], maxsplit=1)[0]
+    if _DESC_TODAY_YDAY_RE.search(lead) or _DESC_FUTURE_WD_RE.search(lead):
+        return None
+    days = []
+    for m_wd in _DESC_ON_WEEKDAY_RE.finditer(lead):
+        target = _EN_WEEKDAYS[m_wd.group(1).lower()]
+        delta = (anchor.weekday() - target) % 7
+        if delta == 0:
+            delta = 7
+        if 1 <= delta <= 6:
+            days.append(anchor - timedelta(days=delta))
+    return max(days) if days else None
