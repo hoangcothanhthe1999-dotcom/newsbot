@@ -850,7 +850,7 @@ FALLBACK_TOPIC_WORDS = tuple(THEME_WORDS) + (
     "growth slowing", "growth slows", "duty-free", "textile quota", "apparel", "diversification",
     "cptpp", "cpttp", "certificate of origin", "banking system", "liquidity", "bakong", "អង្កេត",
     "canal", "hydropower", "waterway", "strategic infrastructure",
-    "fuel price", "tourist arrivals", "prisoner of war", "prisoners of war",
+    "fuel price", "fuel prices", "tourist arrivals", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘",
     "នាំចេញ", "អង្ករ", "ស្រូវ", "ពាណិជ្ជកម្ម", "ស្បៀង",
@@ -892,7 +892,7 @@ FALLBACK_PRIORITY_WORDS = (
     "new regulation", "prakas", "sub-decree", "royal decree", "national strategy",
     "national plan", "national budget", "budget", "tax rate", "tariff",
     "customs duty", "trade agreement", "free trade", "investment law",
-    "tourist arrivals", "ភ្ញៀវទេសចរណ៍", "fuel price", "prisoner of war", "prisoners of war",
+    "tourist arrivals", "ភ្ញៀវទេសចរណ៍", "fuel price", "fuel prices", "prisoner of war", "prisoners of war",
     "soldier", "soldiers", "detained by thailand", "held in thailand",
     "ទាហាន", "ឃុំខ្លួន", "เชลยศึก", "ทหาร", "战俘", "foreign investment", "strategic investment",
     "energy project", "port project", "logistics infrastructure", "digital infrastructure",
@@ -951,7 +951,12 @@ def has_positive_marker(text: str, markers) -> bool:
     )
     for clause in clauses:
         for marker in markers:
-            matches = marker.finditer(clause) if isinstance(marker, re.Pattern) else re.finditer(re.escape(marker), clause)
+            if isinstance(marker, re.Pattern):
+                matches = marker.finditer(clause)
+            elif marker.isascii():
+                matches = re.finditer(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", clause)
+            else:
+                matches = re.finditer(re.escape(marker), clause)
             for match in matches:
                 prefix = clause[:match.start()].replace("not only", "")
                 suffix = clause[match.end():match.end() + 80]
