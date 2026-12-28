@@ -54,7 +54,8 @@ def test_viec_is_cleaned_and_old_items_without_it_still_work():
     assert fg.parse_viec([{"i": 2, "viec": " a  b "}, {"i": 9, "viec": "x"}, "x"], 2) == ["", "a b"]
 
 
-def test_eval_asks_each_reference_once_and_uses_it():
+def test_eval_asks_each_reference_once_and_uses_it(monkeypatch):
+    monkeypatch.setenv("GATE_EVENT_MEMO", "0")
     case = {**NEW, "label": "trùng", "refs": ["tin C"], "viec": "Anutin nói"}
     asked = []
 
@@ -66,6 +67,8 @@ def test_eval_asks_each_reference_once_and_uses_it():
     memo = ev.memo_refs(rows, ask)
     assert memo == {"tin C": "việc C"} and len(asked) == 1
     ev.second_look(rows, ask, memo)
+    ev.second_look(rows, ask)
+    assert "[việc:" not in asked[2]
     assert "[việc: việc C] tin C" in asked[1] and "TIN 1: [việc: Anutin nói]" in asked[1]
 
 

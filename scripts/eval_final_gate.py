@@ -106,14 +106,14 @@ def memo_refs(results, ask):
 def second_look(results, ask, memo=None):
     """Lần soát trùng thứ hai trên những tin câu chính cho gửi, đúng lối bot làm khi GATE_SECOND_LOOK=1.
     Bộ ca cũ không có ages_h thì không ghi giờ gửi của tin C."""
+    os.environ["GATE_EVENT_MEMO"] = "0" if memo is None else "1"      # đi đúng đường mã bot chạy khi bật công tắc
     out = list(results)
     kept = [k for k, r in enumerate(results) if r[1] == final_gate.KEEP and r[0]["refs"]]
     for start in range(0, len(kept), final_gate.BATCH):
         chunk = kept[start:start + final_gate.BATCH]
         refs = [list(zip(results[k][0]["refs"], results[k][0].get("ages_h") or [None] * len(results[k][0]["refs"]))) for k in chunk]
-        shown = [[(final_gate.with_viec(t, memo.get(t)) if memo is not None else t, age) for t, age in r] for r in refs]
-        blocks = [bot.gate_second_block(n, results[k][0], r, results[k][0].get("viec", "") if memo is not None else "")
-                  for n, (k, r) in enumerate(zip(chunk, shown), 1)]
+        shown = [[(final_gate.with_viec(t, (memo or {}).get(t)), age) for t, age in r] for r in refs]
+        blocks = [bot.gate_second_block(n, results[k][0], r) for n, (k, r) in enumerate(zip(chunk, shown), 1)]
         answer = bot.ai_json(ask(final_gate.build_second_look("\n\n".join(blocks), memo is not None)))
         for n, ref in final_gate.parse_second_look(answer, [len(r) for r in refs]).items():
             c, _verdict, _why, model, _ai = results[chunk[n]]

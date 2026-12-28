@@ -9847,10 +9847,10 @@ def _gate_event_memo_on():
     return os.environ.get("GATE_EVENT_MEMO", "0").strip() == "1"
 
 
-def gate_second_block(n, it, refs, viec=""):
+def gate_second_block(n, it, refs):
     """Một TIN cho lần soát thứ hai. refs: [(chữ tin C, gửi cách đây mấy giờ hoặc None)]. Dùng chung cho bot và eval."""
     raw = event_match.source_text(it.get("title"), it.get("desc"))
-    lines = [f"TIN {n}: {_untrusted(final_gate.with_viec(_gate_ai_text(it), viec), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
+    lines = [f"TIN {n}: {_untrusted(final_gate.with_viec(_gate_ai_text(it), it.get("viec") if _gate_event_memo_on() else ""), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
     for m, (text, age_h) in enumerate(refs, 1):
         when = "" if age_h is None else " [cùng loạt]" if age_h <= 0 else f" [gửi {age_h:.1f} giờ trước]"
         lines.append(f"   C{m}{when}. {_untrusted(text, 350)}")
@@ -9863,13 +9863,13 @@ def _gate_ref_age_h(old, cid, now):
 
 
 def _gate_second_look(asks):
-    """asks: [(tin, [(chữ tin C, tuổi giờ)], việc của tin)]. Trả {vị trí: chỉ số tin C trùng}. AI hỏng thì trả rỗng: giữ kết luận câu chính."""
+    """asks: [(tin, [(chữ tin C, tuổi giờ)])]. Trả {vị trí: chỉ số tin C trùng}. AI hỏng thì trả rỗng: giữ kết luận câu chính."""
     if not asks or STOP.is_set():
         return {}
     _count_ai_stage("_gate_second_look")
-    blocks = [gate_second_block(n, it, refs, viec) for n, (it, refs, viec) in enumerate(asks, 1)]
+    blocks = [gate_second_block(n, it, refs) for n, (it, refs) in enumerate(asks, 1)]
     answer = ai_track("gemini", _gate_ai, final_gate.build_second_look("\n\n".join(blocks), _gate_event_memo_on()))
-    return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs, _viec in asks])
+    return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs in asks])
 
 
 def _final_gate_verdicts(cid, entries, now):
@@ -9935,8 +9935,8 @@ def _final_gate_verdicts(cid, entries, now):
             asks = [(it, item_id, olds, refs) for it, item_id, _text, olds, refs, _sig in chunk
                     if out[item_id][0] == final_gate.KEEP and refs]
             found = _gate_second_look([
-                (it, [(final_gate.with_viec(ref, o.get("viec")) if memo else ref, _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)],
-                 it["viec"] if memo else "") for it, _id, olds, refs in asks])
+                (it, [(final_gate.with_viec(ref, o.get("viec") if memo else ""), _gate_ref_age_h(o, cid, now)) for o, ref in zip(olds, refs)])
+                for it, _id, olds, refs in asks])
             for n, ref in sorted(found.items()):
                 _it, item_id, olds, _refs = asks[n]
                 twin = olds[ref]
