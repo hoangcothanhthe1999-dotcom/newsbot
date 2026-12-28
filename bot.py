@@ -9850,7 +9850,8 @@ def _gate_event_memo_on():
 def gate_second_block(n, it, refs):
     """Một TIN cho lần soát thứ hai. refs: [(chữ tin C, gửi cách đây mấy giờ hoặc None)]. Dùng chung cho bot và eval."""
     raw = event_match.source_text(it.get("title"), it.get("desc"))
-    lines = [f"TIN {n}: {_untrusted(final_gate.with_viec(_gate_ai_text(it), it.get("viec") if _gate_event_memo_on() else ""), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
+    viec = it.get("viec") if _gate_event_memo_on() else ""
+    lines = [f"TIN {n}: {_untrusted(final_gate.with_viec(_gate_ai_text(it), viec), 700)}" + (f" | chữ gốc: {_untrusted(raw, 300)}" if raw else "")]
     for m, (text, age_h) in enumerate(refs, 1):
         when = "" if age_h is None else " [cùng loạt]" if age_h <= 0 else f" [gửi {age_h:.1f} giờ trước]"
         lines.append(f"   C{m}{when}. {_untrusted(text, 350)}")
