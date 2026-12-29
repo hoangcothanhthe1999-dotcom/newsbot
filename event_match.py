@@ -18,6 +18,13 @@ STOP_TEXT = (
     "chính phủ hoàng gia bộ trưởng thủ tướng phó tỉnh việc nhằm để là không cùng trên sẽ khi samdech thipadei moha borvor ngài")
 STOP = frozenset(STOP_TEXT.split())
 WORD_RE = re.compile(r"\w+")
+_VI_ALIASES = (
+    (re.compile(r"\blý khường\b"), "lý cường"),
+    (re.compile(r"\bsong lập\b"), "song phương"),
+    (re.compile(r"\btam phương\b"), "ba bên"),
+    (re.compile(r"\bguangxi\b"), "quảng tây"),
+    (re.compile(r"\bguilin\b"), "quế lâm"),
+)
 
 
 def norm(text) -> str:
@@ -26,7 +33,10 @@ def norm(text) -> str:
 
 def features(text) -> set[str]:
     """Từ và cặp từ liền nhau (tiếng Việt cần cặp từ mới đủ nghĩa: "thủy điện", "lãi suất")."""
-    words = [w for w in WORD_RE.findall(norm(text)) if len(w) > 1 or w.isdigit()]
+    s = norm(text)
+    for rx, rep in _VI_ALIASES:
+        s = rx.sub(rep, s)
+    words = [w for w in WORD_RE.findall(s) if len(w) > 1 or w.isdigit()]
     pairs = {f"{a} {b}" for a, b in pairwise(words) if not (a in STOP and b in STOP)}
     return {w for w in words if w not in STOP} | pairs
 
