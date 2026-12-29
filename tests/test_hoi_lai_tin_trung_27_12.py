@@ -70,6 +70,42 @@ def test_ai_down_during_second_look_holds_then_sends_after_the_limit(monkeypatch
     assert _run(monkeypatch, None, keep_seen=True)[0]["w12"] == (fg.KEEP, "ok")
 
 
+MET = {"id": "met", "title": "x", "title_vi": "Hun Manet tiếp ông Mo Dingge, Chủ tịch Tập đoàn Kỹ thuật Hóa chất Quốc gia Trung Quốc",
+       "summary": "Thủ tướng Hun Manet tiếp xã giao và thảo luận công việc với ông Mo Dingge."}
+REFINERY = {"id": "loc", "title": "y", "title_vi": "Hun Manet: Lọc dầu là ưu tiên chiến lược của Chính phủ nhằm đảm bảo an ninh năng lượng",
+            "summary": "Thủ tướng Hun Manet nói với ông Mo Dingge rằng lọc dầu là ưu tiên chiến lược của Chính phủ."}
+REFINERY_ROW = {"i": 1, "rel": "yes", "ev": "update", "of": "C1", "why": "x", "kind": "quyết định",
+                "fact": "Lọc dầu là ưu tiên chiến lược của Chính phủ nhằm đảm bảo an ninh năng lượng"}
+
+
+def test_new_decision_found_by_the_main_question_is_not_turned_into_a_duplicate(monkeypatch):
+    """29/12 14:08: tin gốc chỉ báo cuộc tiếp xã giao, tin mới nêu chính sách lọc dầu."""
+    out, prompts = _run(monkeypatch, SAME, first=[REFINERY_ROW], items=(REFINERY,), sent=(MET,))
+    assert out["loc"] == (fg.KEEP, "update") and len(prompts) == 2
+
+
+def test_rounded_figure_is_still_a_duplicate_but_a_new_figure_is_kept():
+    ref = "Thương mại Campuchia - Việt Nam 11 tháng đạt gần 7,9 tỷ USD, tăng 7% so với cùng kỳ"
+    row = {"ev": "update", "ref": 0, "kind": "số liệu", "fact": "gần 8 tỷ USD"}
+    assert not fg.update_beats_second_look(row, 0, ref)
+    assert fg.update_beats_second_look({**row, "fact": "vốn đầu tư 890 triệu USD"}, 0, ref)
+    assert not fg.update_beats_second_look({**row, "fact": "tăng mạnh"}, 0, ref)
+
+
+def test_second_look_still_wins_when_it_names_another_sent_item_or_the_main_answer_was_new():
+    row = {"ev": "update", "ref": 0, "kind": "quyết định", "fact": "thông qua Đồng thuận Quế Lâm"}
+    assert fg.update_beats_second_look(row, 0, "")
+    assert not fg.update_beats_second_look(row, 1, "")
+    assert not fg.update_beats_second_look({**row, "ev": "new", "ref": None}, 0, "")
+    assert not fg.update_beats_second_look(None, 0, "")
+
+
+def test_eval_applies_the_same_rule_as_the_bot():
+    case = {**REFINERY, "label": "ổn", "refs": ["Hun Manet tiếp ông Mo Dingge"], "gate_row": {**REFINERY_ROW, "ref": 0}}
+    out = ev.second_look([(case, fg.KEEP, "update", "m", "")], lambda _p: SAME)
+    assert out[0][1:3] == (fg.KEEP, "update")
+
+
 def test_off_by_default_asks_only_once(monkeypatch):
     out, prompts = _run(monkeypatch, SAME, on="0")
     assert out["w12"] == (fg.KEEP, "ok") and len(prompts) == 1

@@ -268,6 +268,22 @@ def parse_second_look(data, sizes) -> dict[int, int]:
     return out
 
 
+_ROUNDING = 0.05
+
+
+def update_beats_second_look(row, ref, ref_text) -> bool:
+    """True: câu chính đã chấm TIN là "update" so với ĐÚNG tin C này, nên lần soát thứ hai không được lật thành trùng.
+    29/12: "Lọc dầu là ưu tiên chiến lược" (quyết định) bị lật thành trùng với tin chỉ báo cuộc tiếp xã giao.
+    28/12: "gần 8 tỷ USD" so với "gần 7,9 tỷ USD" lật là đúng, nên số liệu phải lệch quá 5% với mọi số trong tin C mới được giữ.
+    Lần soát hai chỉ sang tin C khác thì để nguyên: bản đó có thể đã đưa đúng điều mới này."""
+    if not row or row["ev"] != "update" or row["ref"] != ref:
+        return False
+    if "quyết" in norm(row["kind"]):
+        return True
+    old = _numbers(ref_text)
+    return any(all(abs(n - o) > _ROUNDING * max(abs(n), abs(o)) for o in old) for n in _numbers(row["fact"]))
+
+
 # ---- Sổ việc (28/12). Câu chính đã bắt AI ghi "viec" của từng tin nhưng trước đây bỏ đi. Lưu theo tin đã gửi để lần soát thứ hai so
 # hai câu cùng dạng, thay vì so hai tóm tắt viết khác nhau. Tin gửi trước khi có sổ thì vẫn so bằng tóm tắt.
 def with_viec(text, viec) -> str:
