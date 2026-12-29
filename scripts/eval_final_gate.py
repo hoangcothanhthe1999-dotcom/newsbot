@@ -84,6 +84,7 @@ def judge(cases, ask, candidate=False):
                 title=bot._gate_title_vi(c) if candidate else None,
             )
             c["viec"] = (rows.get(k) or {}).get("viec", "")
+            c["gate_row"] = rows.get(k)
             out.append((c, verdict, why, model, (rows.get(k) or {}).get("why", "")))
     return out
 
@@ -117,6 +118,8 @@ def second_look(results, ask, memo=None):
         answer = bot.ai_json(ask(final_gate.build_second_look("\n\n".join(blocks), memo is not None)))
         for n, ref in final_gate.parse_second_look(answer, [len(r) for r in refs]).items():
             c, _verdict, _why, model, _ai = results[chunk[n]]
+            if final_gate.update_beats_second_look(c.get("gate_row"), ref, refs[n][ref][0]):
+                continue
             out[chunk[n]] = (c, final_gate.DROP, "second_look", model, f"trùng C{ref + 1}: {str(refs[n][ref][0])[:80]}")
     return out
 
