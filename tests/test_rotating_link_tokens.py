@@ -252,6 +252,14 @@ def test_signature_recognises_tax_rotating_hex_only_keys():
     assert bot.page_link_signature("https://example.gov.kh/news?id=507f1f77bcf86cd799439011", LABEL_A) is None
 
 
+def test_signature_recognises_tax_rotating_digit_only_keys():
+    # Mã 19 ký tự có khi bốc trúng toàn chữ số (khoảng 1/18.000 mã, trang có hơn 40 link mỗi lần đọc).
+    digits = bot.page_link_signature("https://www.tax.gov.kh/kh/article?key=5334075271434587478", LABEL_A)
+    assert digits is not None
+    assert digits == bot.page_link_signature("https://www.tax.gov.kh/kh/article?key=5t5nc218484296U0145", LABEL_A)
+    assert bot.page_link_signature("https://example.gov.kh/news?key=5334075271434587478", LABEL_A) is None
+
+
 def test_tax_hex_rotating_key_keeps_old_article_old_and_new_article_fresh_once(page, monkeypatch):
     t0 = time.time()
     monkeypatch.setattr(bot.time, "time", lambda: t0)

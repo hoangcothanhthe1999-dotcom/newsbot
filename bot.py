@@ -1473,8 +1473,8 @@ def _reader_links(url, base_url=None):
 # acu.gov.kh ?<md5 đổi theo phiên>=<số bài>. Cùng một bài mà link khác nhau mỗi ngày nên bot tưởng là tin mới
 # (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn.
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
-_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
-# Chỉ áp dụng cho tax.gov.kh ?key= (không lọc thuần hex vì mã xoay vòng 19 ký tự của site này đôi khi chỉ chứa 0-9, a-f/A-F).
+# Chỉ dùng cho tax.gov.kh ?key=: mã 19 ký tự ngẫu nhiên nên thỉnh thoảng chỉ gồm chữ hex, hoặc toàn chữ số. Số bài ngắn (?key=2186) không khớp.
+_TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])[A-Za-z0-9@]{16,}$")
 _TRACKING_QUERY_KEYS = frozenset({
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "gclid", "fbclid", "dclid", "msclkid",
