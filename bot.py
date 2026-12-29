@@ -9713,7 +9713,10 @@ def _gate_tier_call(prompt, model, level, key):
 # giây 4/18, sau 21-40 giây 3/16, sau 41-70 giây 3/11. Chờ lâu không giúp thêm, hỏi thêm lần mới giúp. Vì vậy cùng tổng 110 giây như
 # trước (5, 15, 30, 60) nhưng chia thành 10 lần chờ ngắn. STOP.wait ngắt được.
 GATE_BUSY_WAITS = (5.0, 7.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 14.0, 15.0)
-GATE_BUSY_FAST_SEC = 10.0          # quá tải mà đã chờ lâu thì xuống bậc kế, không chờ thêm
+# Một lần báo quá tải chậm hơn mức này thì xuống bậc kế. 29/12 18:02: 503 trả về sau 11,3 giây, mức cũ 10 giây làm bot bỏ model chính
+# ngay lần đầu và giữ tin; 3 phút sau chính model đó trả lời được.
+GATE_BUSY_FAST_SEC = 30.0
+GATE_BUSY_TOTAL_SEC = 180.0        # các lần quá tải chậm cộng lại không được giữ cả loạt tin quá mức này rồi mới xuống bậc kế
 
 
 def _gate_ai(prompt):
@@ -9723,6 +9726,7 @@ def _gate_ai(prompt):
     for tier, (model, level) in enumerate(_final_gate_tiers()):
         waits = list(GATE_BUSY_WAITS) if tier == 0 else []
         keys, turn = _active_gemini_keys(), 0
+        began = time.time()
         while keys:
             if STOP.is_set():   # 23/12: phiên đang dừng thì không mở lượt gọi mới, tin được giữ cho phiên sau
                 return None
@@ -9741,7 +9745,8 @@ def _gate_ai(prompt):
                 keys.pop(pos)
                 turn = pos
                 continue
-            if outcome != "busy" or not waits or time.time() - t0 >= GATE_BUSY_FAST_SEC:
+            done = time.time()
+            if outcome != "busy" or not waits or done - t0 >= GATE_BUSY_FAST_SEC or done - began >= GATE_BUSY_TOTAL_SEC:
                 break
             if STOP.wait(waits.pop(0)):
                 return None
@@ -10031,6 +10036,8 @@ def _final_gate_verdicts(cid, entries, now):
             it["viec"] = (rows.get(k) or {}).get("viec", "")
         twins = {}
         waiting = {}        # id tin -> lúc bắt đầu chờ soát lần hai
+        spared = set()      # id tin mà câu chính thắng lần soát hai
+        row_of = {item_id: rows.get(k) for k, (_it, item_id, *_x) in enumerate(chunk)}
         if second_look:
             asks = [(it, item_id, olds, refs) for it, item_id, _text, olds, refs, _sig in chunk
                     if out[item_id][0] == final_gate.KEEP and refs]
@@ -10046,7 +10053,10 @@ def _final_gate_verdicts(cid, entries, now):
                     else:
                         log.warning("CỬA CUỐI | soát lần hai hỏng quá %d phút, gửi theo câu chính.", SECOND_LOOK_WAIT_SEC // 60)
             for n, ref in sorted((found or {}).items()):
-                _it, item_id, olds, _refs = asks[n]
+                _it, item_id, olds, texts = asks[n]
+                if final_gate.update_beats_second_look(row_of[item_id], ref, texts[ref]):
+                    spared.add(item_id)
+                    continue
                 twin = olds[ref]
                 # Bản gốc phải là tin người đọc đã nhận hoặc sắp nhận; bản cùng loạt vừa bị loại thì không tính.
                 if twin.get("to") or (out.get(str(twin.get("id") or "")) or (None, None))[0] == final_gate.KEEP:
@@ -10088,6 +10098,8 @@ def _final_gate_verdicts(cid, entries, now):
                     parts.append(f"ev={row['ev']} of={_sk(str((old or {}).get('id') or ''))} kind={clean_kind} fact={clean_fact}")
                 if item_id in twins:
                     parts.append(f"second_look=same of={_sk(str(twins[item_id].get('id') or ''))}")
+                if item_id in spared:
+                    parts.append("second_look=overruled")
                 ev_detail = " | " + " ".join(parts)
             log.info("CỬA CUỐI | %s | %s | %s | %s%s", verdict, why, _sk(_gate_title_vi(it))[:100],
                      _sk(str((row or {}).get("why") or ""))[:80], ev_detail)

@@ -246,6 +246,37 @@ def test_long_overload_is_answered_by_asking_more_often_not_by_waiting_longer(mo
     assert [c[0] for c in calls] == ["manh"] * 10 and sum(waited) <= 110
 
 
+def _slow_overload(monkeypatch, sec, last):
+    """Mỗi lần 503 mất `sec` giây, tới khi hết số lần thì trả `last`. Trả danh sách model đã hỏi."""
+    clock, asked = [1000.0], []
+    waits = bot.GATE_BUSY_WAITS
+    _gate_ai_setup(monkeypatch, [])
+    monkeypatch.setattr(bot, "GATE_BUSY_WAITS", waits)
+    monkeypatch.setattr(bot.time, "time", lambda: clock[0])
+    monkeypatch.setattr(bot.STOP, "wait", lambda s: clock.__setitem__(0, clock[0] + s) or False)
+
+    def call(_prompt, model, _level, _key):
+        asked.append(model)
+        clock[0] += sec
+        return last(len(asked), model)
+
+    monkeypatch.setattr(bot, "_gate_tier_call", call)
+    return asked, clock
+
+
+def test_one_overload_reported_after_11_seconds_still_retries_the_main_model(monkeypatch):
+    """29/12 18:02: 503 sau 11,3 giây làm bot bỏ model chính ngay lần đầu, tin bị giữ."""
+    asked, _clock = _slow_overload(monkeypatch, 11.3, lambda n, _m: ("[1]", "ok") if n == 2 else (None, "busy"))
+    assert bot._gate_ai("p") == "[1]" and asked == ["manh", "manh"]
+
+
+def test_slow_overloads_together_cannot_hold_the_batch_for_long(monkeypatch):
+    asked, clock = _slow_overload(monkeypatch, 25.0, lambda _n, _m: (None, "busy"))
+    assert bot._gate_ai("p") is None
+    assert asked[-1] == "nhe" and asked.count("nhe") == 1
+    assert clock[0] - 1000.0 <= bot.GATE_BUSY_TOTAL_SEC + 15 + 25 + 25
+
+
 def test_overload_retries_rotate_keys(monkeypatch):
     calls = _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(503), _reply("[6]")])
     assert bot._gate_ai("p") == "[6]"
