@@ -9709,31 +9709,43 @@ def _gate_tier_call(prompt, model, level, key):
     return None, "busy" if r.status_code >= 500 else "stop"
 
 
-GATE_BUSY_WAITS = (5.0, 15.0, 30.0, 60.0)      # Google báo quá tải (5xx) sau 1-2 giây: chờ rồi hỏi lại, rẻ hơn bỏ cuộc. 23/12: đợt 503 kéo dài vài phút làm 4 tin bị giữ, nên thêm 30s và 60s (tổng 110s, STOP.wait ngắt được)
+# Google báo quá tải (5xx) sau 1-2 giây. Đo log 28/12 16:00-18:40 (112 lần gọi, 36 lần được): hỏi lại sau 5 giây được 7/25, sau 10-20
+# giây 4/18, sau 21-40 giây 3/16, sau 41-70 giây 3/11. Chờ lâu không giúp thêm, hỏi thêm lần mới giúp. Vì vậy cùng tổng 110 giây như
+# trước (5, 15, 30, 60) nhưng chia thành 10 lần chờ ngắn. STOP.wait ngắt được.
+GATE_BUSY_WAITS = (5.0, 7.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 14.0, 15.0)
 GATE_BUSY_FAST_SEC = 10.0          # quá tải mà đã chờ lâu thì xuống bậc kế, không chờ thêm
 
 
 def _gate_ai(prompt):
-    """Hỏi AI cho cửa cuối, chỉ dùng khóa Gemini miễn phí. None = chưa chấm được, bot giữ tin."""
-    for model, level in _final_gate_tiers():
-        waits = list(GATE_BUSY_WAITS)
-        for key in _active_gemini_keys():
+    """Hỏi AI cho cửa cuối, chỉ dùng khóa Gemini miễn phí. None = chưa chấm được, bot giữ tin.
+    Quá tải thì hỏi lại bằng khóa kế tiếp, xoay vòng, để không dồn mọi lần hỏi lại vào một khóa. Chỉ bậc đầu được hỏi lại:
+    28/12 bậc sau cũng quá tải cùng lúc (1/17 lần được), hỏi lại ở đó chỉ giữ tin lâu thêm."""
+    for tier, (model, level) in enumerate(_final_gate_tiers()):
+        waits = list(GATE_BUSY_WAITS) if tier == 0 else []
+        keys, turn = _active_gemini_keys(), 0
+        while keys:
             if STOP.is_set():   # 23/12: phiên đang dừng thì không mở lượt gọi mới, tin được giữ cho phiên sau
                 return None
+            pos = turn % len(keys)
+            key = keys[pos]
             _tls.gemini_key_fp = _gemini_key_fp(key)
             if _gemini_model_is_cooled(_tls.gemini_key_fp, model):
+                keys.pop(pos)
+                turn = pos
                 continue
             t0 = time.time()
             text, outcome = _gate_tier_call(prompt, model, level, key)
-            while outcome == "busy" and waits and time.time() - t0 < GATE_BUSY_FAST_SEC:
-                if STOP.wait(waits.pop(0)):
-                    return None
-                t0 = time.time()
-                text, outcome = _gate_tier_call(prompt, model, level, key)
             if text:
                 return text
-            if outcome != "next_key":
+            if outcome == "next_key":
+                keys.pop(pos)
+                turn = pos
+                continue
+            if outcome != "busy" or not waits or time.time() - t0 >= GATE_BUSY_FAST_SEC:
                 break
+            if STOP.wait(waits.pop(0)):
+                return None
+            turn = pos + 1
     return None
 
 
