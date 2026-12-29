@@ -9947,6 +9947,31 @@ def _gate_second_look(asks):
     return final_gate.parse_second_look(ai_json(answer), [len(refs) for _it, refs in asks])
 
 
+GATE_REASK_MAX = 2
+
+
+def _gate_requeue(again, out, past, items, same_of, now):
+    """Các lô hỏi lại cho tin bị chấm trùng với bản cùng loạt đã bị loại. Chọn lại tin C chỉ trong những bản người đọc nhận được
+    (đã gửi, sắp gửi, đang giữ) và bản cũng đang được hỏi lại (hai báo cùng đưa một việc thì chỉ một bản được gửi). Luôn kèm bản đã
+    gửi ở cuối chuỗi "trùng với", để tin trùng thật vẫn bị nhận ra.
+    29/12: Hun Manet hội đàm riêng với Anutin không được gửi, vì cả hai báo đưa tin đều bị ghép với bản đã bị loại."""
+    alive = [(o.get("ts") or now, o) for o in items if (out.get(str(o.get("id") or "")) or (None, None))[0] in (final_gate.KEEP, final_gate.HOLD)]
+    base, asked = [*past, *alive], [row[0] for row in again]
+    picks = event_match.candidates(
+        [_gate_match_text(it) for it in asked], [_gate_match_text(o) for _ts, o in base],
+        [_gate_leader_key(it, now) for it in asked], [_gate_leader_key(o, ts) for ts, o in base])
+    pool, rows = [o for _ts, o in base] + asked, []
+    for (it, item_id, text, _olds, _refs, sig), pick in zip(again, picks):
+        olds, root, passed = [pool[j] for j in pick], same_of.get(item_id), {item_id}
+        while root is not None and not root.get("to") and str(root.get("id") or "") not in passed:
+            passed.add(str(root.get("id") or ""))
+            root = same_of.get(str(root.get("id") or ""))
+        if root is not None and root.get("to") and all(o.get("id") != root.get("id") for o in olds):
+            olds.append(root)
+        rows.append((it, item_id, text, olds, [_gate_ai_text(o) for o in olds], sig))
+    return [rows[start:start + final_gate.BATCH] for start in range(0, len(rows), final_gate.BATCH)]
+
+
 def _final_gate_verdicts(cid, entries, now):
     """Xét một lần cho mỗi tin: {id: (keep|drop|hold, lý do)}. Tin so với tin ĐÃ GỬI 7 ngày và tin đứng trước trong loạt.
     AI hỏng hoặc bỏ sót dòng nào thì tin đó là hold. Kết luận được nhớ theo đúng bộ tin so sánh để không hỏi lại mỗi vòng."""
@@ -9986,8 +10011,12 @@ def _final_gate_verdicts(cid, entries, now):
             it["viec"] = final_gate.clean_viec(seen.get("viec"))
         else:
             todo.append((it, item_id, text, [pool[j] for j in pick], refs, sig))
-    for start in range(0, len(todo), final_gate.BATCH):
-        chunk = todo[start:start + final_gate.BATCH]
+    queue = [todo[start:start + final_gate.BATCH] for start in range(0, len(todo), final_gate.BATCH)]
+    again, reasked, same_of = [], {}, {}        # tin "trùng" với bản chưa hề gửi: hỏi lại sau cùng, khi đã biết bản nào thật sự được gửi
+    while queue or again:
+        if not queue:
+            queue, again = _gate_requeue(again, out, past, items, same_of, now), []
+        chunk = queue.pop(0)
         blocks = [gate_block(n, it, text, refs) for n, (it, _id, text, _olds, refs, _sig) in enumerate(chunk, 1)]
         answer = None       # đang dừng: bỏ qua, không tính là AI hỏng
         if not STOP.is_set():
@@ -10037,6 +10066,18 @@ def _final_gate_verdicts(cid, entries, now):
             row = rows.get(k)
             verdict, why = out[item_id]
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
+            if why == "duplicate_event" and (twins.get(item_id) or old) is not None:
+                same_of[item_id] = twins.get(item_id) or old
+            if (verdict, why) == (final_gate.DROP, "duplicate_event") and item_id not in twins and old is not None and not old.get("to"):
+                old_verdict = (out.get(str(old.get("id") or "")) or (None, None))[0]
+                if old_verdict == final_gate.HOLD:
+                    verdict, why = out[item_id] = (final_gate.HOLD, "twin_on_hold")
+                elif old_verdict != final_gate.KEEP and reasked.get(item_id, 0) < GATE_REASK_MAX:
+                    reasked[item_id] = reasked.get(item_id, 0) + 1
+                    out.pop(item_id)
+                    again.append(chunk[k])
+                    log.info("CỬA CUỐI | hỏi lại | bản gốc chưa gửi | %s | of=%s", _sk(_gate_title_vi(it))[:100], _sk(str(old.get("id") or "")))
+                    continue
             matched = twins.get(item_id) or old
             if verdict == final_gate.DROP and why in ("duplicate_event", "update_without_new_fact") and matched is not None:
                 matched_ts = (matched.get("to") or {}).get(str(cid))
@@ -10075,6 +10116,8 @@ def _final_gate_verdicts(cid, entries, now):
             entry = {"sig": sig, "v": verdict, "why": why, "at": now, "viec": row["viec"]}
             if item_id in waiting:
                 entry.update(sig="", wait=waiting[item_id])      # sig rỗng: vòng sau hỏi lại, không nhớ kết luận dở dang
+            elif why == "twin_on_hold":
+                entry["sig"] = ""
             with state_lock:
                 STATE["final_gate_seen"][f"{cid}|{item_id}"] = entry
     return out
