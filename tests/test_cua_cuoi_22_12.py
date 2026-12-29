@@ -232,3 +232,33 @@ def test_gate_busy_retries_cover_a_few_minutes_of_overload_and_stay_bounded():
     """23/12: đợt 503 kéo dài vài phút làm 4 tin bị giữ; thử lại phải đủ dài nhưng không vô hạn (STOP vẫn ngắt được)."""
     assert len(bot.GATE_BUSY_WAITS) >= 4
     assert 60 <= sum(bot.GATE_BUSY_WAITS) <= 180
+
+
+def test_long_overload_is_answered_by_asking_more_often_not_by_waiting_longer(monkeypatch):
+    """28/12 17:16-18:31: 5 lần hỏi trong 110 giây đều gặp 503 nên tin bị giữ. Nay cùng 110 giây phải hỏi được ít nhất 10 lần."""
+    waited = []
+    monkeypatch.setattr(bot, "_gemini_model_is_cooled", lambda *_a: False)
+    real_waits = bot.GATE_BUSY_WAITS
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503)] * 9 + [_reply("[9]")])
+    monkeypatch.setattr(bot, "GATE_BUSY_WAITS", real_waits)
+    monkeypatch.setattr(bot.STOP, "wait", lambda sec: waited.append(sec) or False)
+    assert bot._gate_ai("p") == "[9]"
+    assert [c[0] for c in calls] == ["manh"] * 10 and sum(waited) <= 110
+
+
+def test_overload_retries_rotate_keys(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(503), _reply("[6]")])
+    assert bot._gate_ai("p") == "[6]"
+    assert [c[1] for c in calls] == ["k1", "k2", "k1"]
+
+
+def test_key_out_of_quota_is_skipped_during_overload_retries(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503), _Resp(429, text="quota per day"), _Resp(503), _reply("[7]")])
+    assert bot._gate_ai("p") == "[7]"
+    assert [c[1] for c in calls] == ["k1", "k2", "k1", "k1"]
+
+
+def test_fallback_model_is_asked_once_when_overloaded(monkeypatch):
+    calls = _gate_ai_setup(monkeypatch, [_Resp(503)] * 4 + [_reply("[8]")])
+    assert bot._gate_ai("p") is None
+    assert [c[0] for c in calls] == ["manh"] * 3 + ["nhe"]
