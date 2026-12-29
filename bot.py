@@ -1474,7 +1474,7 @@ def _reader_links(url, base_url=None):
 # (giờ = lúc thấy link lần đầu) và gửi lại sau khi bộ nhớ tiêu đề 48 giờ hết hạn.
 _TOKEN_NAME_RE = re.compile(r"^[0-9a-f]{24,}$", re.IGNORECASE)
 _TOKEN_VALUE_RE = re.compile(r"^(?=[^0-9]*[0-9])(?=.*[A-Za-z])[A-Za-z0-9@]{16,}$")   # >=16 ký tự chữ-số(-@) trộn, không gạch/chấm
-_HEX_ONLY_RE = re.compile(r"^(?:[0-9a-f]+|[0-9A-F]+)$")   # ObjectId/hash thuần hex là mã bài ổn định, không phải mã xoay vòng
+# Chỉ áp dụng cho tax.gov.kh ?key= (không lọc thuần hex vì mã xoay vòng 19 ký tự của site này đôi khi chỉ chứa 0-9, a-f/A-F).
 _TRACKING_QUERY_KEYS = frozenset({
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "gclid", "fbclid", "dclid", "msclkid",
@@ -1499,7 +1499,7 @@ def page_link_signature(link, label=""):
         if is_acu and _TOKEN_NAME_RE.match(k):
             rotating = True
             stable.append(("*", v))
-        elif is_tax and k.lower() == "key" and _TOKEN_VALUE_RE.match(v) and not _HEX_ONLY_RE.match(v):
+        elif is_tax and k.lower() == "key" and _TOKEN_VALUE_RE.match(v):
             rotating = True
             stable.append((k, "*"))
         else:

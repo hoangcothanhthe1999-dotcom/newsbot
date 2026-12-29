@@ -235,6 +235,60 @@ def test_signature_recognises_tokens_with_at_sign():
     assert bot.page_link_signature("https://www.tax.gov.kh/kh/article?key=Y1R9R5553543043142Y", LABEL_A) is not None
 
 
+def test_signature_recognises_tax_rotating_hex_only_keys():
+    # Real rotating tax.gov.kh keys that randomly contained only hex letters + digits.
+    hex_upper = "https://www.tax.gov.kh/kh/article?key=5334A75271434587478"
+    hex_lower = "https://www.tax.gov.kh/kh/article?key=af5c523391433644726"
+    mixed = "https://www.tax.gov.kh/kh/article?key=5t5nc218484296U0145"
+    sig_upper = bot.page_link_signature(hex_upper, LABEL_A)
+    sig_lower = bot.page_link_signature(hex_lower, LABEL_A)
+    sig_mixed = bot.page_link_signature(mixed, LABEL_A)
+    assert sig_upper is not None
+    assert sig_lower is not None
+    assert sig_upper == sig_lower == sig_mixed
+    assert sig_upper != bot.page_link_signature(hex_upper, LABEL_B)
+    # Short numeric IDs on tax.gov.kh stay untouched, and hex ObjectIds on other hosts stay None.
+    assert bot.page_link_signature("https://www.tax.gov.kh/kh/article?key=2186", LABEL_A) is None
+    assert bot.page_link_signature("https://example.gov.kh/news?id=507f1f77bcf86cd799439011", LABEL_A) is None
+
+
+def test_tax_hex_rotating_key_keeps_old_article_old_and_new_article_fresh_once(page, monkeypatch):
+    t0 = time.time()
+    monkeypatch.setattr(bot.time, "time", lambda: t0)
+    page.html = _html([
+        ("/kh/article?key=af5c523391433644726", LABEL_A),
+        ("/kh/article?key=5t5nc218484296U0145", LABEL_B),
+        ("/kh/article?key=5xhjc9Ui0q41969L166", LABEL_C),
+    ])
+    first = _ts_by_label(bot.fetch_page(PAGE))
+    assert first[LABEL_A] <= t0 - 2 * 86400
+
+    # 5 days later the same old article reappears with another hex-only rotating key, alongside a genuinely new title.
+    t1 = t0 + 5 * 86400
+    monkeypatch.setattr(bot.time, "time", lambda: t1)
+    new_label = "Thong bao moi ve du thao hiep dinh tranh danh thue hai lan"
+    page.html = _html([
+        ("/kh/article?key=5334A75271434587478", LABEL_A),
+        ("/kh/article?key=1234ABCD56789012345", new_label),
+        ("/kh/article?key=n74Cxw22704298072x1", LABEL_B),
+        ("/kh/article?key=bdesx5924Y419612x42", LABEL_C),
+    ])
+    second = _ts_by_label(bot.fetch_page(PAGE))
+    assert second[LABEL_A] == first[LABEL_A]
+    assert second[new_label] == int(t1)
+
+    t2 = t1 + 3 * 86400
+    monkeypatch.setattr(bot.time, "time", lambda: t2)
+    page.html = _html([
+        ("/kh/article?key=abcdef0123456789012", new_label),
+        ("/kh/article?key=9876543210ABCDEF123", LABEL_A),
+        ("/kh/article?key=HXAUR1iix442707389L", LABEL_B),
+    ])
+    third = _ts_by_label(bot.fetch_page(PAGE))
+    assert third[new_label] == int(t1)
+    assert third[LABEL_A] == first[LABEL_A]
+
+
 # ---------------------------------------------------------------- trang đầy 800 mục (lỗi do soát độc lập phát hiện)
 def _rotating_page(page, labels, run_no):
     page.html = _html([(f"/kh/article?key={tok(run_no * 100 + i)}", label) for i, label in enumerate(labels)])
