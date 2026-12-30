@@ -25,6 +25,11 @@ _VI_ALIASES = (
     (re.compile(r"\bguangxi\b"), "quảng tây"),
     (re.compile(r"\bguilin\b"), "quế lâm"),
 )
+_VI_FILLER_RE = re.compile(
+    r"(?:^|(?<=[.!?]))\s*(?:tuyên bố|sự kiện|cuộc họp|cuộc gặp|động thái|cam kết|quyết định|thông tin|thỏa thuận|bước đi|chính sách|chuyến thăm|báo cáo|hoạt động|hội nghị)"
+    r"(?:\s+này)?\s+(?:được\s+đưa\s+ra|diễn\s+ra|được\s+tổ\s+chức)\s+trong\s+bối\s+cảnh[^.!?\n]*[.!?]?",
+    re.IGNORECASE,
+)
 
 
 def norm(text) -> str:
@@ -33,7 +38,7 @@ def norm(text) -> str:
 
 def features(text) -> set[str]:
     """Từ và cặp từ liền nhau (tiếng Việt cần cặp từ mới đủ nghĩa: "thủy điện", "lãi suất")."""
-    s = norm(text)
+    s = _VI_FILLER_RE.sub(" ", norm(text))
     for rx, rep in _VI_ALIASES:
         s = rx.sub(rep, s)
     words = [w for w in WORD_RE.findall(s) if len(w) > 1 or w.isdigit()]
