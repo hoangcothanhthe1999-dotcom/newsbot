@@ -80,7 +80,7 @@ def judge(cases, ask, candidate=False):
         for k, c in enumerate(chunk):
             verdict, why = final_gate.decide(
                 rows.get(k), bot._gate_ai_text(c), c["refs"], bot._gate_protected(c),
-                protected_no=bot._gate_protected_title(c),
+                protected_no=bot._gate_rescue_no(c, rows.get(k)),
                 title=bot._gate_title_vi(c) if candidate else None,
             )
             c["viec"] = (rows.get(k) or {}).get("viec", "")

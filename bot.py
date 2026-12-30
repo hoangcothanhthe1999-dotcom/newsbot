@@ -9840,6 +9840,27 @@ def _gate_protected_title(it):
     return not _TALKSHOW_ROUNDUP_RE.search(f"{title_both} {it.get('link') or ''}")
 
 
+# 26-29/12: cả 5 tin được luật biên giới cứu dù AI chấm rel=no đều là rác hoặc lưng chừng, và AI đã nêu đúng lý do:
+# bài phân tích, giới thiệu chương trình, phát biểu của tổ chức phi chính phủ, việc nội bộ Thái Lan.
+_GATE_NO_RESCUE_WHY_RE = re.compile(
+    r"phân\s+tích|bình\s+luận|tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ", re.IGNORECASE)
+_GATE_THAI_INTERNAL_WHY_RE = re.compile(r"nội\s+bộ\s+thái|không\s+liên\s+quan\s+(?:trực\s+tiếp\s+)?(?:đến\s+|tới\s+)?campuchia", re.IGNORECASE)
+
+
+def _gate_rescue_no(it, row):
+    """Tin biên giới có được giữ khi AI chấm rel=no không. AI nói rõ là bài phân tích, tọa đàm... thì không cứu; AI nói là việc
+    nội bộ Thái Lan thì chỉ tin khi tiêu đề không nhắc Campuchia. Nguồn chính thức và phát trực tiếp của lãnh đạo vẫn được cứu như cũ."""
+    if not _gate_protected_title(it):
+        return False
+    if is_leader_live_item(it) or it.get("official"):
+        return True
+    why = str((row or {}).get("why") or "")
+    if _GATE_NO_RESCUE_WHY_RE.search(why):
+        return False
+    title_both = f"{it.get('title') or ''} {_gate_title_vi(it)}"
+    return not (_GATE_THAI_INTERNAL_WHY_RE.search(why) and not _CAMBODIA_NAME_RE.search(title_both))
+
+
 def gate_block(n, it, text, refs):
     """Một TIN và các tin C của nó, đúng dạng final_gate.build_prompt cần (dùng chung cho bot và scripts/eval_final_gate.py)."""
     lines = [f"TIN {n} [nguồn: {_untrusted(it.get('source'), 60)}; {_source_country_context(it)}]: {_untrusted(text, 700)}"]
@@ -10030,7 +10051,7 @@ def _final_gate_verdicts(cid, entries, now):
             ]
             out[item_id] = final_gate.decide(
                 rows.get(k), text, refs, _gate_protected(it),
-                protected_no=_gate_protected_title(it), ref_eligible=ref_eligible,
+                protected_no=_gate_rescue_no(it, rows.get(k)), ref_eligible=ref_eligible,
             )
         for k, (it, *_x) in enumerate(chunk):
             it["viec"] = (rows.get(k) or {}).get("viec", "")
