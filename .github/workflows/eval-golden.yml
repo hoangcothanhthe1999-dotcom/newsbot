@@ -30,6 +30,11 @@ on:
         required: false
         type: boolean
         default: false
+      gate_extra_refs:
+        description: "Đo riêng GATE_EXTRA_REFS: bộ 28-29/12 hai vòng, bộ 25-27/12 một vòng (khoảng 170 lời gọi). Chỉ đo, không đổi bot"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +47,7 @@ jobs:
   eval:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -63,7 +68,7 @@ jobs:
           python scripts/eval_rnd108_live.py --dry-run
 
       - name: Live AI evaluation (Gemini only; explicit opt-in)
-        if: inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true
+        if: inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true && inputs.gate_extra_refs != true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -74,13 +79,13 @@ jobs:
           python eval_golden.py --min-recall 1.0 --min-precision 0.9
 
       - name: Coverage check for added topics (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true }}
+        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true && inputs.gate_extra_refs != true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python scripts/coverage_check.py
 
       - name: Live ai_dedupe evaluation (Gemini only; explicit opt-in)
-        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true }}
+        if: ${{ !cancelled() && inputs.run_live_ai == true && inputs.gate_tiers == '' && inputs.gate_candidate != true && inputs.gate_dedupe_2612 != true && inputs.gate_memo != true && inputs.gate_extra_refs != true }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -97,8 +102,16 @@ jobs:
           GATE_CANDIDATE: ${{ inputs.gate_candidate }}
           GATE_DEDUPE_2612: ${{ inputs.gate_dedupe_2612 }}
           GATE_MEMO: ${{ inputs.gate_memo }}
+          GATE_EXTRA_REFS_EVAL: ${{ inputs.gate_extra_refs }}
         run: |
           failed=0
+          if [ "$GATE_EXTRA_REFS_EVAL" = "true" ]; then
+            for set in "--set-2912" "--set-2912" "--set-2612"; do
+              python -u scripts/eval_final_gate.py $set --second-look || true
+              python -u scripts/eval_final_gate.py $set --extra-refs --second-look || failed=1
+            done
+            exit "$failed"
+          fi
           if [ "$GATE_MEMO" = "true" ]; then
             for set in "--set-2612" "--set-2412" "--holdout" ""; do
               python -u scripts/eval_final_gate.py $set --second-look --memo || failed=1

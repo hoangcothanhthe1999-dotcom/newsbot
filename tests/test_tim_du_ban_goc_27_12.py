@@ -89,3 +89,12 @@ def test_2612_case_file_is_valid():
     others = {c["id"] for p in (ev.PATH, ev.HOLDOUT, ev.SET_2412) for c in ev.load(p)}
     assert not {c["id"] for c in cases} & others
     assert all(len(c["ages_h"]) == len(c["refs"]) + len(c["extra_refs"]) for c in cases)
+
+
+def test_2912_case_file_is_valid():
+    cases = ev.load(ev.SET_2912)
+    others = {c["id"] for p in (ev.PATH, ev.HOLDOUT, ev.SET_2412, ev.SET_2612) for c in ev.load(p)}
+    assert not {c["id"] for c in cases} & others
+    assert all(len(c["ages_h"]) == len(c["refs"]) + len(c["extra_refs"]) for c in cases)
+    assert all((c.get("goc") in ("refs", "extra", "không")) == (c["label"] == "trùng") for c in cases)
+    assert sum(c.get("goc") == "extra" for c in cases) >= 5      # có ca mà chỉ tin C thêm mới đưa được bản gốc cho AI
