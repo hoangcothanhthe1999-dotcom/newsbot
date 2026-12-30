@@ -65,3 +65,21 @@ def test_foreign_links_are_dropped(bot):
     import bangkokbiznews_sitemap as sm
     xml = XML.replace(b"https://www.bangkokbiznews.com/news/royal/1265068", b"https://evil.example/news/1")
     assert len(sm.fetch_items(_serve(xml))) == 2
+
+
+def test_double_escaped_html_entities_in_title_are_unescaped(bot):
+    """W23 30/12: bangkokbiznews sitemap mã hóa kép &#039; thành &amp;#039; khiến tiêu đề còn nguyên chuỗi &#039;."""
+    import bangkokbiznews_sitemap as sm
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+        ' xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">'
+        '<url><loc>https://www.bangkokbiznews.com/politics/1266908</loc>'
+        '<news:news><news:publication_date>2026-12-30T13:30:00+07:00</news:publication_date>'
+        '<news:title>เร่งเคลียร์ &amp;#039;ชายแดนไทย-กัมพูชา&amp;#039; &amp;#039;TMAC&amp;#039; พบ ทุ่นระเบิดสังหารบุคคล 2,907 ทุ่น</news:title>'
+        '</news:news></url></urlset>'
+    ).encode()
+    items = sm.parse_items(xml, "Krungthep Turakij")
+    assert len(items) == 1
+    assert items[0]["title"] == "เร่งเคลียร์ 'ชายแดนไทย-กัมพูชา' 'TMAC' พบ ทุ่นระเบิดสังหารบุคคล 2,907 ทุ่น"
+    assert "&#039;" not in items[0]["title"]
