@@ -430,6 +430,9 @@ GLOSSARY = {
     "សម្តេចប្រធានរដ្ឋសភា": "Chủ tịch Quốc hội Campuchia (Samdech Chủ tịch Quốc hội – KHÔNG phải Thủ tướng)",
     "ប្រធានរដ្ឋសភា": "Chủ tịch Quốc hội",
     "National Bank of Cambodia": "Ngân hàng Quốc gia Campuchia (NBC)",
+    # 30/12: tránh dịch nhầm Bộ Nội vụ (ក្រសួងមហាផ្ទៃ) thành Bộ Quốc phòng khi chạy mô hình dự phòng.
+    "ក្រសួងមហាផ្ទៃ": "Bộ Nội vụ Campuchia (KHÔNG phải Bộ Quốc phòng)",
+    "ក្រសួងការពារជាតិ": "Bộ Quốc phòng Campuchia",
 }
 
 
