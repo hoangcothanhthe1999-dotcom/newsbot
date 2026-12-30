@@ -9840,10 +9840,11 @@ def _gate_protected_title(it):
     return not _TALKSHOW_ROUNDUP_RE.search(f"{title_both} {it.get('link') or ''}")
 
 
-# 26-29/12: 4/5 tin được luật biên giới cứu dù AI chấm rel=no là tọa đàm, bản tin gộp, phát biểu của tổ chức phi chính phủ, việc
-# nội bộ Thái Lan. Bài phân tích biên giới Campuchia-Thái thì Boss chốt GIỮ (30/12), nên lý do "phân tích" vẫn được cứu.
+# 26-30/12: 5/6 tin được luật biên giới cứu dù AI chấm rel=no là tọa đàm, bản tin gộp, phát biểu của tổ chức phi chính phủ, đánh
+# giá chung (W17 30/12: BTV Mekong-Lan Thương), việc nội bộ Thái Lan. Bài phân tích biên giới Campuchia-Thái thì Boss chốt GIỮ (30/12),
+# nên lý do "phân tích" vẫn được cứu.
 _GATE_NO_RESCUE_WHY_RE = re.compile(
-    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ", re.IGNORECASE)
+    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ|đánh\s+giá\s+chung", re.IGNORECASE)
 _GATE_THAI_INTERNAL_WHY_RE = re.compile(r"nội\s+bộ\s+thái|không\s+liên\s+quan\s+(?:trực\s+tiếp\s+)?(?:đến\s+|tới\s+)?campuchia", re.IGNORECASE)
 
 

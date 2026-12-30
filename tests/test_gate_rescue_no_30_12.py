@@ -1,5 +1,5 @@
-"""30/12: luật biên giới không cứu tọa đàm, bản tin gộp, NGO, việc nội bộ Thái khi AI chấm rel=no; bài phân tích biên giới thì Boss chốt GIỮ.
-Tiêu đề và lý do AI chép từ log thật 26-29/12."""
+"""30/12: luật biên giới không cứu tọa đàm, bản tin gộp, NGO, đánh giá chung, việc nội bộ Thái khi AI chấm rel=no;
+bài phân tích biên giới thì Boss chốt GIỮ. Tiêu đề và lý do AI chép từ log thật 26-30/12."""
 import importlib
 import json
 import os
@@ -40,11 +40,14 @@ TAK = ("ตร.-ปกครอง-ทหาร สนธิกำลังค�
        "Cảnh sát, chính quyền và quân đội Thái Lan phối hợp kiểm soát chặt biên giới Tak, ngăn chặn băng nhóm buôn lậu vũ khí")
 NGO = ("លោក សួន សេរីរដ្ឋា៖ ខ្សែបន្ទាត់ព្រំដែនអន្តរជាតិមិនអាចកំណត់ដោយរបងលួស ឬកម្លាំងទ័ពឡើយ ខណៈកម្ពុជាប្រើផ្លូវច្បាប់",
        "Ông Suon Serey Ratha: Đường biên giới quốc tế không thể bị xác định bởi hàng rào thép gai, Campuchia sử dụng con đường pháp lý")
+MLC_GENERAL = ("កិច្ចសហប្រតិបត្តិការមេគង្គ-ឡានឆាង ផ្តល់ប្រយោជន៍ច្រើនដល់ការអភិវឌ្ឍកម្ពុជា ទាំងទំនាក់ទំនង និង...",
+               "Hợp tác Mekong-Lan Thương mang lại nhiều lợi ích cho sự phát triển của Campuchia, cả về quan hệ và vấn đề biên giới")
 
 
 @pytest.mark.parametrize("titles, why", [
     (TAK, "Vụ việc nội bộ Thái Lan, không liên quan Campuchia."),
     (NGO, "Chỉ là phát biểu của lãnh đạo tổ chức phi chính phủ."),
+    (MLC_GENERAL, "Chỉ là đánh giá chung, không có việc mới."),
 ])
 def test_real_leaks_are_dropped(bot, monkeypatch, titles, why):
     item = {"title": titles[0], "title_vi": titles[1], "source": "msn.com", "link": "https://www.msn.com/th-th/x"}
