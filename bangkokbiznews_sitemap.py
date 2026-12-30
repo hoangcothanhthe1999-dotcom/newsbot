@@ -5,6 +5,7 @@ Trang chủ trả HTTP 403 cho runner; /sitemap/latest là kênh toà soạn cô
 from __future__ import annotations
 
 import hashlib
+import html
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -34,7 +35,7 @@ def parse_items(content: bytes, source_name: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for node in root.findall("s:url", _NS):
         link = (node.findtext("s:loc", "", _NS) or "").strip()
-        title = " ".join((node.findtext("n:news/n:title", "", _NS) or "").split())
+        title = " ".join(html.unescape(node.findtext("n:news/n:title", "", _NS) or "").split())
         try:
             host = (urlparse(link).hostname or "").lower()
         except ValueError:

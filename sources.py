@@ -361,7 +361,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     # ADB Cambodia page trả HTTP 403 trên runner; dùng RSS News Releases chính thức của ADB (feedburner).
     {"name": "ADB – thông cáo và tin tức (RSS)", "url": "https://feeds.feedburner.com/adb_news"},
     {"name": "Ngân hàng Thế giới – Campuchia", "url": "https://www.worldbank.org/en/country/cambodia"},
-    {"name": "Ngân hàng Thế giới – Campuchia (API)", "url": "https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10", "no_rss_redirect": True},
+    {"name": "Ngân hàng Thế giới – Campuchia (API)", "url": "https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10&srt=lnchdt&order=desc", "no_rss_redirect": True},
     # Các đầu mối quốc tế có giá trị đã xuất hiện trong bộ sự kiện đối chứng; fetcher vẫn phải tự kiểm tra robots.
     {"name": "GDCE – Cổng thống kê thương mại quốc tế", "url": "https://stats.customs.gov.kh/en"},
     {"name": "UN Comtrade – Thống kê thương mại Campuchia", "url": "https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode=116&partnerCode=0&cmdCode=TOTAL&partner2Code=0&motCode=0&customsCode=C00&maxRecords=10", "no_rss_redirect": True},

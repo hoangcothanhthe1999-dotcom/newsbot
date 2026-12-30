@@ -90,3 +90,17 @@ def test_drop_irrelevant_holds_official_priority_economic_lowconf_in_review(bot,
     assert len(dropped) == 1
     assert len(review_candidates) == 1
     assert review_candidates[0][0]["id"] == "df07"
+
+
+def test_wb_api_url_requests_newest_first_order():
+    import sources
+    import wb_news
+
+    assert "srt=lnchdt" in wb_news.API_URL
+    assert "order=desc" in wb_news.API_URL
+    wb_urls = [
+        s["url"]
+        for s in sources.OFFICIAL_SITES
+        if wb_news.is_wb_api(s.get("url", ""))
+    ]
+    assert wb_urls == [wb_news.API_URL]

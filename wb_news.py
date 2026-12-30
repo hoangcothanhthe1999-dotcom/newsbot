@@ -1,6 +1,6 @@
 """World Bank Cambodia News JSON API fetcher (free public search API).
 
-Endpoint: https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10
+Endpoint: https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10&srt=lnchdt&order=desc
 Provides exact UTC publication timestamps (lnchdt) and canonical URLs without HTML scraping.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 import item_time
 
 HOST = "search.worldbank.org"
-API_URL = "https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10"
+API_URL = "https://search.worldbank.org/api/v2/news?format=json&count_exact=Cambodia&rows=10&srt=lnchdt&order=desc"
 
 
 def is_wb_api(url: str) -> bool:
