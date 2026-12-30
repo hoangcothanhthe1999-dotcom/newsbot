@@ -1,4 +1,5 @@
-"""30/12: 5/5 tin được luật biên giới cứu dù AI chấm rel=no (26-29/12) là rác hoặc lưng chừng. Tiêu đề và lý do AI chép từ log thật."""
+"""30/12: luật biên giới không cứu tọa đàm, bản tin gộp, NGO, việc nội bộ Thái khi AI chấm rel=no; bài phân tích biên giới thì Boss chốt GIỮ.
+Tiêu đề và lý do AI chép từ log thật 26-29/12."""
 import importlib
 import json
 import os
@@ -42,7 +43,6 @@ NGO = ("លោក សួន សេរីរដ្ឋា៖ ខ្សែបន្
 
 
 @pytest.mark.parametrize("titles, why", [
-    (MOU, "Bài phân tích tổng hợp, không có việc mới."),
     (TAK, "Vụ việc nội bộ Thái Lan, không liên quan Campuchia."),
     (NGO, "Chỉ là phát biểu của lãnh đạo tổ chức phi chính phủ."),
 ])
@@ -50,6 +50,10 @@ def test_real_leaks_are_dropped(bot, monkeypatch, titles, why):
     item = {"title": titles[0], "title_vi": titles[1], "source": "msn.com", "link": "https://www.msn.com/th-th/x"}
     assert bot._gate_protected_title(item)      # đúng là lối cứu cũ đã cho lọt
     assert _judge(bot, monkeypatch, titles[0], titles[1], why) == ("drop", "not_relevant")
+
+
+def test_border_analysis_is_kept_boss_30_12(bot, monkeypatch):
+    assert _judge(bot, monkeypatch, MOU[0], MOU[1], "Bài phân tích tổng hợp, không có việc mới.") == ("keep", "ok")
 
 
 def test_ai_cannot_call_a_cambodia_border_title_thai_internal(bot, monkeypatch):
@@ -61,5 +65,5 @@ def test_ai_cannot_call_a_cambodia_border_title_thai_internal(bot, monkeypatch):
 def test_other_reasons_official_and_unsure_keep_old_behaviour(bot, monkeypatch):
     talks = ("Cambodia-Thailand border talks resume", "Đàm phán biên giới Campuchia - Thái Lan nối lại")
     assert _judge(bot, monkeypatch, talks[0], talks[1], "Không đủ tầm quốc gia") == ("keep", "ok")
-    assert _judge(bot, monkeypatch, MOU[0], MOU[1], "Bài phân tích tổng hợp", official=True) == ("keep", "ok")
-    assert _judge(bot, monkeypatch, MOU[0], MOU[1], "Bài phân tích tổng hợp", rel="unsure") == ("keep", "ok")
+    assert _judge(bot, monkeypatch, NGO[0], NGO[1], "Tổ chức phi chính phủ", official=True) == ("keep", "ok")
+    assert _judge(bot, monkeypatch, NGO[0], NGO[1], "Tổ chức phi chính phủ", rel="unsure") == ("keep", "ok")

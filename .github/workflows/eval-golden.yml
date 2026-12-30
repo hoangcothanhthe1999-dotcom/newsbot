@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       gate_tiers:
-        description: "Chỉ đo cửa cuối, từng model một, cách nhau dấu phẩy (vd gemini-flash-latest,gemini-3.5-flash-lite:high). Để trống: đo cả bộ"
+        description: "Chỉ đo cửa cuối, từng model một, cách nhau dấu phẩy (vd gemini-flash-latest,gemini-3.5-flash-lite:high). Ghi boss: đo tin Boss chấm và hai bộ cũ. Để trống: đo cả bộ"
         required: false
         type: string
         default: ""
@@ -118,6 +118,12 @@ jobs:
               python -u scripts/eval_final_gate.py $set || true
               python -u scripts/eval_final_gate.py $set --candidate || failed=1
             done
+            exit "$failed"
+          fi
+          if [ "$GATE_TIERS" = "boss" ]; then
+            python -u scripts/eval_boss_labels.py --rounds 3 || failed=1
+            python -u scripts/eval_final_gate.py || failed=1
+            python -u scripts/eval_final_gate.py --holdout || failed=1
             exit "$failed"
           fi
           if [ -z "$GATE_TIERS" ]; then

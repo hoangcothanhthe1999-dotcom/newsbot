@@ -9840,15 +9840,15 @@ def _gate_protected_title(it):
     return not _TALKSHOW_ROUNDUP_RE.search(f"{title_both} {it.get('link') or ''}")
 
 
-# 26-29/12: cả 5 tin được luật biên giới cứu dù AI chấm rel=no đều là rác hoặc lưng chừng, và AI đã nêu đúng lý do:
-# bài phân tích, giới thiệu chương trình, phát biểu của tổ chức phi chính phủ, việc nội bộ Thái Lan.
+# 26-29/12: 4/5 tin được luật biên giới cứu dù AI chấm rel=no là tọa đàm, bản tin gộp, phát biểu của tổ chức phi chính phủ, việc
+# nội bộ Thái Lan. Bài phân tích biên giới Campuchia-Thái thì Boss chốt GIỮ (30/12), nên lý do "phân tích" vẫn được cứu.
 _GATE_NO_RESCUE_WHY_RE = re.compile(
-    r"phân\s+tích|bình\s+luận|tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ", re.IGNORECASE)
+    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ", re.IGNORECASE)
 _GATE_THAI_INTERNAL_WHY_RE = re.compile(r"nội\s+bộ\s+thái|không\s+liên\s+quan\s+(?:trực\s+tiếp\s+)?(?:đến\s+|tới\s+)?campuchia", re.IGNORECASE)
 
 
 def _gate_rescue_no(it, row):
-    """Tin biên giới có được giữ khi AI chấm rel=no không. AI nói rõ là bài phân tích, tọa đàm... thì không cứu; AI nói là việc
+    """Tin biên giới có được giữ khi AI chấm rel=no không. AI nói rõ là tọa đàm, bản tin gộp... thì không cứu; AI nói là việc
     nội bộ Thái Lan thì chỉ tin khi tiêu đề không nhắc Campuchia. Nguồn chính thức và phát trực tiếp của lãnh đạo vẫn được cứu như cũ."""
     if not _gate_protected_title(it):
         return False
