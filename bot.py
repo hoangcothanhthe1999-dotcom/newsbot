@@ -9983,25 +9983,54 @@ def _gate_protected_title(it):
     return not _TALKSHOW_ROUNDUP_RE.search(f"{title_both} {it.get('link') or ''}")
 
 
-# 26-30/12: 5/6 tin được luật biên giới cứu dù AI chấm rel=no là tọa đàm, bản tin gộp, phát biểu của tổ chức phi chính phủ, đánh
-# giá chung (W17 30/12: BTV Mekong-Lan Thương), việc nội bộ Thái Lan. Bài phân tích biên giới Campuchia-Thái thì Boss chốt GIỮ (30/12),
-# nên lý do "phân tích" vẫn được cứu.
+# 26-31/12: tin được luật biên giới cứu dù AI chấm rel=no hay là tọa đàm, bản tin gộp, tổ chức phi chính phủ, đánh giá
+# chung (W17 30/12), tiếp nhận thường ngày (W47 31/12), ca ngợi ngoại giao / không có việc mới (W45 31/12), việc nội bộ Thái Lan.
+# Bài phân tích biên giới Campuchia-Thái (30/12), phát trực tiếp lãnh đạo và xung đột/tản cư biên giới vẫn được cứu.
 _GATE_NO_RESCUE_WHY_RE = re.compile(
-    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ|đánh\s+giá\s+chung", re.IGNORECASE)
+    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ|đánh\s+giá\s+chung",
+    re.IGNORECASE,
+)
+_GATE_NO_RESCUE_OFFICIAL_WHY_RE = re.compile(
+    r"thường\s+ngày|ca\s+ngợi|không\s+có\s+(?:việc|diễn\s+biến|thông\s+tin)\s+mới",
+    re.IGNORECASE,
+)
+_GATE_NO_RESCUE_HARD_RE = re.compile(
+    r"tọa\s+đàm|giới\s+thiệu\s+chương\s+trình|bản\s+tin\s+(?:tổng\s+hợp|gộp)|phi\s+chính\s+phủ|đánh\s+giá\s+chung|ca\s+ngợi",
+    re.IGNORECASE,
+)
+_GATE_BORDER_ANALYSIS_WHY_RE = re.compile(r"\b(?:phân\s+tích|bình\s+luận|nhận\s+định)\b", re.IGNORECASE)
+_GATE_CRITICAL_BORDER_CUE_RE = re.compile(
+    r"ភៀសសឹក|ជម្លៀស|បាញ់|ប៉ះទង្គិច|ផ្ទុះ|គ្រាប់មីន|របួស|ស្លាប់|"
+    r"ปะทะ|ทุ่นระเบิด|บาดเจ็บ|เสียชีวิต|อพยพ|"
+    r"tản\s*cư|di\s*tản|lánh\s*nạn|giao\s*tranh|đụng\s*độ|nổ\s*súng|bắn\s*phá|pháo\s*kích|"
+    r"bị\s*thương|thiệt\s*mạng|tử\s*vong|ngừng\s*bắn|"
+    r"\b(?:displaced|evacuat\w*|shelling|clashes?|skirmish\w*|landmine\w*|mines?|ceasefire|casualt\w*|killed|wounded)\b",
+    re.IGNORECASE,
+)
 _GATE_THAI_INTERNAL_WHY_RE = re.compile(r"nội\s+bộ\s+thái|không\s+liên\s+quan\s+(?:trực\s+tiếp\s+)?(?:đến\s+|tới\s+)?campuchia", re.IGNORECASE)
 
 
 def _gate_rescue_no(it, row):
-    """Tin biên giới có được giữ khi AI chấm rel=no không. AI nói rõ là tọa đàm, bản tin gộp... thì không cứu; AI nói là việc
-    nội bộ Thái Lan thì chỉ tin khi tiêu đề không nhắc Campuchia. Nguồn chính thức và phát trực tiếp của lãnh đạo vẫn được cứu như cũ."""
+    """Tin biên giới có được giữ khi AI chấm rel=no không. Phát trực tiếp lãnh đạo luôn được cứu; lý do thường ngày,
+    ca ngợi, không có việc mới không cứu cả official (trừ khi có tín hiệu xung đột/tản cư hoặc bài phân tích biên giới 30/12).
+    Các lý do tọa đàm/phi chính phủ/đánh giá chung giữ nguyên hợp đồng 30/12 (không chặn official)."""
     if not _gate_protected_title(it):
         return False
-    if is_leader_live_item(it) or it.get("official"):
+    if is_leader_live_item(it):
         return True
     why = str((row or {}).get("why") or "")
+    title_both = f"{it.get('title') or ''} {_gate_title_vi(it)}"
+    if _GATE_NO_RESCUE_OFFICIAL_WHY_RE.search(why):
+        is_critical = bool(_GATE_CRITICAL_BORDER_CUE_RE.search(title_both))
+        is_border_analysis = bool(
+            _GATE_BORDER_ANALYSIS_WHY_RE.search(why) and not _GATE_NO_RESCUE_HARD_RE.search(why)
+        )
+        if not (is_critical or is_border_analysis):
+            return False
+    if it.get("official"):
+        return True
     if _GATE_NO_RESCUE_WHY_RE.search(why):
         return False
-    title_both = f"{it.get('title') or ''} {_gate_title_vi(it)}"
     return not (_GATE_THAI_INTERNAL_WHY_RE.search(why) and not _CAMBODIA_NAME_RE.search(title_both))
 
 
