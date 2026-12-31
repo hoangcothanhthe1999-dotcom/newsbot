@@ -145,6 +145,7 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
     ],
     "src:https://www.adb.org/where-we-work/cambodia": [
         {"source_id": "src:https://feeds.feedburner.com/adb_news", "method": "rss", "trust": "official", "note": "ADB official news RSS"},
+        {"source_id": "src:https://feeds.feedburner.com/adb_publications", "method": "rss", "trust": "official", "note": "ADB official publications RSS"},
         {"source_id": "gnews:site:adb.org", "method": "search_fallback", "trust": "official", "note": "Google News ADB Cambodia"},
     ],
     "src:https://www.worldbank.org/en/country/cambodia": [
@@ -154,6 +155,19 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
     ],
     "src:https://www.imf.org/en/Countries/KHM": [
         {"source_id": "gnews:site:imf.org", "method": "search_fallback", "trust": "official", "note": "Google News IMF Cambodia"},
+    ],
+    "src:https://www.bot.or.th/": [
+        {"source_id": "api:bot_th_en", "method": "json_api", "trust": "official", "note": "Bank of Thailand AEM English news JSON API"},
+        {"source_id": "api:bot_th_th", "method": "json_api", "trust": "official", "note": "Bank of Thailand AEM Thai news JSON API"},
+        {"source_id": "gnews:site:bot.or.th", "method": "search_fallback", "trust": "official", "note": "Search fallback for BOT"},
+    ],
+    "src:https://www.mfa.go.th/en/page/news": [
+        {"source_id": "src:https://www.mfa.go.th/en/content-category/press-release", "method": "html_page", "trust": "official", "note": "MFA Thailand press release listing"},
+        {"source_id": "gnews:site:mfa.go.th", "method": "search_fallback", "trust": "official", "note": "Search fallback for MFA Thailand"},
+    ],
+    "src:https://www.thairath.co.th/": [
+        {"source_id": "rss:https://www.thairath.co.th/rss/news", "method": "rss", "trust": "press", "note": "Thai Rath official news RSS"},
+        {"source_id": "gnews:site:thairath.co.th", "method": "search_fallback", "trust": "press", "note": "Search fallback for Thai Rath"},
     ],
     "src:https://www.freshnewsasia.com/": [
         {"source_id": "tgch:freshnewsasia", "method": "telegram_web", "trust": "press", "note": "Fresh News Khmer Telegram"},
@@ -451,6 +465,8 @@ def build_source_registry() -> list[dict[str, Any]]:
     register("gdelt:cambodia", "GDELT DOC 2.0 (Cambodia)", "https://api.gdeltproject.org/api/v2/doc/doc", "aggregator", method="json_api", country="INTL", update_frequency="hourly")
     register("api:worldbank_cambodia", "World Bank Cambodia News API (AEM)", "https://webapi.worldbank.org/aemsite/everything/search", "official", method="json_api", country="INTL")
     register("api:worldbank_cambodia_reports", "World Bank Cambodia Reports API (WDS v3)", "https://search.worldbank.org/api/v3/wds", "official", method="json_api", country="INTL")
+    register("api:bot_th_en", "Bank of Thailand News API (EN)", "https://www.bot.or.th/content/bot/en/news-and-media/news/jcr:content/root/container/newslisting_copy.newsListingResults.10.p0.descending.0.sk0.true.json", "official", method="json_api", country="TH")
+    register("api:bot_th_th", "Bank of Thailand News API (TH)", "https://www.bot.or.th/content/bot/th/news-and-media/news/jcr:content/root/container/newslisting.newsListingResults.10.p0.descending.0.sk0.true.json", "official", method="json_api", country="TH")
     register("api:un_comtrade_cambodia", "UN Comtrade Public Preview API", "https://comtradeapi.un.org/public/v1/preview/C/A/HS", "aggregator", method="json_api", country="INTL", update_frequency="monthly")
     register("src:https://cdri.org.kh/", "CDRI – Cambodia Development Resource Institute", "https://cdri.org.kh/", "research", country="KH", update_frequency="weekly")
     register("src:https://www.asianvision.org/", "AVI – Asian Vision Institute", "https://www.asianvision.org/", "research", country="KH", update_frequency="weekly")
