@@ -1463,6 +1463,8 @@ BORDER_PLACE_MARKERS = (
     "preah vihear", "ta moan", "ta muen", "ta krabey", "ta kwai", "nong chan", "an ses", "choam ksan",
     "chong chom", "chong bok", "hat lek", "aranyaprathet", "sa kaeo", "koh kut", "ban khlong phaeng",
     "ប្រាសាទព្រះវិហារ", "ប្រាសាទតាមាន់", "ប្រាសាទតាក្របី", "អានសេះ", "ជាំក្សាន្ត", "ព្រំដែនកម្ពុជា-ថៃ",
+    # 31/12 (W17): từ gốc Khmer "ភៀសសឹក" (người tản cư / di tản, vd "ពលរដ្ឋភៀសសឹក") để bắt sớm bản gốc trước cổng từ khóa.
+    "ភៀសសឹក",
     "พระวิหาร", "ตาเมือน", "ตาควาย", "หนองจาน", "ช่องจอม", "ช่องบก", "บ้านหาดเล็ก", "อรัญประเทศ",
     "สระแก้ว", "เกาะกูด", "ชายแดนไทย-กัมพูชา", "ชายแดนกัมพูชา",
     # 20/12 (đo bỏ sót lượt 2): đơn vị quân đội Thái phụ trách biên giới Campuchia; tin Thái hay không nhắc chữ
@@ -1481,7 +1483,7 @@ _THAI_BORDER_WORDS_NORM = tuple(_norm_text(m) for m in THAI_BORDER_WORDS)
 
 
 def is_border_place_item(it: dict) -> bool:
-    text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])
+    text = (_norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:300])).replace("\u200b", "").replace("\u200c", "")
     if any(m in text for m in _BORDER_PLACE_NORM):
         return True
     return any(w in text for w in _THAI_BORDER_WORDS_NORM) and any(p in text for p in _THAI_BORDER_PROVINCES_NORM)
