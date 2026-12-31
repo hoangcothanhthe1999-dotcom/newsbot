@@ -15,7 +15,7 @@ CORE_ECONOMIC_AGENCIES: dict[str, dict[str, Any]] = {
     "NBC": {"domains": ("nbc.gov.kh",), "channels": (), "cadence_days": 14},
     "CDC": {"domains": ("cdc.gov.kh",), "channels": (), "cadence_days": 14},
     "ADB": {"domains": ("adb.org",), "channels": (), "cadence_days": 30},
-    "WB": {"domains": ("worldbank.org", "search.worldbank.org"), "channels": (), "cadence_days": 30},
+    "WB": {"domains": ("worldbank.org", "search.worldbank.org", "webapi.worldbank.org", "documents.worldbank.org"), "channels": (), "cadence_days": 30},
     "IMF": {"domains": ("imf.org",), "channels": (), "cadence_days": 60},
     "UN_COMTRADE": {"domains": ("comtradeapi.un.org", "comtradeplus.un.org"), "channels": (), "cadence_days": 90},
     "AIIB": {"domains": ("aiib.org",), "channels": (), "cadence_days": 60},

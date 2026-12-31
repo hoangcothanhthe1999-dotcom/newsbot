@@ -66,7 +66,7 @@ _INDEPENDENCE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("kh_nbc", ("nbc.gov.kh",)),
     ("kh_ocm", ("pressocm.gov.kh",)),
     ("intl_adb", ("adb.org", "feeds.feedburner.com")),
-    ("intl_wb", ("worldbank.org", "search.worldbank.org")),
+    ("intl_wb", ("worldbank.org", "search.worldbank.org", "webapi.worldbank.org", "documents.worldbank.org")),
     ("intl_imf", ("imf.org",)),
     ("intl_un_comtrade", ("comtradeapi.un.org", "comtradeplus.un.org")),
 )
@@ -143,7 +143,8 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
         {"source_id": "gnews:site:adb.org", "method": "search_fallback", "trust": "official", "note": "Google News ADB Cambodia"},
     ],
     "src:https://www.worldbank.org/en/country/cambodia": [
-        {"source_id": "api:worldbank_cambodia", "method": "json_api", "trust": "official", "note": "World Bank v2 news JSON API"},
+        {"source_id": "api:worldbank_cambodia", "method": "json_api", "trust": "official", "note": "World Bank AEM everything/search JSON API"},
+        {"source_id": "api:worldbank_cambodia_reports", "method": "json_api", "trust": "official", "note": "World Bank WDS v3 Publications & Research API"},
         {"source_id": "gnews:site:worldbank.org", "method": "search_fallback", "trust": "official", "note": "Google News World Bank Cambodia"},
     ],
     "src:https://www.imf.org/en/Countries/KHM": [
@@ -443,7 +444,8 @@ def build_source_registry() -> list[dict[str, Any]]:
         register("tgch:" + uname, str(ch.get("title") or "@" + uname), f"https://t.me/s/{uname}", stype, method="telegram_web", country="KH")
 
     register("gdelt:cambodia", "GDELT DOC 2.0 (Cambodia)", "https://api.gdeltproject.org/api/v2/doc/doc", "aggregator", method="json_api", country="INTL", update_frequency="hourly")
-    register("api:worldbank_cambodia", "World Bank Cambodia News API", "https://search.worldbank.org/api/v2/news", "official", method="json_api", country="INTL")
+    register("api:worldbank_cambodia", "World Bank Cambodia News API (AEM)", "https://webapi.worldbank.org/aemsite/everything/search", "official", method="json_api", country="INTL")
+    register("api:worldbank_cambodia_reports", "World Bank Cambodia Reports API (WDS v3)", "https://search.worldbank.org/api/v3/wds", "official", method="json_api", country="INTL")
     register("api:un_comtrade_cambodia", "UN Comtrade Public Preview API", "https://comtradeapi.un.org/public/v1/preview/C/A/HS", "aggregator", method="json_api", country="INTL", update_frequency="monthly")
     register("src:https://cdri.org.kh/", "CDRI – Cambodia Development Resource Institute", "https://cdri.org.kh/", "research", country="KH", update_frequency="weekly")
     register("src:https://www.asianvision.org/", "AVI – Asian Vision Institute", "https://www.asianvision.org/", "research", country="KH", update_frequency="weekly")

@@ -1843,6 +1843,8 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                 sub_items = fetch_feed(cid[4:])
             elif cid == "api:worldbank_cambodia":
                 sub_items = fetch_source(wb_news.API_URL, allow_fallback=False)
+            elif cid == "api:worldbank_cambodia_reports":
+                sub_items = fetch_source(wb_news.WDS_API_URL, allow_fallback=False)
             elif cid == "api:un_comtrade_cambodia":
                 sub_items = fetch_source(comtrade_stats.API_URL, allow_fallback=False)
             elif method == "search_fallback" or cid.startswith("gnews:"):
@@ -1977,9 +1979,19 @@ def fetch_source(home, name="", allow_fallback=True):
         _feed_cache[key] = {"items": items, "at": time.time()}
         return items
     if wb_news.is_wb_api(home):
-        # API JSON công khai của World Bank cho Campuchia: có timestamp UTC chính xác (lnchdt)
+        # API JSON công khai của World Bank cho Campuchia (AEM search tin tức & WDS v3 báo cáo)
         try:
-            items = wb_news.fetch_items(robots_get, url=home, source_name=name or "Ngân hàng Thế giới – Campuchia (API)")
+            default_wb_name = (
+                "Ngân hàng Thế giới – Campuchia (Báo cáo WDS)"
+                if wb_news.is_wb_wds_api(home)
+                else "Ngân hàng Thế giới – Campuchia (API tin tức)"
+            )
+            items = wb_news.fetch_items(
+                robots_get,
+                url=home,
+                source_name=name or default_wb_name,
+                http_post=robots_post,
+            )
             latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
@@ -4187,6 +4199,34 @@ def robots_get(url, hops=4, **kwargs):
         response = HTTP.get(url, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
             url = urljoin(url, response.headers["Location"])
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
+            continue
+        return response
+    raise RuntimeError("quá nhiều chuyển hướng")
+
+
+def robots_post(url, hops=4, **kwargs):
+    """POST từng chặng chuyển hướng, xác minh public_url_ok và robots.txt trước khi gửi."""
+    method = "POST"
+    req_kwargs = dict(kwargs)
+    for hop in range(hops + 1):
+        if not public_url_ok(url):
+            raise RuntimeError("Địa chỉ không công khai, bỏ qua")
+        if not robots_allows(url):
+            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng "
+                                  f"(chặng {hop}, {(urlparse(url).hostname or '').lower()})")
+        if method == "POST":
+            response = HTTP.post(url, allow_redirects=False, **req_kwargs)
+        else:
+            response = HTTP.get(url, allow_redirects=False, **req_kwargs)
+        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+            url = urljoin(url, response.headers["Location"])
+            if response.status_code in (301, 302, 303):
+                method = "GET"
+                req_kwargs.pop("json", None)
+                req_kwargs.pop("data", None)
             close = getattr(response, "close", None)
             if callable(close):
                 close()
