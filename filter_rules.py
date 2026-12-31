@@ -213,7 +213,7 @@ def _source_country_context(it: dict) -> str:
         return "Thái Lan"
     if dom.endswith((".gov.cn", ".com.cn")) or any(k in dom for k in ("xinhuanet", "news.cn", "globaltimes", "cgtn", "chinadaily")):
         return "Trung Quốc"
-    if domain_in(dom, ("adb.org", "worldbank.org", "imf.org", "aiib.org", "asean.org", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "interpol.int", "fatf-gafi.org")):
+    if domain_in(dom, ("adb.org", "worldbank.org", "imf.org", "aiib.org", "ifad.org", "asean.org", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "interpol.int", "fatf-gafi.org")):
         return "Tổ chức quốc tế / khu vực"
     if dom.endswith((".gov.vn", ".vn")) or it.get("vn"):
         return "Việt Nam"
@@ -252,6 +252,7 @@ def is_protected_timely_report(item: dict) -> bool:
     return any(w in text for w in (
         "royal decree", "sub-decree",
         "official report", "monthly report", "quarterly report", "annual report",
+        "completion report", "project report",
         "economic update", "economic outlook", "ceasefire",
         "ព្រះរាជក្រឹត្យ", "អនុក្រឹត្យ", "របាយការណ៍", "ស្ថិតិ", "គោលនយោបាយ",
     ))
@@ -1979,7 +1980,7 @@ def has_protected_news_signal(it: dict) -> bool:
         return True
     if dom.endswith((".gov.kh", ".org.kh")) and not is_out_of_scope_cambo_content(it):
         return True
-    has_intl_org = bool(re.search(r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|aiib|jica|asean|fatf|unodc|ohchr|un\s+agencies|undp|uncdf|amk)(?![a-z0-9])", text)) or any(
+    has_intl_org = bool(re.search(r"(?<![a-z0-9])(?:adb|asian development bank|world bank|imf|aiib|ifad|jica|asean|fatf|unodc|ohchr|un\s+agencies|undp|uncdf|amk)(?![a-z0-9])", text)) or any(
         m in text for m in ("ធនាគារអភិវឌ្ឍន៍អាស៊ី", "ធនាគារពិភពលោក", "អាស៊ាន", "亚行", "世行", "东盟")
     )
     has_non_kh = any(re.search(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])", text) for c in _NON_CAMBODIA_COUNTRY_MARKERS)

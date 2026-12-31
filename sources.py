@@ -26,9 +26,14 @@ TOPICS = {
                   "src:https://www.khmertimeskh.com/",
                   "src:https://cambodianess.com/", "src:https://cambojanews.com/",
                   "src:https://www.cc-times.com/", "src:https://jianhuadaily.com/"],
-        # Báo chung (VN, quốc tế): chỉ lấy bài có nhắc tới Campuchia
+        # Báo chung (VN, quốc tế) và đối tác phát triển: chỉ lấy bài có nhắc tới Campuchia
+        # 31/12/2026: đã kiểm chứng robots=True và RSS thật cho ASPIRE-AT (MAFF+IFAD), CamboDHRRA và Grow Asia (dự án SEEDS);
+        # ifad.org trả HTTP 403 và asiadhrra.org robots 403 nên phủ qua truy vấn Google News ở gnews_en.
         "filtered_feeds": ["https://www.bangkokpost.com/rss/data/topstories.xml",
-                           "https://www.straitstimes.com/news/asia/rss.xml"],
+                           "https://www.straitstimes.com/news/asia/rss.xml",
+                           "https://aspirekh.org/feed/",
+                           "https://cambodhrra.org/feed/",
+                           "https://www.growasia.org/blog-feed.xml"],
         "filter": ["Campuchia", "Cam-pu-chia", "Cambodia", "Cambodian", "Khmer", "Phnom Penh", "Hun Manet",
                    "Hun Sen", "Funan Techo", "Ream", "Preah Vihear", "Siem Reap", "กัมพูชา", "เขมร", "ฮุน มาเนต",
                    "ฮุน เซน", "柬埔寨", "柬国", "洪玛奈", "洪森", "金边", "កម្ពុជា",
@@ -53,7 +58,8 @@ TOPICS = {
                      "Cambodia exiled opposition", "Khmer Movement for Democracy OR Sam Rainsy", "Cambodia Candlelight Party", "Khmer Kampuchea Krom Federation",
                      "Cambodia ethnic Vietnamese", "Cambodia immigration foreigners nationality law",
                      "Cambodian People's Party central committee", "Cambodia commune election 2027",
-                     "Cambodia fuel imports supply", "Cambodia petroleum reserves"],
+                     "Cambodia fuel imports supply", "Cambodia petroleum reserves",
+                     "Cambodia site:ifad.org", "Cambodia IFAD SEEDS"],
         "gnews_th": ["กัมพูชา", "กัมพูชา (site:mod.go.th OR site:customs.go.th)", "ADB กัมพูชา เงินกู้", "กัมพูชา เงินทุน ADB", "กัมพูชา สินเชื่อโครงสร้างพื้นฐาน", "ชายแดนไทยกัมพูชา", "ฮุน มาเนต", "ฮุน เซน", "ทหารกัมพูชา", "หยุดยิง กัมพูชา",
                      "GBC RBC JBC กัมพูชา", "กองทัพภาคที่ 2 กัมพูชา", "ช่องบก ด่านชายแดน", "ทุ่นระเบิด ชายแดน", "โผทหาร", "แต่งตั้ง ผบ.ทบ.", "โยกย้ายนายพล",
                      "กัมพูชา (site:thairath.co.th OR site:matichon.co.th OR site:khaosod.co.th OR site:thaipbs.or.th OR site:dailynews.co.th OR site:bangkokbiznews.com)",
@@ -370,7 +376,7 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Phủ Tổng thống Pháp – Élysée", "url": "https://www.elysee.fr/en"},
     {"name": "Tổ chức Quốc tế Pháp ngữ (OIF)", "url": "https://www.francophonie.org/"},
 ]
-OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "aiib.org", "data.mef.gov.kh", "stats.customs.gov.kh", "comtradeapi.un.org", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org", "search.worldbank.org", "webapi.worldbank.org", "documents.worldbank.org", "elysee.fr", "francophonie.org", "pm.gc.ca"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
+OFFICIAL_DOMAINS = ["gov.kh", "usembassy.gov", "state.gov", "treasury.gov", "justice.gov", "un.org", "ohchr.org", "unodc.org", "icj-cij.org", "adb.org", "imf.org", "aiib.org", "ifad.org", "data.mef.gov.kh", "stats.customs.gov.kh", "comtradeapi.un.org", "eeas.europa.eu", "fmprc.gov.cn", "mofa.go.jp", "dfat.gov.au", "kln.gov.my", "mea.gov.in", "kh.usembassy.gov", "thailand.go.th", "prd.go.th", "national-assembly.org.kh", "nac.org.kh", "senate.gov.kh", "mfa.go.th", "mod.go.th", "thaigov.go.th", "moi.go.th", "isoc.go.th", "rta.mi.th", "nsc.go.th", "dsi.go.th", "amlo.go.th", "customs.go.th", "bot.or.th", "moc.go.th", "mof.go.th", "royalthaipolice.go.th", "oncb.go.th", "asean.org", "adb.org", "worldbank.org", "search.worldbank.org", "webapi.worldbank.org", "documents.worldbank.org", "elysee.fr", "francophonie.org", "pm.gc.ca"]   # domain đã xác minh là cơ quan/chính phủ chính thức; mọi trang .gov.kh đều được coi là chính thức
 MAINSTREAM_KH = ["freshnewsasia.com", "freshnews.com.kh", "dap-news.com", "kampucheathmey.com", "thmeythmey.com",
                  "kohsantepheapdaily.com.kh", "postkhmer.com", "cnc.com.kh", "khmertimeskh.com",
                  "phnompenhpost.com", "cambodianess.com", "cambojanews.com", "kiripost.com", "tvk.gov.kh",
@@ -443,7 +449,7 @@ PROBATION_URLS = ['https://freshnews.com.kh/', 'https://kh.usembassy.gov/', 'htt
 
 
 # Cơ quan / tổ chức NƯỚC NGOÀI: nguồn được tin cậy về xuất xứ; nội dung vẫn phải qua bộ lọc liên quan để loại tin nội địa không thuộc phạm vi.
-FOREIGN_OFFICIAL_DOMAINS = ['state.gov', 'treasury.gov', 'justice.gov', 'fincen.gov', 'usembassy.gov', 'whitehouse.gov', 'congress.gov', 'un.org', 'ohchr.org', 'unodc.org', 'icj-cij.org', 'interpol.int', 'fatf-gafi.org', 'adb.org', 'imf.org', 'worldbank.org', 'aiib.org', 'eeas.europa.eu', 'europa.eu', 'europarl.europa.eu', 'gov.uk', 'diplomatie.gouv.fr', 'auswaertiges-amt.de', 'fmprc.gov.cn', 'gov.cn', 'mofa.go.jp', 'go.jp', 'mofa.go.kr', 'dfat.gov.au', 'mea.gov.in', 'kln.gov.my', 'mfa.gov.sg', 'mfa.go.th', 'thaigov.go.th', 'moi.go.th', 'isoc.go.th', 'nsc.go.th', 'dsi.go.th', 'amlo.go.th', 'royalthaipolice.go.th', 'oncb.go.th', 'customs.go.th', 'bot.or.th', 'moc.go.th', 'mof.go.th', 'rta.mi.th', 'elysee.fr', 'francophonie.org', 'pm.gc.ca']
+FOREIGN_OFFICIAL_DOMAINS = ['state.gov', 'treasury.gov', 'justice.gov', 'fincen.gov', 'usembassy.gov', 'whitehouse.gov', 'congress.gov', 'un.org', 'ohchr.org', 'unodc.org', 'icj-cij.org', 'interpol.int', 'fatf-gafi.org', 'adb.org', 'imf.org', 'worldbank.org', 'aiib.org', 'ifad.org', 'eeas.europa.eu', 'europa.eu', 'europarl.europa.eu', 'gov.uk', 'diplomatie.gouv.fr', 'auswaertiges-amt.de', 'fmprc.gov.cn', 'gov.cn', 'mofa.go.jp', 'go.jp', 'mofa.go.kr', 'dfat.gov.au', 'mea.gov.in', 'kln.gov.my', 'mfa.gov.sg', 'mfa.go.th', 'thaigov.go.th', 'moi.go.th', 'isoc.go.th', 'nsc.go.th', 'dsi.go.th', 'amlo.go.th', 'royalthaipolice.go.th', 'oncb.go.th', 'customs.go.th', 'bot.or.th', 'moc.go.th', 'mof.go.th', 'rta.mi.th', 'elysee.fr', 'francophonie.org', 'pm.gc.ca']
 
 
 # Kênh Telegram CÔNG KHAI đọc qua t.me/s/<tên> (web_reader.py) – đã kiểm chứng 21/11/2026, không cần tài khoản phụ.
