@@ -2088,11 +2088,45 @@ def is_offtopic_watch(tag: str, it: dict) -> bool:
     return not any(a in text for a in ("prime minister", "thủ tướng", "总理", "首相", "សម្តេចធិបតី", "សម្ដេចធិបតី", "manet", "ម៉ាណែត", "玛奈", "马奈", "มาเนต", "มาแนต"))
 
 
+# 31/12 (W46): bài tổng hợp/hướng dẫn du lịch đăng lại danh mục cấm theo nghị định cũ (vd Anukret No. 370 năm 2023)
+# mà không có động thái mới (ký/ban hành/sửa đổi/thu giữ/hiệu lực 2026-2027).
+_EVERGREEN_LIST_TITLE_RE = re.compile(
+    r"\b(?:full|complete)\s+(?:prohibited|banned|restricted)(?:\s+\w+){0,2}\s+(?:list|guide)\b"
+    r"|\b(?:complete|full)\s+guide\s+to\s+(?:prohibited|banned|restricted)\b",
+    re.IGNORECASE,
+)
+_EVERGREEN_DECREE_REF_RE = re.compile(
+    r"\bunder\s+(?:anukret|sub-?decree|royal\s+decree)(?:\s+no\.?\s*\d+)?\b"
+    r"|\b(?:covering|items?)\s+(?:many\s+)?travell?ers?\b"
+    r"|\bbefore\s+(?:travelling|traveling|visiting)\b",
+    re.IGNORECASE,
+)
+_DECREE_NEW_ACTION_RE = re.compile(
+    r"\b(?:new|newly|amend\w*|updat\w*|revis\w*|expand\w*|signed|issued|enact\w*|approv\w*|"
+    r"announc\w*|warn\w*|seiz\w*|intercept\w*|crackdown|starting|effective\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|202[6-9]|today|now)|"
+    r"202[6-9])\b",
+    re.IGNORECASE,
+)
+
+
+def is_evergreen_decree_explainer(it: dict) -> bool:
+    """True nếu là bài hướng dẫn/danh mục cấm đăng lại theo nghị định cũ, không có hành động/mốc mới."""
+    title = _norm_text(it.get("title"))
+    if not title or not _EVERGREEN_LIST_TITLE_RE.search(title):
+        return False
+    text = title + " " + _norm_text(str(it.get("desc") or "")[:400])
+    if _DECREE_NEW_ACTION_RE.search(text):
+        return False
+    return bool(_EVERGREEN_DECREE_REF_RE.search(text))
+
+
 def is_routine_daily_event(it: dict) -> bool:
     """Việc thường ngày (hội thảo tổng kết, cấm đổ phế phẩm, bầu chủ tịch hiệp hội, đoàn thăm công ty, phục hồi rừng,
-    lễ hội). Ngoại lệ: có số tiền/khoản vay, ký kết chính sách, phát biểu lãnh đạo."""
+    lễ hội, bài danh mục cấm đăng lại theo nghị định cũ). Ngoại lệ: có số tiền/khoản vay, ký kết chính sách, phát biểu lãnh đạo."""
     if is_top_leader_item(it) or is_top_leader_speech(it):
         return False
+    if is_evergreen_decree_explainer(it):
+        return True
     title = _norm_text(it.get("title"))
     if any(_marker_matches(title, m) for m in _ROUTINE_MINOR_POLICY_EXCEPTIONS):
         return False
