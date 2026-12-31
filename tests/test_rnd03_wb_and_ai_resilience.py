@@ -44,25 +44,26 @@ def test_bot_fetch_source_handles_wb_api_and_records_health(bot, monkeypatch):
     import wb_news
 
     sample = {
-        "documents": {
-            "d1": {
-                "title": {"cdata!": "Cambodia Economic Update"},
-                "url": "http://www.worldbank.org/en/news/feature/2026/12/01/cambodia-update",
-                "lnchdt": "2026-12-01T08:00:00Z",
-                "lang": "English",
-                "conttype": "Feature Story",
-                "descr": {"cdata!": "GDP growth forecast."},
+        "value": [
+            {
+                "title": "Cambodia Economic Update",
+                "publishUrl": "https://www.worldbank.org/en/news/feature/2026/12/01/cambodia-update",
+                "contentDate": "2026-12-01T08:00:00Z",
+                "language": "English",
+                "languageCode": "en",
+                "contentType": "Feature Story",
+                "description": "GDP growth forecast.",
             }
-        }
+        ]
     }
     monkeypatch.setattr(bot, "_feed_cache", {})
     monkeypatch.setitem(bot.STATE, "health", {})
     monkeypatch.setattr(
         bot,
-        "robots_get",
+        "robots_post",
         lambda u, **kw: SimpleNamespace(status_code=200, json=lambda: sample, raise_for_status=lambda: None),
     )
-    items = bot.fetch_source(wb_news.API_URL, "Ngân hàng Thế giới – Campuchia (API)")
+    items = bot.fetch_source(wb_news.API_URL, "Ngân hàng Thế giới – Campuchia (API tin tức)")
     assert len(items) == 1
     h = bot.health("src:" + wb_news.API_URL)
     assert h["ok"] == 1
@@ -96,11 +97,12 @@ def test_wb_api_url_requests_newest_first_order():
     import sources
     import wb_news
 
-    assert "srt=lnchdt" in wb_news.API_URL
-    assert "order=desc" in wb_news.API_URL
+    assert wb_news.AEM_CAMBODIA_PAYLOAD["orderby"] == "contentDate desc"
+    assert "srt=docdt" in wb_news.WDS_API_URL
+    assert "order=desc" in wb_news.WDS_API_URL
     wb_urls = [
         s["url"]
         for s in sources.OFFICIAL_SITES
         if wb_news.is_wb_api(s.get("url", ""))
     ]
-    assert wb_urls == [wb_news.API_URL]
+    assert wb_urls == [wb_news.API_URL, wb_news.WDS_API_URL]
