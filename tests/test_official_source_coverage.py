@@ -11,7 +11,6 @@ def test_priority_official_agency_sources_are_configured():
         "https://www.treasury.gov.kh/",
         "https://nis.gov.kh/",
         "https://civilaviation.gov.kh/",
-        "https://cmac.gov.kh/news/",
         "https://www.bot.or.th/",
         "https://www.ncct.gov.kh/",
         "https://mowa.gov.kh/en/",

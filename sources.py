@@ -331,7 +331,6 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Ủy ban Kiểm soát Ma túy Thái Lan (ONCB)", "url": "https://www.oncb.go.th/information-news"},
     {"name": "Cơ quan Chống tham nhũng (ACU)", "url": "https://acu.gov.kh/"},
 
-    {"name": "Bộ Kế hoạch", "url": "https://mop.gov.kh/"},
     {"name": "Bộ Mỏ & Năng lượng", "url": "https://mme.gov.kh/"},
     {"name": "Bộ Bưu chính & Viễn thông", "url": "https://mptc.gov.kh/"},
 
@@ -345,15 +344,14 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     {"name": "Tổng cục Ngân khố Quốc gia", "url": "https://www.treasury.gov.kh/"},
     {"name": "Viện Thống kê Quốc gia (NIS)", "url": "https://nis.gov.kh/"},
     {"name": "Ban Thư ký Nhà nước về Hàng không Dân dụng (SSCA)", "url": "https://civilaviation.gov.kh/"},
-    {"name": "Trung tâm Hành động bom mìn Campuchia (CMAC)", "url": "https://cmac.gov.kh/news/"},
     {"name": "Ủy ban Quốc gia phòng, chống mua bán người (NCCT)", "url": "https://www.ncct.gov.kh/"},
     {"name": "Bộ Các vấn đề Phụ nữ (MOWA)", "url": "https://mowa.gov.kh/en/"},
     {"name": "Bộ Thanh tra Campuchia", "url": "https://inspection.gov.kh/"},
     {"name": "Ủy ban Quốc gia Quản lý Thiên tai (NCDM)", "url": "https://ncdm.gov.kh/public/news"},
     {"name": "Chính phủ Thái Lan (thailand.go.th)", "url": "https://www.thailand.go.th/"},
     {"name": "Cục Quan hệ công chúng Thái Lan (PRD)", "url": "https://thailand.prd.go.th/en"},
-    # RSS riêng của phía Thái (24/11): trang chủ không khai báo RSS nên bot không tự dò được; kênh 'useful' có tin biên giới/ngừng bắn/Hội đồng An ninh.
-    {"name": "Chính phủ Thái Lan – thông tin hữu ích (RSS)", "url": "https://thailand.go.th/useful-rss"},
+    # RSS riêng của phía Thái (24/11): trang chủ không khai báo RSS nên bot không tự dò được.
+    # (31/12/2026: gỡ useful-rss vì đã ngừng đăng từ 08/09/2026; giữ issue-rss vẫn cập nhật đều.)
     {"name": "Chính phủ Thái Lan – vấn đề nổi bật (RSS)", "url": "https://thailand.go.th/issue-rss"},
     {"name": "PRD Thái Lan – Thái Lan–Campuchia/UNCLOS (RSS)", "url": "https://thailand.prd.go.th/en/content/category/xml/id/3243"},
     # The Nation Thailand: trang danh mục News có 15+ liên kết bài, robots.txt cho phép /category/news.
@@ -444,7 +442,7 @@ GLOSSARY = {
 
 # Nguồn mới thêm 19/11/2026: chưa báo "nguồn lỗi" trước thời điểm này (cho bot tự thử rồi mới lọc bỏ trang hỏng)
 PROBATION_UNTIL = 1795280400
-PROBATION_URLS = ['https://freshnews.com.kh/', 'https://kh.usembassy.gov/', 'https://acu.gov.kh/', 'https://mop.gov.kh/', 'https://mme.gov.kh/', 'https://mptc.gov.kh/', 'https://www.thailand.go.th/', 'https://thailand.prd.go.th/en']
+PROBATION_URLS = ['https://freshnews.com.kh/', 'https://kh.usembassy.gov/', 'https://acu.gov.kh/', 'https://mme.gov.kh/', 'https://mptc.gov.kh/', 'https://www.thailand.go.th/', 'https://thailand.prd.go.th/en']
 
 
 # Cơ quan / tổ chức NƯỚC NGOÀI: nguồn được tin cậy về xuất xứ; nội dung vẫn phải qua bộ lọc liên quan để loại tin nội địa không thuộc phạm vi.
@@ -464,9 +462,7 @@ DEFAULT_CHANNELS = [
     {"u": "royalcambodianarmy", "title": "Lục quân Hoàng gia Campuchia", "official": True},
     {"u": "Dr_Hunmanetofcambodia", "title": "Thủ tướng Hun Manet", "official": True},
     {"u": "SarSokha_Speech", "title": "Phó Thủ tướng Sar Sokha", "official": True},
-    # 19/12: kênh Telegram chính thức của Press OCM (Văn phòng Hội đồng Bộ trưởng), đăng bài phát biểu của Thủ tướng;
-    # đối chiếu từ liên kết Telegram trên chính trang pressocm.gov.kh. Thay cho trang Facebook của Press OCM.
-    {"u": "PressOCMOfficial", "title": "Văn phòng Chính phủ – Press OCM", "official": True},
+    # (31/12/2026: gỡ @PressOCMOfficial vì kênh bỏ hoang từ 31/05/2026; web https://pressocm.gov.kh/ vẫn hoạt động tốt.)
 
     # Kênh cơ quan chính thức đã đối chiếu danh tính/nguồn liên kết; kiểm tra t.me/s ngày 01/12/2026.
     {"u": "mcsgovkh", "title": "Bộ Công vụ Campuchia", "official": True},

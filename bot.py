@@ -574,6 +574,15 @@ def load_state():
                 existing_channels.add(channel["u"].lower())
         st["meta"]["seed_khmer_media_channels_20261208"] = 1
 
+    # Migration one-time (31/12/2026): gỡ kênh Telegram @PressOCMOfficial đã bỏ hoang từ 31/05/2026
+    # (web https://pressocm.gov.kh/ vẫn hoạt động bình thường).
+    if not st["meta"].get("retire_abandoned_channels_20261231"):
+        st["channels"] = [
+            c for c in st["channels"]
+            if str(c.get("u", "")).strip().lower() != "pressocmofficial"
+        ]
+        st["meta"]["retire_abandoned_channels_20261231"] = 1
+
     st.setdefault("glossary", {})  # thuật ngữ người dùng thêm (/thuatngu)
     st.setdefault("kt", {})        # từ khoá -> {ngôn ngữ: [cụm dịch]} (Khmer, Trung, Thái…)
     st.setdefault("resolved", {})  # trang báo -> {type: rss|page, url, name, at}
@@ -770,6 +779,32 @@ def _prune_stale_source_registries(now):
                             for u, d in STATE["pg_last"].items() if isinstance(d, dict) and isinstance(kept.get(u), dict)}
 
 
+_RETIRED_STATE_MARKERS = (
+    "setmkt=zh-cn",
+    "search.worldbank.org/api/v2/news",
+    "bot.or.th/th/news-and-media/news.html",
+    "cmac.gov.kh",
+    "mop.gov.kh",
+    "thailand.go.th/useful-rss",
+    "tgch:pressocmofficial",
+    "worldbank.org/en/news/press-release",
+    "worldbank.org%2fen%2fnews%2fpress-release",
+    "cdc.gov.kh/feed",
+)
+
+
+def _is_retired_state_key(key, value=None):
+    """Nhận diện khóa health/resolved/pg thuộc nguồn đã ngừng dùng hoặc thay thế để dọn sạch khỏi state.json."""
+    low = str(key or "").lower()
+    if any(m in low for m in _RETIRED_STATE_MARKERS):
+        return True
+    if isinstance(value, dict):
+        vurl = str(value.get("url") or "").lower()
+        if vurl and any(m in vurl for m in _RETIRED_STATE_MARKERS):
+            return True
+    return False
+
+
 def prune_state():
     now = time.time()
     with state_lock:
@@ -782,7 +817,8 @@ def prune_state():
             STATE["items"] = {x["id"]: x for x in keep if now - x.get("stored", 0) < 8 * 86400}
         STATE["health"] = {u: h for u, h in STATE.get("health", {}).items()
                            if now - max(h.get("last_ok", 0), h.get("since", 0), h.get("skip_until", 0)) < 7 * 86400
-                           and not is_vn(domain_of(u.removeprefix("src:")))}
+                           and not is_vn(domain_of(u.removeprefix("src:")))
+                           and not _is_retired_state_key(u)}
         # khóa ổn định của link có mã xoay vòng (xem page_link_signature): giữ 30 ngày kể từ lần cuối còn thấy trên trang
         sigs = STATE.get("pg_sig")
         if isinstance(sigs, dict):
@@ -822,10 +858,11 @@ def prune_state():
             ts for ts in STATE.get("discovery_publisher_probes", [])
             if isinstance(ts, (int, float)) and 0 <= now - ts < 3600
         ][-12:]
-        # nguồn báo Việt Nam đã bỏ: xóa dấu vết cũ để bot không báo "nguồn lỗi" cho nguồn không còn đọc
+        # nguồn báo Việt Nam hoặc nguồn đã ngừng dùng/thay thế: xóa dấu vết cũ để tránh nhiễu báo cáo
         for k in ("resolved", "pg", "pg_last"):
             if isinstance(STATE.get(k), dict):
-                STATE[k] = {u: v for u, v in STATE[k].items() if not is_vn(domain_of(u))}
+                STATE[k] = {u: v for u, v in STATE[k].items()
+                            if not is_vn(domain_of(u)) and not _is_retired_state_key(u, v)}
         _prune_stale_source_registries(now)
         ai_pipeline.prune_ai_cache_in_state(STATE, now)
         econ_snaps = STATE.get("econ_snapshots")

@@ -86,7 +86,6 @@ def test_always_zero_sources_have_configured_fallback_chains():
 
     thgov_chain = [c["source_id"] for c in si.FALLBACK_CHAINS.get("src:https://www.thailand.go.th/", [])]
     assert "rss:https://thailand.go.th/issue-rss" in thgov_chain
-    assert "rss:https://thailand.go.th/useful-rss" in thgov_chain
 
     amlo_chain = [c["source_id"] for c in si.FALLBACK_CHAINS.get("src:https://www.amlo.go.th/index.php/th/news", [])]
     assert "gnews:site:amlo.go.th" in amlo_chain
