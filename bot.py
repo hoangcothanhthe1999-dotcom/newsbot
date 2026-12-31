@@ -1850,9 +1850,11 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
             elif method == "search_fallback" or cid.startswith("gnews:"):
                 query = cid.removeprefix("gnews:")
                 if query:
-                    sub_items = fetch_feed(gnews_url(query, "en"))
-                    if not sub_items:
-                        sub_items = fetch_feed(bing_news_url(query, "en"))
+                    primary_search_url = news_search_url(query, "en")
+                    sub_items = fetch_feed(primary_search_url)
+                    bing_url = bing_news_url(query, "en")
+                    if not sub_items and primary_search_url != bing_url:
+                        sub_items = fetch_feed(bing_url)
             elif cid.startswith("src:"):
                 sub_items = fetch_source(cid[4:], allow_fallback=False)
             if sub_items:
@@ -3395,14 +3397,25 @@ def _fetch_watchlist_bytes(url, max_bytes=None):
 
 
 def _search_official_watchlist_urls(query):
-    url = gnews_url(f"{query} (site:.int OR site:.org OR site:.gov)", "en", "7d")
+    url = news_search_url(f"{query} (site:.int OR site:.org OR site:.gov)", "en", "7d")
     r = robots_get(url, timeout=15, stream=True)
     if r.status_code != 200:
         status = r.status_code
         _close_unread(r)
         raise RuntimeError(f"HTTP {status}")
-    parsed = feedparser.parse(_read_capped(r, MAX_FEED_BYTES))
-    return [str(entry.get("link") or "") for entry in (parsed.entries or [])[:5] if entry.get("link")]
+    raw = _read_capped(r, MAX_FEED_BYTES)
+    body = raw if isinstance(raw, (bytes, bytearray, str)) else getattr(raw, "content", getattr(raw, "_content", b""))
+    parsed = feedparser.parse(body)
+    urls = []
+    for entry in (parsed.entries or [])[:5]:
+        link = str(entry.get("link") or "").strip()
+        if not link:
+            continue
+        if "bing.com/news/apiclick.aspx" in link.lower():
+            link = unwrap_bing_news_link(link)
+        if link:
+            urls.append(link)
+    return urls
 
 
 def run_dynamic_watchlist(approved_items, now=None):
