@@ -45,6 +45,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 import ai_pipeline
 import bangkokbiznews_sitemap
+import bot_th_news
 import collectors
 import comtrade_stats
 import daily_digest
@@ -1845,6 +1846,10 @@ def _fetch_fallback_items(primary_key, reason="", seen_links=None):
                 sub_items = fetch_source(wb_news.API_URL, allow_fallback=False)
             elif cid == "api:worldbank_cambodia_reports":
                 sub_items = fetch_source(wb_news.WDS_API_URL, allow_fallback=False)
+            elif cid == "api:bot_th_en":
+                sub_items = fetch_source(bot_th_news.API_URL_EN, allow_fallback=False)
+            elif cid == "api:bot_th_th":
+                sub_items = fetch_source(bot_th_news.API_URL_TH, allow_fallback=False)
             elif cid == "api:un_comtrade_cambodia":
                 sub_items = fetch_source(comtrade_stats.API_URL, allow_fallback=False)
             elif method == "search_fallback" or cid.startswith("gnews:"):
@@ -2000,6 +2005,27 @@ def fetch_source(home, name="", allow_fallback=True):
             # Đo độ trễ API World Bank: ngày bài mới nhất API trả về (UTC), để so với ngày thông cáo thật
             log.info("WB_API|items=%d|latest_utc=%s", len(items),
                      time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(latest_pub)) if latest_pub else "none")
+        except Exception as e:
+            mark_fail(key, e)
+            stat_src(key, err=e)
+            log.warning("Lỗi nguồn %s: %s", home, e)
+            items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items
+    if bot_th_news.is_bot_th_api(home):
+        # API JSON AEM công khai của Ngân hàng Trung ương Thái Lan (bot.or.th/robots.txt cho phép)
+        try:
+            default_bot_name = (
+                "Ngân hàng Trung ương Thái Lan (API TH)"
+                if "/content/bot/th/" in home
+                else "Ngân hàng Trung ương Thái Lan (API EN)"
+            )
+            items = bot_th_news.fetch_items(robots_get, url=home, source_name=name or default_bot_name)
+            bot_now = time.time()
+            for it in items:
+                stamp_feed_time(it, key, it.get("published_raw"), None, bot_now)
+            mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
+            stat_src(key, items=items)
         except Exception as e:
             mark_fail(key, e)
             stat_src(key, err=e)
