@@ -2047,6 +2047,8 @@ def fetch_source(home, name="", allow_fallback=True):
                 source_name=name or default_wb_name,
                 http_post=robots_post,
             )
+            if not items:
+                raise ValueError("WB API trả 0 bài (nghi đổi schema hoặc rỗng)")
             latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
@@ -2057,7 +2059,16 @@ def fetch_source(home, name="", allow_fallback=True):
             mark_fail(key, e)
             stat_src(key, err=e)
             log.warning("Lỗi nguồn %s: %s", home, e)
-            items = cache.get("items", [])
+            items = list(cache.get("items", []))
+            if allow_fallback:
+                seen = {str(it.get("link") or it.get("id") or "") for it in items}
+                fb_items = _fetch_fallback_items(key, reason=str(e), seen_links=seen)
+                if fb_items:
+                    items = items + [it for it in fb_items if str(it.get("link") or it.get("id") or "") not in seen]
+                    with state_lock:
+                        d = SESSION_STATS["src"].get(key)
+                        if d is not None:
+                            d["n"] = max(d["n"], len(items))
         _feed_cache[key] = {"items": items, "at": time.time()}
         return items
     if bot_th_news.is_bot_th_api(home):
