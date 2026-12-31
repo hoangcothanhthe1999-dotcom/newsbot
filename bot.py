@@ -791,11 +791,22 @@ _RETIRED_STATE_MARKERS = (
     "worldbank.org%2fen%2fnews%2fpress-release",
     "cdc.gov.kh/feed",
 )
+_RETIRED_EXACT_KEYS = frozenset({
+    "px:kiripost",
+    "px:nation thailand",
+    "px:mod thailand",
+    "px:immigration",
+    "px:misti",
+    "px:mod",
+    "px:senate",
+})
 
 
 def _is_retired_state_key(key, value=None):
     """Nhận diện khóa health/resolved/pg thuộc nguồn đã ngừng dùng hoặc thay thế để dọn sạch khỏi state.json."""
     low = str(key or "").lower()
+    if low in _RETIRED_EXACT_KEYS:
+        return True
     if any(m in low for m in _RETIRED_STATE_MARKERS):
         return True
     if isinstance(value, dict):
@@ -2500,10 +2511,15 @@ def _proxy_fetch(url):
 
 
 PX_NEED = {"ADB": _KH_WORDS, "ASEAN": _KH_WORDS + ["thailand-cambodia", "cambodia-thailand", "observer team", "border"]}
-# Endpoint con của Apps Script đã thôi dùng: luôn trả "0 items" (98/98 lần ngày 18/12) và đã có đường khác thay thế
-# (Kiripost: kênh Telegram kiripostmedia/kiripostkhmer + Google News; Nation: nguồn trực tiếp nationthailand.com/category/news).
+# Endpoint con của Apps Script đã thôi dùng: luôn trả "0 items" (98/98 lần ngày 18/12) hoặc lỗi r.jina.ai HTTP 401 liên tục
+# (31/12/2026: Immigration, MISTI, MOD, Senate) và đã có đường chính thức thay thế:
+# Kiripost (TG kiripostmedia/kiripostkhmer + News search), Nation (nationthailand.com/category/news), MOD Thailand (site:mod.go.th),
+# Immigration (@GDIOfficial), MISTI (@infomisti), MOD (@modgovkhm), Senate (@spmhunsen).
 # Bỏ qua bản ghi của các endpoint này để không đếm thành nguồn lỗi; gỡ khỏi Apps Script khi tiện.
-PX_RETIRED = {"kiripost", "nation thailand", "mod thailand"}   # MOD Thailand: 0 bài nhiều ngày; thay bằng Google News site:mod.go.th
+PX_RETIRED = {
+    "kiripost", "nation thailand", "mod thailand",
+    "immigration", "misti", "mod", "senate",
+}
 
 
 def fetch_proxy(url):
@@ -2568,7 +2584,7 @@ def fetch_proxy(url):
             payload_errors.append("payload có bản ghi thiếu hoặc source không phải chuỗi")
             continue
         source = source_value.strip()
-        if source.casefold() in PX_RETIRED:
+        if source.casefold() in PX_RETIRED and source.casefold() not in source_lookup:
             continue
         # Normalize source labels case-insensitively to avoid duplicate child health keys.
         source = source_lookup.setdefault(source.casefold(), source)
