@@ -437,6 +437,13 @@ GLOSSARY = {
     # 30/12: tránh dịch nhầm Bộ Nội vụ (ក្រសួងមហាផ្ទៃ) thành Bộ Quốc phòng khi chạy mô hình dự phòng.
     "ក្រសួងមហាផ្ទៃ": "Bộ Nội vụ Campuchia (KHÔNG phải Bộ Quốc phòng)",
     "ក្រសួងការពារជាតិ": "Bộ Quốc phòng Campuchia",
+    # 31/12: tránh dịch ảo giác tên bộ trưởng/hội nghị Pháp ngữ, chức danh Quốc vụ khanh và người phát ngôn.
+    "ហ្សង់ ហ្វ្រង់ស័រតាន់": "Jean-François Tan (Bộ trưởng phụ trách Văn phòng Thủ tướng Campuchia – KHÔNG phải Heng Samrin)",
+    "តាន់ ហ្សង់ហ្វ្រង់ស័រ": "Jean-François Tan (Bộ trưởng phụ trách Văn phòng Thủ tướng Campuchia – KHÔNG phải Heng Samrin)",
+    "ហ្វ្រង់កូហ្វូនី": "Pháp ngữ (Francophonie)",
+    "រដ្ឋលេខាធិការ": "Quốc vụ khanh (KHÔNG phải Quốc khánh)",
+    "អនុរដ្ឋលេខាធិការ": "Phó Quốc vụ khanh",
+    "ប៉ែន បូណា": "Pen Bona (người phát ngôn Chính phủ Campuchia)",
 }
 
 
