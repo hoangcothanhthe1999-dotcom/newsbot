@@ -146,6 +146,23 @@ _EN_HEADLINE_WORDS = {
 }
 
 
+def has_foreign_script_leak(value: object) -> bool:
+    """True nếu chuỗi tiếng Việt (ngoài phần trong ngoặc đơn) bị rò chữ Khmer, Thái, Hán/CJK, Kana, Hangul, Cyrillic, Ả Rập hoặc Bengal."""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    outside = re.sub(r"\([^()]*\)|（[^（）]*）", "", text)
+    for ch in outside:
+        cp = ord(ch)
+        if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
+                or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
+                or 0xAC00 <= cp <= 0xD7AF or 0x1100 <= cp <= 0x11FF
+                or 0x3130 <= cp <= 0x318F or 0x0980 <= cp <= 0x09FF
+                or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
+            return True
+    return False
+
+
 def _vietnamese_title_level(value: object) -> int:
     """0 = không phải tiếng Việt; 1 = có dấu tiếng Việt nhưng thiếu từ vựng xác nhận (chỉ nhận khi khác bản gốc);
     2 = tiếng Việt."""
@@ -155,12 +172,8 @@ def _vietnamese_title_level(value: object) -> int:
     outside = re.sub(r"\([^()]*\)|（[^（）]*）", "", text)   # tên gốc trong ngoặc không làm hỏng bản dịch
     if not outside.strip():
         return 0
-    for ch in outside:
-        cp = ord(ch)
-        if (0x1780 <= cp <= 0x17FF or 0x0E00 <= cp <= 0x0E7F
-                or 0x4E00 <= cp <= 0x9FFF or 0x3040 <= cp <= 0x30FF
-                or 0x0400 <= cp <= 0x052F or 0x0600 <= cp <= 0x06FF):
-            return 0
+    if has_foreign_script_leak(text):
+        return 0
     low = text.lower()
     words = set(re.findall(r"[a-zà-ỹđ]+", low))
     function_hits = words & _VI_FUNCTION_WORDS

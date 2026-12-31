@@ -5534,10 +5534,18 @@ def summarize(items):
                         hot = int(float(d.get("hot", 0) or 0))
                     except (TypeError, ValueError, OverflowError):
                         hot = 0
+                    raw_summary = str(d.get("summary") or "").strip()
+                    if raw_summary and ai_pipeline.has_foreign_script_leak(raw_summary):
+                        log.warning("Bỏ summary rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
+                        raw_summary = ""
+                    raw_title_vi = str(d.get("title_vi", "") or "").strip()
+                    if raw_title_vi and ai_pipeline.has_foreign_script_leak(raw_title_vi):
+                        log.warning("Bỏ title_vi rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
+                        raw_title_vi = ""
                     entry = {
-                        "summary": str(d.get("summary") or "").strip(),
+                        "summary": raw_summary,
                         "hot": hot,
-                        "title_vi": str(d.get("title_vi", "") or "").strip(),
+                        "title_vi": raw_title_vi,
                     }
                     comment = str(d.get("comment", "") or "").strip()
                     if comment:
