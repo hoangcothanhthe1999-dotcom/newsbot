@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Canary kiểm tra sống cho 4 đầu mối chính thức của World Bank và ADB.
 
 Chạy trong kiểm chứng hằng ngày (08:30 VN / 21:00 VN) để phát hiện sớm:
