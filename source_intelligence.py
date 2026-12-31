@@ -208,7 +208,6 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
     ],
     "src:https://www.thailand.go.th/": [
         {"source_id": "rss:https://thailand.go.th/issue-rss", "method": "rss", "trust": "official", "note": "Thai Government Issue Focus RSS"},
-        {"source_id": "rss:https://thailand.go.th/useful-rss", "method": "rss", "trust": "official", "note": "Thai Government Useful Info RSS"},
         {"source_id": "gnews:site:thailand.go.th", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://www.amlo.go.th/index.php/th/news": [
