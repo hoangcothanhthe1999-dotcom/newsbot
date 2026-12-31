@@ -1,6 +1,7 @@
 """Silence & Anomaly Monitor for strategic NewsBot sources."""
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
@@ -18,12 +19,34 @@ _STRATEGIC_MARKERS = (
     "pca-cpa",
     "itlos",
     "un.org/depts/los",
+    "worldbank.org",
+    "adb.org",
+    "adb_news",
+    "adb_publications",
+    "px:adb",
+)
+
+# Ngưỡng cảnh báo "chết ngầm HTTP 200" (đóng băng ngày bài mới nhất last_published_item).
+_CONTENT_FREEZE_THRESHOLDS_DAYS: tuple[tuple[str, float], ...] = (
+    ("feeds.feedburner.com/adb_news", 30.0),
+    ("feeds.feedburner.com/adb_publications", 30.0),
+    ("webapi.worldbank.org/aemsite/everything/search", 45.0),
+    ("worldbank.org/en/country/cambodia", 45.0),
+    ("search.worldbank.org/api/v3/wds", 90.0),
 )
 
 
 def _is_strategic_source(source_key: str) -> bool:
     low = (source_key or "").lower()
     return any(marker in low for marker in _STRATEGIC_MARKERS)
+
+
+def _content_freeze_days(source_key: str) -> float | None:
+    low = (source_key or "").lower()
+    for marker, days in _CONTENT_FREEZE_THRESHOLDS_DAYS:
+        if marker in low:
+            return days
+    return None
 
 
 def detect_silent_sources(
@@ -49,6 +72,8 @@ def detect_silent_sources(
             last_ok = float(rec.get("last_ok") or 0)
         except (TypeError, ValueError, OverflowError):
             last_ok = 0.0
+        if not math.isfinite(last_ok):
+            last_ok = 0.0
         last_status = str(rec.get("last_status") or "")
         # bot.py health records count consecutive failures under "fail" (reset by mark_ok).
         try:
@@ -62,6 +87,24 @@ def detect_silent_sources(
         else:
             silence_sec = ts_now - last_ok
             if silence_sec < threshold_sec:
+                freeze_days = _content_freeze_days(key)
+                if freeze_days is not None:
+                    try:
+                        lpi = float(rec.get("last_published_item") or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        lpi = 0.0
+                    if math.isfinite(lpi) and lpi > 0:
+                        frozen_sec = ts_now - lpi
+                        frozen_days = frozen_sec / 86400.0
+                        if frozen_days >= freeze_days:
+                            alerts.append({
+                                "source_key": key,
+                                "silent_hours": round(frozen_sec / 3600.0, 1),
+                                "last_status": "content_frozen",
+                                "err_streak": errs,
+                                "error": f"HTTP OK nhưng đóng băng nội dung {int(frozen_days)} ngày (ngưỡng {int(freeze_days)}d)",
+                                "frozen_days": round(frozen_days, 1),
+                            })
                 continue
             silent_hours = round(silence_sec / 3600.0, 1)
 

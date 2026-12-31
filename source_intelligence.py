@@ -146,12 +146,30 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
     "src:https://www.adb.org/where-we-work/cambodia": [
         {"source_id": "src:https://feeds.feedburner.com/adb_news", "method": "rss", "trust": "official", "note": "ADB official news RSS"},
         {"source_id": "src:https://feeds.feedburner.com/adb_publications", "method": "rss", "trust": "official", "note": "ADB official publications RSS"},
-        {"source_id": "gnews:site:adb.org", "method": "search_fallback", "trust": "official", "note": "Google News ADB Cambodia"},
+        {"source_id": "gnews:Cambodia site:adb.org", "method": "search_fallback", "trust": "official", "note": "Search fallback ADB Cambodia"},
+    ],
+    "src:https://feeds.feedburner.com/adb_news": [
+        {"source_id": "src:https://feeds.feedburner.com/adb_publications", "method": "rss", "trust": "official", "note": "Cross-failover to ADB official publications RSS"},
+        {"source_id": "gnews:Cambodia site:adb.org", "method": "search_fallback", "trust": "official", "note": "Search fallback ADB Cambodia"},
+    ],
+    "src:https://feeds.feedburner.com/adb_publications": [
+        {"source_id": "src:https://feeds.feedburner.com/adb_news", "method": "rss", "trust": "official", "note": "Cross-failover to ADB official news RSS"},
+        {"source_id": "gnews:Cambodia site:adb.org", "method": "search_fallback", "trust": "official", "note": "Search fallback ADB Cambodia"},
     ],
     "src:https://www.worldbank.org/en/country/cambodia": [
         {"source_id": "api:worldbank_cambodia", "method": "json_api", "trust": "official", "note": "World Bank AEM everything/search JSON API"},
         {"source_id": "api:worldbank_cambodia_reports", "method": "json_api", "trust": "official", "note": "World Bank WDS v3 Publications & Research API"},
-        {"source_id": "gnews:site:worldbank.org", "method": "search_fallback", "trust": "official", "note": "Google News World Bank Cambodia"},
+        {"source_id": "gnews:Cambodia site:worldbank.org", "method": "search_fallback", "trust": "official", "note": "Search fallback World Bank Cambodia"},
+    ],
+    "src:https://webapi.worldbank.org/aemsite/everything/search": [
+        {"source_id": "api:worldbank_cambodia_reports", "method": "json_api", "trust": "official", "note": "Cross-failover to World Bank WDS v3 API"},
+        {"source_id": "src:https://www.worldbank.org/en/country/cambodia", "method": "html_page", "trust": "official", "note": "World Bank Cambodia country page"},
+        {"source_id": "gnews:Cambodia site:worldbank.org", "method": "search_fallback", "trust": "official", "note": "Search fallback World Bank Cambodia"},
+    ],
+    "src:https://search.worldbank.org/api/v3/wds?format=json&count_exact=Cambodia&majdocty=Publications+%26+Research&rows=10&srt=docdt&order=desc": [
+        {"source_id": "api:worldbank_cambodia", "method": "json_api", "trust": "official", "note": "Cross-failover to World Bank AEM news API"},
+        {"source_id": "src:https://www.worldbank.org/en/country/cambodia", "method": "html_page", "trust": "official", "note": "World Bank Cambodia country page"},
+        {"source_id": "gnews:Cambodia site:worldbank.org", "method": "search_fallback", "trust": "official", "note": "Search fallback World Bank Cambodia"},
     ],
     "src:https://www.imf.org/en/Countries/KHM": [
         {"source_id": "gnews:site:imf.org", "method": "search_fallback", "trust": "official", "note": "Google News IMF Cambodia"},
