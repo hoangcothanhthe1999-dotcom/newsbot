@@ -109,22 +109,27 @@ FALLBACK_CHAINS: dict[str, list[dict[str, str]]] = {
         {"source_id": "tgch:TheAKP", "method": "telegram_web", "trust": "official", "note": "State news agency AKP cross-check"},
     ],
     "src:https://www.customs.gov.kh/": [
+        {"source_id": "tgch:gdcecambodia", "method": "telegram_web", "trust": "official", "note": "Official GDCE Telegram channel"},
         {"source_id": "src:https://stats.customs.gov.kh/en", "method": "gdce_api", "trust": "official", "note": "GDCE trade statistics API"},
         {"source_id": "gnews:site:customs.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://stats.customs.gov.kh/en": [
+        {"source_id": "tgch:gdcecambodia", "method": "telegram_web", "trust": "official", "note": "Official GDCE Telegram channel"},
         {"source_id": "src:https://www.customs.gov.kh/", "method": "html_page", "trust": "official", "note": "GDCE main portal"},
         {"source_id": "gnews:site:customs.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://www.cdc.gov.kh/": [
+        {"source_id": "tgch:cdc_cambodia", "method": "telegram_web", "trust": "official", "note": "Verified official CDC Telegram channel"},
         {"source_id": "src:https://cdc.gov.kh/recent-news/", "method": "html_page", "trust": "official", "note": "CDC recent-news listing"},
         {"source_id": "gnews:site:cdc.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://cdc.gov.kh/recent-news/": [
+        {"source_id": "tgch:cdc_cambodia", "method": "telegram_web", "trust": "official", "note": "Verified official CDC Telegram channel"},
         {"source_id": "src:https://www.cdc.gov.kh/", "method": "html_page", "trust": "official", "note": "CDC homepage"},
         {"source_id": "gnews:site:cdc.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://www.moc.gov.kh/": [
+        {"source_id": "tgch:mocnewsfeed", "method": "telegram_web", "trust": "official", "note": "Verified official MOC Telegram channel"},
         {"source_id": "gnews:site:moc.gov.kh", "method": "search_fallback", "trust": "official", "note": "Google News domain query"},
     ],
     "src:https://nis.gov.kh/": [

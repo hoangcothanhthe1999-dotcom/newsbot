@@ -11,15 +11,15 @@ import filter_rules
 
 CORE_ECONOMIC_AGENCIES: dict[str, dict[str, Any]] = {
     "MEF": {"domains": ("mef.gov.kh", "data.mef.gov.kh"), "channels": ("mefcambodia",), "cadence_days": 14},
-    "GDCE": {"domains": ("stats.customs.gov.kh", "customs.gov.kh"), "channels": (), "cadence_days": 45},
+    "GDCE": {"domains": ("stats.customs.gov.kh", "customs.gov.kh"), "channels": ("gdcecambodia",), "cadence_days": 45},
     "NBC": {"domains": ("nbc.gov.kh",), "channels": (), "cadence_days": 14},
-    "CDC": {"domains": ("cdc.gov.kh",), "channels": (), "cadence_days": 14},
+    "CDC": {"domains": ("cdc.gov.kh",), "channels": ("cdc_cambodia",), "cadence_days": 14},
     "ADB": {"domains": ("adb.org",), "channels": (), "cadence_days": 30},
     "WB": {"domains": ("worldbank.org", "search.worldbank.org", "webapi.worldbank.org", "documents.worldbank.org"), "channels": (), "cadence_days": 30},
     "IMF": {"domains": ("imf.org",), "channels": (), "cadence_days": 60},
     "UN_COMTRADE": {"domains": ("comtradeapi.un.org", "comtradeplus.un.org"), "channels": (), "cadence_days": 90},
     "AIIB": {"domains": ("aiib.org",), "channels": (), "cadence_days": 60},
-    "MOC": {"domains": ("moc.gov.kh",), "channels": (), "cadence_days": 21},
+    "MOC": {"domains": ("moc.gov.kh",), "channels": ("mocnewsfeed",), "cadence_days": 21},
     "NIS": {"domains": ("nis.gov.kh",), "channels": (), "cadence_days": 45},
 }
 
