@@ -289,17 +289,29 @@ def parse_second_look(data, sizes) -> dict[int, int]:
 
 
 _ROUNDING = 0.05
+_PRIOR_CASE_STEP_RE = re.compile(
+    r"chuyển\s+(?:giao\s+)?hồ\s+sơ|gửi\s+hồ\s+sơ|bàn\s+giao\s+hồ\s+sơ|chuyển\s+vụ\s+án",
+    re.IGNORECASE,
+)
+_LATER_COURT_STEP_RE = re.compile(
+    r"tạm\s+giam|buộc\s+tội|truy\s+tố|xét\s+xử|kết\s+án|tuyên\s+án|cáo\s+trạng|bản\s+án",
+    re.IGNORECASE,
+)
 
 
 def update_beats_second_look(row, ref, ref_text) -> bool:
     """True: câu chính đã chấm TIN là "update" so với ĐÚNG tin C này, nên lần soát thứ hai không được lật thành trùng.
     29/12: "Lọc dầu là ưu tiên chiến lược" (quyết định) bị lật thành trùng với tin chỉ báo cuộc tiếp xã giao.
     28/12: "gần 8 tỷ USD" so với "gần 7,9 tỷ USD" lật là đúng, nên số liệu phải lệch quá 5% với mọi số trong tin C mới được giữ.
+    31/12: không giữ khi fact rỗng hoặc chỉ là bước tố tụng trước (chuyển hồ sơ) trong khi tin C đã báo bước sau (tạm giam/buộc tội).
     Lần soát hai chỉ sang tin C khác thì để nguyên: bản đó có thể đã đưa đúng điều mới này."""
     if not row or row["ev"] != "update" or row["ref"] != ref:
         return False
+    fact_norm = norm(row.get("fact") or "").strip()
     if "quyết" in norm(row["kind"]):
-        return True
+        if not fact_norm:
+            return False
+        return not (_PRIOR_CASE_STEP_RE.search(fact_norm) and _LATER_COURT_STEP_RE.search(norm(ref_text)))
     old = _numbers(ref_text)
     return any(all(abs(n - o) > _ROUNDING * max(abs(n), abs(o)) for o in old) for n in _numbers(row["fact"]))
 
