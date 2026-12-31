@@ -10231,9 +10231,9 @@ def _final_gate_verdicts(cid, entries, now):
             row = rows.get(k)
             verdict, why = out[item_id]
             old = olds[row["ref"]] if row is not None and row["ref"] is not None else None
-            if why == "duplicate_event" and (twins.get(item_id) or old) is not None:
+            if why in ("duplicate_event", "update_without_new_fact") and (twins.get(item_id) or old) is not None:
                 same_of[item_id] = twins.get(item_id) or old
-            if (verdict, why) == (final_gate.DROP, "duplicate_event") and item_id not in twins and old is not None and not old.get("to"):
+            if verdict == final_gate.DROP and why in ("duplicate_event", "update_without_new_fact") and item_id not in twins and old is not None and not old.get("to"):
                 old_verdict = (out.get(str(old.get("id") or "")) or (None, None))[0]
                 if old_verdict == final_gate.HOLD:
                     verdict, why = out[item_id] = (final_gate.HOLD, "twin_on_hold")
