@@ -151,7 +151,7 @@ def _prompt_parts() -> tuple[str, str]:
         "chức, viên chức; nghị định hay tin về lịch nghỉ lễ hằng năm; tiến độ hệ thống, phần mềm quản lý nội bộ của một bộ (như FMIS); nhóm "
         "công tác tích hợp biểu mẫu hay dữ liệu hành chính giữa các cơ quan; số hóa thủ tục sửa lỗi định danh cá nhân thường ngày; báo cáo "
         "dự án hay chế độ khuyến khích thành tích công chức của Bộ Công vụ; cải chính tin đồn phí hay vé máy bay lẻ của người lao động; phát "
-        "biểu khai mạc hay họp bầu cử/NEC mà không có số liệu hay mốc mới; quan chức cấp tỉnh đi kiểm tra công trình, kể cả "
+        "biểu khai mạc hay họp hành chính của NEC mà không có số liệu hay mốc mới (hoạt động của CPP, lãnh đạo hay bộ trưởng chuẩn bị bầu cử xã 2027 vẫn yes); quan chức cấp tỉnh đi kiểm tra công trình, kể cả "
         "kênh Funan Techo; kim ngạch xuất khẩu của một loại trái cây (như chuối); gạo, hàng công nghiệp và tổng kim ngạch vẫn yes.\n"
         "- unsure: thật sự không đủ căn cứ.\n"
         "B. ev: so viec của TIN với từng tin C ghi ngay dưới TIN đó.\n"
