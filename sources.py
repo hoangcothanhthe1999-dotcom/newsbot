@@ -450,6 +450,8 @@ GLOSSARY = {
     "រដ្ឋលេខាធិការ": "Quốc vụ khanh (KHÔNG phải Quốc khánh)",
     "អនុរដ្ឋលេខាធិការ": "Phó Quốc vụ khanh",
     "ប៉ែន បូណា": "Pen Bona (người phát ngôn Chính phủ Campuchia)",
+    # 01/01: tránh dịch nhầm tên tiếng Trung Phó Thủ tướng kiêm Bộ trưởng Nội vụ Sar Sokha thành Sar Kheng.
+    "苏速卡": "Sar Sokha (Phó Thủ tướng kiêm Bộ trưởng Bộ Nội vụ Campuchia – KHÔNG phải Sar Kheng)",
 }
 
 
