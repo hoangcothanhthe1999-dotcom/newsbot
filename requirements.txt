@@ -3,6 +3,6 @@ feedparser>=6.0,<7
 trafilatura>=1.8,<3
 googlenewsdecoder>=0.1.7,<0.3
 telethon>=1.36,<2
-pypdf>=4.0,<8
+pypdf>=7.4.2,<8
 urllib3>=2,<3
 idna>=3,<4
