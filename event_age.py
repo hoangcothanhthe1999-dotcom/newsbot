@@ -340,7 +340,8 @@ _DESC_DONE_RE = re.compile(
     rf"\bon\s+(?P<a>{_EN_WD})\s+(?:reviewed|met|held|hosted|chaired|signed|approved|adopted|launched|inaugurated|opened|received"
     rf"|visited|announced|issued|released|discussed|agreed|reaffirmed|presided)\b"
     # "..., according to a Ministry of Commerce statement on Saturday."
-    rf"|\baccording\s+to\b[^.;]{{0,80}}\b(?:statement|announcement|press\s+release|release|report)\s+on\s+(?P<b>{_EN_WD})\b"
+    # "..., according to a press release issued by the Ministry of Economy and Finance on Wednesday."
+    rf"|\baccording\s+to\b[^.;]{{0,80}}\b(?:statement|announcement|press\s+release|release|report)\s+(?:(?:issued|released)\s+by\b[^.;]{{0,80}}\s+)?on\s+(?P<b>{_EN_WD})\b"
     # "... following talks on Friday."
     rf"|\bfollowing\s+(?:talks|a\s+meeting|meetings)\s+on\s+(?P<c>{_EN_WD})\b", re.IGNORECASE)
 
