@@ -10030,7 +10030,7 @@ _GATE_NO_RESCUE_WHY_RE = re.compile(
     re.IGNORECASE,
 )
 _GATE_NO_RESCUE_OFFICIAL_WHY_RE = re.compile(
-    r"thường\s+ngày|ca\s+ngợi|không\s+có\s+(?:việc|diễn\s+biến|thông\s+tin)\s+mới",
+    r"thường\s+ngày|ca\s+ngợi|không\s+có\s+(?:việc|diễn\s+biến|thông\s+tin)\s+mới|trực\s+ban(?:\s+định\s+kỳ|\s+theo\s+ca)?",
     re.IGNORECASE,
 )
 _GATE_NO_RESCUE_HARD_RE = re.compile(
