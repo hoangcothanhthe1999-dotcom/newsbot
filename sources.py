@@ -331,8 +331,8 @@ OFFICIAL_SITES = [   # tầng 1 – bot tự dò RSS, không có thì theo dõi 
     # 31/12/2026: trang HTML tin tức của BOT dựng bằng React/AEM; dùng API JSON AEM công khai (year=0, robots.txt cho phép).
     {"name": "Ngân hàng Trung ương Thái Lan (API EN)", "url": "https://www.bot.or.th/content/bot/en/news-and-media/news/jcr:content/root/container/newslisting_copy.newsListingResults.10.p0.descending.0.sk0.true.json", "no_rss_redirect": True},
     {"name": "Ngân hàng Trung ương Thái Lan (API TH)", "url": "https://www.bot.or.th/content/bot/th/news-and-media/news/jcr:content/root/container/newslisting.newsListingResults.10.p0.descending.0.sk0.true.json", "no_rss_redirect": True},
-    # Danh mục tin tiếng Thái (kiểm tra robots + parser 16/12/2026). Trang /en/ cũ quảng cáo RSS Joomla rỗng.
-    {"name": "Văn phòng Chống rửa tiền Thái Lan (AMLO)", "url": "https://www.amlo.go.th/index.php/th/news", "no_rss_redirect": True},
+    # (01/01/2027: gỡ trang HTML trực tiếp amlo.go.th/index.php/th/news vì chặn JS / 0 bài và r.jina.ai 401;
+    # đã có 4 truy vấn Bing News AMLO ở gnews_en/gnews_th từ PR #597.)
     {"name": "Cảnh sát Hoàng gia Thái Lan", "url": "https://royalthaipolice.go.th/th/main"},
     {"name": "Ủy ban Kiểm soát Ma túy Thái Lan (ONCB)", "url": "https://www.oncb.go.th/information-news"},
     {"name": "Cơ quan Chống tham nhũng (ACU)", "url": "https://acu.gov.kh/"},

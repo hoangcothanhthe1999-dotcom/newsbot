@@ -29,9 +29,9 @@ def bot(monkeypatch, tmp_path):
     return mod
 
 
-def test_amlo_polls_thai_news_listing(bot):
+def test_amlo_direct_html_retired_in_favor_of_search(bot):
     entries = [s for s in bot.OFFICIAL_SITES if "amlo.go.th" in s["url"]]
-    assert [(s["url"], s.get("no_rss_redirect")) for s in entries] == [(URL, True)]
+    assert entries == []
 
 
 def test_amlo_is_not_redirected_to_empty_joomla_feed(bot, monkeypatch):
@@ -42,6 +42,7 @@ def test_amlo_is_not_redirected_to_empty_joomla_feed(bot, monkeypatch):
         body = empty if "format=feed" in url else page.encode()
         return SimpleNamespace(status_code=200, content=body, text=body.decode(), url=url)
 
+    monkeypatch.setattr(bot, "_NO_RSS_REDIRECT_URLS", {URL})
     monkeypatch.setattr(bot, "robots_allows", lambda url: True)
     monkeypatch.setattr(bot, "robots_get", fake_get)
     res = bot.resolve_source(URL, force=True)

@@ -790,6 +790,7 @@ _RETIRED_STATE_MARKERS = (
     "worldbank.org/en/news/press-release",
     "worldbank.org%2fen%2fnews%2fpress-release",
     "cdc.gov.kh/feed",
+    "amlo.go.th/index.php/",
 )
 _RETIRED_EXACT_KEYS = frozenset({
     "px:kiripost",
