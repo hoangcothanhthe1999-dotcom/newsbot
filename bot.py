@@ -4346,7 +4346,11 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
         return ""
     url = item["real_link"]
     dom = domain_of(url)
-    if "news.google.com" in url or domain_in(dom, ("youtube.com", "youtu.be")) or time.time() < _article_block.get(dom, 0):
+    if (
+        "news.google.com" in url
+        or domain_in(dom, ("youtube.com", "youtu.be", "t.me", "telegram.me"))
+        or time.time() < _article_block.get(dom, 0)
+    ):
         return ""
     try:
         if not robots_allows(url):
