@@ -856,6 +856,25 @@ def prune_state():
                     continue
                 if not 0 < last_seen <= now + 600 or now - last_seen > 30 * 86400:
                     continue
+                home_url = str(record.get("home_url") or "")
+                if record.get("status") == "active" and home_url:
+                    src_key = _sk("src:" + home_url)
+                    hrec = STATE.get("health", {}).get(src_key)
+                    if (
+                        isinstance(hrec, dict)
+                        and int(hrec.get("ok") or 0) >= 20
+                        and hrec.get("last_items") == 0
+                        and not hrec.get("last_published_item")
+                    ):
+                        record.update(
+                            status="rejected",
+                            error="nguồn trống liên tục (0 bài)",
+                            next_probe=now + 30 * 86400,
+                        )
+                        STATE.get("health", {}).pop(src_key, None)
+                        res_entry = (STATE.get("resolved") or {}).pop(_sk(home_url), None)
+                        if isinstance(res_entry, dict) and res_entry.get("url"):
+                            STATE.get("health", {}).pop(_sk(str(res_entry["url"])), None)
                 seen_ids = record.get("seen_ids")
                 record["seen_ids"] = list(dict.fromkeys(seen_ids))[-12:] if isinstance(seen_ids, list) else []
                 kept_publishers[domain] = record
@@ -3313,18 +3332,21 @@ def probe_discovery_publishers(fetched, now=None):
     items = fetch_source(home)
     health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
     resolved = STATE.get("resolved", {}).get(_sk(home), {})
-    if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
+    if items and health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
         with state_lock:
             record.update(status="active", home_url=home, source_name=resolved.get("name") or domain,
                           resolved_type=resolved.get("type"), activated_at=now, next_probe=0, error="")
         fetched["src:" + home] = items
         log.info("PUBLISHER_DISCOVERY|active|%s|%s|items=%d", domain, resolved.get("type"), len(items))
         return 1
-    error = _sk(str(health_record.get("err") or resolved.get("error") or "publisher fetch chưa xác minh được"))[:120]
+    empty_ok = not items and health_record.get("last_status") == "ok"
+    error = _sk(str(health_record.get("err") or resolved.get("error") or ("nguồn trống (0 bài)" if empty_ok else "publisher fetch chưa xác minh được")))[:120]
     blocked = "robots.txt" in error.lower()
     with state_lock:
         if not known:       # trang chỉ dò thử: không để lại mục "nguồn lỗi"
             STATE.get("health", {}).pop(_sk("src:" + home), None)
+            if isinstance(resolved, dict) and resolved.get("url"):
+                STATE.get("health", {}).pop(_sk(str(resolved["url"])), None)
         record.update(status="blocked" if blocked else "candidate", error=error,
                       next_probe=max(float(health_record.get("skip_until") or 0), now + (7 if blocked else 6) * 3600))
     log.info("PUBLISHER_DISCOVERY|%s|%s|retry_after=%d", "blocked" if blocked else "deferred", domain,
@@ -3381,13 +3403,14 @@ def follow_digest_sources(entries, now=None):
             entry.update(status="rejected", why=_digest_reject_reason("dns"))
             continue
         known = _sk("src:" + home) in STATE.get("health", {})
+        items = []
         try:
-            fetch_source(home)
+            items = fetch_source(home) or []
         except Exception as exc:
             log.warning("DIGEST_SOURCE|fetch lỗi|%s|%s", domain, type(exc).__name__)
         health_record = STATE.get("health", {}).get(_sk("src:" + home), {})
         resolved = STATE.get("resolved", {}).get(_sk(home), {})
-        if health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
+        if items and health_record.get("last_status") == "ok" and resolved.get("type") in ("rss", "page"):
             with state_lock:
                 record.update(status="active", home_url=home,
                               source_name=resolved.get("name") or entry.get("org") or domain,
@@ -3395,10 +3418,13 @@ def follow_digest_sources(entries, now=None):
             entry.update(status="added")
             log.info("DIGEST_SOURCE|active|%s|%s", domain, resolved.get("type"))
             continue
-        error = _sk(str(health_record.get("err") or resolved.get("error") or "không đọc được tin"))[:120]
+        empty_ok = not items and health_record.get("last_status") == "ok"
+        error = _sk(str(health_record.get("err") or resolved.get("error") or ("nguồn trống (0 bài)" if empty_ok else "không đọc được tin")))[:120]
         if not known:
             with state_lock:
                 STATE.get("health", {}).pop(_sk("src:" + home), None)
+                if isinstance(resolved, dict) and resolved.get("url"):
+                    STATE.get("health", {}).pop(_sk(str(resolved["url"])), None)
         blocked = "robots.txt" in error.lower()
         with state_lock:
             record.update(status="blocked" if blocked else "rejected", error=error, next_probe=now + 7 * 86400)

@@ -154,8 +154,8 @@ def test_discovery_probes_at_most_one_candidate_per_cycle(bot, monkeypatch):
 
     def fake_fetch(url):
         bot.STATE["resolved"][url] = {"type": "rss", "url": url, "name": "Test"}
-        bot.mark_ok("src:" + url, item_count=0)
-        return []
+        bot.mark_ok("src:" + url, item_count=1)
+        return [_item("publisher-five.example", "latest")]
 
     monkeypatch.setattr(bot, "fetch_source", fake_fetch)
 
