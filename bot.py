@@ -1321,6 +1321,31 @@ def resolve_source(url, force=False):
     except Exception as e:
         log.warning("Không dò được nguồn %s: %s", url, e)
         res["error"] = _sk(str(e))[:100]
+    err_text = str(res.get("error") or "")
+    transient_or_waf_block = is_block_page_title(res.get("name")) or (
+        bool(err_text) and not err_text.startswith("robots.txt không cho phép")
+    )
+    if (
+        r
+        and r.get("type") == "rss"
+        and not r.get("error")
+        and url not in _NO_RSS_REDIRECT_URLS
+        and res.get("type") != "rss"
+        and transient_or_waf_block
+    ):
+        # 02/01/2027: không ghi đè mất endpoint RSS đã xác minh khi dò lại gặp trang chặn WAF ("One moment, please...")
+        # hoặc lỗi tạm thời (HTTP 405/415/5xx, robots.txt không xác minh được do WAF 403).
+        preserved = dict(r)
+        preserved["at"] = time.time()
+        with state_lock:
+            STATE["resolved"][_sk(url)] = preserved
+        log.info(
+            "Giữ nguyên nguồn RSS %s -> %s do dò lại gặp chặn/lỗi tạm (%s)",
+            url,
+            preserved.get("url"),
+            err_text or res.get("name"),
+        )
+        return preserved
     with state_lock:
         STATE["resolved"][_sk(url)] = res
     log.info("Nguồn %s -> %s %s", url, res["type"], res["url"])
