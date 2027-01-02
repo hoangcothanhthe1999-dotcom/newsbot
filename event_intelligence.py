@@ -344,10 +344,10 @@ def extract_multilingual_event_signature(item: dict[str, Any]) -> dict[str, Any]
             if concept in ("cambodia", "thailand", "china", "vietnam", "asean"):
                 actors.append(concept)
 
-    if concepts:
+    subj = [c for c in concepts if c not in actors]
+    if subj:
         actor_part = "+".join(sorted(set(actors))[:3]) or "general"
-        subj = [c for c in concepts if c not in actors]
-        subj_part = "_".join(sorted(set(subj))[:3]) or "story"
+        subj_part = "_".join(sorted(set(subj))[:3])
         topic = "defense_border" if any(c in ("border", "ceasefire", "ream") for c in concepts) else "geopolitics"
         return {
             "thread_key": f"ml:{actor_part}:{subj_part}",
@@ -377,17 +377,16 @@ def classify_event_development(
     text = f"{title} {desc}".lower()
     priors = list(prior_items or [])
 
-    if _has_marker(text, _CORRECTION_MARKERS):
-        return {"classification": "correction", "confidence": "high", "reason": "correction_or_revision_marker"}
-
     if not priors:
+        if _has_marker(text, _CORRECTION_MARKERS):
+            return {"classification": "correction", "confidence": "high", "reason": "correction_or_revision_marker"}
         if _has_marker(text, _POLICY_CHANGE_MARKERS):
             return {"classification": "policy_change", "confidence": "high", "reason": "policy_change_marker"}
         if _has_marker(text, _MAJOR_DEV_MARKERS):
             return {"classification": "major_development", "confidence": "high", "reason": "major_development_marker"}
         return {"classification": "new_event", "confidence": "high", "reason": "first_in_thread"}
 
-    # Check exact/near-duplicate against priors unless there is a stage transition or material delta
+    # Check exact/near-duplicate against priors (including repeated correction syndications) unless material delta
     for prev in priors:
         prev_title = str(prev.get("title") or "")
         toks_a = _title_tokens(title)
@@ -396,6 +395,9 @@ def classify_event_development(
         has_delta = economic_audit.has_material_update_delta(item, prev_title) or economic_audit.has_substantive_stage_transition(item, prev_title)
         if jac >= 0.72 and not has_delta:
             return {"classification": "duplicate", "confidence": "high", "reason": f"near_duplicate_jaccard={jac:.2f}"}
+
+    if _has_marker(text, _CORRECTION_MARKERS):
+        return {"classification": "correction", "confidence": "high", "reason": "correction_or_revision_marker"}
 
     if _has_marker(text, _POLICY_CHANGE_MARKERS):
         return {"classification": "policy_change", "confidence": "high", "reason": "policy_shift_detected"}

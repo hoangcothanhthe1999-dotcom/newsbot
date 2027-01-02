@@ -97,8 +97,8 @@ def _expand_cross_lingual_query(query: str) -> str:
         if any(t in low for t in triggers):
             extra.extend(expansions)
     base_tokens = [t for t in str(query or "").replace('"', " ").split() if len(t) >= 2]
-    merged = list(dict.fromkeys([*base_tokens, *extra]))
-    return " ".join(merged[:20])
+    merged = list(dict.fromkeys([*base_tokens[:12], *extra]))
+    return " ".join(merged[:36])
 
 
 class OSINTAssistant:
@@ -153,9 +153,11 @@ class OSINTAssistant:
                     entity_profiles.append(prof)
 
         # Strategic axis & contradictions
-        axis_terms = [w for w in ("border", "biên giới", "thailand", "thái", "adb", "economic", "kinh tế", "cambodia", "campuchia") if w in q_low]
-        cross_events = strategic_intelligence.analyze_cross_event_axis(self.db, axis_terms, days=days, now=ts_now)
         q_terms = [t for t in _expand_cross_lingual_query(query).lower().split() if len(t) >= 3]
+        axis_terms = [w for w in ("border", "biên giới", "thailand", "thái", "adb", "economic", "kinh tế", "cambodia", "campuchia") if w in q_low]
+        if not axis_terms and q_terms:
+            axis_terms = q_terms[:8]
+        cross_events = strategic_intelligence.analyze_cross_event_axis(self.db, axis_terms, days=days, now=ts_now)
 
         def _on_topic(*parts: Any) -> bool:
             blob = " ".join(str(x or "") for x in parts).lower()
@@ -166,7 +168,7 @@ class OSINTAssistant:
             if _on_topic(c.get("predicate"), c.get("actor"), c["claim_a"].get("title"), c["claim_b"].get("title"))
         ]
 
-        # Economic observations
+        # Economic observations (filtered to query topic when query has meaningful terms)
         with self.db._lock:
             econ_rows = [
                 dict(r)
@@ -176,11 +178,12 @@ class OSINTAssistant:
                     FROM econ_observation eo
                     LEFT JOIN article a ON a.article_id = eo.article_id
                     WHERE eo.observed_at >= ?
-                    ORDER BY eo.observed_at DESC LIMIT 20
+                    ORDER BY eo.observed_at DESC LIMIT 60
                     """,
                     (cutoff,),
                 ).fetchall()
-            ]
+                if _on_topic(r["agency"], r["indicator"], r["article_title"], r["project_ref"], r["data_period"])
+            ][:20]
             warnings = [
                 dict(r)
                 for r in self.db.conn.execute(

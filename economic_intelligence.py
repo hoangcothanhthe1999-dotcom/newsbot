@@ -98,16 +98,21 @@ def parse_period_info(item: dict[str, Any]) -> dict[str, Any]:
         return {"period_type": explicit_type, "data_period": explicit_period, "is_preliminary": is_preliminary}
 
     # YTD cumulative multi-month reports (e.g. "11 months of 2026", "lũy kế 11 tháng 2026")
+    # Exclude non-YTD comparative spans like "highest in 6 months" / "for 6 months" / "past 6 months".
     m_ytd = re.search(
         r"(?:\b|រយៈពេល\s*)([1-9]|1[0-2])\s*(?:months?|month|tháng|ខែ)(?:\s+(?:of|năm|ឆ្នាំ))?\s*(20\d{2})?",
         low,
     )
     if m_ytd and ("ytd" in low or "lũy kế" in low or "months" in low or "រយៈពេល" in low):
-        month_num = int(m_ytd.group(1))
-        m_year = re.search(r"\b(20\d{2})\b", low)
-        year = m_ytd.group(2) or (m_year.group(1) if m_year else "")
-        period = f"{year}-YTD-M{month_num:02d}" if year else f"YTD-M{month_num:02d}"
-        return {"period_type": "ytd", "data_period": period, "is_preliminary": is_preliminary}
+        prefix = low[:m_ytd.start()]
+        is_explicit_ytd = any(k in low for k in ("ytd", "lũy kế", "រយៈពេល", "first "))
+        is_comparative_span = bool(re.search(r"\b(?:in|for|over|past|last|within|after|before|next)\s+(?:the\s+)?(?:past\s+|last\s+)?$", prefix))
+        if is_explicit_ytd or not is_comparative_span:
+            month_num = int(m_ytd.group(1))
+            m_year = re.search(r"\b(20\d{2})\b", low)
+            year = m_ytd.group(2) or (m_year.group(1) if m_year else "")
+            period = f"{year}-YTD-M{month_num:02d}" if year else f"YTD-M{month_num:02d}"
+            return {"period_type": "ytd", "data_period": period, "is_preliminary": is_preliminary}
 
     # Explicit single month (e.g. "tháng 11/2026", "November 2026", "#2026-11")
     m_vi_month = re.search(r"tháng\s*(1[0-2]|[1-9])\s*[/\-]\s*(20\d{2})", low)
@@ -175,8 +180,9 @@ def _extract_metrics(text: str) -> dict[str, float]:
     low = _norm(text).lower()
     metrics: dict[str, float] = {}
 
+    _num_re = r"(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:[.,]\d+)?)"
     # GDCE / Comtrade structured trade values
-    m_ex = re.search(r"(?:xuất khẩu|exports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_ex = re.search(rf"(?:xuất khẩu|exports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*{_num_re}\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_ex:
         val = _parse_decimal(m_ex.group(1))
         if val is not None:
@@ -187,7 +193,7 @@ def _extract_metrics(text: str) -> dict[str, float]:
         if val is not None:
             metrics["exports_yoy_pct"] = val
 
-    m_im = re.search(r"(?:nhập khẩu|imports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_im = re.search(rf"(?:nhập khẩu|imports?)\s*(?:đạt|reach(?:es|ed)?|rose to)?\s*{_num_re}\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_im:
         val = _parse_decimal(m_im.group(1))
         if val is not None:
@@ -198,16 +204,16 @@ def _extract_metrics(text: str) -> dict[str, float]:
         if val is not None:
             metrics["imports_yoy_pct"] = val
 
-    m_tot = re.search(r"(?:tổng kim ngạch|total trade)\s*(?:đạt|reach(?:es|ed)?)?\s*(\d+(?:[.,]\d+)?)\s*(?:tỷ|billion|bn)\s*usd", low)
+    m_tot = re.search(rf"(?:tổng kim ngạch|total trade)\s*(?:đạt|reach(?:es|ed)?)?\s*{_num_re}\s*(?:tỷ|billion|bn)\s*usd", low)
     if m_tot:
         val = _parse_decimal(m_tot.group(1))
         if val is not None:
             metrics["total_trade_bn"] = val
 
     # USD amount in millions (loans, grants, FDI approvals)
-    m_amt = re.search(r"(?:\$|usd\s*)(\d+(?:[.,]\d+)?)\s*(billion|bn|million|mn|tỷ|triệu)\b", low)
+    m_amt = re.search(rf"(?:\$|usd\s*){_num_re}\s*(billion|bn|million|mn|tỷ|triệu)\b", low)
     if not m_amt:
-        m_amt = re.search(r"(\d+(?:[.,]\d+)?)\s*(tỷ|triệu)\s*usd\b", low)
+        m_amt = re.search(rf"{_num_re}\s*(tỷ|triệu)\s*usd\b", low)
     if m_amt:
         num = _parse_decimal(m_amt.group(1))
         unit = m_amt.group(2).lower()
@@ -494,7 +500,9 @@ class EconomicIntelligencePlatform:
         if obs is None:
             return None
         proj_ref = extract_project_ref(item, obs)
-        obs_id = f"econ_{obs['agency']}_{obs['indicator']}_{obs['period_type']}_{obs['data_period'] or int(obs['observed_at'])}_{obs['item_id'][:8]}"
+        import hashlib as _hashlib
+        item_fp = _hashlib.sha1(f"{obs['item_id']}|{article_id or ''}".encode()).hexdigest()[:12]
+        obs_id = f"econ_{obs['agency']}_{obs['indicator']}_{obs['period_type']}_{obs['data_period'] or int(obs['observed_at'])}_{item_fp}"
 
         with self.db._lock:
             prev_row = self.db.conn.execute(

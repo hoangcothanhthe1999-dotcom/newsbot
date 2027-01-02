@@ -201,7 +201,12 @@ def _norm_text(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "").translate(_KHMER_DIGITS)).casefold().strip()
 
 
+_US_CDC_RE = re.compile(r"\b(?:u\.?s\.?\s+cdc|centers?\s+for\s+disease\s+control|cdc\s+(?:warns?|reports?|guidance|vaccine|outbreak|health))\b", re.IGNORECASE)
+
+
 def _has_marker(text: str, marker: str) -> bool:
+    if marker == "cdc" and _US_CDC_RE.search(text) and "council for the development of cambodia" not in text and "cdc.gov.kh" not in text:
+        return False
     if marker.isascii():
         return bool(re.search(r"(?<![a-z0-9])" + re.escape(marker) + r"(?![a-z0-9])", text))
     return marker in text
