@@ -231,7 +231,12 @@ def _scheme_credential_end(scan, start):
     if authority_host_end is not None and (
         authority_host_end == len(text)
         or text[authority_host_end] in "/?#"
-        or ("." in text[start:authority_host_end] and text[authority_host_end] in _HOST_TAIL)
+        or (
+            "." in text[start:authority_host_end]
+            and bool(re.search(r":\d{1,5}$", text[start:authority_host_end]))
+            and text[authority_host_end] in _HOST_TAIL
+            and scan.find_colon(authority_host_end, scan.token_end(start)) < 0
+        )
     ):
         return None
     end = scan.token_end(start)

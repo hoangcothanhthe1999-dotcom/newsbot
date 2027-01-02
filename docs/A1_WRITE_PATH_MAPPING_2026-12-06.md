@@ -14,11 +14,11 @@ Python AST scan of execute/executemany calls whose first argument is a literal S
 | File:line | Enclosing API | Table | Class | Batch boundary |
 |---|---|---|---|---|
 | event_store.py:749 | __init__ | schema_meta | LEDGER INTERNAL / METADATA | kernel primitive inside the caller's BEGIN IMMEDIATE |
-| event_store.py:908 | register_actor | actor | REGISTRY / IDENTITY | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store.py:1055 | append | relation_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store.py:1059 | append | {dynamic} | FACT (generic append) | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store.py:1064 | append | event_evidence_eligibility | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
-| event_store.py:1105 | append_article_with_identities | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:914 | register_actor | actor | REGISTRY / IDENTITY | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1061 | append | relation_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1065 | append | {dynamic} | FACT (generic append) | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1070 | append | event_evidence_eligibility | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
+| event_store.py:1111 | append_article_with_identities | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_a1.py:99 | record_article_identity | article_identity | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_a1.py:142 | record_candidate | event_candidate_decision | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |
 | event_store_a1.py:154 | link_claim_evidence | claim_evidence_link | FACT / EVIDENCE | coordinator ledger batch (one ledger_seq per logical operation) |

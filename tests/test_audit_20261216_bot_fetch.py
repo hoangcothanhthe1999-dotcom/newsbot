@@ -402,7 +402,7 @@ class _StreamResp:
 def test_watchlist_bytes_rejects_large_content_length(bot, monkeypatch):
     r = _StreamResp([b"x" * 10], headers={"Content-Length": str(10 * 1024 * 1024)})
     kw = {}
-    monkeypatch.setattr(bot, "safe_get", lambda url, **k: kw.update(k) or r)
+    monkeypatch.setattr(bot, "robots_get", lambda url, **k: kw.update(k) or r)
     assert bot._fetch_watchlist_bytes("https://x.example/a.pdf") == b""
     assert kw.get("stream") is True and r.read == 0 and r.closed
 
@@ -410,9 +410,9 @@ def test_watchlist_bytes_rejects_large_content_length(bot, monkeypatch):
 def test_watchlist_bytes_stops_reading_past_limit(bot, monkeypatch):
     chunks = [b"x" * 1024] * 100
     r = _StreamResp(chunks)
-    monkeypatch.setattr(bot, "safe_get", lambda url, **k: r)
+    monkeypatch.setattr(bot, "robots_get", lambda url, **k: r)
     assert bot._fetch_watchlist_bytes("https://x.example/a.pdf", max_bytes=4096) == b""
     assert r.read <= 5 * 1024 and r.closed
     r2 = _StreamResp([b"%PDF", b"-1.4"])
-    monkeypatch.setattr(bot, "safe_get", lambda url, **k: r2)
+    monkeypatch.setattr(bot, "robots_get", lambda url, **k: r2)
     assert bot._fetch_watchlist_bytes("https://x.example/b.pdf") == b"%PDF-1.4"
