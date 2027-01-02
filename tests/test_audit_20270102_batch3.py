@@ -99,7 +99,8 @@ def test_summarize_retries_empty_cached_summary_and_strips_comment_leak(bot, mon
     monkeypatch.setattr(bot, "fetch_text", lambda _it: "Long enough content about border meeting in Phnom Penh " * 4)
     monkeypatch.setattr(bot, "gemini", fake_gemini)
     bot.summarize([it])
-    assert "summary" not in bot._summary_cache["sum1"]
+    assert bot._summary_cache["sum1"]["summary"] == ""
+    assert bot._summary_cache["sum1"].get("retry_summary") is True
     assert "comment" not in bot._summary_cache["sum1"]
     # Second attempt (e.g. process_pending_summaries) must NOT be blocked by cached empty summary!
     bot.summarize([it])

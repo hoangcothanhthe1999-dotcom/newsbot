@@ -5528,7 +5528,8 @@ def summarize(items):
         if ai_pipeline.title_stale(_summary_cache_title.get(item_id), it.get("title")):
             _summary_cache.pop(item_id, None)
             _summary_cache_title.pop(item_id, None)
-        if "summary" not in (_summary_cache.get(item_id) or {}):
+        cached_sum = _summary_cache.get(item_id) or {}
+        if "summary" not in cached_sum or cached_sum.get("retry_summary"):
             todo.append(it)
     if not todo or not ai_available():
         return
@@ -5602,11 +5603,12 @@ def summarize(items):
                         log.warning("Bỏ title_vi rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
                         raw_title_vi = ""
                     entry = {
+                        "summary": raw_summary,
                         "hot": hot,
                         "title_vi": raw_title_vi,
                     }
-                    if not summary_leaked:
-                        entry["summary"] = raw_summary
+                    if summary_leaked:
+                        entry["retry_summary"] = True
                     comment = str(d.get("comment", "") or "").strip()
                     if comment and ai_pipeline.has_foreign_script_leak(comment):
                         log.warning("Bỏ comment rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
