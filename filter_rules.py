@@ -954,10 +954,18 @@ def has_positive_marker(text: str, markers) -> bool:
     prefix_negation = re.compile(
         r"\b(?:no|not|without|none|neither|never|absence of|lack of)(?:[\s,]+\w+){0,3}\s*$"
     )
+    # Các động từ phủ định cứng rắn về biên giới/quân sự ("must not violate ceasefire", "will not withdraw troops",
+    # "did not fire first", "does not accept") là tín hiệu khủng hoảng THẬT, không phải phủ định sự tồn tại chủ đề.
+    prefix_crisis_neg = re.compile(
+        r"\b(?:not|never|won't|wouldn't|can't|couldn't|shouldn't|didn't|doesn't|don't)\s+"
+        r"(?:violate|breach|withdraw|retreat|back\s+down|fire|cede|surrender|accept|tolerate|allow|permit)\b"
+    )
     suffix_negation = re.compile(
-        r"\b(?:is|are|was|were|has|have|had|did|does|do|will|would|can|could|should|may|might|must)\s+not\b"
-        r"|\b(?:isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|didn't|doesn't|don't|won't|wouldn't|can't|couldn't|shouldn't)\b"
-        r"|\bnever\b|\bnot\s+(?:signed|approved|agreed|adopted|concluded|established|implemented|secured|created)\b"
+        r"^\s*(?:[\w'-]+\s+){0,2}(?:"
+        r"(?:is|are|was|were|has|have|had|did|does|do|will|would|can|could|should|may|might|must)\s+not\b"
+        r"|(?:isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|didn't|doesn't|don't|won't|wouldn't|can't|couldn't|shouldn't)\b"
+        r"|never\b|not\s+(?:signed|approved|agreed|adopted|concluded|established|implemented|secured|created)\b"
+        r")"
     )
     for clause in clauses:
         for marker in markers:
@@ -969,8 +977,10 @@ def has_positive_marker(text: str, markers) -> bool:
                 matches = re.finditer(re.escape(marker), clause)
             for match in matches:
                 prefix = clause[:match.start()].replace("not only", "")
-                suffix = clause[match.end():match.end() + 80]
-                if prefix_negation.search(prefix) or suffix_negation.search(suffix):
+                suffix = clause[match.end():match.end() + 40]
+                if (prefix_negation.search(prefix) and not prefix_crisis_neg.search(prefix)) or (
+                    suffix_negation.search(suffix) and not prefix_crisis_neg.search(suffix)
+                ):
                     continue
                 return True
     return False
