@@ -24,7 +24,7 @@ def _numbers(text) -> set[float]:
     """Con số có nghĩa, đổi mọi kiểu chữ số (Khmer, Thái) về một dạng để so được giữa các thứ tiếng.
     Bỏ năm và ngày tháng, vì hai bài cùng sự kiện luôn khác nhau ở cách ghi ngày."""
     t = "".join(str(unicodedata.digit(c)) if c.isdigit() and unicodedata.digit(c, None) is not None else c for c in norm(text))
-    t = re.sub(r"\d{1,2}\s*/\s*\d{1,2}(?:\s*/\s*\d{2,4})?|\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}|\d{1,2}h\d{0,2}", " ", t)
+    t = re.sub(r"\d{1,2}\s*/\s*\d{1,2}(?:\s*/\s*\d{2,4})?|\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{2,4}|(?<!\d)\d{1,2}h(?:\d{1,2})?(?![a-z])", " ", t)
     out = set()
     for n in _NUM_RE.findall(t):
         if re.fullmatch(r"20\d\d", n):
@@ -45,7 +45,7 @@ def _new_numbers(text, ref) -> set[float]:
 def fact_is_new(fact, kind, text, ref) -> bool:
     """Chi tiết mới của một tin "update" có thật không: phải nằm trong chính tin mới và chưa có trong tin đã gửi.
     kind: "số liệu" cần con số chưa có; "quyết định" cần phần lớn từ chưa có. Loại khác: không tính là mới (3a)."""
-    words = [w for w in WORD_RE.findall(norm(fact)) if len(w) > 1 and w not in STOP]
+    words = [w for w in WORD_RE.findall(norm(fact)) if (len(w) > 1 or w.isdigit()) and w not in STOP]
     body, old = set(WORD_RE.findall(norm(text))), set(WORD_RE.findall(norm(ref)))
     if len(words) < 2 or sum(w in body for w in words) / len(words) < 0.7:
         return False
@@ -81,7 +81,7 @@ def fact_in_title(fact, kind, title, ref) -> bool:
     """Bản thử 25/12: điều mới của tin "update" phải nằm ngay ở tiêu đề, đúng như câu hỏi đã dặn AI."""
     if "số" in norm(kind):
         return bool(_new_numbers(title, ref) & _numbers(fact))
-    words = [w for w in WORD_RE.findall(norm(fact)) if len(w) > 1 and w not in STOP]
+    words = [w for w in WORD_RE.findall(norm(fact)) if (len(w) > 1 or w.isdigit()) and w not in STOP]
     head = set(WORD_RE.findall(norm(title)))
     return bool(words) and sum(w in head for w in words) / len(words) >= 0.5
 

@@ -605,13 +605,17 @@ ROUTINE_TAX_COMPLIANCE_MARKERS = (
 TAX_POLICY_EXCEPTIONS = (
     "new tax rate", "tax reform", "new tax law", "tax policy",
     "tax exemption", "tax incentive", "tax code amendment",
+    "tax revenue", "tax collection",
     "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ", "គោលនយោបាយពន្ធ",
+    "ចំណូលពន្ធ", "ប្រមូលចំណូលពន្ធ", "ប្រាក់ចំណូលពន្ធ",
 )
 TAX_POLICY_BODY_EXCEPTIONS = (
     "new tax rate", "tax reform", "new tax law", "tax rate increase",
     "tax rate reduction", "national tax reform", "tax code amendment",
     "nationwide tax rate", "revised national tax rate",
+    "tax revenue", "tax collection",
     "អត្រាពន្ធថ្មី", "កំណែទម្រង់ពន្ធ",
+    "ចំណូលពន្ធ", "ប្រមូលចំណូលពន្ធ", "ប្រាក់ចំណូលពន្ធ",
 )
 
 COURTESY_PHRASES = (
@@ -2051,13 +2055,13 @@ def is_foreign_only_without_cambodia_anchor(it: dict) -> bool:
     if not link or not (_INTL_NEWS_PATH_RE.search(path) or re.search(r"/international/", path, re.IGNORECASE)):
         return False
     text = _norm_text(it.get("title")) + " " + _norm_text(str(it.get("desc") or "")[:400])
-    if any(a.casefold() in text for a in _CAMBODIA_ANCHORS):
+    if any(_norm_text(a) in text for a in _CAMBODIA_ANCHORS):
         return False
     return not any(
         (
-            bool(re.search(r"(?<![a-z0-9])" + re.escape(m.casefold().strip()) + r"(?![a-z0-9])", text))
+            bool(re.search(r"(?<![a-z0-9])" + re.escape(_norm_text(m).strip()) + r"(?![a-z0-9])", text))
             if m.isascii() and m.strip() == m
-            else m.casefold() in text
+            else _norm_text(m) in text
         )
         for m in _FOREIGN_ONLY_KEEP_EXCEPTIONS
     )

@@ -115,6 +115,8 @@ def classify(raw, parsed_ts=None, precise=False):
         return out
     if _normalize_ict(s) != s:
         parsed_ts, s = None, _normalize_ict(s)   # feedparser đã đoán UTC cho ICT/WIB: tính lại từ chuỗi gốc
+    if _CLOCK_AMPM_RE.search(s):
+        parsed_ts = None                         # feedparser coi AM/PM là múi giờ và nuốt +0700: tính lại từ chuỗi gốc
     ts = int(parsed_ts) if parsed_ts is not None else parse_raw_datetime(s)
     if ts is None:
         out.update(kind="invalid")

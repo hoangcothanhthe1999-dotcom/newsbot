@@ -48,18 +48,18 @@ def _alt(names):
 _EN_M = _alt(_EN_MONTHS)
 _YEAR = r"(?:\s*,?\s*(\d{4}))?"
 _PATTERNS = [
-    # 16 December 2026 / 16 Dec
-    ("dmy_en", re.compile(rf"(?<![\w.])(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_EN_M})\.?(?![a-z]){_YEAR}", re.IGNORECASE)),
-    # December 16, 2026 / Dec. 16
-    ("mdy_en", re.compile(rf"(?<![a-z])({_EN_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?!\d)(?!\s*%){_YEAR}", re.IGNORECASE)),
+    # 16 December 2026 / 1-3 January 2027 / 16 Dec
+    ("dmy_en", re.compile(rf"(?<![\w.])(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*[-–]\s*(\d{{1,2}})(?:st|nd|rd|th)?)?\s+(?:of\s+)?({_EN_M})\.?(?![a-z]){_YEAR}", re.IGNORECASE)),
+    # December 16, 2026 / January 1-3, 2027 / Dec. 16
+    ("mdy_en", re.compile(rf"(?<![a-z])({_EN_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*[-–]\s*(\d{{1,2}})(?:st|nd|rd|th)?)?(?!\d)(?!\s*%){_YEAR}", re.IGNORECASE)),
     # 16 tháng 12 năm 2026
     ("vi_words", re.compile(r"(?<!\d)(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?(?!\d)", re.IGNORECASE)),
     # ថ្ងៃទី១៦ ខែធ្នូ ឆ្នាំ២០២៦ (đã đổi số Khmer)
     ("km", re.compile(rf"ទី\s*(\d{{1,2}})\s*ខែ\s*({_alt(_KM_MONTHS)})(?:\s*ឆ្នាំ\s*(?:[^\d\s]+\s*)?(\d{{4}}))?")),
-    # 16 ธันวาคม 2569 / 16 ธ.ค. 69 (năm 2 số bỏ qua)
+    # 16 ธันวาคม 2569 / 16 ธ.ค. 69 (đã đổi qua thai_years_to_gregorian)
     ("th", re.compile(rf"(?<!\d)(\d{{1,2}})\s*({_alt(_TH_MONTHS)})(?:\s*(?:พ\.ศ\.\s*)?(\d{{4}}))?")),
-    # 2026年12月16日 / 12月16日
-    ("zh", re.compile(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日")),
+    # 2026年12月16日 / 12月16日 / 1月1日至3日 / 1月1-3日
+    ("zh", re.compile(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日?(?:\s*(?:至|到|-|–)\s*(\d{1,2})\s*)?日")),
     # 2026-12-16
     ("iso", re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")),
     # 16/12/2026, 16-12-2026, 16.12.2026, 16/12 (ngày/tháng; xem _numeric)
@@ -149,17 +149,24 @@ def _is_verb_not_month(text, match, word):
 
 def title_dates(title, ref):
     """Mọi ngày đầy đủ (ngày + tháng) đọc được trong tiêu đề. ref: ngày tham chiếu để đoán năm còn thiếu."""
-    text = str(title or "").translate(_DIGITS)
+    text = thai_years_to_gregorian(
+        str(title or "").replace("\u200b", "").replace("\u200c", "").replace("\ufeff", "").translate(_DIGITS)
+    )
     out = []
     for kind, rx in _PATTERNS:
         for m in rx.finditer(text):
             g = m.groups()
-            if kind in ("dmy_en", "mdy_en") and _is_verb_not_month(text, m, g[1] if kind == "dmy_en" else g[0]):
+            if kind in ("dmy_en", "mdy_en") and _is_verb_not_month(text, m, g[2] if kind == "dmy_en" else g[0]):
                 continue
+            d2 = None
             if kind == "dmy_en":
-                d = _make(_year(g[2]), _EN_MONTHS[g[1].lower()], g[0], ref)
+                d = _make(_year(g[3]), _EN_MONTHS[g[2].lower()], g[0], ref)
+                if g[1]:
+                    d2 = _make(_year(g[3]), _EN_MONTHS[g[2].lower()], g[1], ref)
             elif kind == "mdy_en":
-                d = _make(_year(g[2]), _EN_MONTHS[g[0].lower()], g[1], ref)
+                d = _make(_year(g[3]), _EN_MONTHS[g[0].lower()], g[1], ref)
+                if g[2]:
+                    d2 = _make(_year(g[3]), _EN_MONTHS[g[0].lower()], g[2], ref)
             elif kind == "vi_words":
                 d = _make(_year(g[2]), g[1], g[0], ref)
             elif kind == "km":
@@ -168,6 +175,8 @@ def title_dates(title, ref):
                 d = _make(_year(g[2]), _TH_MONTHS[g[1]], g[0], ref)
             elif kind == "zh":
                 d = _make(_year(g[0]), g[1], g[2], ref)
+                if g[3]:
+                    d2 = _make(_year(g[0]), g[1], g[3], ref)
             elif kind == "iso":
                 d = _make(int(g[0]), g[1], g[2], ref)
             else:
@@ -176,6 +185,8 @@ def title_dates(title, ref):
                 d = _numeric(g[0], g[1], g[2], ref, prefixed)
             if d:
                 out.append(d)
+            if d2 and d2 != d:
+                out.append(d2)
     return out
 
 
@@ -255,7 +266,10 @@ def summary_lead_date(summary, today):
     return ev
 
 
-_THAI_SHORT_BE_RE = re.compile(rf"(\d{{1,2}}\s*(?:{_alt(_TH_MONTHS)})\s*)(?:(25[5-9]\d)|([5-9]\d))(?!\d)(?!\s*[:.]\d)")
+_THAI_SHORT_BE_RE = re.compile(
+    rf"(\d{{1,2}}\s*(?:{_alt(_TH_MONTHS)})\s*)(?:(25[5-9]\d)|([5-9]\d))(?!\d)(?!\s*[:.]\d)"
+    r"(?!\s*(?:ล้าน|พัน|หมื่น|แสน|บาท|%|คน|ราย|วัน|ชั่วโมง|กม|เมตร|ปี))"
+)
 
 
 def thai_years_to_gregorian(text):
