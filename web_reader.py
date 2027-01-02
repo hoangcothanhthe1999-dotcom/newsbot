@@ -8,12 +8,40 @@ Trả về cùng dạng với tg_reader.Reader.fetch(): danh sách dict
 import html
 import logging
 import re
+import threading
+import time
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import requests
 
 log = logging.getLogger("newsbot")
+_WEB_SEM = threading.Semaphore(4)
+
+
+class WebReaderRateLimitError(RuntimeError):
+    """Lỗi HTTP 429 từ t.me/s/, kèm retry_after để mark_fail giãn cách đúng."""
+
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _parse_retry_after(headers):
+    if not headers or not hasattr(headers, "get"):
+        return None
+    raw = str(headers.get("Retry-After") or headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(raw)
+            return max(0.0, dt.timestamp() - time.time())
+        except Exception:
+            return None
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/124.0 Safari/537.36")
@@ -62,7 +90,11 @@ def _clean(frag):
 def fetch(username, limit=25, timeout=20):
     """Tải trang t.me/s/<username> và trả về tối đa `limit` bài mới nhất (cũ -> mới)."""
     username = username.lstrip("@")
-    r = requests.get(f"https://t.me/s/{username}", headers={"User-Agent": UA}, timeout=timeout)
+    with _WEB_SEM:
+        r = requests.get(f"https://t.me/s/{username}", headers={"User-Agent": UA}, timeout=timeout)
+    if r.status_code == 429:
+        retry_after = _parse_retry_after(getattr(r, "headers", None))
+        raise WebReaderRateLimitError(f"t.me/s/{username} trả về HTTP 429", retry_after=retry_after)
     if r.status_code != 200:
         raise RuntimeError(f"t.me/s/{username} trả về HTTP {r.status_code}")
     page = r.text

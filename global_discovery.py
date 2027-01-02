@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
+import filter_rules
 import item_time
 
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -165,7 +166,7 @@ def normalize_gdelt_articles(payload):
             "domain": domain,
             "ts": timestamp,
             "gnews": False,
-            "vn": domain.endswith((".vn", ".com.vn")),
+            "vn": filter_rules.is_vn(domain),
             "lang": _LANGUAGE_CODES.get(raw_language, "unknown"),
             "discovery": "gdelt",
             "timestamp_type": "gdelt_seen",
@@ -177,8 +178,13 @@ def normalize_gdelt_articles(payload):
     return items
 
 
+LAST_FETCH_ERROR = ""
+
+
 def fetch_gdelt_articles(session=None):
     """Fetch a bounded recent candidate set; caller owns caching and health state."""
+    global LAST_FETCH_ERROR
+    LAST_FETCH_ERROR = ""
     client = session or requests
     response = client.get(
         GDELT_DOC_API,
@@ -198,5 +204,6 @@ def fetch_gdelt_articles(session=None):
     try:
         payload = response.json()
     except ValueError:
+        LAST_FETCH_ERROR = "non_json_http_200"
         return []   # GDELT đôi khi trả HTML/văn bản với mã 200
     return normalize_gdelt_articles(payload)
