@@ -4446,11 +4446,18 @@ def _fetch_article_text(item, *, require_fulltext_setting=True):
         return ""
     try:
         if not robots_allows(url):
-            robots_entry = _robots.get(urlparse(url).netloc.lower())
-            # Chỉ chặn 24 giờ khi robots.txt đã đọc được và thực sự cấm URL.
-            # Lỗi mạng / HTTP tạm thời dùng ROBOTS_RETRY_TTL, không khóa toàn văn cả ngày.
-            if robots_entry and robots_entry[0] is not False:
-                _article_block[dom] = time.time() + 24 * 3600
+            p_url = urlparse(url)
+            robots_entry = _robots.get(p_url.netloc.lower())
+            # Chỉ chặn cả miền 24 giờ khi robots.txt đã đọc được VÀ cấm toàn bộ gốc '/';
+            # nếu robots.txt chỉ cấm riêng một đường dẫn/thư mục thì chỉ bỏ qua URL này.
+            if robots_entry and robots_entry[0] not in (None, False):
+                rp_obj = robots_entry[0]
+                try:
+                    root_disallowed = not rp_obj.can_fetch("3XNewsBot", f"{p_url.scheme}://{p_url.netloc}/")
+                except Exception:
+                    root_disallowed = False
+                if root_disallowed:
+                    _article_block[dom] = time.time() + 24 * 3600
             return ""
         import trafilatura
         with domain_slot(url):
@@ -8123,10 +8130,11 @@ def handle_message(msg):
                         send(cid, "Cú pháp: /sukien &lt;từ khóa sự kiện&gt;")
                     else:
                         import event_intelligence
-                        rows = idb.conn.execute(
-                            "SELECT event_id, canonical_title, status FROM event WHERE lower(canonical_title) LIKE ? ESCAPE '\\' ORDER BY last_updated_at DESC LIMIT 3",
-                            ("%" + arg.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+                        arg_cf = arg.casefold()
+                        all_rows = idb.conn.execute(
+                            "SELECT event_id, canonical_title, status FROM event ORDER BY last_updated_at DESC LIMIT 200"
                         ).fetchall()
+                        rows = [r for r in all_rows if arg_cf in str(r["canonical_title"] or "").casefold()][:3]
                         if not rows:
                             send(cid, f"Chưa ghi nhận sự kiện nào khớp «{html.escape(arg)}».")
                         else:
@@ -9334,18 +9342,20 @@ def _event_date_verdict(it, now):
         ev, ev_src = event_age.followup_safe_lead_date(it.get("title"), _item_summary_text(it), today), "summary"
     if ev is None or not event_age.is_old(ev, today):
         return None
-    if (
-        ev_src != "title"
-        and is_priority_economic_item(it)
-        and event_age.is_cumulative_period_report(it.get("title"))
-    ):
-        pub_ts = effective_ts(it) if ("effective_published_at" in it or "ts" in it) else None
-        if (
-            isinstance(pub_ts, (int, float))
-            and not isinstance(pub_ts, bool)
-            and -600 <= float(now) - float(pub_ts) <= _CUMULATIVE_ECON_FRESH_SEC
-        ):
-            return None
+    if ev_src != "title":
+        is_cum_econ = is_priority_economic_item(it) and event_age.is_cumulative_period_report(it.get("title"))
+        is_annual_tally = (
+            ev.year == today.year - 1
+            and event_age.is_prior_year_annual_tally(it.get("title"), today)
+        )
+        if is_cum_econ or is_annual_tally:
+            pub_ts = effective_ts(it) if ("effective_published_at" in it or "ts" in it) else None
+            if (
+                isinstance(pub_ts, (int, float))
+                and not isinstance(pub_ts, bool)
+                and -600 <= float(now) - float(pub_ts) <= _CUMULATIVE_ECON_FRESH_SEC
+            ):
+                return None
     return ev, ev_src
 
 
@@ -11608,7 +11618,7 @@ def health_report():
                 )
         except Exception:
             pass
-    result = send(target, "\n".join(lines), silent=True)
+    result = send(target, html.escape("\n".join(lines)), silent=True)
     if result is not None:
         with state_lock:
             STATE["hr_day"] = tag
@@ -11793,6 +11803,19 @@ def prune_memory_caches():
             _summary_cache_title.pop(k, None)
     with _in_flight_lock:
         removed += _cap_oldest(_send_fail, lim["send"]) + _cap_oldest(_send_timeouts, lim["send"])
+    # Không để cookie theo dõi và các cache phụ trong RAM phình vô hạn qua phiên dài.
+    try:
+        HTTP.cookies.clear()
+    except Exception:
+        pass
+    now_ts = time.time()
+    for k in [k for k, exp in list(_article_block.items()) if exp <= now_ts]:
+        _article_block.pop(k, None)
+    removed += _cap_oldest(_article_block, 1000)
+    for k in [k for k, ent in list(_robots.items()) if isinstance(ent, tuple) and len(ent) >= 2 and ent[1] <= now_ts]:
+        _robots.pop(k, None)
+        _robots_reason.pop(k, None)
+    removed += _cap_oldest(_robots, 1000) + _cap_oldest(_robots_reason, 1000)
     if removed:
         log.info("Dọn bộ nhớ đệm trong RAM: bỏ %d mục cũ nhất.", removed)
     return removed
