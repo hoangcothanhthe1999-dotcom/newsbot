@@ -490,6 +490,16 @@ class IntelligenceDB:
                     dom = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
                 except ValueError:
                     dom = ""
+                def _iso_to_ts(val: Any) -> float | None:
+                    if not val:
+                        return None
+                    try:
+                        return datetime.fromisoformat(str(val).replace("Z", "+00:00")).timestamp()
+                    except (TypeError, ValueError):
+                        return None
+
+                pub_ts = _iso_to_ts(r["published_at"])
+                disc_ts = _iso_to_ts(r["first_seen_at"]) or _iso_to_ts(r["ingested_at"])
                 self.ingest_article(
                     {
                         "id": str(r["article_id"]),
@@ -499,6 +509,9 @@ class IntelligenceDB:
                         "source": str(r["source_name"] or dom or "unknown"),
                         "source_id": str(r["source_id"] or f"src:{dom}"),
                         "lang": str(r["language"] or "unknown"),
+                        "published_at": pub_ts,
+                        "discovered_at": disc_ts,
+                        "ts": pub_ts or disc_ts,
                     },
                     independence_group=str(r["source_family"] or ""),
                 )

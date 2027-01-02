@@ -856,7 +856,7 @@ def prune_state():
             keep = sorted(items.values(), key=lambda x: x.get("stored", 0), reverse=True)[:5000]
             STATE["items"] = {x["id"]: x for x in keep if now - x.get("stored", 0) < 8 * 86400}
         STATE["health"] = {u: h for u, h in STATE.get("health", {}).items()
-                           if now - max(h.get("last_ok", 0), h.get("since", 0), h.get("skip_until", 0)) < 7 * 86400
+                           if now - max(h.get("last_ok", 0), h.get("since", 0), h.get("skip_until", 0), h.get("last_attempt", 0)) < 7 * 86400
                            and not is_vn(domain_of(u.removeprefix("src:")))
                            and not _is_retired_state_key(u)}
         # khóa ổn định của link có mã xoay vòng (xem page_link_signature): giữ 30 ngày kể từ lần cuối còn thấy trên trang
@@ -1324,7 +1324,7 @@ def resolve_source(url, force=False):
             if url not in _NO_RSS_REDIRECT_URLS:
                 cands = re.findall(r'<link[^>]+type=["\']application/(?:rss|atom)\+xml["\'][^>]*>', text, re.IGNORECASE)
                 hrefs = [re.search(r'href=["\']([^"\']+)', c, re.IGNORECASE) for c in cands]
-                tries = [urljoin(resp.url, h.group(1)) for h in hrefs if h]
+                tries = [urljoin(resp.url, html.unescape(h.group(1))) for h in hrefs if h]
                 base = resp.url if resp.url.endswith("/") else resp.url.rsplit("/", 1)[0] + "/"
                 tries += [urljoin(base, p) for p in FEED_PATHS]
                 for t in list(dict.fromkeys(tries))[:14]:
@@ -1485,8 +1485,9 @@ def _page_links(text, base_url):
     """Lấy các link bài viết (cùng tên miền) từ HTML của trang chủ."""
     dom = _host_without_port(domain_of(base_url))
     links = {}
-    for m in re.finditer(r'<a\s([^>]*href=["\']([^"\'#]+)["\'][^>]*)>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
-        href, label = m.group(2), _anchor_label(m.group(1), m.group(3), urljoin(base_url, m.group(2)))
+    for m in re.finditer(r'<a\s([^>]*href=(["\'])([^#]+?)\2[^>]*)>(.*?)</a>', text, re.DOTALL | re.IGNORECASE):
+        raw_href = html.unescape(m.group(3))
+        href, label = raw_href, _anchor_label(m.group(1), m.group(4), urljoin(base_url, raw_href))
         full = canonical_article_url(urljoin(base_url, href))
         full_dom = _host_without_port(domain_of(full))
         if full_dom.split(".")[-_dom_labels(dom):] != dom.split(".")[-_dom_labels(dom):]:
@@ -1541,6 +1542,9 @@ def _response_html_text(r):
     headers = getattr(r, "headers", None) or {}
     ct = str(headers.get("Content-Type") or headers.get("content-type") or "") if hasattr(headers, "get") else ""
     if "charset=" in ct.lower():
+        m_ct = re.search(r"charset\s*=\s*['\"]?\s*([A-Za-z0-9._-]+)", ct, re.IGNORECASE)
+        if m_ct and m_ct.group(1).strip().lower() in ("gb2312", "gbk", "x-gbk"):
+            return raw_bytes.decode("gb18030", "replace")
         return getattr(r, "text", "") or raw_bytes.decode("utf-8", "replace")
     if raw_bytes.startswith(b"\xef\xbb\xbf"):
         return raw_bytes.decode("utf-8-sig", "replace")
@@ -3536,7 +3540,7 @@ def discovered_publisher_urls():
 
 
 def _fetch_watchlist_html(url):
-    r = safe_get(url, timeout=15, stream=True)
+    r = robots_get(url, timeout=15, stream=True)
     try:
         r.raise_for_status()
     except Exception:
@@ -3545,10 +3549,10 @@ def _fetch_watchlist_html(url):
     return _read_capped(r, MAX_HTML_BYTES).text
 
 
-def _fetch_watchlist_bytes(url, max_bytes=None):
-    """Tải PDF theo luồng, dừng ngay khi vượt trần của pdf_intelligence (trả b"" -> bỏ qua), không tải trọn file lớn."""
+def _fetch_watchlist_bytes(url, max_bytes=None, max_seconds=30.0):
+    """Tải PDF theo luồng (tuân thủ robots.txt mọi chặng chuyển hướng), dừng ngay khi vượt trần dung lượng hoặc thời gian."""
     limit = int(max_bytes or pdf_intelligence.MAX_PDF_BYTES)
-    r = safe_get(url, timeout=20, stream=True)
+    r = robots_get(url, timeout=20, stream=True)
     try:
         r.raise_for_status()
         try:
@@ -3558,7 +3562,10 @@ def _fetch_watchlist_bytes(url, max_bytes=None):
         if declared > limit:
             return b""
         buf = bytearray()
+        deadline = time.monotonic() + float(max_seconds)
         for chunk in r.iter_content(65536):
+            if time.monotonic() > deadline:
+                raise TimeoutError("quá thời gian tải PDF watchlist")
             if chunk:
                 buf.extend(chunk)
                 if len(buf) > limit:
@@ -4366,6 +4373,7 @@ def robots_allows(url):
         _robots_reason[dom] = "" if allowed else "disallow"
         return allowed
     except Exception as e:
+        _robots_reason[dom] = f"unverifiable:{type(e).__name__}"
         log.info("Không đọc được quy tắc robots.txt của %s (%s) – tạm dừng đọc toàn văn",
                  dom, type(e).__name__)
         _robots[dom] = (False, time.time() + ROBOTS_RETRY_TTL)
@@ -4378,9 +4386,10 @@ def robots_get(url, hops=4, **kwargs):
         if not public_url_ok(url):
             raise RuntimeError("Địa chỉ không công khai, bỏ qua")
         if not robots_allows(url):
-            # ghi chặng và miền bị chặn để phân biệt "chính URL bị cấm" với "đích chuyển hướng bị cấm" (SỔ LỖI Google News)
-            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng "
-                                  f"(chặng {hop}, {(urlparse(url).hostname or '').lower()})")
+            # Phân biệt robots.txt CẤM thật với lỗi tạm/WAF không xác minh được, kèm chặng & miền.
+            raise PermissionError(robots_block_message(
+                url, f" URL hoặc đích chuyển hướng (chặng {hop}, {(urlparse(url).hostname or '').lower()})"
+            ))
         response = HTTP.get(url, allow_redirects=False, **kwargs)
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
             url = urljoin(url, response.headers["Location"])
@@ -4400,8 +4409,9 @@ def robots_post(url, hops=4, **kwargs):
         if not public_url_ok(url):
             raise RuntimeError("Địa chỉ không công khai, bỏ qua")
         if not robots_allows(url):
-            raise PermissionError("robots.txt không cho phép theo dõi URL hoặc đích chuyển hướng "
-                                  f"(chặng {hop}, {(urlparse(url).hostname or '').lower()})")
+            raise PermissionError(robots_block_message(
+                url, f" URL hoặc đích chuyển hướng (chặng {hop}, {(urlparse(url).hostname or '').lower()})"
+            ))
         if method == "POST":
             response = HTTP.post(url, allow_redirects=False, **req_kwargs)
         else:
@@ -8054,7 +8064,12 @@ def handle_message(msg):
         WAKE.set()
     elif cmd in ("/lich", "/imlang"):
         if cmd == "/lich":
-            entries = forward_calendar.build_forward_lookahead(STATE, horizon_days=7)
+            with state_lock:
+                wl_snap = {
+                    "dynamic_watchlist": copy.deepcopy(STATE.get("dynamic_watchlist") or {}),
+                    "upcoming_events": copy.deepcopy(STATE.get("upcoming_events") or {}),
+                }
+            entries = forward_calendar.build_forward_lookahead(wl_snap, horizon_days=7)
             send(cid, safe_truncate_html(html.escape(forward_calendar.format_lookahead_text(entries, horizon_days=7)), 3800))
         else:
             with state_lock:

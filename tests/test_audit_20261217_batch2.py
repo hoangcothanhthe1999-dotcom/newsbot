@@ -305,7 +305,7 @@ class _Stream:
 def test_13_watchlist_html_is_capped(bot, monkeypatch):
     r = _Stream(200)
     seen = {}
-    monkeypatch.setattr(bot, "safe_get", lambda u, **k: seen.update(k) or r)
+    monkeypatch.setattr(bot, "robots_get", lambda u, **k: seen.update(k) or r)
     with pytest.raises(Exception, match="quá lớn"):
         bot._fetch_watchlist_html("https://big.example/")
     assert seen.get("stream") is True and r.pulled < 15

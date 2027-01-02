@@ -572,7 +572,7 @@ class EventIntelligenceEngine:
                 )
             )
             self.db.conn.execute(
-                "UPDATE event SET status = ?, last_updated_at = ? WHERE event_id = ?",
+                "UPDATE event SET status = ?, last_updated_at = MAX(last_updated_at, ?) WHERE event_id = ?",
                 (new_status, ts_now, event_id),
             )
 
