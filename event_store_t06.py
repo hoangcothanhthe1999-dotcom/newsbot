@@ -329,12 +329,18 @@ class T06Ledger:
                         transition_instance_id=transition_instance_id,
                     )
             # Close ? open ? close (or another repeated state after an intervening state)
-            # is a recurrence ambiguity even when day-level intervals are separate.
+            # is a recurrence ambiguity even when day-level intervals are separate, in BOTH temporal orders.
             prior_same_state = [
                 interval[0] for row, interval in normalized_rows
                 if row["transition_state_key"] == transition_state_key
                 and interval[0] <= candidate_interval[0]
             ]
+            later_same_state = [
+                interval[0] for row, interval in normalized_rows
+                if row["transition_state_key"] == transition_state_key
+                and interval[0] >= candidate_interval[0]
+            ]
+            intervening = False
             if prior_same_state:
                 earliest_matching = min(prior_same_state)
                 intervening = any(
@@ -342,8 +348,15 @@ class T06Ledger:
                     and earliest_matching <= interval[0] <= candidate_interval[0]
                     for row, interval in normalized_rows
                 )
-                if intervening:
-                    return self._route_candidate_to_review(
+            if not intervening and later_same_state:
+                latest_matching = max(later_same_state)
+                intervening = any(
+                    row["transition_state_key"] != transition_state_key
+                    and candidate_interval[0] <= interval[0] <= latest_matching
+                    for row, interval in normalized_rows
+                )
+            if intervening:
+                return self._route_candidate_to_review(
                         review_id=review_id,event_id=event_id,update_type=update_type,
                         effective_time=effective_time,time_precision=time_precision,source_timezone=source_timezone,
                         fact_delta=fact_delta,normalized_fact_delta_hash=normalized_fact_delta_hash,
@@ -743,42 +756,8 @@ class T06Ledger:
                     raise ValueError("Mapped transition review must resolve as a transition")
                 if review["transition_classification"] == "non_transition" and resolved_transition_classification != "non_transition":
                     raise ValueError("Explicit non_transition review must remain non_transition")
-                if resolved_transition_classification == "transition":
-                    if not resolved_transition_family_key or not resolved_transition_state_key:
-                        raise ValueError("Resolved transition requires family and state keys")
-                    if not self.transition_registry.validate_keys(
-                        event_id=review["event_id"], family_key=resolved_transition_family_key,
-                        state_key=resolved_transition_state_key,
-                    ):
-                        raise ValueError("Resolved transition keys must come from the human-registered canonical fact-path registry")
-                    same_state = self.db.execute(
-                        """SELECT i.update_id FROM event_update_t06_identity i
-                           JOIN event_update u USING(update_id)
-                           WHERE u.event_id=? AND i.transition_family_key=? AND i.transition_state_key=?
-                             AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v
-                                             WHERE v.update_id=u.update_id)""",
-                        (review["event_id"],resolved_transition_family_key,resolved_transition_state_key),
-                    ).fetchall()
-                    if same_state:
-                        if not transition_instance_id:
-                            raise ValueError("Distinct recurrence requires a unique transition_instance_id")
-                        if self.db.execute(
-                            """SELECT 1 FROM event_update_t06_identity i
-                               JOIN event_update u USING(update_id)
-                               WHERE i.transition_instance_id=?
-                                 AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v
-                                                 WHERE v.update_id=u.update_id)""",
-                            (transition_instance_id,),
-                        ).fetchone():
-                            raise ValueError("transition_instance_id must be unique among active occurrences")
-                elif resolved_transition_classification == "non_transition":
-                    if resolved_transition_family_key is not None or resolved_transition_state_key is not None:
-                        raise ValueError("non_transition must not carry transition keys")
-                else:
-                    raise ValueError("Human must resolve transition or explicitly classify non_transition")
-                if review["time_issue"] == "transition_mapping_unresolved" and not rationale.strip():
-                    raise ValueError("Human rationale required to resolve unmappable transition")
                 replacement_id = review["replaces_voided_update_id"]
+                inherited_voided_instance = False
                 if replacement_id is not None:
                     old = self.db.execute(
                         """SELECT u.event_id,u.update_type,i.target_update_id,i.transition_family_key,
@@ -798,8 +777,46 @@ class T06Ledger:
                     ).fetchone()
                     if successor is not None:
                         raise ValueError("Replacement tail changed; review again")
-                    if resolved_transition_classification == "transition" and old["transition_family_key"] == resolved_transition_family_key and old["transition_state_key"] == resolved_transition_state_key:
+                    if (resolved_transition_classification == "transition"
+                            and old["transition_family_key"] == resolved_transition_family_key
+                            and old["transition_state_key"] == resolved_transition_state_key):
                         transition_instance_id = old["transition_instance_id"]
+                        inherited_voided_instance = True
+                if resolved_transition_classification == "transition":
+                    if not resolved_transition_family_key or not resolved_transition_state_key:
+                        raise ValueError("Resolved transition requires family and state keys")
+                    if not self.transition_registry.validate_keys(
+                        event_id=review["event_id"], family_key=resolved_transition_family_key,
+                        state_key=resolved_transition_state_key,
+                    ):
+                        raise ValueError("Resolved transition keys must come from the human-registered canonical fact-path registry")
+                    same_state = self.db.execute(
+                        """SELECT i.update_id FROM event_update_t06_identity i
+                           JOIN event_update u USING(update_id)
+                           WHERE u.event_id=? AND i.transition_family_key=? AND i.transition_state_key=?
+                             AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v
+                                             WHERE v.update_id=u.update_id)""",
+                        (review["event_id"],resolved_transition_family_key,resolved_transition_state_key),
+                    ).fetchall()
+                    if same_state:
+                        if not transition_instance_id and not inherited_voided_instance:
+                            raise ValueError("Distinct recurrence requires a unique transition_instance_id")
+                        if transition_instance_id and self.db.execute(
+                            """SELECT 1 FROM event_update_t06_identity i
+                               JOIN event_update u USING(update_id)
+                               WHERE i.transition_instance_id=?
+                                 AND NOT EXISTS (SELECT 1 FROM update_record_status_decision v
+                                                 WHERE v.update_id=u.update_id)""",
+                            (transition_instance_id,),
+                        ).fetchone():
+                            raise ValueError("transition_instance_id must be unique among active occurrences")
+                elif resolved_transition_classification == "non_transition":
+                    if resolved_transition_family_key is not None or resolved_transition_state_key is not None:
+                        raise ValueError("non_transition must not carry transition keys")
+                else:
+                    raise ValueError("Human must resolve transition or explicitly classify non_transition")
+                if review["time_issue"] == "transition_mapping_unresolved" and not rationale.strip():
+                    raise ValueError("Human rationale required to resolve unmappable transition")
                 # F1: serialize exact-identity check with the approval transaction.
                 duplicate = self.db.execute(
                     """SELECT u.update_id FROM event_update u JOIN event_update_t06_identity i USING(update_id)

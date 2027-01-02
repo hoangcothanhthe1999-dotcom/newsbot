@@ -20,6 +20,7 @@ import idna
 # Parse candidate URL authorities around '@' instead of treating /?# as unconditional
 # delimiters: these characters may occur in unescaped userinfo.
 _SCHEME = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://")
+_SCHEME_RELATIVE = re.compile(r"(?<![^\s\"'(\[<,;=])//")
 _SCHEMELESS_START = re.compile(
     r"(?<![^\s\"'(\[<,;=])(?P<pre>(?:src|px):)?"
     r"(?P<user>[^\s/?#@=:\"'<>()\[\],;]+):")
@@ -312,6 +313,19 @@ def _strip_userinfo(text):
         url_end = scan.token_end(start)
         auth_end = scan.authority_end(start if end is None else end)
         blocked.append((scheme.start(), auth_end))
+        query = scan.query_start(auth_end, url_end)
+        if query >= 0:
+            blocked.append((query, url_end))
+    for rel in _SCHEME_RELATIVE.finditer(text):
+        start = rel.end()
+        if start >= len(text) or text[start].isspace() or text[start] in "/?#\"'<>":
+            continue
+        end = _scheme_credential_end(scan, start)
+        if end is not None:
+            spans.append((start, end))
+        url_end = scan.token_end(start)
+        auth_end = scan.authority_end(start if end is None else end)
+        blocked.append((rel.start(), auth_end))
         query = scan.query_start(auth_end, url_end)
         if query >= 0:
             blocked.append((query, url_end))
