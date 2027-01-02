@@ -6323,7 +6323,7 @@ def fallback_ok(it):
     has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
     has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
     has_cambodia = (
-        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
+        has_positive_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
         or (has_development_finance and has_finance_geo)
         or (has_investment_or_trade and (has_finance_geo or cambodia_en_outlet(it) or _has_fallback_marker(text, ("qualified investment project", "qualified investment projects"))))
         or (cambodia_en_outlet(it) and has_topic and not any(w in text for w in (
