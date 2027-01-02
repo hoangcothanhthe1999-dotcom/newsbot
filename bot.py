@@ -3002,7 +3002,11 @@ def fetch_global_discovery(key="gdelt:cambodia"):
         stat_src_skip(key, "cooldown_skip")
         return cache.get("items", [])
     try:
+        import global_discovery
+        global_discovery.LAST_FETCH_ERROR = ""
         items = fetch_gdelt_articles()
+        if not items and getattr(global_discovery, "LAST_FETCH_ERROR", ""):
+            raise ValueError(f"GDELT {global_discovery.LAST_FETCH_ERROR}")
         _feed_cache[key] = {"items": items, "at": time.time()}
         mark_ok(key, item_count=len(items))
         stat_src(key, items=items)

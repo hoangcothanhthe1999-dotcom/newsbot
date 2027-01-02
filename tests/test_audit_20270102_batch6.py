@@ -111,7 +111,7 @@ def test_fetch_channel_single_channel_error_keeps_telethon_ok(bot, monkeypatch):
     assert tg.ok is True
 
 
-def test_global_discovery_non_json_200_raises_and_flags_vn_domains():
+def test_global_discovery_non_json_200_marks_fail_and_flags_vn_domains(bot, monkeypatch):
     import global_discovery as gd
 
     class BadResp:
@@ -125,8 +125,16 @@ def test_global_discovery_non_json_200_raises_and_flags_vn_domains():
         def get(self, *_a, **_k):
             return BadResp()
 
-    with pytest.raises(ValueError, match="non-JSON"):
-        gd.fetch_gdelt_articles(session=FakeSession())
+    assert gd.fetch_gdelt_articles(session=FakeSession()) == []
+    assert gd.LAST_FETCH_ERROR == "non_json_http_200"
+
+    # fetch_global_discovery must NOT overwrite cache / mark_ok(0) when LAST_FETCH_ERROR is set
+    bot._feed_cache["gdelt:cambodia"] = {"items": [{"id": "cached"}], "at": 0}
+    bot.STATE["health"].pop("gdelt:cambodia", None)
+    monkeypatch.setattr(bot, "fetch_gdelt_articles", lambda: gd.fetch_gdelt_articles(session=FakeSession()))
+    out = bot.fetch_global_discovery("gdelt:cambodia")
+    assert out == [{"id": "cached"}]
+    assert bot.health("gdelt:cambodia")["fail"] >= 1
 
     items = gd.normalize_gdelt_articles({
         "articles": [

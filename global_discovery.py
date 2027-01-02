@@ -178,8 +178,13 @@ def normalize_gdelt_articles(payload):
     return items
 
 
+LAST_FETCH_ERROR = ""
+
+
 def fetch_gdelt_articles(session=None):
     """Fetch a bounded recent candidate set; caller owns caching and health state."""
+    global LAST_FETCH_ERROR
+    LAST_FETCH_ERROR = ""
     client = session or requests
     response = client.get(
         GDELT_DOC_API,
@@ -198,6 +203,7 @@ def fetch_gdelt_articles(session=None):
     response.raise_for_status()
     try:
         payload = response.json()
-    except ValueError as exc:
-        raise ValueError("GDELT returned non-JSON HTTP 200 response") from exc
+    except ValueError:
+        LAST_FETCH_ERROR = "non_json_http_200"
+        return []   # GDELT đôi khi trả HTML/văn bản với mã 200
     return normalize_gdelt_articles(payload)
