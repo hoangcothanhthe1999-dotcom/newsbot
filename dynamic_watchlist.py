@@ -433,6 +433,27 @@ def extract_watchlist_candidates(
     return list(candidates.values())
 
 
+def _unwrap_gnews_url(raw_url: str) -> str:
+    """Decode legacy base64 Google News RSS article links into publisher URLs when present."""
+    import base64
+    u = str(raw_url or "").strip()
+    if "news.google.com" not in u.lower():
+        return u
+    m = re.search(r"/articles/([A-Za-z0-9_-]+)", u)
+    if not m:
+        return u
+    token = m.group(1)
+    pad = "=" * ((4 - len(token) % 4) % 4)
+    try:
+        raw_bytes = base64.urlsafe_b64decode(token + pad)
+        m_url = re.search(rb"https?://[^\x00-\x20\"'<>\\]+", raw_bytes)
+        if m_url:
+            return m_url.group(0).decode("utf-8", "ignore")
+    except Exception:
+        pass
+    return u
+
+
 def discover_unlisted_official_urls(
     items: list[dict[str, Any]],
     *,
@@ -442,6 +463,7 @@ def discover_unlisted_official_urls(
     public_check: Callable[[str], bool],
     existing_domains: set[str] | None = None,
     max_queries: int = 2,
+    unwrap_url: Callable[[str], str] | None = None,
 ) -> list[dict[str, Any]]:
     """Verified open discovery for unlisted international commissions/events."""
     known = {_strip_www(d) for d in (existing_domains or set()) if d}
@@ -476,7 +498,8 @@ def discover_unlisted_official_urls(
         except Exception:
             continue
         for raw_url in found_urls:
-            canon = canonicalize_url(raw_url)
+            resolved_url = unwrap_url(raw_url) if unwrap_url is not None else _unwrap_gnews_url(raw_url)
+            canon = canonicalize_url(resolved_url or raw_url)
             if not canon or _NON_PAGE_EXT_RE.search(urlparse(canon).path):
                 continue
             if not _is_trusted_cited_url(canon):
@@ -580,6 +603,15 @@ def register_watchlist_candidates(
             )
             if children >= MAX_TWO_HOP_PER_PARENT:
                 continue  # keep slots free for new article-driven candidates
+        raw_start = cand.get("event_start_ts")
+        raw_end = cand.get("event_end_ts")
+        # An article referencing a historical date must not immediately expire a freshly registered watchlist URL.
+        if raw_end is not None:
+            try:
+                if float(raw_end) + POST_EVENT_GRACE_SECONDS <= ts_now:
+                    raw_start, raw_end = None, None
+            except (TypeError, ValueError):
+                raw_start, raw_end = None, None
         watchlist[canon] = {
             "url": canon,
             "domain": str(cand.get("domain") or _strip_www(urlparse(canon).hostname or "")),
@@ -597,8 +629,8 @@ def register_watchlist_candidates(
             "last_changed_at": 0.0,
             "next_check_at": ts_now,
             "expires_at": ts_now + ttl,
-            "event_start_ts": cand.get("event_start_ts"),
-            "event_end_ts": cand.get("event_end_ts"),
+            "event_start_ts": raw_start,
+            "event_end_ts": raw_end,
             "consecutive_errors": 0,
             "robots_blocked": False,
             "seen_links": [],

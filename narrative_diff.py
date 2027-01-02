@@ -1,6 +1,7 @@
 """Cross-Side Narrative Diff (Cambodia vs Thailand vs International) over IntelligenceDB."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -26,6 +27,7 @@ _THAILAND_MARKERS = (
     ".go.th",
     ".co.th",
     ".or.th",
+    ".mi.th",
     "nationthailand",
     "bangkokpost",
     "thaipbs",
@@ -82,9 +84,14 @@ def build_cross_side_diff(
         try:
             # Filter first, cap after: a SQL LIMIT before the keyword filter hid older matches
             # inside the window. Python lower() keeps Unicode case-folding that SQLite LIKE lacks.
+            def _term_hit(term: str, blob: str) -> bool:
+                if term.isascii():
+                    return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?:s|es)?(?![a-z0-9])", blob))
+                return term in blob
+
             for r in cur:
                 text_blob = f"{r['title'] or ''} {r['desc_text'] or ''}".lower()
-                if q_terms and not any(t in text_blob for t in q_terms):
+                if q_terms and not any(_term_hit(t, text_blob) for t in q_terms):
                     continue
                 matched.append(dict(r))
                 if len(matched) >= _MAX_MATCHED:

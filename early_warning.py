@@ -99,21 +99,25 @@ def evaluate_early_warnings(
                         or (e.get("status") == "disputed" and e.get("event_id") not in contradicted)]
 
     econ_shifts = []
-    by_econ: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+    by_econ: dict[tuple[str, str, str, str], list[tuple[float, dict[str, Any]]]] = {}
     for er in econ_rows:
-        if er["indicator"] == "macro_general":   # gộp nhiều đại lượng khác nhau, % không so được
+        # macro_general và monetary_policy gộp nhiều đại lượng khác nhau (lãi suất, dự trữ bắt buộc, lạm phát...)
+        if er["indicator"] in ("macro_general", "monetary_policy"):
             continue
-        by_econ.setdefault((er["agency"], er["indicator"], er["period_type"], er["data_period"]), []).append(er)
+        try:
+            metrics = json.loads(er["metrics_json"] or "{}")
+            if "pct_value" not in metrics:
+                continue
+            pct_val = float(metrics["pct_value"])
+        except (ValueError, TypeError):
+            continue
+        by_econ.setdefault((er["agency"], er["indicator"], er["period_type"], er["data_period"]), []).append((pct_val, er))
     for (agency, ind, _ptype, _period), rows in by_econ.items():
         if len(rows) >= 2:
-            try:
-                m1 = json.loads(rows[-2]["metrics_json"] or "{}")
-                m2 = json.loads(rows[-1]["metrics_json"] or "{}")
-                moved = abs(float(m2["pct_value"]) - float(m1["pct_value"])) >= 0.5
-            except (ValueError, TypeError, KeyError):
-                continue
-            if moved:
-                econ_shifts.append((agency, ind, m1["pct_value"], m2["pct_value"], rows[-1].get("article_id")))
+            v1, _r1 = rows[-2]
+            v2, r2 = rows[-1]
+            if abs(v2 - v1) >= 0.5:
+                econ_shifts.append((agency, ind, v1, v2, r2.get("article_id")))
 
     # Detector 4: Cross-event convergence (linked events or multiple concurrent border events)
     signals: list[str] = []
@@ -134,9 +138,22 @@ def evaluate_early_warnings(
         signals.append(f"{len(official_groups)} cơ quan chính thức phát thông tin liên tiếp trong 48h ({', '.join(official_groups[:4])})")
         evidence_ids.extend(a["article_id"] for a in official_48h[:4])
 
+    def _event_article_ids(events: list[dict[str, Any]], limit: int = 4) -> list[str]:
+        eids = [str(e["event_id"]) for e in events if e.get("event_id")][:limit]
+        if not eids:
+            return []
+        placeholders = ",".join("?" for _ in eids)
+        with db._lock:
+            rows = db.conn.execute(
+                f"SELECT DISTINCT article_id FROM timeline WHERE event_id IN ({placeholders}) ORDER BY reported_at DESC LIMIT ?",
+                (*eids, limit),
+            ).fetchall()
+        return [str(r["article_id"]) for r in rows if r["article_id"]]
+
     if escalated_events:
         score += 2
         signals.append(f"{len(escalated_events)} sự kiện đang ở trạng thái leo thang/tranh chấp")
+        evidence_ids.extend(_event_article_ids(escalated_events, limit=4))
     if contradictions:
         score += 2
         signals.append(f"Phát hiện {len(contradictions)} điểm mâu thuẫn tuyên bố")
@@ -146,6 +163,7 @@ def evaluate_early_warnings(
     if len(border_events) >= 3:
         score += 1
         signals.append(f"Hội tụ {len(border_events)} sự kiện an ninh/biên giới gần đây")
+        evidence_ids.extend(_event_article_ids(border_events, limit=4))
 
     if signals:
         unique_ev = list(dict.fromkeys(e for e in evidence_ids if e))

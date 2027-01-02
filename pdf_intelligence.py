@@ -41,14 +41,23 @@ def extract_pdf_text(
     except ImportError:
         return {"text": "", "page_count": 0, "pages_extracted": 0, "citations": []}
 
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    total_pages = len(reader.pages)
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if getattr(reader, "is_encrypted", False):
+            return {"text": "", "page_count": 0, "pages_extracted": 0, "citations": []}
+        total_pages = len(reader.pages)
+    except Exception:
+        return {"text": "", "page_count": 0, "pages_extracted": 0, "citations": []}
+
     chunks: list[str] = []
     citations: list[dict[str, Any]] = []
     total_len = 0
 
     for idx, page in enumerate(reader.pages[:max_pages], start=1):
-        raw_text = (page.extract_text() or "").strip()
+        try:
+            raw_text = (page.extract_text() or "").strip()
+        except Exception:
+            continue
         clean_text = " ".join(raw_text.split())
         if not clean_text:
             continue
