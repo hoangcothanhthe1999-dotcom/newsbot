@@ -102,6 +102,23 @@ def is_cumulative_period_report(title):
     return bool(_CUMULATIVE_PERIOD_RE.search(str(title or "").translate(_DIGITS)))
 
 
+def is_prior_year_annual_tally(title, today):
+    """True nếu bài đăng đầu tháng 1 tổng kết số liệu cả năm vừa qua (vd '柬埔寨2026年驱逐近6万名外籍人士' ngày 02/01/2027)."""
+    if today is None or not (today.month == 1 and today.day <= 15):
+        return False
+    text = str(title or "").translate(_DIGITS)
+    if title_event_date(text, today) is not None:
+        return False  # tiêu đề ghi ngày sự kiện cụ thể -> không miễn
+    prev_yr = today.year - 1
+    prev_be = prev_yr + 543
+    has_prev_year = bool(re.search(rf"(?<!\d)(?:{prev_yr}|{prev_be})(?!\d)", text))
+    if not has_prev_year:
+        return False
+    # Phải có ít nhất một con số khác ngoài chính năm đó (số liệu thống kê/tổng kết)
+    without_year = re.sub(rf"(?<!\d)(?:{prev_yr}|{prev_be})(?!\d)", " ", text)
+    return bool(re.search(r"\d", without_year))
+
+
 def _year(y):
     if not y:
         return None
