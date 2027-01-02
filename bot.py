@@ -342,19 +342,46 @@ def _public_connect(conn):
     import ipaddress
     import socket
 
+    from urllib3.exceptions import (
+        ConnectTimeoutError,
+        NameResolutionError,
+        NewConnectionError,
+    )
     from urllib3.util import connection as _uconn
-    infos = socket.getaddrinfo(conn._dns_host, conn.port, proto=socket.IPPROTO_TCP)
-    ips = [i[4][0] for i in infos]
-    if not ips or not all(ipaddress.ip_address(ip).is_global for ip in ips):
-        raise OSError("địa chỉ không công khai, bỏ qua")
-    err = None
+
+    try:
+        infos = socket.getaddrinfo(conn._dns_host, conn.port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as e:
+        raise NameResolutionError(conn.host, conn, e) from e
+    ips = list(dict.fromkeys(i[4][0] for i in infos))
+    if not ips:
+        raise NewConnectionError(conn, "không phân giải được địa chỉ công khai")
     for ip in ips:
+        addr = ipaddress.ip_address(ip)
+        if not addr.is_global or addr.is_multicast or addr.is_reserved:
+            raise NewConnectionError(conn, "địa chỉ không công khai, bỏ qua")
+    err = None
+    total_timeout = conn.timeout if isinstance(conn.timeout, (int, float)) and conn.timeout > 0 else None
+    deadline = (time.monotonic() + total_timeout) if total_timeout is not None else None
+    for idx, ip in enumerate(ips):
+        step_timeout = conn.timeout
+        if deadline is not None:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                err = TimeoutError("connect timed out")
+                break
+            # Chia đều hoặc giữ thời gian còn lại để không nhân N lần timeout khi có nhiều IP chết.
+            step_timeout = rem if idx == len(ips) - 1 else min(rem, max(2.0, rem / (len(ips) - idx)))
         try:
-            return _uconn.create_connection((str(ip), int(conn.port)), conn.timeout, source_address=conn.source_address,
+            return _uconn.create_connection((str(ip), int(conn.port)), step_timeout, source_address=conn.source_address,
                                             socket_options=conn.socket_options)
         except OSError as e:
             err = e
-    raise err or OSError("không kết nối được")
+    if isinstance(err, (TimeoutError, socket.timeout)):
+        raise ConnectTimeoutError(
+            conn, f"Connection to {conn.host} timed out. (connect timeout={conn.timeout})"
+        ) from err
+    raise NewConnectionError(conn, f"Failed to establish a new connection: {err or 'không kết nối được'}") from err
 
 
 class _PinnedHTTPConnection(HTTPConnection):
