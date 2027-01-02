@@ -130,10 +130,14 @@ def _host_at(text, start, *, allow_bare_unicode=False):
     return cursor
 
 
-def _bare_label_email(user, host_end, text):
+def _bare_label_email(user, host_end, text, at_pos=None):
     """Do not treat a contact label followed by a bare email as credentials."""
     if host_end < len(text) and text[host_end] in "/?#":
         return False
+    if at_pos is not None:
+        host_part = text[at_pos + 1:host_end]
+        if re.search(r":\d{1,5}$", host_part):
+            return False  # có :port -> không phải email trần (vd mail:pass@host:8080)
     def normalize(value):
         return "".join(
             c for c in unicodedata.normalize("NFKD", value).casefold()
@@ -215,7 +219,7 @@ def _credential_end(scan, user_start, colon):
     if len(user) == 1 and user.isascii() and user.isalpha() and text[colon + 1:colon + 2] in ("\\", "/"):
         return None
     hit = scan.first_valid_at(colon + 1, scan.token_end(colon + 1), bare=False)
-    if hit is None or _bare_label_email(user, hit[1], text):
+    if hit is None or _bare_label_email(user, hit[1], text, at_pos=hit[0]):
         return None
     return hit[0] + 1
 
@@ -225,7 +229,9 @@ def _scheme_credential_end(scan, start):
     text = scan.text
     authority_host_end = _host_at(text, start, allow_bare_unicode=True)
     if authority_host_end is not None and (
-        authority_host_end == len(text) or text[authority_host_end] in "/?#"
+        authority_host_end == len(text)
+        or text[authority_host_end] in "/?#"
+        or ("." in text[start:authority_host_end] and text[authority_host_end] in _HOST_TAIL)
     ):
         return None
     end = scan.token_end(start)
@@ -240,6 +246,13 @@ def _scheme_credential_end(scan, start):
                     return hit[0] + 1
         elif colon > start and not _USER_BAD.search(text, start, colon):
             hit = scan.first_valid_at(first_at, end, bare=True)
+            # Nếu mật khẩu chứa '@' + dấu câu thuộc _HOST_TAIL (vd P@ss,123@host/path),
+            # tiếp tục tìm '@' hợp lệ kế tiếp trước khi gặp /?# để không làm lọt đuôi mật khẩu.
+            while hit is not None and hit[1] < end and text[hit[1]] not in "/?#":
+                nxt_hit = scan.first_valid_at(hit[0] + 1, end, bare=True)
+                if nxt_hit is None:
+                    break
+                hit = nxt_hit
             if hit is not None:
                 return hit[0] + 1
             # Retain the old redaction guarantee for malformed scheme URLs ending at '@'.

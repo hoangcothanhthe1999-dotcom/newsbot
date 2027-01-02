@@ -793,8 +793,11 @@ class EventStore:
         return self._writer.read_only_connection
 
     def close(self) -> None:
-        if self._writer.batch_active:
-            self._writer.rollback_batch()
+        try:
+            if self._writer.batch_active:
+                self._writer.rollback_batch()
+        except RuntimeError:
+            return
         self._writer.close()
 
     def __enter__(self) -> Self:
@@ -806,11 +809,14 @@ class EventStore:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        if self._writer.batch_active:
-            if exc_type is None:
-                self._writer.commit_batch()
-            else:
-                self._writer.rollback_batch()
+        try:
+            if self._writer.batch_active:
+                if exc_type is None:
+                    self._writer.commit_batch()
+                else:
+                    self._writer.rollback_batch()
+        except RuntimeError:
+            return
         self.close()
 
     @property
