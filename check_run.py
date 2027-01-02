@@ -217,6 +217,8 @@ def list_newsbot_runs(start_utc, end_utc):
         for r in runs:
             if not isinstance(r, dict) or not isinstance(r.get("id"), int) or r.get("name", "NewsBot") != "NewsBot":
                 continue
+            if r.get("conclusion") == "cancelled":
+                continue  # cron 5 phút hủy khi phiên trước đang chạy: không có log (HTTP 404)
             try:
                 created = datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
             except (KeyError, TypeError, ValueError):

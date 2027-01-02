@@ -62,6 +62,7 @@ jobs:
           owner = state.get("owner")
           if isinstance(owner, bool) or not isinstance(owner, (str, int)) or not re.fullmatch(r"[1-9][0-9]*", str(owner)):
               raise SystemExit("Private state owner is missing or invalid.")
+          print(f"::add-mask::{owner}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"owner_id={owner}\n")
           PY
