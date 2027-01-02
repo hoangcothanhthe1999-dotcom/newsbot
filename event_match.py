@@ -33,7 +33,7 @@ _VI_FILLER_RE = re.compile(
 
 
 def norm(text) -> str:
-    return unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return unicodedata.normalize("NFKC", str(text or "")).replace("\u200b", "").replace("\u200c", "").replace("\ufeff", "").casefold()
 
 
 def features(text) -> set[str]:

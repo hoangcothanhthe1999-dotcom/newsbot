@@ -24,7 +24,7 @@ def _same_story(a: str, b: str) -> bool:
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
 
 
-_RANGE_RE = re.compile(r"(?:từ\s+(?:ngày\s+)?|ngày\s+)(\d{1,2})(?:/(\d{1,2}))?(?:/\d{4})?\s*(?:-|–|đến(?:\s+ngày)?)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", re.IGNORECASE)
+_RANGE_RE = re.compile(r"(?:từ\s+(?:ngày\s+)?|ngày\s+)(\d{1,2})(?:/(\d{1,2}))?(?:/(\d{4}))?\s*(?:-|–|đến(?:\s+ngày)?)\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", re.IGNORECASE)
 
 
 def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
@@ -33,11 +33,19 @@ def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
     if day is None:
         return None
     for m in _RANGE_RE.finditer(summary):
-        d1, m1, d2, m2, year = m.groups()
+        d1, m1, y1, d2, m2, year = m.groups()
         if (int(d2), int(m2)) != (day.day, day.month):
             continue
+        end_year = int(year or day.year)
+        start_month = int(m1 or m2)
+        if y1:
+            start_year = int(y1)
+        elif m1 and int(m1) > int(m2):
+            start_year = end_year - 1   # khoảng vắt năm: 30/12 đến 02/01 -> tháng 12 thuộc năm trước
+        else:
+            start_year = end_year
         try:
-            start = date(int(year or day.year), int(m1 or m2), int(d1))
+            start = date(start_year, start_month, int(d1))
         except ValueError:
             return None
         return start if today < start <= day else None
@@ -48,7 +56,7 @@ def confirmed_day(day: date | None, summary: str, today: date) -> date | None:
 def _wrong_day(day: date, summary: str) -> bool:
     """True nếu tóm tắt cho thấy ngày nhắc sai: là ngày CUỐI của một khoảng, hoặc ngày/tháng đó không hề được nhắc tới."""
     for m in _RANGE_RE.finditer(summary):
-        d1, m1, d2, m2, _year = m.groups()
+        d1, m1, _y1, d2, m2, _year = m.groups()
         if (int(d1), int(m1 or m2)) == (day.day, day.month):
             return False
         if (int(d2), int(m2)) == (day.day, day.month):

@@ -2844,6 +2844,8 @@ def _fetch_feed(url):
                 ts = calendar.timegm(e[key])
                 raw_time = e.get(key[:-7])   # chuỗi gốc của nguồn (published / updated), để biết có giờ và múi giờ hay không
                 break
+        if raw_time is None:
+            raw_time = e.get("published") or e.get("updated")
         if is_gnews:
             src = e.get("source") or {}
             src_title = src.get("title", "") if hasattr(src, "get") else ""
