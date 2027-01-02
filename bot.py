@@ -19,6 +19,7 @@ import math
 import os
 import random
 import re
+import signal
 import sys
 import tempfile
 import threading
@@ -5602,7 +5603,8 @@ def summarize(items):
         if ai_pipeline.title_stale(_summary_cache_title.get(item_id), it.get("title")):
             _summary_cache.pop(item_id, None)
             _summary_cache_title.pop(item_id, None)
-        if "summary" not in (_summary_cache.get(item_id) or {}):
+        cached_sum = _summary_cache.get(item_id) or {}
+        if "summary" not in cached_sum or cached_sum.get("retry_summary"):
             todo.append(it)
     if not todo or not ai_available():
         return
@@ -5666,9 +5668,11 @@ def summarize(items):
                     except (TypeError, ValueError, OverflowError):
                         hot = 0
                     raw_summary = str(d.get("summary") or "").strip()
+                    summary_leaked = False
                     if raw_summary and ai_pipeline.has_foreign_script_leak(raw_summary):
                         log.warning("Bỏ summary rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
                         raw_summary = ""
+                        summary_leaked = True
                     raw_title_vi = str(d.get("title_vi", "") or "").strip()
                     if raw_title_vi and ai_pipeline.has_foreign_script_leak(raw_title_vi):
                         log.warning("Bỏ title_vi rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
@@ -5678,7 +5682,12 @@ def summarize(items):
                         "hot": hot,
                         "title_vi": raw_title_vi,
                     }
+                    if summary_leaked:
+                        entry["retry_summary"] = True
                     comment = str(d.get("comment", "") or "").strip()
+                    if comment and ai_pipeline.has_foreign_script_leak(comment):
+                        log.warning("Bỏ comment rò chữ ngoại ngữ cho %s", chunk[n - 1][0]["id"])
+                        comment = ""
                     if comment:
                         entry["comment"] = comment
                     category = _normalize_category(d.get("category"))
@@ -5697,9 +5706,10 @@ def summarize(items):
                         if isinstance(ms, dict)
                     )
                     grounding_text = f"{src_it.get('title') or ''}\n{src_content}\n{merged_text}"
-                    entry["summary"] = ai_pipeline.sanitize_ungrounded_pub_date(
-                        entry["summary"], grounding_text, src_pub
-                    )
+                    if "summary" in entry:
+                        entry["summary"] = ai_pipeline.sanitize_ungrounded_pub_date(
+                            entry["summary"], grounding_text, src_pub
+                        )
                     ev_day = event_age.ai_event_date(
                         d, src_pub or _vn_day(time.time()), f"{src_it.get('title') or ''}\n{src_content}")
                     ev_day = ev_day or event_age.body_label_date(src_content)
@@ -7296,6 +7306,7 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
                 _alert_permanent_tg_error(cid, perm)
                 log.warning("Chat %s đã nâng cấp: gửi lại tới ID mới %s.", cid, migrate_id)
                 cid = migrate_id                  # các phần sau của tin cũng đi tới ID mới
+                base = (str(cid), base[1])        # lưu cache phần đã gửi theo ID nhóm mới để không lặp phần 0
                 params["chat_id"] = cid
                 res = tg("sendMessage", **params)
                 if not res and _last_tg_error[0] and "parse entities" in _last_tg_error[0]:
@@ -7308,15 +7319,22 @@ def send(cid, text, markup=None, silent=False, reply_to=None):
                 _alert_permanent_tg_error(cid, perm)
                 break
             if _is_last_tg_timeout():
-                any_timeout = True     # Telegram có thể đã nhận phần này: không gửi lại ngay (tránh tin trùng)
-            elif _is_last_tg_rate_limited() or _last_tg_error[0]:
-                pass     # 429 vượt trần hoặc Telegram từ chối rõ ràng (vd 400 quá dài): thử lại ngay là vô nghĩa
+                any_timeout = True     # Telegram có thể đã nhận phần này: dừng gửi các phần sau để tránh lệch thứ tự/trùng
+                all_ok = False
+                break
+            elif _is_last_tg_rate_limited():
+                all_ok = False         # 429 vượt trần: dừng ngay để không đốt thêm request và không xóa cờ rate_limited
+                break
+            elif _last_tg_error[0]:
+                pass     # Telegram từ chối rõ ràng (vd 400 quá dài): thử lại ngay là vô nghĩa
             elif any_sent:
                 if not _tg_wait(1):
                     return None
                 res = tg("sendMessage", **params)
                 if not res and _is_last_tg_timeout():
                     any_timeout = True
+                    all_ok = False
+                    break
             if not res and not any_sent and not _is_last_tg_timeout() and not _is_last_tg_permanent_error():
                 all_ok = False
                 break    # phần đầu lỗi không-vĩnh-viễn, chưa có gì tới nơi: không gửi các phần sau (tránh tin lẻ/trùng)
@@ -7511,8 +7529,9 @@ def _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, 
         for it, _tags in final_group:
             if str(it.get("id") or "") not in in_chunks:      # không định dạng được (vd. thiếu bản dịch): trả lại
                 release_send_claim(cs, it)
-        for text, chunk in chunks:
-            if STOP.is_set():
+        rate_limited_stop = False
+        for idx_ch, (text, chunk) in enumerate(chunks):
+            if STOP.is_set() or rate_limited_stop:
                 for it, _tags in chunk:
                     release_send_claim(cs, it)
                 continue
@@ -7540,6 +7559,14 @@ def _send_batch_groups(to, cid, cs, entries, now, night, ok_reason, err_reason, 
                       chat=str(cid), tags=sorted(tags), pos=pos, of=len(chunk),
                       pub=datetime.fromtimestamp(it["ts"], VN_TZ).strftime("%d/%m %H:%M") if night and it.get("ts") else "",
                       **({"latency_sec": lat["publish_to_send_sec"]} if lat.get("publish_to_send_sec") is not None else {}))
+            if ok:
+                save_state()
+                if idx_ch + 1 < len(chunks):
+                    time.sleep(1.0)
+            elif rate_limited:
+                _tg_note_rate_limit(to)
+                log.warning("Chat %s: Telegram giới hạn tốc độ khi gửi nhóm tin; hoãn phần còn lại.", cid)
+                rate_limited_stop = True
 
 FEEDBACK_REACTIONS = {"👎": "bad", "❤": "good"}   # Boss thả 👎 = rác/trùng, ❤ = quan trọng (không còn nút dưới tin)
 
@@ -10391,8 +10418,19 @@ def _final_gate_verdicts(cid, entries, now):
                     spared.add(item_id)
                     continue
                 twin = olds[ref]
-                # Bản gốc phải là tin người đọc đã nhận hoặc sắp nhận; bản cùng loạt vừa bị loại thì không tính.
-                if twin.get("to") or (out.get(str(twin.get("id") or "")) or (None, None))[0] == final_gate.KEEP:
+                # Nếu twin cùng loạt đã bị loại vì trùng một bản gốc trước đó (chuỗi it1 -> it0 -> sent0),
+                # truy về bản gốc đầu chuỗi để không để it1 lọt ra Telegram.
+                seen_chain = set()
+                while twin is not None and not twin.get("to"):
+                    tid = str(twin.get("id") or "")
+                    if not tid or tid in seen_chain or tid not in twins:
+                        break
+                    seen_chain.add(tid)
+                    twin = twins[tid]
+                # Bản gốc phải là tin người đọc đã nhận hoặc sắp nhận; bản cùng loạt vừa bị loại không vì trùng thì không tính.
+                if twin is not None and (
+                    twin.get("to") or (out.get(str(twin.get("id") or "")) or (None, None))[0] == final_gate.KEEP
+                ):
                     out[item_id] = (final_gate.DROP, "duplicate_event")
                     twins[item_id] = twin
         for k, (it, item_id, _text, olds, _refs, sig) in enumerate(chunk):
@@ -10756,8 +10794,10 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
             claimed.append((it, tags))
             sendable.append((it, tags))
         else:
-            with state_lock:
-                cs.setdefault("pending", {}).pop(str(it.get("id") or ""), None)
+            # Không xóa khỏi pending nếu chỉ bị chặn tạm bởi tin cùng tiêu đề đang in-flight (vd bản cập nhật vật chất).
+            if getattr(_claim_reject_reason, "reason", "") not in ("similar_title_in_flight", "already_in_flight"):
+                with state_lock:
+                    cs.setdefault("pending", {}).pop(str(it.get("id") or ""), None)
 
     if not sendable:
         save_state()
@@ -10772,7 +10812,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         if str(it.get("id") or "") not in screened_ids:
             release_send_claim(cs, it)
     sendable = screened
-    if not sendable:
+    if not sendable and not untranslated:
         save_state()
         return
 
@@ -10787,6 +10827,7 @@ def _deliver_deferred_impl(cid, cs, entries, now, dispatch_guard, max_send, clai
         return filtered if fresh is not None else []
 
     sendable = current_entries(sendable)
+    untranslated = current_entries(untranslated)
     # Chỉ giới hạn sau kiểm tra cuối để các tin cũ/trùng/không liên quan
     # không chiếm chỗ của tin hợp lệ đứng sau trong hàng đợi. Tin chưa dịch cũng được xếp hạng chung
     # và giữ chỗ của nó, để tin kém hơn không lấy mất suất.
@@ -11084,6 +11125,8 @@ def deliver(cid, cs, c, entries, now, dispatch_guard=None):
         if n % 10 == 9:
             save_state()
         time.sleep(1.1)
+    if SESSION_STATS["sent"] > sent_before:
+        save_state()
     log.info("Đã gửi %d tin cho chat %s", SESSION_STATS["sent"] - sent_before, cid)
 
 
@@ -11258,7 +11301,7 @@ def run_cycle():
 
     need = {it["id"]: it for cid, lst in plan.items() if active[cid]["summary"] or active[cid]["hot_only"]
             for it, _ in sorted((e for e in lst if not e[0].get("_event_duplicate")),
-                                key=lambda e: prio_key(e[0], active[cid]), reverse=True)[:MAX_PER_CYCLE]}
+                                key=lambda e: prio_key(e[0], active[cid]))[:MAX_PER_CYCLE]}
     if need:
         t0 = time.time()
         summarize(list(need.values()))
@@ -11907,10 +11950,18 @@ def main():
         if _e and time.time() < _e < deadline:
             deadline = max(_e, time.time() + 60)
             log.info("Phiên sẽ dừng lúc %s giờ VN.", END_TIME_VN)
+    def _on_sigterm(_signum, _frame):
+        log.info("Nhận tín hiệu SIGTERM – dừng an toàn và lưu trạng thái.")
+        STOP.set()
+        WAKE.set()
+
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        with contextlib.suppress(ValueError, OSError):
+            signal.signal(signal.SIGTERM, _on_sigterm)
     th = threading.Thread(target=worker, daemon=True)
     th.start()
     try:
-        while True:
+        while not STOP.is_set():
             if deadline and time.time() >= deadline:
                 log.info("Hết thời gian phiên (%d phút), dừng.", RUN_MINUTES)
                 break
