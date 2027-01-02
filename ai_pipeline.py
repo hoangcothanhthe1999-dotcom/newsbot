@@ -21,20 +21,30 @@ def ai_json(raw: str | None, key: str | None = None):
     try:
         data = json.loads(raw)
     except Exception:
-        # Đọc giá trị JSON đầu tiên decode được; phần chữ phía sau bị bỏ qua. Chỉ thử vị trí kế khi chỗ hỏng là văn xuôi
-        # trong ngoặc: lỗi sau khi đã gặp dấu nháy là JSON bị cắt cụt, không nhặt một phần của nó.
+        # Đọc giá trị JSON decode được; ưu tiên dict hoặc list chứa dict nếu phía trước chỉ là danh sách số trong văn xuôi
+        # (vd "For items [1, 2, 3]: [{...}]"). Lỗi sau khi đã gặp dấu nháy là JSON bị cắt cụt, không nhặt một phần của nó.
         data = None
+        fallback_scalar_list = None
         for m in re.finditer(r"[\[{]", raw):
             try:
-                data, _end = json.JSONDecoder().raw_decode(raw, m.start())
-                break
+                cand, _end = json.JSONDecoder().raw_decode(raw, m.start())
             except json.JSONDecodeError as exc:
                 if '"' in raw[m.start():exc.pos]:
                     return None
+                continue
             except Exception:
                 return None
-        else:
-            return None
+            if isinstance(cand, list) and cand and all(not isinstance(el, (dict, list)) for el in cand):
+                if fallback_scalar_list is None:
+                    fallback_scalar_list = cand
+                continue
+            data = cand
+            break
+        if data is None:
+            if fallback_scalar_list is not None:
+                data = fallback_scalar_list
+            else:
+                return None
     if isinstance(data, dict):
         if key and key in data:
             return data[key]
@@ -174,7 +184,7 @@ def _vietnamese_title_level(value: object) -> int:
         return 0
     if has_foreign_script_leak(text):
         return 0
-    low = text.lower()
+    low = outside.lower()
     words = set(re.findall(r"[a-zà-ỹđ]+", low))
     function_hits = words & _VI_FUNCTION_WORDS
     strong_function = function_hits - _VI_AMBIGUOUS_WORDS
@@ -183,9 +193,14 @@ def _vietnamese_title_level(value: object) -> int:
         return 2 if len(strong_function) >= 2 else 0
     if strong_function:
         return 2
-    if words & _EN_HEADLINE_WORDS:
+    en_hits = words & _EN_HEADLINE_WORDS
+    vi_title_hits = words & _VI_TITLE_WORDS
+    if en_hits:
+        # Cho phép tên cơ quan tiếng Anh xen 1 giới từ ngắn ("Bank of Thailand") khi tiêu đề đã có rõ tiếng Việt (>=2 từ).
+        if len(vi_title_hits) >= 2 and en_hits <= {"of", "and", "for", "the", "new"}:
+            return 2
         return 0
-    if function_hits or words & _VI_TITLE_WORDS:
+    if function_hits or vi_title_hits:
         return 2
     return 1
 

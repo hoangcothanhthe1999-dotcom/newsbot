@@ -4589,13 +4589,19 @@ def ai_review_queue_metrics(now=None):
 
 
 def _is_small_fallback_active():
-    """Return True when Gemini is unavailable and Groq is the next fallback."""
+    """Return True when Gemini is unavailable and a free fallback (Groq/OpenRouter/Cloudflare) is next."""
+    active_keys = _active_gemini_keys()
+    all_models_cooled = bool(active_keys) and all(
+        all(_gemini_model_is_cooled(_gemini_key_fp(k), m) for m in model_candidates())
+        for k in active_keys
+    )
     gemini_unavailable = (
-        not _active_gemini_keys()
+        not active_keys
+        or all_models_cooled
         or time.time() < _gem_cool[0]
         or time.time() < AI["disabled_until"]
     )
-    return bool(GROQ_KEY and gemini_unavailable)
+    return bool((GROQ_KEY or OPENROUTER_KEY or CF_KEY) and gemini_unavailable)
 
 
 def ai_fallback_batch_size(default):
@@ -4959,9 +4965,42 @@ def _compact_prompt_for_limit(prompt, max_chars):
             lines.append(compact[match.start():end if end >= 0 else len(compact)])
         last_end = compact.find("\n", relevance_items[-1].start())
         suffix = compact[last_end + 1:] if last_end >= 0 else ""
-        fixed = len(prefix) + len(suffix) + sum(min(len(line), 80) for line in lines) + 32
-        per_line = max(80, (limit - fixed) // max(1, len(lines)) + 80)
-        kept_lines = [line[:per_line].rstrip() for line in lines]
+        # 02/01/2027: «kw» (ai_desc dài tới 3.608 ký tự) nằm ở ĐẦU dòng, nên cắt line[:per_line] sẽ xóa sạch Tiêu đề/Mô tả.
+        # Luôn ưu tiên giữ nguyên Tiêu đề + Quốc gia nguồn + thẻ đuôi, rút gọn «kw» lặp lại trước rồi mới rút Mô tả.
+        parsed = []
+        for line in lines:
+            m_rel = re.match(r"^(\d+\.\s*)Theo dõi:\s*«(.*?)»\s*\|\s*(.*)$", line)
+            if m_rel:
+                idx_lbl, kw_txt, rest = m_rel.group(1), m_rel.group(2), m_rel.group(3)
+                if " | Mô tả: " in rest:
+                    head_part, desc_part = rest.split(" | Mô tả: ", 1)
+                else:
+                    head_part, desc_part = rest, ""
+                parsed.append((idx_lbl, kw_txt, head_part, desc_part))
+            else:
+                parsed.append(("", "", line, ""))
+        room = max(0, limit - len(prefix) - len(suffix) - len(lines) - 16)
+        per_item = room // max(1, len(parsed))
+        kept_lines = []
+        for idx_lbl, kw_txt, head_part, desc_part in parsed:
+            if not idx_lbl:
+                kept_lines.append(head_part[:max(80, per_item)].rstrip())
+                continue
+            core = f"{idx_lbl}{head_part}"
+            if len(core) > per_item:
+                core = core[:max(60, per_item)].rstrip()
+            rem = per_item - len(core)
+            kw_prefix = ""
+            if kw_txt and rem > 36:
+                kw_take = min(len(kw_txt), max(20, min(80, rem // 3)))
+                kw_prefix = f"Theo dõi: «{kw_txt[:kw_take].rstrip()}» | "
+                rem -= len(kw_prefix)
+            desc_suffix = ""
+            if desc_part and rem > 16:
+                desc_take = min(len(desc_part), rem - 11)
+                if desc_take > 0:
+                    desc_suffix = " | Mô tả: " + desc_part[:desc_take].rstrip()
+            kept_lines.append(f"{idx_lbl}{kw_prefix}{core[len(idx_lbl):]}{desc_suffix}")
         candidate = prefix + "\n" + "\n".join(kept_lines) + ("\n" + suffix if suffix else "")
         if len(candidate) <= limit:
             return candidate
@@ -5202,7 +5241,11 @@ def _gemini_model_is_cooled(fp, model, now=None):
     ts = time.time() if now is None else float(now)
     saved = STATE.get("gemini_model_cool")
     until = saved.get(f"{fp}:{model}", 0.0) if isinstance(saved, dict) else 0.0
-    return ts < max(float(until or 0.0), float(_pref_model_cool.get((fp, model), 0.0)))
+    return ts < max(
+        float(until or 0.0),
+        float(_pref_model_cool.get((fp, model), 0.0)),
+        float(_pref_model_cool.get(("*", model), 0.0)),
+    )
 
 
 def _rest_pref_model(model, seconds, all_keys=False, why=""):
@@ -5308,8 +5351,7 @@ def _gemini_call_with_key(prompt, api_key, deadline, only_models=None):
                     _rest_pref_model(model, quota_cool, why="daily quota/model")
                     break
                 rate_limited = True
-                log.warning("Gemini %s; cooldown %.0f seconds",
-                            "daily quota exhausted" if daily_quota else "rate limited", last_cooldown)
+                log.warning("Gemini rate limited; cooldown %.0f seconds", last_cooldown)
                 break
             if r.status_code in (500, 503):
                 ai_set(False, f"Gemini quá tải tạm thời (HTTP {r.status_code})")
@@ -5419,7 +5461,11 @@ def _gemini_call_keys(prompt, keys, deadline):
     if not _active_gemini_keys():
         if saw_rate_limit:
             all_keys = _gemini_keys()
-            _gem_cool[0] = max(_gem_cool[0], min(float(_gem_key_cool.get(k, 0.0)) for k in all_keys))
+            saved = _persisted_key_cool()
+            _gem_cool[0] = max(
+                _gem_cool[0],
+                min(max(float(_gem_key_cool.get(k, 0.0)), float(saved.get(_gemini_key_fp(k), 0.0) or 0.0)) for k in all_keys),
+            )
         elif saw_key_error:
             # Mọi key đều sai / hết hạn -> tạm nghỉ 1 giờ cho đỡ tốn thời gian
             ai_set(False, "API key Gemini bị từ chối – kiểm tra lại GEMINI_API_KEY trong file .env")
@@ -6277,7 +6323,7 @@ def fallback_ok(it):
     has_topic = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_TOPIC_WORDS)
     has_priority = has_pow or has_development_finance or has_macro_update or has_investment_or_trade or has_strategic_env or has_positive_marker(text, FALLBACK_PRIORITY_WORDS)
     has_cambodia = (
-        has_positive_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
+        _has_fallback_marker(cambodia_signal_text, FALLBACK_CAMBODIA_MARKERS)
         or (has_development_finance and has_finance_geo)
         or (has_investment_or_trade and (has_finance_geo or cambodia_en_outlet(it) or _has_fallback_marker(text, ("qualified investment project", "qualified investment projects"))))
         or (cambodia_en_outlet(it) and has_topic and not any(w in text for w in (
