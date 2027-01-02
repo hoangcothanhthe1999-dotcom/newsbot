@@ -220,21 +220,66 @@ def strip_userinfo(link: str) -> str:
 
 
 def strip_token_params(link: str) -> str:
-    """Return ``link`` without ``token`` / ``access_token`` in its query or fragment, for storage as ``original_url``.
-    The other parameters are kept as written; a link without those two is returned unchanged, byte for byte."""
-    def clean(text: str) -> str:
-        return "&".join(p for p in text.split("&") if unquote_plus(p.partition("=")[0]).lower() not in _TOKEN_KEYS)
+    """Return ``link`` without ``token`` / ``access_token`` in its query, fragment, matrix path, or nested URLs.
+    The other parameters are kept as written; a link without those tokens is returned unchanged, byte for byte."""
+    from urllib.parse import quote, unquote
+
+    def clean_seq(text: str) -> str:
+        if not text:
+            return text
+        tokens = re.split(r"([&;])", text)
+        kept: list[tuple[str, str]] = []
+        pending_sep = ""
+        for tok in tokens:
+            if tok in ("&", ";"):
+                pending_sep = tok
+                continue
+            if not tok:
+                continue
+            k, eq, v = tok.partition("=")
+            if unquote_plus(k).lower() in _TOKEN_KEYS:
+                pending_sep = ""
+                continue
+            if eq:
+                dec_v = unquote(v)
+                if "://" in v:
+                    new_v = strip_token_params(strip_userinfo(v))
+                    if new_v != v:
+                        tok = k + eq + new_v
+                elif "://" in dec_v and ("%3a%2f%2f" in v.lower() or "%3f" in v.lower() or "%23" in v.lower()):
+                    cleaned_dec = strip_token_params(strip_userinfo(dec_v))
+                    if cleaned_dec != dec_v:
+                        tok = k + eq + quote(cleaned_dec, safe="")
+            kept.append((pending_sep if kept else "", tok))
+            pending_sep = ""
+        return "".join(sep + part for sep, part in kept)
+
+    def clean_fragment(frag: str) -> str:
+        if "?" in frag:
+            f_head, f_q, f_qs = frag.partition("?")
+            cleaned_qs = clean_seq(f_qs)
+            return f_head + ((f_q + cleaned_qs) if cleaned_qs else "")
+        return clean_seq(frag)
+
+    def clean_base(b: str) -> str:
+        if ";" not in b:
+            return b
+        head, _, tail = b.partition(";")
+        cleaned_tail = clean_seq(tail)
+        return head + ((";" + cleaned_tail) if cleaned_tail else "")
 
     rest, hash_sign, fragment = link.partition("#")
     base, question, query = rest.partition("?")
-    new_query, new_fragment = clean(query), clean(fragment)
-    if (new_query, new_fragment) == (query, fragment):
+    new_base = clean_base(base)
+    new_query = clean_seq(query)
+    new_fragment = clean_fragment(fragment)
+    if (new_base, new_query, new_fragment) == (base, query, fragment):
         return link
     if query and not new_query:
         question = ""
     if fragment and not new_fragment:
         hash_sign = ""
-    return base + question + new_query + hash_sign + new_fragment
+    return new_base + question + new_query + hash_sign + new_fragment
 
 
 def build_rows(

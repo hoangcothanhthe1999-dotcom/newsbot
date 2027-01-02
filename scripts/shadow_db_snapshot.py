@@ -89,15 +89,38 @@ def snapshot(db: Path, out: Path, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[st
         raise SnapshotError("source database missing or not a regular file")
     with tempfile.TemporaryDirectory(prefix="shadow-snap-") as work:
         copy = Path(work) / "copy.db"
-        src = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=5)
-        dst = sqlite3.connect(copy)
         try:
-            src.backup(dst)
+            src = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=5)
+            dst = sqlite3.connect(copy)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+        except sqlite3.OperationalError as ro_exc:
+            # Hot rollback journal (-journal) or WAL sidecars cannot be rolled back in ?mode=ro.
+            # Copy DB + sidecars into temp dir and recover/backup there without touching original db.
+            sidecars = [s for suf in ("-journal", "-wal", "-shm") if (s := db.with_name(db.name + suf)).is_file()]
+            if not sidecars:
+                raise SnapshotError("backup failed") from ro_exc
+            staged = Path(work) / "stage.db"
+            shutil.copy2(db, staged)
+            for sc in sidecars:
+                suffix = sc.name[len(db.name):]
+                shutil.copy2(sc, staged.with_name(staged.name + suffix))
+            with contextlib.suppress(OSError):
+                copy.unlink()
+            src_rw = sqlite3.connect(staged, timeout=5)
+            dst_rw = sqlite3.connect(copy)
+            try:
+                src_rw.backup(dst_rw)
+            except sqlite3.Error as exc:
+                raise SnapshotError("backup failed") from exc
+            finally:
+                dst_rw.close()
+                src_rw.close()
         except sqlite3.Error as exc:
             raise SnapshotError("backup failed") from exc
-        finally:
-            dst.close()
-            src.close()
         size = copy.stat().st_size
         if size > max_bytes:
             raise SnapshotError(f"database exceeds size cap ({size} > {max_bytes})")

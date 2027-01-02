@@ -252,6 +252,12 @@ class A1Ledger:
         self.db.execute(
             f"INSERT INTO {table}({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})", tuple(params)
         )
+        if chosen == "revoke" and table == "evidence_independence_decision":
+            # Revoking a supersede can restore an older lineage_parent_evidence_id that now closes a cycle.
+            post_projector = self._projector()
+            _, restored = post_projector.effective(table, subject_type, subject_id)
+            if restored is not None:
+                self._validate_lineage(dict(restored), post_projector)
         return decision_id
 
     # -- per-table domain rules (fail closed) ------------------------------------------
