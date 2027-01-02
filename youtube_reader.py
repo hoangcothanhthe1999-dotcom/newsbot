@@ -213,6 +213,7 @@ def fetch_all_youtube_news(
     merged: list[dict] = []
     seen: set[str] = set()
     errors = 0
+    quota_errors = 0
     for ch in channels:
         try:
             for it in fetch_channel_videos(ch, api_key, max_results=max_results, http_get=http_get):
@@ -221,7 +222,10 @@ def fetch_all_youtube_news(
                     merged.append(it)
         except Exception as exc:
             errors += 1
+            msg = str(exc)
+            if "HTTP 403" in msg or "HTTP 429" in msg or "quota" in msg.lower():
+                quota_errors += 1
             log.warning("YouTube API %s lỗi: %s", ch.get("handle") or ch.get("name"), type(exc).__name__)
-    if errors == len(channels) and channels:
-        raise RuntimeError("All YouTube channels failed")
+    if channels and (errors == len(channels) or (quota_errors > 0 and errors > len(channels) // 2)):
+        raise RuntimeError(f"YouTube channels failed ({errors}/{len(channels)}, quota={quota_errors})")
     return merged

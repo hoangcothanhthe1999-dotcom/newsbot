@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
+import filter_rules
 import item_time
 
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -165,7 +166,7 @@ def normalize_gdelt_articles(payload):
             "domain": domain,
             "ts": timestamp,
             "gnews": False,
-            "vn": domain.endswith((".vn", ".com.vn")),
+            "vn": filter_rules.is_vn(domain),
             "lang": _LANGUAGE_CODES.get(raw_language, "unknown"),
             "discovery": "gdelt",
             "timestamp_type": "gdelt_seen",
@@ -197,6 +198,6 @@ def fetch_gdelt_articles(session=None):
     response.raise_for_status()
     try:
         payload = response.json()
-    except ValueError:
-        return []   # GDELT đôi khi trả HTML/văn bản với mã 200
+    except ValueError as exc:
+        raise ValueError("GDELT returned non-JSON HTTP 200 response") from exc
     return normalize_gdelt_articles(payload)

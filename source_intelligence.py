@@ -393,6 +393,38 @@ def base_trust_score(source_type: str, tier: str) -> int:
     return max(0, min(100, base))
 
 
+_API_SOURCE_HEALTH_KEYS: dict[str, str] = {
+    "api:worldbank_cambodia": "src:https://webapi.worldbank.org/aemsite/everything/search",
+    "api:worldbank_cambodia_reports": "src:https://search.worldbank.org/api/v3/wds",
+    "api:bot_th_en": "src:https://www.bot.or.th/content/bot/en/news-and-media/news/jcr:content/root/container/newslisting_copy.newsListingResults.10.p0.descending.0.sk0.true.json",
+    "api:bot_th_th": "src:https://www.bot.or.th/content/bot/th/news-and-media/news/jcr:content/root/container/newslisting.newsListingResults.10.p0.descending.0.sk0.true.json",
+    "api:un_comtrade_cambodia": "src:https://comtradeapi.un.org/public/v1/preview/C/A/HS",
+}
+
+
+def _lookup_health(
+    source_id: str,
+    health_state: dict[str, dict[str, Any]],
+    *,
+    official_url: str = "",
+) -> dict[str, Any]:
+    """Tra cứu bản ghi health khớp với khóa lưu thật trong STATE['health'] (hỗ trợ rss:, src:, api:)."""
+    candidates = [
+        source_id.removeprefix("rss:"),
+        source_id,
+    ]
+    mapped = _API_SOURCE_HEALTH_KEYS.get(source_id)
+    if mapped:
+        candidates.append(mapped)
+    if official_url:
+        candidates.append("src:" + official_url)
+    for k in candidates:
+        rec = health_state.get(k)
+        if rec:
+            return rec
+    return {}
+
+
 def _infer_collection_method(source_id: str, url: str) -> str:
     if source_id.startswith("tgch:"):
         return "telegram_web"
@@ -404,7 +436,10 @@ def _infer_collection_method(source_id: str, url: str) -> str:
         return "rss"
     if "stats.customs.gov.kh" in url:
         return "gdce_api"
-    if source_id.startswith("api:"):
+    if source_id.startswith("api:") or any(
+        p in url.lower()
+        for p in ("webapi.worldbank.org", "search.worldbank.org/api/", "newslistingresults", "comtradeapi.un.org")
+    ):
         return "json_api"
     return "html_page"
 
@@ -480,11 +515,16 @@ def build_source_registry() -> list[dict[str, Any]]:
         register("tgch:" + uname, str(ch.get("title") or "@" + uname), f"https://t.me/s/{uname}", stype, method="telegram_web", country="KH")
 
     register("gdelt:cambodia", "GDELT DOC 2.0 (Cambodia)", "https://api.gdeltproject.org/api/v2/doc/doc", "aggregator", method="json_api", country="INTL", update_frequency="hourly")
-    register("api:worldbank_cambodia", "World Bank Cambodia News API (AEM)", "https://webapi.worldbank.org/aemsite/everything/search", "official", method="json_api", country="INTL")
-    register("api:worldbank_cambodia_reports", "World Bank Cambodia Reports API (WDS v3)", "https://search.worldbank.org/api/v3/wds", "official", method="json_api", country="INTL")
-    register("api:bot_th_en", "Bank of Thailand News API (EN)", "https://www.bot.or.th/content/bot/en/news-and-media/news/jcr:content/root/container/newslisting_copy.newsListingResults.10.p0.descending.0.sk0.true.json", "official", method="json_api", country="TH")
-    register("api:bot_th_th", "Bank of Thailand News API (TH)", "https://www.bot.or.th/content/bot/th/news-and-media/news/jcr:content/root/container/newslisting.newsListingResults.10.p0.descending.0.sk0.true.json", "official", method="json_api", country="TH")
-    register("api:un_comtrade_cambodia", "UN Comtrade Public Preview API", "https://comtradeapi.un.org/public/v1/preview/C/A/HS", "aggregator", method="json_api", country="INTL", update_frequency="monthly")
+    for api_id, api_name, api_url, api_type, api_country, api_freq in (
+        ("api:worldbank_cambodia", "World Bank Cambodia News API (AEM)", "https://webapi.worldbank.org/aemsite/everything/search", "official", "INTL", "daily"),
+        ("api:worldbank_cambodia_reports", "World Bank Cambodia Reports API (WDS v3)", "https://search.worldbank.org/api/v3/wds", "official", "INTL", "daily"),
+        ("api:bot_th_en", "Bank of Thailand News API (EN)", "https://www.bot.or.th/content/bot/en/news-and-media/news/jcr:content/root/container/newslisting_copy.newsListingResults.10.p0.descending.0.sk0.true.json", "official", "TH", "daily"),
+        ("api:bot_th_th", "Bank of Thailand News API (TH)", "https://www.bot.or.th/content/bot/th/news-and-media/news/jcr:content/root/container/newslisting.newsListingResults.10.p0.descending.0.sk0.true.json", "official", "TH", "daily"),
+        ("api:un_comtrade_cambodia", "UN Comtrade Public Preview API", "https://comtradeapi.un.org/public/v1/preview/C/A/HS", "aggregator", "INTL", "monthly"),
+    ):
+        # Nếu URL API đã được đăng ký qua OFFICIAL_SITES dưới dạng src:<url>, không nhân đôi thành bản ghi api:* NOT_VERIFIED giả.
+        if ("src:" + api_url) not in registry:
+            register(api_id, api_name, api_url, api_type, method="json_api", country=api_country, update_frequency=api_freq)
     register("src:https://cdri.org.kh/", "CDRI – Cambodia Development Resource Institute", "https://cdri.org.kh/", "research", country="KH", update_frequency="weekly")
     register("src:https://www.asianvision.org/", "AVI – Asian Vision Institute", "https://www.asianvision.org/", "research", country="KH", update_frequency="weekly")
     register("src:https://fulcrum.sg/", "ISEAS Fulcrum (Southeast Asia Analysis)", "https://fulcrum.sg/", "research", country="INTL", update_frequency="daily")
@@ -546,8 +586,7 @@ def evaluate_source_health(
 ) -> dict[str, Any]:
     """Produce a full 16-field Source Health Monitoring record for one registry entry."""
     sid = registry_entry["source_id"]
-    hkey = sid.removeprefix("rss:")
-    h = health_state.get(hkey) or health_state.get(sid) or {}
+    h = _lookup_health(sid, health_state, official_url=str(registry_entry.get("official_url") or ""))
     status = classify_access_status(h, now=now, stale_seconds=stale_seconds)
     err = redact_secret_text(h.get("err") or "")
     fallbacks = registry_entry.get("fallback_sources") or []
@@ -594,8 +633,7 @@ def resolve_fallback_plan(source_id: str, health_state: dict[str, dict[str, Any]
     plan: list[dict[str, str]] = []
     for cand in chain:
         cid = cand["source_id"]
-        hkey = cid.removeprefix("rss:")
-        h = health_state.get(hkey) or health_state.get(cid) or {}
+        h = _lookup_health(cid, health_state)
         plan.append({
             **cand,
             "current_status": classify_access_status(h),

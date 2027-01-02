@@ -11,6 +11,7 @@ Cài đặt 1 lần:
      -> tạo file 3x_reader.session (giữ kín file này, ai có nó là đọc được tài khoản phụ).
 """
 import asyncio
+import contextlib
 import logging
 import os
 import threading
@@ -48,15 +49,22 @@ class Reader:
             raise
 
     async def _connect(self):
-        old, self.client = self.client, None
-        if old is not None:
+        old = self.client
+        new_client: Any = TelegramClient(self.session, self.api_id, self.api_hash)
+        try:
+            await new_client.connect()
+            auth = await new_client.is_user_authorized()
+        except Exception:
+            with contextlib.suppress(Exception):
+                await new_client.disconnect()
+            raise
+        self.client = new_client
+        if old is not None and old is not new_client:
             try:
                 await old.disconnect()
             except Exception as e:
                 log.debug("Không ngắt được client Telegram cũ: %s", type(e).__name__)
-        self.client = TelegramClient(self.session, self.api_id, self.api_hash)
-        await self.client.connect()
-        return await self.client.is_user_authorized()
+        return auth
 
     def connect(self):
         try:
@@ -67,14 +75,20 @@ class Reader:
             self.ok, self.error = False, str(e)[:150]
         return self.ok
 
-    async def _entity(self, username):
+    async def _entity(self, username, client=None):
+        c = client or self.client
+        if c is None:
+            raise RuntimeError("Telegram client not connected")
         if username not in self._ents:
-            self._ents[username] = await self.client.get_entity(username)
+            self._ents[username] = await c.get_entity(username)
         return self._ents[username]
 
     async def _fetch(self, username, limit):
-        ent = await self._entity(username)
-        msgs = await self.client.get_messages(ent, limit=limit)
+        client = self.client
+        if client is None:
+            raise RuntimeError("Telegram client not connected")
+        ent = await self._entity(username, client=client)
+        msgs = await client.get_messages(ent, limit=limit)
         out = []
         for m in msgs:
             text = (m.message or "").strip()
@@ -96,7 +110,10 @@ class Reader:
         return self._run(self._fetch(username.lstrip("@"), limit), 60)
 
     async def _search(self, q):
-        res = await self.client(functions.contacts.SearchRequest(q=q, limit=25))
+        client = self.client
+        if client is None:
+            raise RuntimeError("Telegram client not connected")
+        res = await client(functions.contacts.SearchRequest(q=q, limit=25))
         out = []
         for ch in res.chats:
             if isinstance(ch, types.Channel) and ch.broadcast and ch.username:
@@ -109,8 +126,11 @@ class Reader:
         return self._run(self._search(q), 60)
 
     async def _info(self, username):
-        ent = await self._entity(username)
-        full = await self.client(functions.channels.GetFullChannelRequest(ent))
+        client = self.client
+        if client is None:
+            raise RuntimeError("Telegram client not connected")
+        ent = await self._entity(username, client=client)
+        full = await client(functions.channels.GetFullChannelRequest(ent))
         return {"username": username, "title": ent.title, "verified": bool(getattr(ent, "verified", False)),
                 "members": getattr(full.full_chat, "participants_count", 0) or 0}
 

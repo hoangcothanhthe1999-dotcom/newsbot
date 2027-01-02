@@ -2067,14 +2067,13 @@ _fallback_empty_at = {}   # key -> lúc dự phòng trả rỗng gần nhất: k
 def fetch_source(home, name="", allow_fallback=True):
     """Nguồn dạng 'src:<trang chủ>' (gói báo theo ngôn ngữ, nguồn người dùng thêm)."""
     key = "src:" + home
-    h = health(key)
-    if time.time() < h["skip_until"]:
-        cached_items = _feed_cache.get(key, {}).get("items", [])
-        stat_src_skip(key, "cooldown_skip")
-        stale = time.time() - _feed_cache.get(key, {}).get("at", 0) >= max(RSS_EVERY, 120) - 5
-        if allow_fallback and (not cached_items or stale):   # T6: làm mới dự phòng, không trả mãi một bộ tin
+    items, fb_reason, fb_seen = _fetch_source_locked(home, name=name, allow_fallback=allow_fallback)
+    if allow_fallback and fb_reason is not None:
+        if fb_reason == "__cooldown__":
+            cached_items = items
             if time.time() - _fallback_empty_at.get(key, 0) < max(RSS_EVERY, 120) - 5:
                 return cached_items
+            h = health(key)
             fb_items = _fetch_fallback_items(key, reason=h.get("err") or "cooldown_skip")
             if not fb_items:
                 _fallback_empty_at[key] = time.time()
@@ -2085,11 +2084,45 @@ def fetch_source(home, name="", allow_fallback=True):
                         d["n"] = max(d["n"], len(fb_items))
                 _feed_cache[key] = {"items": fb_items, "at": time.time()}
             return fb_items or cached_items
-        return cached_items
+        seen = set(fb_seen or ())
+        fb_items = _fetch_fallback_items(key, reason=fb_reason, seen_links=seen)
+        if fb_items:
+            items = list(items) + [it for it in fb_items if str(it.get("link") or it.get("id") or "") not in seen]
+            with state_lock:
+                d = SESSION_STATS["src"].get(key)
+                if d is not None:
+                    d["n"] = max(d["n"], len(items))
+                if fb_reason.startswith("__rss__:"):
+                    fb_health = health(key)
+                    fb_health["last_items"] = len(items)
+                    fb_health["last_note"] = f"dự phòng: {len(items)} tin"
+            _feed_cache[key] = {"items": items, "at": time.time()}
+    return items
+
+
+def _fetch_source_locked(home, name="", allow_fallback=True):
+    """Phần tải chính của fetch_source giữ khóa theo key để tránh tải trùng song song; nhả khóa trước khi chạy dự phòng."""
+    key = "src:" + home
+    with _url_locks_lock:
+        lk = _url_locks.setdefault(key, threading.Lock())
+    with lk:
+        return _fetch_source_primary(home, name=name, allow_fallback=allow_fallback)
+
+
+def _fetch_source_primary(home, name="", allow_fallback=True):
+    key = "src:" + home
+    h = health(key)
+    if time.time() < h["skip_until"]:
+        cached_items = _feed_cache.get(key, {}).get("items", [])
+        stat_src_skip(key, "cooldown_skip")
+        stale = time.time() - _feed_cache.get(key, {}).get("at", 0) >= max(RSS_EVERY, 120) - 5
+        if allow_fallback and (not cached_items or stale):   # T6: làm mới dự phòng, không trả mãi một bộ tin
+            return cached_items, "__cooldown__", None
+        return cached_items, None, None
     cache = _feed_cache.get(key, {})
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 120) - 5:
         stat_src_skip(key, "cache_hit")
-        return cache.get("items", [])
+        return cache.get("items", []), None, None
     if gdce_stats.is_gdce_stats(home):
         # cổng thống kê GDCE dựng bằng JS: đọc danh sách bản công bố JSON thay vì phân tích HTML
         try:
@@ -2109,9 +2142,11 @@ def fetch_source(home, name="", allow_fallback=True):
             log.warning("Lỗi nguồn %s: %s", home, e)
             items = cache.get("items", [])
         _feed_cache[key] = {"items": items, "at": time.time()}
-        return items
+        return items, None, None
     if wb_news.is_wb_api(home):
         # API JSON công khai của World Bank cho Campuchia (AEM search tin tức & WDS v3 báo cáo)
+        fb_reason = None
+        fb_seen = None
         try:
             default_wb_name = (
                 "Ngân hàng Thế giới – Campuchia (Báo cáo WDS)"
@@ -2126,7 +2161,10 @@ def fetch_source(home, name="", allow_fallback=True):
             )
             if not items:
                 raise ValueError("WB API trả 0 bài (nghi đổi schema hoặc rỗng)")
-            latest_pub = max((it.get("published_at") or 0 for it in items), default=None) or None
+            wb_now = time.time()
+            for it in items:
+                stamp_feed_time(it, key, it.get("published_raw"), it.get("published_at"), wb_now)
+            latest_pub = _latest_published_ts(items)
             mark_ok(key, item_count=len(items), last_published_item=latest_pub)
             stat_src(key, items=items)
             # Đo độ trễ API World Bank: ngày bài mới nhất API trả về (UTC), để so với ngày thông cáo thật
@@ -2138,16 +2176,10 @@ def fetch_source(home, name="", allow_fallback=True):
             log.warning("Lỗi nguồn %s: %s", home, e)
             items = list(cache.get("items", []))
             if allow_fallback:
-                seen = {str(it.get("link") or it.get("id") or "") for it in items}
-                fb_items = _fetch_fallback_items(key, reason=str(e), seen_links=seen)
-                if fb_items:
-                    items = items + [it for it in fb_items if str(it.get("link") or it.get("id") or "") not in seen]
-                    with state_lock:
-                        d = SESSION_STATS["src"].get(key)
-                        if d is not None:
-                            d["n"] = max(d["n"], len(items))
+                fb_seen = {str(it.get("link") or it.get("id") or "") for it in items}
+                fb_reason = str(e)
         _feed_cache[key] = {"items": items, "at": time.time()}
-        return items
+        return items, fb_reason, fb_seen
     if bot_th_news.is_bot_th_api(home):
         # API JSON AEM công khai của Ngân hàng Trung ương Thái Lan (bot.or.th/robots.txt cho phép)
         try:
@@ -2168,7 +2200,7 @@ def fetch_source(home, name="", allow_fallback=True):
             log.warning("Lỗi nguồn %s: %s", home, e)
             items = cache.get("items", [])
         _feed_cache[key] = {"items": items, "at": time.time()}
-        return items
+        return items, None, None
     if comtrade_stats.is_comtrade_api(home):
         # API JSON công khai UN Comtrade (tổng kim ngạch cmdCode=TOTAL của Campuchia)
         try:
@@ -2183,11 +2215,14 @@ def fetch_source(home, name="", allow_fallback=True):
             log.warning("Lỗi nguồn %s: %s", home, e)
             items = cache.get("items", [])
         _feed_cache[key] = {"items": items, "at": time.time()}
-        return items
+        return items, None, None
     if bangkokbiznews_sitemap.is_news_sitemap(home):
         # trang chủ trả 403; news sitemap khai trong robots.txt có tiêu đề + giờ đăng chính xác
         try:
             items = bangkokbiznews_sitemap.fetch_items(robots_get, url=home, source_name=name or "Krungthep Turakij")
+            bbn_now = time.time()
+            for it in items:
+                stamp_feed_time(it, key, it.get("published_raw"), it.get("published_at"), bbn_now, precise=True)
             mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
             stat_src(key, items=items)
         except Exception as e:
@@ -2196,7 +2231,7 @@ def fetch_source(home, name="", allow_fallback=True):
             log.warning("Lỗi nguồn %s: %s", home, e)
             items = cache.get("items", [])
         _feed_cache[key] = {"items": items, "at": time.time()}
-        return items
+        return items, None, None
     res = resolve_source(home)
     try:
         if res["type"] == "rss":
@@ -2211,7 +2246,29 @@ def fetch_source(home, name="", allow_fallback=True):
                 endpoint_error = endpoint_health.get("err") or "RSS endpoint đang lỗi"
                 stat_src("rss:" + res["url"], err=endpoint_error)
                 if is_unhealthy(res["url"]):
-                    resolve_source(home, force=True)
+                    new_res = resolve_source(home, force=True)
+                    if new_res.get("type") == "page":
+                        try:
+                            page_items = fetch_page(new_res["url"], name or new_res.get("name", ""))
+                            if name:
+                                for it in page_items:
+                                    it["source"] = name
+                            mark_ok(key, item_count=len(page_items), last_published_item=_latest_published_ts(page_items))
+                            stat_src(key, items=page_items)
+                            _feed_cache[key] = {"items": page_items, "at": time.time()}
+                            return page_items, None, None
+                        except Exception:
+                            pass
+                    elif new_res.get("type") == "rss" and new_res.get("url") and new_res["url"] != res["url"]:
+                        alt_items = fetch_feed(new_res["url"])
+                        if not health(new_res["url"]).get("fail", 0):
+                            if name:
+                                for it in alt_items:
+                                    it["source"] = name
+                            mark_ok(key, item_count=len(alt_items), last_published_item=_latest_published_ts(alt_items))
+                            stat_src(key, items=alt_items)
+                            _feed_cache[key] = {"items": alt_items, "at": time.time()}
+                            return alt_items, None, None
                 wp_items = []
                 if not items:
                     try:
@@ -2223,22 +2280,20 @@ def fetch_source(home, name="", allow_fallback=True):
                     mark_ok(key, item_count=len(wp_items), last_published_item=_latest_published_ts(wp_items))
                     stat_src(key, items=wp_items)
                     _feed_cache[key] = {"items": wp_items, "at": time.time()}
-                    return wp_items
+                    return wp_items, None, None
                 mark_fail(key, "RSS endpoint lỗi: " + endpoint_error)
+                # Đồng bộ nhịp cooldown src:<home> với endpoint RSS đã bị giãn cách để không lệch pha.
+                ep_skip = float(endpoint_health.get("skip_until") or 0)
+                if ep_skip > time.time():
+                    with state_lock:
+                        health(key)["skip_until"] = ep_skip
                 stat_src(key, err=endpoint_error)
                 items = cache.get("items", items)
+                _feed_cache[key] = {"items": items, "at": time.time()}
                 if allow_fallback:
                     seen = {str(it.get("link") or it.get("id") or "") for it in items}
-                    fb_items = _fetch_fallback_items(key, reason=endpoint_error, seen_links=seen)
-                    items = list(items) + [it for it in fb_items
-                                           if str(it.get("link") or it.get("id") or "") not in seen]
-                    if fb_items:
-                        with state_lock:
-                            fb_health = health(key)
-                            fb_health["last_items"] = len(items)
-                            fb_health["last_note"] = f"dự phòng: {len(items)} tin"
-                _feed_cache[key] = {"items": items, "at": time.time()}
-                return items
+                    return items, "__rss__:" + endpoint_error, seen
+                return items, None, None
             stat_src("rss:" + res["url"], items=items)
         else:
             items = fetch_page(res["url"], name or res.get("name", ""))
@@ -2247,21 +2302,17 @@ def fetch_source(home, name="", allow_fallback=True):
                 it["source"] = name
         mark_ok(key, item_count=len(items), last_published_item=_latest_published_ts(items))
         stat_src(key, items=items)
+        _feed_cache[key] = {"items": items, "at": time.time()}
+        return items, None, None
     except Exception as e:
         mark_fail(key, e)
         stat_src(key, err=e)
         log.warning("Lỗi nguồn %s: %s", home, e)
         items = cache.get("items", [])
+        _feed_cache[key] = {"items": items, "at": time.time()}
         if allow_fallback:
-            fb_items = _fetch_fallback_items(key, reason=str(e), seen_links={it.get("link") or it.get("id") for it in items})
-            if fb_items:
-                items = list(items) + fb_items
-                with state_lock:
-                    d = SESSION_STATS["src"].get(key)
-                    if d is not None:
-                        d["n"] = max(d["n"], len(items))
-    _feed_cache[key] = {"items": items, "at": time.time()}
-    return items
+            return items, str(e), {str(it.get("link") or it.get("id") or "") for it in items}
+        return items, None, None
 
 
 SRC_NAMES = {"src:" + s["url"]: s["name"] for pack in LANG_SOURCES.values() for s in pack}
@@ -2287,8 +2338,25 @@ def fetch_feed(url):
         return _fetch_feed(url)
 
 
+def _is_single_channel_tg_error(err) -> bool:
+    """Lỗi riêng của 1 kênh Telethon (username sai/kênh riêng tư): không tắt Telethon toàn cục."""
+    name = type(err).__name__.lower()
+    msg = str(err).lower()
+    if any(k in name for k in ("usernameinvalid", "usernamenotoccupied", "channelprivate", "channelinvalid", "chatidinvalid", "peeridinvalid")):
+        return True
+    return any(k in msg for k in ("no user has", "cannot find any entity", "username is not occupied", "channel is private"))
+
+
 def fetch_channel(username):
     """Kênh Telegram -> danh sách tin (mỗi bài đăng = 1 tin; dòng đầu làm tiêu đề)."""
+    key = "tgch:" + username
+    with _url_locks_lock:
+        lk = _url_locks.setdefault(key, threading.Lock())
+    with lk:
+        return _fetch_channel_locked(username)
+
+
+def _fetch_channel_locked(username):
     key = "tgch:" + username
     cache = _feed_cache.get(key, {})
     if time.time() < health(key)["skip_until"]:
@@ -2312,11 +2380,12 @@ def fetch_channel(username):
     if cache and time.time() - cache.get("at", 0) < max(RSS_EVERY, 60) - 5:
         stat_src_skip(key, "cache_hit")
         return cache["items"]
-    conf = next((c for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
+    with state_lock:
+        conf = next((dict(c) for c in STATE["channels"] if c["u"].lower() == username.lower()), {})
     try:
         msgs = r.fetch(username, 25) if r else cast(Any, web_reader).fetch(username, 25)
     except Exception as e:
-        if r is not None:
+        if r is not None and not _is_single_channel_tg_error(e):
             try:
                 r.ok = False
                 r.error = str(e)[:150]
@@ -2402,7 +2471,13 @@ def source_health_inventory():
         else:
             add("rss:" + url, domain_of(url), "rss_endpoint", health_key=url)
 
-    for channel in STATE.get("channels", []):
+    with state_lock:
+        channels_snap = [dict(c) for c in STATE.get("channels", []) if isinstance(c, dict)]
+        chats_snap = [list(chat.get("sources", [])) for chat in STATE.get("chats", {}).values() if isinstance(chat, dict)]
+        disc_snap = {d: dict(rec) for d, rec in STATE.get("discovery_publishers", {}).items() if isinstance(rec, dict)}
+        resolved_snap = [dict(rv) for rv in STATE.get("resolved", {}).values() if isinstance(rv, dict)]
+
+    for channel in channels_snap:
         username = str(channel.get("u", "")).strip()
         if username:
             add("tgch:" + username, channel.get("title") or "@" + username,
@@ -2410,20 +2485,20 @@ def source_health_inventory():
 
     # Inventory là hợp của nguồn toàn cục và nguồn riêng từng chat. Nếu URL vẫn nằm trong ALL_FEEDS,
     # tắt một đăng ký riêng của chat không được vô hiệu hóa endpoint toàn cục đang còn được poll.
-    for chat in STATE.get("chats", {}).values():
-        for source in chat.get("sources", []):
+    for sources_list in chats_snap:
+        for source in sources_list:
             url = str(source.get("url", "")).strip()
             if url:
                 add("src:" + url, source.get("name") or domain_of(url), "source",
                     disabled=source.get("disabled", False))
 
-    for domain, record in STATE.get("discovery_publishers", {}).items():
-        if isinstance(record, dict) and record.get("status") == "active" and record.get("home_url"):
+    for domain, record in disc_snap.items():
+        if record.get("status") == "active" and record.get("home_url"):
             url = str(record["home_url"])
             add("src:" + url, record.get("source_name") or domain, "discovered_source")
 
-    for resolved in STATE.get("resolved", {}).values():
-        if isinstance(resolved, dict) and resolved.get("type") == "rss" and resolved.get("url"):
+    for resolved in resolved_snap:
+        if resolved.get("type") == "rss" and resolved.get("url"):
             endpoint = str(resolved["url"])
             add("rss:" + endpoint, domain_of(endpoint), "rss_endpoint", health_key=endpoint)
 
@@ -2433,7 +2508,7 @@ def source_health_inventory():
     # Không đưa health history vào inventory: nguồn đã bị gỡ khỏi cấu hình vẫn còn
     # record trong state nhưng không còn được poll. Giữ record để audit, không coi là nguồn hoạt động.
 
-    if STATE.get("channels"):
+    if channels_snap:
         add("tgreader:reader", "Telegram reader", "telegram_reader")
     return inventory
 
@@ -4050,8 +4125,9 @@ def collect_topic(key, fetched, now, max_age=None, intl=True, langs=()):
     res = []
     has_filtered = "filtered_feeds" in t
     discovered_only = set() if intl else set(discovered_publisher_urls())
+    cambodia_ch_set = set(cambodia_channel_urls()) if key == "campuchia" else set()
     for u in topic_feeds(key):
-        if u in discovered_only:
+        if u in discovered_only or u in cambodia_ch_set:
             continue
         for it in fetched.get(u, []):
             if flt and not has_filtered and not any_match_ml(flt, it["title"] + " " + it["desc"]):
@@ -11931,6 +12007,9 @@ def main():
         for h in sorted(homes):
             if STOP.is_set():
                 return
+            if (gdce_stats.is_gdce_stats(h) or wb_news.is_wb_api(h) or bot_th_news.is_bot_th_api(h)
+                    or comtrade_stats.is_comtrade_api(h) or bangkokbiznews_sitemap.is_news_sitemap(h)):
+                continue
             try:
                 resolve_source(h)
             except Exception:
